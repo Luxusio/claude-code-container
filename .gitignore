@@ -16,8 +16,15 @@ doc/harness/.hygiene-session-count
 doc/harness/.hygiene-last-run
 doc/harness/.hygiene-observe.log
 
-# harness - operational artifacts (ephemeral, not durable knowledge)
 doc/harness/tasks/
+
+# Local diagnostics, dependency recovery and frozen Harness verification inputs
+/log/
+/node_modules.failed-*/
+/doc/harness/verification-inputs/
+
+# harness - operational artifacts (ephemeral, not durable knowledge)
+doc/harness/wbs/
 doc/harness/goals/
 doc/harness/reviews/
 doc/harness/learnings.jsonl
@@ -43,8 +50,3 @@ doc/harness/.maintain-last-run
 doc/harness/.maintain-observe.log
 doc/harness/.maintain-pending.json
 .claude/worktrees/
-
-# Local diagnostics, dependency recovery and frozen Harness verification inputs
-/log/
-/node_modules.failed-*/
-/doc/harness/verification-inputs/
