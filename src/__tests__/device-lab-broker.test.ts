@@ -127,6 +127,86 @@ function fakeBrokerPortProcess(pid: number, commandLine: string | null) {
     };
 }
 
+async function delayedBrokerStatusFixture(
+    launch: boolean,
+    statusDelayMs = 750,
+    ownerDelayMs = 0,
+) {
+    const cwd = `/project/broker-status-budget-${launch ? "launch" : "reuse"}-test`;
+    const ownerId = deviceLabOwnerId(cwd);
+    const pid = 54321;
+    const cliPath = "/opt/ccc/dist/index.js";
+    const startedAt = "2026-11-12T03:08:23.324Z";
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    let port = 0;
+    let ownerRequests = 0;
+    const replyLater = (res: import("http").ServerResponse, delayMs: number, body: unknown) => {
+        const timer = setTimeout(() => {
+            timers.delete(timer);
+            if (!res.destroyed) {
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(JSON.stringify(body));
+            }
+        }, delayMs);
+        timers.add(timer);
+        res.once("close", () => { clearTimeout(timer); timers.delete(timer); });
+    };
+    const server = createServer((req, res) => {
+        if (req.url === "/health") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true, name: "ccc-device-broker" }));
+        } else if (req.url === "/status") {
+            replyLater(res, statusDelayMs, {
+                ok: true,
+                broker: {
+                    name: "ccc-device-broker", mode: "host-broker-daemon",
+                    ownerId, host: "127.0.0.1", port, startedAt,
+                    protocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
+                    process: { pid, startToken: `test:${pid}` },
+                },
+            });
+        } else if (req.url === "/v1/owner/resolve" && req.method === "POST") {
+            ownerRequests += 1;
+            req.resume();
+            replyLater(res, ownerDelayMs, { ok: true, result: { ownerId } });
+        } else {
+            res.writeHead(404);
+            res.end();
+        }
+    });
+    port = Number(new URL(await listen(server)).port);
+    if (launch) await close(server);
+    const identity = fakeBrokerPortProcess(pid, `node ${cliPath} devices broker serve --host 127.0.0.1 --port ${port}`);
+    const child = new EventEmitter() as EventEmitter & { pid: number; unref: () => void };
+    child.pid = pid;
+    child.unref = vi.fn();
+    const spawnImpl = vi.fn(() => {
+        server.listen(port, "127.0.0.1");
+        return child;
+    });
+    const terminateProcess = vi.fn(() => ({ ok: true }));
+    return {
+        pid, port, spawnImpl, terminateProcess,
+        get ownerRequests() { return ownerRequests; },
+        options: {
+            cwd, ownerId, port, cliPath,
+            bindHost: "127.0.0.1", probeHost: "127.0.0.1",
+            startupTimeoutMs: 3000,
+            spawnImpl: spawnImpl as any,
+            portProcessResolver: () => server.listening ? identity : null,
+            processIdentityReader: () => identity.processIdentity,
+            processStartTokenReader: () => identity.processStartToken,
+            terminateProcess,
+        },
+        dispose: async () => {
+            for (const timer of timers) clearTimeout(timer);
+            timers.clear();
+            server.closeAllConnections();
+            if (server.listening) await close(server);
+        },
+    };
+}
+
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>() }));
 
 type AuthIdentityFault = "none" | "volume" | "missing-primary-volume" | "missing-volume" | "inode" | "missing-inode" | "zero-inode" | "linked-handle" | "pathname-link" | "pathname-hardlink" | "pathname-swap" | "pathname-volume" | "open-refused";
@@ -1581,6 +1661,87 @@ try {
         expect(startTokenReads, "the fallback is still there when identity is unavailable")
             .toBeGreaterThan(0);
     });
+    it("reuses an attested broker whose status takes 750ms with the default probe allowance", async () => {
+        const fixture = await delayedBrokerStatusFixture(false);
+        try {
+            const result = await ensureHostDeviceBroker(fixture.options);
+            expect(result, JSON.stringify(result)).toMatchObject({
+                ok: true, reused: true, launched: false,
+                verifiedProtocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
+                verifiedBrokerPid: fixture.pid,
+                verifiedBrokerProcessStartToken: `test:${fixture.pid}`,
+            });
+            expect(fixture.ownerRequests).toBe(1);
+            expect(fixture.spawnImpl).not.toHaveBeenCalled();
+            expect(fixture.terminateProcess).not.toHaveBeenCalled();
+        } finally {
+            await fixture.dispose();
+        }
+    });
+
+    it("attests a newly launched broker whose status takes 750ms", async () => {
+        const fixture = await delayedBrokerStatusFixture(true);
+        try {
+            const result = await ensureHostDeviceBroker(fixture.options);
+            expect(result, JSON.stringify(result)).toMatchObject({
+                ok: true, reused: false, launched: true,
+                verifiedProtocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
+                verifiedBrokerPid: fixture.pid,
+                verifiedBrokerProcessStartToken: `test:${fixture.pid}`,
+            });
+            expect(fixture.spawnImpl).toHaveBeenCalledOnce();
+            expect(fixture.ownerRequests).toBe(1);
+            expect(fixture.terminateProcess).not.toHaveBeenCalled();
+        } finally {
+            await fixture.dispose();
+        }
+    });
+
+    it("honors an explicit short status timeout without claiming a protocol mismatch", async () => {
+        const fixture = await delayedBrokerStatusFixture(false);
+        try {
+            const result = await ensureHostDeviceBroker({
+                ...fixture.options,
+                timeoutMs: 100,
+                // No verified native listener: failure must never gain replacement authority.
+                portProcessResolver: () => null,
+            });
+            expect(result.ok).toBe(false);
+            const diagnostics = JSON.stringify("diagnostics" in result ? result.diagnostics : []);
+            expect(diagnostics).toMatch(/status/i);
+            expect(diagnostics).not.toContain("protocol unknown does not match");
+            expect(fixture.ownerRequests).toBe(0);
+            expect(fixture.spawnImpl).not.toHaveBeenCalled();
+            expect(fixture.terminateProcess).not.toHaveBeenCalled();
+        } finally {
+            await fixture.dispose();
+        }
+    });
+
+    it.each([
+        { statusDelayMs: 750, ownerDelayMs: 0 },
+        { statusDelayMs: 70, ownerDelayMs: 70 },
+    ])("bounds launch readiness across status and owner resolution ($statusDelayMs/$ownerDelayMs ms)", async ({ statusDelayMs, ownerDelayMs }) => {
+        const fixture = await delayedBrokerStatusFixture(true, statusDelayMs, ownerDelayMs);
+        try {
+            const started = performance.now();
+            const result = await ensureHostDeviceBroker({
+                ...fixture.options,
+                timeoutMs: 5000,
+                startupTimeoutMs: 100,
+            });
+            expect(result, JSON.stringify(result)).toMatchObject({
+                ok: false, launched: true, error: "host-broker-health-timeout",
+            });
+            // Generous scheduling tolerance, still below one unbounded slow status reply.
+            expect(performance.now() - started).toBeLessThan(650);
+            expect(fixture.spawnImpl).toHaveBeenCalledOnce();
+            expect(fixture.terminateProcess).toHaveBeenCalledOnce();
+        } finally {
+            await fixture.dispose();
+        }
+    });
+
     it("reuses an already-running host broker during auto-start", async () => {
         const server = createDeviceBrokerServer({
             cwd: "/project/broker-auto-reuse-test",

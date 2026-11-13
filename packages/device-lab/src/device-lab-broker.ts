@@ -176,6 +176,7 @@ export const DEVICE_BROKER_REQUEST_BODY_TIMEOUT_MS = 5000;
 export const DEVICE_BROKER_ERROR_RESPONSE_LIMIT = 256 * 1024;
 export const DEVICE_BROKER_CONTROL_RESPONSE_LIMIT_BYTES = 1024 * 1024;
 export const DEVICE_BROKER_RPC_RESPONSE_LIMIT_BYTES = 64 * 1024 * 1024;
+const DEVICE_BROKER_STATUS_PROBE_TIMEOUT_MS = 5000;
 const DEVICE_BROKER_INVALID_RESPONSE_RAW_LIMIT_BYTES = 32 * 1024;
 export const DEVICE_BROKER_INVENTORY_FILE_LIMIT = 256 * 1024;
 export const DEVICE_BROKER_INVENTORY_DEVICE_LIMIT = 200;
@@ -1701,6 +1702,7 @@ async function probeHostBrokerStatus(host: string, port: number, timeoutMs: numb
     const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
     const startedAt = Date.now();
     let ownerResolve: Awaited<ReturnType<typeof probeHostBrokerOwnerResolve>> | null = null;
+    const deadline = startedAt + Math.max(1, timeoutMs);
     try {
         const response = await fetch(endpoint, { signal: controller.signal, redirect: "manual" });
         const parsed = await readHostBrokerHttpJson(response, DEVICE_BROKER_CONTROL_RESPONSE_LIMIT_BYTES);
@@ -1708,7 +1710,10 @@ async function probeHostBrokerStatus(host: string, port: number, timeoutMs: numb
         const protocolVersion = parsed.ok && body?.broker && typeof body.broker === "object"
             ? (body.broker as { protocolVersion?: unknown }).protocolVersion ?? null : null;
         const versionCompatible = isCompatibleBrokerProtocol(protocolVersion);
-        ownerResolve = await probeHostBrokerOwnerResolve(host, port, timeoutMs, cwd, expectedOwnerId, profile);
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) throw new Error("host-broker-status-timeout");
+        ownerResolve = await probeHostBrokerOwnerResolve(host, port, remainingMs, cwd, expectedOwnerId, profile);
+        if (Date.now() >= deadline) throw new Error("host-broker-status-timeout");
         return {
             endpoint,
             available: parsed.ok && response.ok && body?.ok === true,
@@ -1734,7 +1739,7 @@ async function probeHostBrokerStatus(host: string, port: number, timeoutMs: numb
             expectedProtocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
             versionCompatible: false,
             ownerResolve,
-            error: error instanceof Error ? error.message : String(error),
+            error: controller.signal.aborted ? "host-broker-status-timeout" : error instanceof Error ? error.message : String(error),
             durationMs: Date.now() - startedAt,
         };
     } finally {
@@ -2284,7 +2289,10 @@ function hostBrokerCompatibilityDiagnostics(attempts: unknown[]): string[] {
         } else if (record.reason === "broker-newer-than-cli") {
             diagnostics.push("existing broker is newer than this CCC CLI and will not be downgraded");
         }
-        if ("versionCompatible" in record && record.versionCompatible === false) {
+        if (typeof record.endpoint === "string" && record.endpoint.endsWith("/status") && record.error) {
+            diagnostics.push(`existing broker status probe failed: ${String(record.error)}`);
+        }
+        if ("versionCompatible" in record && record.versionCompatible === false && record.body && !record.error) {
             diagnostics.push(`existing broker protocol ${String(record.protocolVersion ?? "unknown")} does not match required protocol ${DEVICE_BROKER_PROTOCOL_VERSION}`);
         }
         const ownerResolve = record.ownerResolve;
@@ -2375,19 +2383,21 @@ function retainRecentBrokerAttempt(attempts: unknown[], attempt: unknown) {
 
 export const retainRecentBrokerAttemptForTest = retainRecentBrokerAttempt;
 
-async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile?: string) {
+async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number) {
     const deadline = Date.now() + Math.max(1, timeoutMs);
     const attempts: unknown[] = [];
-    while (Date.now() <= deadline) {
-        const remaining = Math.min(250, Math.max(1, deadline - Date.now()));
+    while (Date.now() < deadline) {
+        const remaining = Math.min(healthTimeoutMs, Math.max(1, deadline - Date.now()));
         const health = await probeHostBrokerHealth(host, port, remaining);
         retainRecentBrokerAttempt(attempts, health);
-        if (health.available) {
-            const status = await probeHostBrokerStatus(host, port, remaining, cwd, expectedOwnerId, profile);
+        const statusRemaining = deadline - Date.now();
+        if (health.available && statusRemaining > 0) {
+            const status = await probeHostBrokerStatus(host, port, Math.min(statusTimeoutMs, statusRemaining), cwd, expectedOwnerId, profile);
             retainRecentBrokerAttempt(attempts, status);
-            if (status.compatible) return { available: true, compatible: true, attempts, selected: status };
+            if (status.compatible && Date.now() < deadline) return { available: true, compatible: true, attempts, selected: status };
         }
-        await sleep(50);
+        const sleepRemaining = deadline - Date.now();
+        if (sleepRemaining > 0) await sleep(Math.min(50, sleepRemaining));
     }
     return { available: false, compatible: false, attempts, selected: null };
 }
@@ -2422,6 +2432,9 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
     const normalized = port === initial.port ? initial : { ...initial, port };
     const probeHost = options.probeHost || DEVICE_BROKER_DEFAULT_HOST;
     const probeTimeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(1, Number(options.timeoutMs)) : 250;
+    const statusProbeTimeoutMs = Number.isFinite(options.timeoutMs)
+        ? probeTimeoutMs
+        : DEVICE_BROKER_STATUS_PROBE_TIMEOUT_MS;
     const startupTimeoutMs = Number.isFinite(options.startupTimeoutMs)
         ? Math.max(1, Number(options.startupTimeoutMs))
         : DEVICE_BROKER_AUTO_START_TIMEOUT_MS;
@@ -2437,7 +2450,7 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
     const processStartTokenReader = options.processStartTokenReader
         || ((pid: number, platform: NodeJS.Platform) => readDeviceRuntimeProcessStartToken(pid, { platform }));
     if (before.available) {
-        const compatibility = await probeHostBrokerStatus(probeHost, port, probeTimeoutMs, normalized.cwd, ownerId, options.profile);
+        const compatibility = await probeHostBrokerStatus(probeHost, port, statusProbeTimeoutMs, normalized.cwd, ownerId, options.profile);
         prelaunchAttempts.push(compatibility);
         const runtime = readHostBrokerRuntime(runtimeFile);
         const statusRuntime = hostBrokerRuntimeFromStatus(ownerId, port, compatibility);
@@ -2601,7 +2614,7 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
         }
         child.unref();
 
-        const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile);
+        const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs);
         if (!ready.available) {
             let startupCleanup: Record<string, unknown> = { attempted: false, reason: "spawned-process-identity-unavailable" };
             if (pid) {
