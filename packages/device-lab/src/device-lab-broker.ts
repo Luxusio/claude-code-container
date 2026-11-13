@@ -1711,13 +1711,16 @@ async function probeHostBrokerStatus(host: string, port: number, timeoutMs: numb
             ? (body.broker as { protocolVersion?: unknown }).protocolVersion ?? null : null;
         const versionCompatible = isCompatibleBrokerProtocol(protocolVersion);
         const remainingMs = deadline - Date.now();
-        if (remainingMs <= 0) throw new Error("host-broker-status-timeout");
-        ownerResolve = await probeHostBrokerOwnerResolve(host, port, remainingMs, cwd, expectedOwnerId, profile);
-        if (Date.now() >= deadline) throw new Error("host-broker-status-timeout");
+        if (remainingMs > 0) {
+            ownerResolve = await probeHostBrokerOwnerResolve(host, port, remainingMs, cwd, expectedOwnerId, profile);
+        }
+        // Preserve observed protocol evidence even when owner resolution expires:
+        // a newer broker must retain its existing downgrade protection.
+        const timedOut = controller.signal.aborted || Date.now() >= deadline;
         return {
             endpoint,
             available: parsed.ok && response.ok && body?.ok === true,
-            compatible: parsed.ok && response.ok && body?.ok === true && versionCompatible && ownerResolve.compatible,
+            compatible: !timedOut && parsed.ok && response.ok && body?.ok === true && versionCompatible && ownerResolve?.compatible === true,
             status: response.status,
             body,
             protocolVersion,
@@ -1725,7 +1728,7 @@ async function probeHostBrokerStatus(host: string, port: number, timeoutMs: numb
             versionCompatible,
             brokerNewerThanCli: Number.isSafeInteger(protocolVersion) && Number(protocolVersion) > DEVICE_BROKER_PROTOCOL_VERSION,
             ownerResolve,
-            ...(!parsed.ok ? { error: parsed.error, maxBytes: parsed.maxBytes } : {}),
+            ...(timedOut ? { error: "host-broker-status-timeout" } : !parsed.ok ? { error: parsed.error, maxBytes: parsed.maxBytes } : {}),
             durationMs: Date.now() - startedAt,
         };
     } catch (error) {

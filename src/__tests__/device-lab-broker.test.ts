@@ -131,6 +131,7 @@ async function delayedBrokerStatusFixture(
     launch: boolean,
     statusDelayMs = 750,
     ownerDelayMs = 0,
+    protocolVersion = DEVICE_BROKER_PROTOCOL_VERSION,
 ) {
     const cwd = `/project/broker-status-budget-${launch ? "launch" : "reuse"}-test`;
     const ownerId = deviceLabOwnerId(cwd);
@@ -161,7 +162,7 @@ async function delayedBrokerStatusFixture(
                 broker: {
                     name: "ccc-device-broker", mode: "host-broker-daemon",
                     ownerId, host: "127.0.0.1", port, startedAt,
-                    protocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
+                    protocolVersion,
                     process: { pid, startToken: `test:${pid}` },
                 },
             });
@@ -1713,6 +1714,28 @@ try {
             expect(fixture.ownerRequests).toBe(0);
             expect(fixture.spawnImpl).not.toHaveBeenCalled();
             expect(fixture.terminateProcess).not.toHaveBeenCalled();
+        } finally {
+            await fixture.dispose();
+        }
+    });
+
+    it("preserves the newer-protocol refusal when owner resolution times out", async () => {
+        const protocolVersion = DEVICE_BROKER_PROTOCOL_VERSION + 1;
+        const fixture = await delayedBrokerStatusFixture(false, 0, 250, protocolVersion);
+        try {
+            const result = await ensureHostDeviceBroker({ ...fixture.options, timeoutMs: 100 });
+            expect(result, JSON.stringify(result)).toMatchObject({
+                ok: false, error: "host-broker-incompatible", launched: false, reused: false,
+            });
+            expect(result.attempts).toContainEqual(expect.objectContaining({
+                protocolVersion, brokerNewerThanCli: true, compatible: false,
+            }));
+            expect("diagnostics" in result ? result.diagnostics : []).toContain(
+                "existing broker is newer than this CCC CLI and will not be downgraded",
+            );
+            expect(fixture.ownerRequests).toBe(1);
+            expect(fixture.terminateProcess).not.toHaveBeenCalled();
+            expect(fixture.spawnImpl).not.toHaveBeenCalled();
         } finally {
             await fixture.dispose();
         }
