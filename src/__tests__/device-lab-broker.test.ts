@@ -11,6 +11,8 @@ import { homedir, tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { pathToFileURL } from "url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as brokerNative from "@ccc/device-lab/device-lab-broker.js";
+import { createNativeContainerExecPorts } from "../composition/container-exec.js";
 import {
     boundedBrokerErrorPayload,
     boundedProviderCommandRunnerScript,
@@ -1675,6 +1677,38 @@ try {
             expect(fixture.ownerRequests).toBe(1);
             expect(fixture.spawnImpl).not.toHaveBeenCalled();
             expect(fixture.terminateProcess).not.toHaveBeenCalled();
+        } finally {
+            await fixture.dispose();
+        }
+    });
+
+    it("prepares the container broker when attested status takes 750ms", async () => {
+        const fixture = await delayedBrokerStatusFixture(false);
+        const originalEnsure = brokerNative.ensureHostDeviceBroker;
+        const results: Awaited<ReturnType<typeof originalEnsure>>[] = [];
+        vi.spyOn(brokerNative, "ensureHostDeviceBroker").mockImplementation(async options => {
+            const result = await originalEnsure({ ...fixture.options, ...options });
+            results.push(result);
+            return result;
+        });
+        const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+            const ports = createNativeContainerExecPorts({
+                ensureDirectories: () => {},
+                ensureProjectTools: async () => {},
+                assetDirectory: "/opt/ccc/dist",
+                trustedCliPath: "/opt/ccc/dist/index.js",
+            });
+            await ports.prepareDeviceBroker(fixture.options.cwd);
+            expect(results).toEqual([expect.objectContaining({
+                ok: true, reused: true, launched: false,
+                verifiedBrokerPid: fixture.pid,
+                verifiedBrokerProcessStartToken: `test:${fixture.pid}`,
+            })]);
+            expect(fixture.ownerRequests).toBe(1);
+            expect(fixture.spawnImpl).not.toHaveBeenCalled();
+            expect(fixture.terminateProcess).not.toHaveBeenCalled();
+            expect(warning).not.toHaveBeenCalled();
         } finally {
             await fixture.dispose();
         }

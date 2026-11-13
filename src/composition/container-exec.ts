@@ -168,7 +168,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         lockName: basename,
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
-                bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, timeoutMs: 250, startupTimeoutMs: 2500 });
+                bindHost: DEVICE_BROKER_DEFAULT_HOST, probeHost: DEVICE_BROKER_DEFAULT_HOST, startupTimeoutMs: 2500 });
             if (!("ok" in result) || result.ok !== true) {
                 const detail = "error" in result && result.error ? `${result.error}${"detail" in result && result.detail ? `: ${result.detail}` : ""}` : "unknown error";
                 const diagnostic = "diagnostics" in result && Array.isArray(result.diagnostics) && result.diagnostics.length > 0 ? ` ${result.diagnostics.join("; ")}.` : "";
