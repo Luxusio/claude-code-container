@@ -155,6 +155,20 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
     // The current display is served by Device Lab. Remove only the obsolete
     // standalone bundle, including outputs left by an incremental checkout.
     rmSync(join(dist, "x11-mcp"), { recursive: true, force: true });
+    // Incremental builds must not keep the removed Codex history repair entry.
+    rmSync(join(dist, "codex-resume-runtime.cjs"), { force: true });
+    rmSync(join(dist, "codex-resume-runtime.cjs.map"), { force: true });
+    const removedResumeModules = [
+        "codex-resume-recovery", "codex-resume-recovery-entry", "codex-resume-recovery-runtime",
+        "codex-resume-diagnostics", "codex-resume-metadata", "codex-resume-process",
+        "domain/tool-session/codex-resume", "application/tool-session/codex-resume-recovery",
+        "ports/tool-session/codex-resume-recovery",
+    ];
+    for (const name of removedResumeModules) {
+        for (const extension of [".js", ".js.map", ".d.ts", ".d.ts.map"]) {
+            rmSync(join(dist, name + extension), { force: true });
+        }
+    }
     // TypeScript does not remove outputs whose sources moved into a workspace.
     // Keep CLI-owned modules (notably device-lab-admin) and unrelated bundles.
     const movedModules = readdirSync(join(projectRoot, "packages/device-lab/src"))
@@ -234,7 +248,6 @@ function buildAll(projectRoot = root) {
         const version = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")).version;
         writeFileSync(utils, readFileSync(utils, "utf8").replace("__CLI_VERSION__", version));
         npm("build:device-lab-mcp");
-        npm("bundle:codex-resume-runtime");
         assembleWorkspaceRuntimeInside(projectRoot);
     });
 }

@@ -30,7 +30,6 @@ import { ensureCodexHarness } from "../codex-harness.js";
 import { ContainerRestartRequiredError } from "../container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage } from "../codex-clipboard-image.js";
 import { prepareCodexLaunchSemantic, presentCodexLaunchPreparation } from "../codex-launch.js";
-import { buildCodexResumeRecoveryCommand } from "../codex-resume-recovery.js";
 import { DEVICE_BROKER_DEFAULT_HOST, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
 import type { ToolDefinition } from "../domain/tool-registry.js";
 import {
@@ -252,9 +251,8 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             return { ok: false, status: result.status, reason: result.reason, ...(result.cause === undefined ? {} : { cause: result.cause }) };
         },
         launchCommand(prepared, interaction) {
-            const command = interaction.codexRecovery ? buildCodexResumeRecoveryCommand(prepared.command) : prepared.command;
             return runContainerCommand(prepared.runtime,
-                [...prepared.prefix, ...(interaction.terminal ? ["-it", ...prepared.terminalEnvironment] : []), prepared.target, ...command], interaction.interactive, prepared.runner);
+                [...prepared.prefix, ...(interaction.terminal ? ["-it", ...prepared.terminalEnvironment] : []), prepared.target, ...prepared.command], interaction.interactive, prepared.runner);
         },
         disposeCommand: prepared => prepared.dispose(),
         reportConversationFiles(target, projectId) {

@@ -1,7 +1,7 @@
-# Codex retained-state ownership migration
+# Codex credential/runtime ownership migration
 
 `prepareCodexStateOwnership` remains the synchronous public compatibility entry.
-Its application factory owns the whole retained-state migration decision: selected
+Its application factory owns the credential/runtime migration decision: selected
 profile root, host mapping gates, previous managed bind provenance, immutable old
 image account observation, complete ancestor trust, active bind overlap refusal,
 second root identity validation, and final fixed native helper dispatch.
@@ -39,7 +39,16 @@ uses the normalized current immutable image, root, networking disabled, and one
 managed bind to `/state`. Commands retain the 300000 ms timeout, 4 MiB output cap,
 UTF-8 options and original error/status/trim behavior.
 
-The Python helper pins descriptors and validates membership and metadata before
+The Python helper selects only root `auth.json`/`config.toml` and the
+`app-server-control`, `app-server-daemon` and `tmp` trees. Windows private
+repair and the generic Codex ACL grant use the same positive selection. History,
+indices, databases/sidecars, archives, memories, logs, snapshots, installation IDs,
+packages and unknown state are excluded from automatic metadata writes. This
+boundary follows the user-explicit removal request recorded in
+[the storage requirement](../tool-session/REQ__codex-history-nonmutation.md).
+Inaccessible excluded state remains diagnostic-only and cannot trigger repair.
+
+The Python helper pins selected descriptors and validates membership and metadata before
 and after selective ownership writes. It rejects symlinked roots, filesystem
 boundaries, hardlinks, set-ID objects and unsupported entries. It changes only
 numeric owners matching the established old image principal. It has no journal,
@@ -101,7 +110,7 @@ The new `windows-codex-recovery-core.test.ts`,
 `windows-codex-recovery-types.test.ts` and
 `windows-codex-recovery-facade.test.ts` under `src/__tests__/architecture/`
 cover policy, strict contracts and the retained facade. Existing credential,
-probe and retained-state suites stay unchanged. Native facade and outer
+probe and credential/runtime suites cover these boundaries. Native facade and outer
 `assertCodexStateAccessible` integration require actual Windows; Linux checks
 pure policy and the real platform no-op. Code authorship and a Linux pass do not
 establish Windows acceptance. This extraction's current review and QA status

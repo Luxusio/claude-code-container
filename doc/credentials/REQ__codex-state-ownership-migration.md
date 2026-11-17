@@ -1,4 +1,4 @@
-# Codex ownership migration must use qualified native facts
+# Codex credential/runtime ownership migration must use qualified native facts
 
 The public `prepareCodexStateOwnership(previous, imageId, identity, profile?,
 proveSource?, bindGuard?)` remains synchronous; the optional sixth argument supplies an already held bind-publication guard. Direct callers acquire the existing bounded standalone guard. Non-host mapping and the
@@ -50,3 +50,13 @@ entries disappearing between enumeration and lstat are ignored; permission error
 and observed foreign ownership still refuse. The root itself must remain valid.
 Executable Python fixtures model these facts and do not certify real descriptor
 races or Windows ACL/native ownership migration.
+
+## Conversation storage exclusion (2026-11-17)
+
+Provenance: the user explicitly requested “너 ccc상에서 sqlite db codex history막 건드리고 하는거 있냐? 그런 로직 있으면 싹 다 제거해”. This supersedes any prior retained-state wording that permitted metadata changes to native conversation storage; see [native Codex storage ownership](../tool-session/REQ__codex-history-nonmutation.md).
+
+All three automatic metadata helpers—the UID/GID migration, Windows private-state repair and generic credential ACL grant for `/home/ccc/.codex`—select only root `auth.json` and `config.toml`, plus descendants of `app-server-control`, `app-server-daemon` and `tmp`. The Codex root itself remains an access boundary for existing Windows root repair. Credential filenames cannot authorize traversal of a directory. No `installation_id`, package directory or unknown root entry is implicitly admitted.
+
+Sessions, archives, history/index JSONL, SQLite databases and sidecars, memories, snapshots, logs and unknown native data retain their bytes, UID/GID, modes and ACLs. Their inaccessible state may fail the read-only diagnostic; it must not request or receive automatic ownership/permission repair. The short ownership probe uses the same credential/runtime selection. No-follow descriptors, trusted-owner admission, hardlink/Set-ID refusal and pinned identity checks remain required for selected entries.
+
+Disposable Python fixtures exercise all three helpers, comparing excluded bytes and stat/ACL metadata while allowed credentials/runtime entries receive the intended repair. These fixtures never use real user history.

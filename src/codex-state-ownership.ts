@@ -46,12 +46,14 @@ if root_stat.st_uid != new_uid or root_stat.st_gid != new_gid or root_stat.st_mo
 entries = []
 memberships = []
 def visit(directory_fd, relative):
-    names = sorted(os.listdir(directory_fd))
+    names = selected_names(directory_fd, relative)
     memberships.append((directory_fd, relative, names))
     for name in names:
         fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory_fd)
         s = os.fstat(fd)
         path = relative + '/' + name
+        if relative == root and name in ('auth.json', 'config.toml') and not (stat.S_ISREG(s.st_mode) or stat.S_ISLNK(s.st_mode)):
+            fail('Invalid Codex credential file: ' + path)
         if s.st_dev != root_stat.st_dev:
             fail('Filesystem boundary in Codex state: ' + path)
         if not stat.S_ISDIR(s.st_mode) and s.st_nlink != 1:
@@ -65,12 +67,17 @@ def visit(directory_fd, relative):
             child_fd = os.open('.', os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
             directory_fds.append(child_fd)
             visit(child_fd, path)
+def selected_names(directory_fd, relative):
+    names = sorted(os.listdir(directory_fd))
+    if relative == root:
+        return [name for name in names if name in ('auth.json', 'config.toml', 'app-server-control', 'app-server-daemon', 'tmp')]
+    return names
 directory_fds = [root_fd]
 def validate_memberships():
     if signature(os.lstat(root)) != signature(root_stat) or signature(os.fstat(root_fd)) != signature(root_stat):
         fail('Codex state root changed during migration')
     for fd, path, names in memberships:
-        if sorted(os.listdir(fd)) != names:
+        if selected_names(fd, path) != names:
             fail('Codex state directory membership changed: ' + path)
 try:
     visit(root_fd, root)

@@ -78,12 +78,17 @@ def grant(fd, path):
             raise RuntimeError("credential owner group is not a container user group and POSIX ACLs are unavailable")
     if directory:
         for name in os.listdir(fd):
+            # A Codex credential bind also contains native conversation storage.
+            if root_path == '/home/ccc/.codex' and path == root_path and name not in ('auth.json', 'config.toml', 'app-server-control', 'app-server-daemon', 'tmp'):
+                continue
             child_path = path + "/" + name
             if child_path in mounts:
                 continue
             metadata = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if not (stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode)):
                 continue
+            if root_path == '/home/ccc/.codex' and path == root_path and name in ('auth.json', 'config.toml') and not stat.S_ISREG(metadata.st_mode):
+                raise RuntimeError('Invalid Codex credential file')
             child = os.open(name, flags | (os.O_DIRECTORY if stat.S_ISDIR(metadata.st_mode) else 0), dir_fd=fd)
             try: grant(child, child_path)
             finally: os.close(child)
@@ -189,7 +194,7 @@ def present(entry, ancestors):
     validate_root()
     return all(validate(ancestor) for ancestor in ancestors) and validate(entry)
 try:
-    names = ('app-server-control', 'app-server-daemon', 'tmp', 'sessions', 'archived_sessions', 'log', 'logs', 'shell_snapshots', 'sqlite', 'memories')
+    names = ('app-server-control', 'app-server-daemon', 'tmp')
     with open('/proc/self/mountinfo') as mountinfo:
         for line in mountinfo:
             path = line.split()[4]
@@ -199,15 +204,15 @@ try:
         try: os.stat(name, dir_fd=fd, follow_symlinks=False)
         except FileNotFoundError: continue
         visit(fd, name)
-    # Codex chmods installation_id and other root state files during startup.
-    # Group write permission cannot authorize chmod by a different owner.
-    for name in sorted(os.listdir(fd)):
+    # Only explicit credentials/configuration belong to CCC access repair.
+    for name in ('auth.json', 'config.toml'):
         try:
             s = os.stat(name, dir_fd=fd, follow_symlinks=False)
         except FileNotFoundError:
             continue
-        if stat.S_ISREG(s.st_mode):
-            visit(fd, name)
+        if not stat.S_ISREG(s.st_mode):
+            raise RuntimeError('Invalid Codex credential file')
+        visit(fd, name)
     # Same-user peers may rotate logs/sockets. Validate only selected repairs and
     # their pinned ancestry; unrelated membership is not ownership evidence.
     repairs = [(entry, ancestors) for entry, ancestors in repairs if present(entry, ancestors)]
@@ -245,13 +250,13 @@ import os, stat, sys
 root = '/home/ccc/.codex'
 uid = os.geteuid()
 if os.lstat(root).st_uid != uid: sys.exit(1)
-for entry in os.listdir(root):
+for entry in ('auth.json', 'config.toml'):
     path = root + '/' + entry
     try: info = os.lstat(path)
     except FileNotFoundError: continue
     if stat.S_ISREG(info.st_mode) and info.st_uid != uid: sys.exit(1)
-# Rollout archives and logs are covered by the full state access guard. Walking
-# them again over a Windows bind share cannot fit this short ownership probe.
+# Excluded conversation state is diagnostic-only in the full access guard;
+# its ownership must never request private runtime repair.
 for name in ('app-server-control', 'app-server-daemon', 'tmp'):
     path = root + '/' + name
     if not os.path.lexists(path): continue

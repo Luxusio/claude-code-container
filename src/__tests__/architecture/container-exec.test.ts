@@ -688,7 +688,7 @@ describe("container exec semantic workflow", () => {
         });
         await expect(f.exec("/repo", ["echo", "podman-output"], {interactive: false})).resolves.toBe(0);
         expect(f.ports.startClipboardBridge).toHaveBeenCalledExactlyOnceWith("final-id", connection, {required: false});
-        expect(f.ports.launchCommand).toHaveBeenCalledExactlyOnceWith(f.handle, {interactive: false, terminal: false, codexRecovery: false});
+        expect(f.ports.launchCommand).toHaveBeenCalledExactlyOnceWith(f.handle, {interactive: false, terminal: false});
     });
     it("retains required first sync for an explicitly selected tool update command", async () => {
         const f = fixture({running: true}), tool = f.ports.tool("codex")!;
@@ -936,7 +936,7 @@ describe("container exec semantic workflow", () => {
         expect(f.ports.ensureSocketAccess).toHaveBeenCalledWith("final-id");
         expect(f.ports.prepareCommand).toHaveBeenCalledWith({runtime: "docker", target: "final-id", workdir: "/project/repo-id", environment: f.entries, command: {kind: "command", arguments: ["codex", "resume", "--last"]}});
         expect(f.ports.prepareCodexCommand).toHaveBeenCalledWith(f.handle);
-        expect(f.ports.launchCommand).toHaveBeenCalledWith(f.handle, {interactive: true, terminal: false, codexRecovery: false});
+        expect(f.ports.launchCommand).toHaveBeenCalledWith(f.handle, {interactive: true, terminal: false});
         expect(f.ports.disposeCommand).toHaveBeenCalledExactlyOnceWith(f.handle);
         expect(f.events.slice(-3)).toEqual(["restore", "dispose", "cleanup"]);
     });

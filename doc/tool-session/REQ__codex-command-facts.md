@@ -2,8 +2,8 @@
 
 Derived from the existing [clipboard attachment requirement](../common/REQ__clipboard-image-bridge.md)
 and [local resume policy](GUIDE__codex-resume.md): command classification must
-agree across CCC's existing domain consumers without widening launch or recovery
-eligibility.
+agree across CCC's existing domain consumers without widening launch eligibility. Native resume passthrough is governed by
+[history nonmutation](REQ__codex-history-nonmutation.md).
 
 Keep the repository's ordered Codex subcommands and value-bearing options in the
 existing pure tool registry. Expose narrow internal classification predicates;
@@ -19,21 +19,18 @@ Preserve explicit-image exclusion and caller arguments.
 
 Launch shares the value-option facts while retaining its current boolean,
 configuration, profile and administrative/remote/unknown-command policies.
-Resume shares lexical facts with explicit local exclusions for `-i`/`--image`,
-`-p`/`--profile`, and `-C`/`--cd`. Remote, extra-prompt and missing-value requests
-remain ineligible. Fact sharing does not authorize a different profile or working
-directory, or replay an image/prompt during recovery.
+Resume arguments now pass directly to native Codex. There is no CCC resume
+eligibility selector or generated repair bundle. Retain command classification
+for explicit administrative invocations so normal forwarding never adds chat
+flags, clipboard images or daemon initialization to them.
 
-Use the four existing domain modules. No generic parser, registry, application
-port, public facade field, dependency or build configuration is needed. Existing
-metadata for other tools remains unchanged; this work adds no support for them.
-The relocated resume fixture must include the existing emitted registry and its
-pure tool-layout dependency. All-dist packaging already ships those modules.
+Keep the existing tool registry, launch and clipboard domain owners. This
+requirement does not authorize conversation migration or metadata restoration.
 
 Verify the six administrative exclusions without clipboard effects, value
 adjacency and interactive attachment, fresh catalog independence, unchanged launch
-policy and narrower resume admission. Use the existing five behavior/distribution
+policy and native resume passthrough. Use the existing five behavior/distribution
 owners plus affected public consumers, actual strict inclusion, current compiled
-and relocated/bundled artifacts. Do not add source-shape or frozen-implementation
+and relocated artifacts. Do not add source-shape or frozen-implementation
 comparison tests. Native clipboard, CODEX_HOME migration and upstream Codex service
 behavior are separate acceptance work.

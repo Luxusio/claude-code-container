@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const f = vi.hoisted(() => ({
@@ -60,7 +60,7 @@ vi.mock("../container-runtime.js", async original => {
         runtimeSpawnSync: (args: readonly string[], options?: import("child_process").SpawnSyncOptions) => runner().spawnSync(args, options),
         runWithNativeRuntimeInvocation: <T>(_invocation: unknown, operation: () => T): T => operation() };
 });
-vi.mock("../worktree.js", async original => ({ ...await original<typeof import("../worktree.js")>(), detectWorktreeWorkspaceBranch: () => null, getWorktreeGitMounts: () => [] }));
+vi.mock("../worktree.js", async original => ({ ...await original<typeof import("../worktree.js")>(), isWorktreeWorkspace: () => false, detectWorktreeWorkspaceBranch: () => null, getWorktreeGitMounts: () => [] }));
 vi.mock("../profile.js", async original => ({ ...await original<typeof import("../profile.js")>(), profileExists: () => true }));
 vi.mock("../clipboard-server.js", () => ({ ensureClipboardSelection: async () => null, validateClipboardSelection: async (selection: null, guard: import("../ports/runtime-bind-authority.js").RuntimeBindGuard) => { expect(guard.root).toBe(join(f.home, ".ccc")); return selection; }, hasAnyActiveSessionsExcept: () => false, retireClipboardServerFromPortFile: vi.fn() }));
 vi.mock("../home-layout.js", async original => ({ ...await original<typeof import("../home-layout.js")>(), ensureDefaultProfileDir: vi.fn(), migrateHomeLayout: () => f.events.push("layout") }));
@@ -405,12 +405,53 @@ it.each([false, true])("native prepared command preserves literal arguments and 
     const prepared = ports.prepareCommand({ runtime: "podman", target: f.finalId, workdir: "/project/repo-id", environment, command: { kind: "command", arguments: argumentsToCommand } });
     f.command.mockImplementation(async () => 17);
     try {
-        expect(await ports.launchCommand(prepared, { interactive: true, terminal, codexRecovery: false })).toBe(17);
+        expect(await ports.launchCommand(prepared, { interactive: true, terminal })).toBe(17);
         expect(f.envEntries).toEqual(environment);
         expect(f.command).toHaveBeenCalledExactlyOnceWith("podman", ["exec", "-w", "/project/repo-id", "--env-file", "/fixture/exec.env", ...(terminal ? ["-it", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor", "-e", "TERM_PROGRAM=vscode", "-e", "TERM_PROGRAM_VERSION=fixture-version", "-e", "COLORFGBG=15;0"] : []), f.finalId, ...argumentsToCommand], true, expect.objectContaining({invocation: expect.objectContaining({version: 1}), spawnSync: expect.any(Function)}));
         expect(f.events).not.toContain("unlink");
     } finally { ports.disposeCommand(prepared); }
     expect(f.events).toEqual(["unlink"]);
+});
+
+it.each([
+    ["resume", "--last"],
+    ["-c", 'model="fixture"', "resume", "01a0eadb-e8b9-7a73-bc21-d39191b8dae5", "--no-alt-screen"],
+    ["resume", "01a0eadb-e8b9-7a73-bc21-d39191b8dae5", "continue literal $(never executed) 'quoted' work", "--model", "fixture"],
+])("actual interactive Codex execution preserves native failure and history for %j", async (...argumentsToCodex) => {
+    const home = join(f.home, "disposable-codex-home");
+    mkdirSync(join(home, "sessions"), { recursive: true });
+    const id = "01a0eadb-e8b9-7a73-bc21-d39191b8dae5";
+    const rollout = join(home, "sessions", `rollout-2026-09-29T10-51-15-${id}.jsonl`);
+    const sentinels = [rollout, join(home, "history.jsonl"), join(home, "session_index.jsonl"), join(home, "state_5.sqlite"), join(home, "state_5.sqlite-wal")];
+    for (const file of sentinels) writeFileSync(file, file.endsWith(".sqlite") ? "SQLite format 3\0synthetic sentinel" : "preserve synthetic conversation\n", { mode: 0o600 });
+    const snapshot = () => sentinels.map(file => {
+        const { mode, uid, gid, size, ino, mtimeMs, ctimeMs } = statSync(file);
+        return { bytes: readFileSync(file), mode, uid, gid, size, ino, mtimeMs, ctimeMs };
+    });
+    const before = snapshot();
+    vi.stubEnv("CODEX_HOME", home);
+    vi.stubEnv("TERM", "xterm-256color");
+    const ports = createNativeContainerExecPorts({ ensureDirectories: () => {}, ensureProjectTools: async () => {}, assetDirectory: "/fixture/assets", trustedCliPath: "/fixture/ccc" });
+    const nativeError = `Error: Failed to resume session from ${rollout}: thread/resume failed during TUI bootstrap: thread/resume failed: list_turns is not supported yet (code -32601)\n`;
+    f.command.mockImplementation(async () => { process.stderr.write(nativeError); return 1; });
+    const result = await createContainerExec({ ...ports, projectId: () => "repo-id", terminalReady: () => true }).exec("/fixture", ["codex", ...argumentsToCodex]);
+    expect(result).toBe(1);
+    expect(f.command).toHaveBeenCalledOnce();
+    const [runtime, args, interactive, runner] = f.command.mock.calls[0];
+    expect(runtime).toBe("docker");
+    expect(args.slice(0, 6)).toEqual(["exec", "-w", "/project/repo-id", "--env-file", "/fixture/exec.env", "-it"]);
+    expect(args).toContain("TERM=xterm-256color");
+    expect(args.slice(args.indexOf(f.finalId) + 1)).toEqual(["codex", ...argumentsToCodex]);
+    expect(interactive).toBe(true);
+    expect(runner).toMatchObject({ invocation: { version: 1 }, spawnSync: expect.any(Function) });
+    expect(process.stderr.write).toHaveBeenCalledWith(nativeError);
+    const nativeCalls = [...f.command.mock.calls.map(call => call[1]), ...f.spawn.mock.calls.map(call => call[1])];
+    expect(nativeCalls.flat()).not.toEqual(expect.arrayContaining(["migrate-rollouts"]));
+    expect(nativeCalls.flat()).not.toEqual(expect.arrayContaining(["app-server"]));
+    expect(nativeCalls.flat()).not.toEqual(expect.arrayContaining(["thread/read"]));
+    expect(snapshot()).toEqual(before);
+    expect(f.events.at(-1)).toBe("cleanup");
+    expect(f.events).toContain("unlink");
 });
 
 it("actual application and native preparation preserve environment duplicates and apply session overrides last", async () => {

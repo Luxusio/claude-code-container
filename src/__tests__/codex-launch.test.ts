@@ -283,14 +283,14 @@ describe("actual application Codex preparation lifetime", () => {
         expect(f.ports.beginSessionStartupInHeldLifecycleLock).not.toHaveBeenCalled();
         expect(f.ports.publishSessionReadyInHeldLifecycleLock).toHaveBeenCalledExactlyOnceWith("final-id", { startedByInvocation: false });
         expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).not.toHaveBeenCalled();
-        expect(f.ports.launchCommand).toHaveBeenCalledExactlyOnceWith(f.handle, { interactive: true, terminal: tty, codexRecovery: tty });
+        expect(f.ports.launchCommand).toHaveBeenCalledExactlyOnceWith(f.handle, { interactive: true, terminal: tty });
         expect(f.events.slice(-3)).toEqual(["restore", "dispose", "cleanup"]);
         expect(f.ports.restoreConfig).toHaveBeenLastCalledWith("final-id", "work");
     });
     it("bypasses daemon preparation and terminal observation for a noninteractive request", async () => {
         const f = execFixture(); await f.exec("/fixture", ["codex"], { interactive: false });
         expect(f.ports.prepareCodexCommand).not.toHaveBeenCalled(); expect(f.ports.terminalReady).not.toHaveBeenCalled();
-        expect(f.ports.launchCommand).toHaveBeenCalledExactlyOnceWith(f.handle, { interactive: false, terminal: false, codexRecovery: false });
+        expect(f.ports.launchCommand).toHaveBeenCalledExactlyOnceWith(f.handle, { interactive: false, terminal: false });
     });
     it("confirms refused preparation ownership, returns its status and disposes without launching", async () => {
         const f = execFixture();

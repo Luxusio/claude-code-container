@@ -428,7 +428,7 @@ No separately counted product operations. This packet's foundation/structural ac
 - [x] `OP-clipboard-write` — Publish host clipboard text/image. **integrated**; clipboard\-bridge @ fb7457c7.
 - [x] `OP-clipboard-x11-sync` — Synchronize X11 and host clipboard. **integrated**; clipboard\-x11\-source\-closure @ 9a921ca1.
 - [x] `OP-codex-launch` — Prepare interactive Codex daemon launch. **integrated**; codex\-launch @ ea96263f.
-- [x] `OP-codex-resume` — Recover qualified Codex resume once. **integrated**; codex\-resume @ b625854d.
+- [x] `OP-codex-resume` — Historical integration at b625854d; automatic history recovery removed 2026-11-17 under [native Codex history ownership](../tool-session/REQ__codex-history-nonmutation.md).
 - [x] `OP-remote-exec` — Execute command through remote lease. **integrated**; services\-clean\-harness\-integration @ ed8dda6c.
 - [x] `OP-localhost-proxy` — Forward transparent localhost connection. **integrated**; services\-clean\-harness\-integration @ ed8dda6c.
 - [x] `OP-mcp-forward` — Regenerate per\-profile MCP configuration. **integrated**; mcp\-forward @ 0cd28374.

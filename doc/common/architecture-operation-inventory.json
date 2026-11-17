@@ -1,4 +1,5 @@
 {
+  "codexHistoryRecoverySuperseded": {"date": "2026-11-17", "requirement": "doc/tool-session/REQ__codex-history-nonmutation.md", "status": "removed", "note": "OP-codex-resume records below are historical baseline evidence; automatic history repair and its implementation no longer exist."},
   "formatVersion": 1,
   "baselineCommit": "c284ead3a637d4d31ca93661920ee0f0200b9077",
   "countDefinition": {

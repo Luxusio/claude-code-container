@@ -53,7 +53,7 @@ keeps the mise cache on `ccc-mise-cache`.
    explicitly supports `--no-daemon`, ccc adds that flag for this launch and
    reports the fallback. Daemon preparation does not replace shared packages or
    replay a TUI. Explicit remote/no-daemon invocations and noninteractive commands
-   skip daemon preparation. Local resume recovery is described below. Uncertain probes leave the
+   skip daemon preparation. Native resume errors are returned without CCC history repair. Uncertain probes leave the
    original invocation unchanged. Other initialization failures stop before the TUI
    while retaining normal cleanup. ccc never force-updates packages, restarts
    an existing daemon or deletes history as recovery. Supported configuration
@@ -106,56 +106,17 @@ keeps the mise cache on `ccc-mise-cache`.
   does not certify cross-version rollout compatibility; report any independent
   resume protocol failure instead of deleting state or retrying indefinitely.
 
-## Automatic recovery for `list_turns` resume failures
+## Native resume and conversation storage
 
-`doctor` and `migrate-rollouts` are administrative Codex commands. CCC forwards
-their arguments without adding chat permission flags, clipboard images or daemon
-initialization. The user does not need an administrative recovery command for
-the specific local resume failure below.
+The former automatic recovery for `list_turns` resume failures is removed by
+[the explicit Codex history nonmutation requirement](../tool-session/REQ__codex-history-nonmutation.md).
+CCC no longer wraps resume, invokes migration automatically, reconstructs thread
+metadata with app-server RPC, or retries the selected session after failure.
+The prepared native command executes once with normal terminal input/output
+and native exit propagation. Existing conversation files and databases remain
+under Codex ownership; CCC does not migrate or repair their contents or metadata.
 
-Codex 0.158.0 can report `list_turns is not supported yet (code -32601)` when
-a paginated rollout has a stale `legacy` history mode in its SQLite index.
-This was reproduced with synthetic history; it is not proof of corruption in
-a user's conversation. For an eligible interactive local resume, CCC recognizes
-only the exact terminal bootstrap error and non-interrupted failure exit. It
-validates the failed rollout path under the effective Codex home's session tree
-and its UUID, invokes the native migration for that session only, then retries
-resume once for the same UUID. A short recovery notice replaces manual steps.
-
-Terminal input, output, dimensions and signal behavior remain interactive. No
-terminal transcript is saved. Captured output and migration responses are bounded.
-Migration must report success for the exact UUID before retry. It can report
-`already_paginated` while repairing stale index metadata. Native migration can
-transform a legacy rollout; CCC never edits SQLite or deletes state itself.
-
-If that migration reports the exact missing-SQLite-metadata error for the same
-session, CCC may start one bounded native stdio app-server. It validates the
-server's Codex home before requesting `thread/read` for that UUID with
-`includeTurns:false`. The returned UUID and canonical rollout path must match
-the failed session. This native read can reconstruct its missing metadata.
-After a clean server exit, CCC may run the scoped migration once more before
-the original single resume retry. Unsupported tooling, protocol errors, identity
-mismatches and interruption stop recovery. RPC bodies and conversation previews
-are never printed as diagnostics; existing history is not deleted or rewritten
-by CCC.
-
-Unrelated errors, cancellation, unknown options, explicit prompts/images, remote
-sessions and unsupported configuration combinations never trigger recovery.
-Unsupported native tooling or failed/locked migration preserves the failure and
-history. CCC never broadens the repair, repeats a prompt or enters a retry loop.
-The user's host recovery is confirmed only after their resume succeeds.
-
-Failures use one fixed, short explanation and a stage identifier: `migration`,
-`migration-after-metadata`, or metadata `support`, `home`, `initialize`, `read`,
-and `close` (prefixed with `metadata-`). The stages distinguish a first migration
-failure from one after metadata restoration, without replaying raw migration or
-RPC diagnostics. Successful output and recovery bounds remain unchanged. These
-diagnostics improve identification of the failure; they do not establish the
-cause of the reported Mac failure or confirm that it has been repaired.
-
-Recovery diagnostics, process handling and orchestration are ordinary strict
-TypeScript modules with direct tests. The build bundles these modules for the
-existing container launch transport; runtime behavior must not live in a
-handwritten JavaScript string. Package verification exercises that generated
-bundle without a source checkout. If the bundle is unavailable, CCC reports a
-rebuild/reinstall diagnostic and runs the original command without recovery.
+`doctor` and `migrate-rollouts` remain recognized native administrative commands.
+CCC forwards a user's explicit invocation without injecting chat permission
+flags, clipboard images or daemon initialization. Recognition does not initiate
+an administrative operation by itself.

@@ -207,8 +207,8 @@ describe.skipIf(process.platform !== "linux" || realSpawn("python3", ["--version
     function fixture() {
         const path = mkdtempSync(join(tmpdir(), "ccc-codex-state-"));
         fixtures.push(path);
-        mkdirSync(join(path, "private"), { mode: 0o700 });
-        writeFileSync(join(path, "private", "daemon.lock"), "preserve", { mode: 0o600 });
+        mkdirSync(join(path, "tmp"), { mode: 0o700 });
+        writeFileSync(join(path, "tmp", "daemon.lock"), "preserve", { mode: 0o600 });
         return path;
     }
     function execute(path: string, script = codexStateMigrationScript) {
@@ -219,17 +219,55 @@ describe.skipIf(process.platform !== "linux" || realSpawn("python3", ["--version
         const path = fixture();
         symlinkSync("/etc/passwd", join(path, "external"));
         symlinkSync("/does-not-exist", join(path, "dangling"));
-        const before = realLstat(join(path, "private", "daemon.lock"));
+        const before = realLstat(join(path, "tmp", "daemon.lock"));
         const result = execute(path);
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
-        expect(realLstat(join(path, "private", "daemon.lock")).mode).toBe(before.mode);
-        expect(readFileSync(join(path, "private", "daemon.lock"), "utf-8")).toBe("preserve");
+        expect(realLstat(join(path, "tmp", "daemon.lock")).mode).toBe(before.mode);
+        expect(readFileSync(join(path, "tmp", "daemon.lock"), "utf-8")).toBe("preserve");
         expect(realLstat(join(path, "external")).isSymbolicLink()).toBe(true);
+    });
+    it.skipIf(process.getuid?.() !== 0)("migrates credentials and runtime owners without touching history metadata or ACLs", () => {
+        const path = fixture();
+        const setup = String.raw`
+import errno, os, stat, sys
+root = sys.argv[1]
+excluded = ['history.jsonl', 'session_index.jsonl', 'state.sqlite', 'state.sqlite-wal', 'state.sqlite-shm', 'installation_id', 'unknown.bin', 'sessions/rollout.jsonl', 'archived_sessions/archive.jsonl', 'sqlite/cache.db', 'memories/memory.md', 'logs/log.txt']
+for name in excluded + ['auth.json', 'config.toml']:
+    path = root + '/' + name
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as file: file.write(('preserve:' + name).encode())
+    os.chmod(path, 0o640)
+    os.chown(path, 65431, 65432)
+os.chown(root + '/tmp', 65431, 65432)
+os.chown(root + '/tmp/daemon.lock', 65431, 65432)
+excluded += ['sessions', 'archived_sessions', 'sqlite', 'memories', 'logs']
+def snapshot(name):
+    path = root + '/' + name
+    s = os.lstat(path)
+    try: acl = os.getxattr(path, 'system.posix_acl_access')
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.ENOTSUP): raise
+        acl = None
+    return (open(path, 'rb').read() if stat.S_ISREG(s.st_mode) else None, s.st_uid, s.st_gid, s.st_mode, acl)
+history_before = {name: snapshot(name) for name in excluded}
+s = os.stat(root)
+sys.argv = ['migration', root, '65431', '65432', str(os.getuid()), str(os.getgid()), str(s.st_dev), str(s.st_ino)]
+`;
+        const assertions = String.raw`
+assert {name: snapshot(name) for name in excluded} == history_before
+for name in ['auth.json', 'config.toml', 'tmp', 'tmp/daemon.lock']:
+    s = os.stat(root + '/' + name)
+    assert (s.st_uid, s.st_gid) == (os.getuid(), os.getgid()), name
+assert stat.S_IMODE(os.stat(root + '/config.toml').st_mode) == 0o640, oct(os.stat(root + '/config.toml').st_mode)
+`;
+        const result = realSpawn("python3", ["-c", setup + "\n" + codexStateMigrationScript + "\n" + assertions, path], { encoding: "utf8" });
+        expect(result.stderr).toBe("");
+        expect(result.status).toBe(0);
     });
     it("rejects hardlinks in complete preflight", () => {
         const path = fixture();
-        linkSync(join(path, "private", "daemon.lock"), join(path, "hardlink"));
+        linkSync(join(path, "tmp", "daemon.lock"), join(path, "hardlink"));
         const result = execute(path);
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain("Multiply linked");
@@ -241,17 +279,17 @@ describe.skipIf(process.platform !== "linux" || realSpawn("python3", ["--version
         const result = execute(path, script);
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain("root identity changed");
-        expect(readFileSync(join(path, "private", "daemon.lock"), "utf-8")).toBe("preserve");
+        expect(readFileSync(join(path, "tmp", "daemon.lock"), "utf-8")).toBe("preserve");
     });
     it("rejects set-ID entries instead of silently clearing their modes", () => {
         const path = fixture();
-        chmodSync(join(path, "private", "daemon.lock"), 0o4600);
+        chmodSync(join(path, "tmp", "daemon.lock"), 0o4600);
         const result = execute(path);
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain("Set-ID");
-        expect(realLstat(join(path, "private", "daemon.lock")).mode & 0o7777).toBe(0o4600);
+        expect(realLstat(join(path, "tmp", "daemon.lock")).mode & 0o7777).toBe(0o4600);
     });
-    it.each(["late.jsonl", "private/late.jsonl"])("rejects concurrent addition %s before ownership writes", relative => {
+    it.each(["auth.json", "tmp/late.jsonl"])("rejects concurrent addition %s before ownership writes", relative => {
         const path = fixture();
         const script = codexStateMigrationScript.replace(
             "    # A second complete validation",
@@ -266,7 +304,7 @@ describe.skipIf(process.platform !== "linux" || realSpawn("python3", ["--version
         const path = fixture();
         const marker = "    validate_memberships()\n    for fd, parent_fd, name, before, path in entries:\n        uid";
         const script = codexStateMigrationScript.replace(marker,
-            "    open(os.path.join(root, 'late.jsonl'), 'w').close()\n" + marker);
+            "    open(os.path.join(root, 'auth.json'), 'w').close()\n" + marker);
         const result = execute(path, script);
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain("directory membership changed");
@@ -275,7 +313,7 @@ describe.skipIf(process.platform !== "linux" || realSpawn("python3", ["--version
         const path = fixture();
         const marker = "    validate_memberships()\n    for fd, parent_fd, name, before, path in entries:\n        uid";
         const script = codexStateMigrationScript.replace(marker,
-            "    os.chmod(os.path.join(root, 'private', 'daemon.lock'), 0o640)\n" + marker);
+            "    os.chmod(os.path.join(root, 'tmp', 'daemon.lock'), 0o640)\n" + marker);
         const result = execute(path, script);
         expect(result.status).not.toBe(0);
         expect(result.stderr).toContain("changed before final verification");

@@ -37,7 +37,6 @@
   ],
   "scripts": {
     "build": "node scripts/workspace-build.mjs all",
-    "bundle:codex-resume-runtime": "node node_modules/esbuild-wasm/bin/esbuild src/codex-resume-recovery-entry.ts --bundle --platform=node --format=cjs --target=node20 --outfile=dist/codex-resume-runtime.cjs",
     "build:hyper-v:windows:library": "npm run build --workspace @ccc/hyper-v && npm run bundle:hyper-v:windows:library-test && npm run bundle:hyper-v:windows:library-privileged-test && npm run bundle:hyper-v:windows:network-host-test",
     "bundle:hyper-v:windows:library-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-library.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/real-tests/hyper-v-windows-library.mjs",
     "bundle:hyper-v:windows:library-privileged-test": "node node_modules/esbuild-wasm/bin/esbuild scripts/real-tests/hyper-v-windows-library-privileged.ts --bundle --platform=node --format=esm --target=node20 --loader:.ps1=text --outfile=dist/real-tests/hyper-v-windows-library-privileged.mjs",

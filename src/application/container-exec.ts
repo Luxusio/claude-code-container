@@ -359,7 +359,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 if (preparationStatus === null) {
                     ports.setCleanupEnabled(true);
                     await ports.confirmOwnership();
-                    resultStatus = await ports.launchCommand(prepared, { interactive: options.interactive !== false, terminal, codexRecovery: terminal && commandTool?.name === "codex" });
+                    resultStatus = await ports.launchCommand(prepared, { interactive: options.interactive !== false, terminal });
                 } else {
                     resultStatus = preparationStatus;
                 }

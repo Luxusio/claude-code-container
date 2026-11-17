@@ -1,4 +1,5 @@
 {
+  "codexHistoryRecoverySuperseded": {"date": "2026-11-17", "requirement": "doc/tool-session/REQ__codex-history-nonmutation.md", "status": "removed", "note": "OP-codex-resume records below are historical baseline evidence; automatic history repair and its implementation no longer exist."},
   "schemaVersion": 1,
   "updatedAt": "2026-10-19",
   "inventoryPath": "doc/common/architecture-operation-inventory.json",

@@ -122,7 +122,7 @@ export interface ContainerExecPorts<Prepared> {
     observeCommandEnvironment(): ContainerExecEnvironmentFacts;
     prepareCommand(intent: ContainerExecCommandIntent): Prepared;
     prepareCodexCommand(prepared: Prepared): ContainerExecCodexPreparation;
-    launchCommand(prepared: Prepared, interaction: { interactive: boolean; terminal: boolean; codexRecovery: boolean }): Promise<number>;
+    launchCommand(prepared: Prepared, interaction: { interactive: boolean; terminal: boolean }): Promise<number>;
     disposeCommand(prepared: Prepared): void;
     reportConversationFiles(target: string, projectId: string): void;
     setupFailure(cause: unknown): Error;

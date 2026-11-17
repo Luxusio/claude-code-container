@@ -234,7 +234,7 @@ const prepared = ports.prepareCommand({ runtime, target: id, workdir: '/project/
 late('daemon-preparation');
 assert.deepEqual(ports.prepareCodexCommand(prepared), {ok: true});
 late('interactive-exec');
-assert.equal(await ports.launchCommand(prepared, {interactive: true, terminal: false, codexRecovery: false}), 0);
+assert.equal(await ports.launchCommand(prepared, {interactive: true, terminal: false}), 0);
 ports.disposeCommand(prepared);
 late('direct-command');
 assert.equal(await withCaptured(() => runContainerCommand(runtime, ['exec', id, 'direct literal $(never shell)'], true)), 0);
