@@ -344,29 +344,29 @@ await sandbox(async t => {
         });
 
         // 7. The user commits the work of AB-1. The answers get lost -------------------------------------------------
-        const panel = l('[data-panel="git"]'), sheet = panel.locator(".g-sheet"), copy = join(home,"app--feature-AB-1");
+        const panel = l('[data-panel="git"]'), sheet = panel.locator(".git-sheet"), copy = join(home,"app--feature-AB-1");
         const count = () => Number(git(copy,"rev-list","--count","develop..HEAD"));
         async function openWork(key) {
             const {session} = (await records())[key];
             await l(`.tree [data-key="s:${session}"]`).click();
             await l(center + " .stage").waitFor();
             if (!await panel.isVisible()) await l('[data-tool="git"]').click();
-            await panel.locator(".g-branch").filter({hasText:"feature/" + key}).waitFor();
+            await panel.locator(".git-branch").filter({hasText:"feature/" + key}).waitFor();
         }
         /** The narrow panel shows changes and history one at a time. */
         async function history(subject) {
             await panel.getByRole("tab",{name:"기록",exact:true}).click();
-            const row = panel.locator(".g-graph .subject",{hasText:subject});
+            const row = panel.locator(".git-graph .subject",{hasText:subject});
             await row.first().waitFor();
             assert.equal(await row.count(),1);
             await panel.getByRole("tab",{name:"변경",exact:true}).click();
         }
         async function commit(file, message) {
-            const row = panel.locator(".g-work .g-row",{hasText:file});
+            const row = panel.locator(".git-work .git-row",{hasText:file});
             await row.hover();
             await row.getByRole("button",{name:"스테이징",exact:true}).click();
             await until(() => git(copy,"diff","--cached","--name-only") === file,"staged " + file);
-            await panel.locator(".g-commit textarea").fill(message);
+            await panel.locator(".git-commit textarea").fill(message);
             await panel.getByRole("button",{name:"커밋…"}).click();
             await sheet.getByText("커밋할 파일 1").waitFor();
             await sheet.getByRole("button",{name:"커밋",exact:true}).click();
@@ -374,7 +374,7 @@ await sandbox(async t => {
         await clause("git-screen","the Git panel is readable after the Inbox was used in the same page (no control is cut off)",["next-day"],async () => {
             await openWork("AB-1");
             await shot("10-git");
-            const cut = await panel.locator(".g-bar button:visible, .g-commit button:visible").evaluateAll(all => all.filter(b => b.scrollWidth > b.clientWidth + 1 && getComputedStyle(b).textOverflow !== "ellipsis").map(b => b.textContent + " " + b.clientWidth + "/" + b.scrollWidth + " px"));
+            const cut = await panel.locator(".git-bar button:visible, .git-commit button:visible").evaluateAll(all => all.filter(b => b.scrollWidth > b.clientWidth + 1 && getComputedStyle(b).textOverflow !== "ellipsis").map(b => b.textContent + " " + b.clientWidth + "/" + b.scrollWidth + " px"));
             assert.equal(cut.join(", "),"","controls narrower than their text");
         });
         await clause("commit-lost","the answer of a commit is lost on the way: one commit, the page says so and sends nothing again",["next-day"],async () => {

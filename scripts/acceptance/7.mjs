@@ -66,7 +66,7 @@ await sandbox(async t => {
     const server = await t.serve(one), serverPid = children(process.pid)[0], {browser} = await t.browser(), page = await present.open(t,browser,server.url);
     let shots = 0;
     const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,String(++shots).padStart(2,"0") + "-" + name + ".png")}); };
-    const panel = '[data-panel="git"]', graph = panel + " .g-graph";
+    const panel = '[data-panel="git"]', graph = panel + " .git-graph";
     const show = async id => { await l(`.tree [data-key="s:${id}"]`).click(); await l(`.tree [data-key="s:${id}"][aria-current]`).waitFor(); };
     const type = async text => { await l(center + " .term-screen:not([hidden]) textarea").focus(); await t.line(page,text); };
 
@@ -120,7 +120,7 @@ await sandbox(async t => {
         const took = performance.now() - at;
         most(took,5000,"ms");
         box = await l(graph).boundingBox();
-        const rows = await l(graph + " .g-row").count(), height = await l(graph + " .g-sizer").evaluate(e => e.offsetHeight);
+        const rows = await l(graph + " .git-row").count(), height = await l(graph + " .git-sizer").evaluate(e => e.offsetHeight);
         assert(rows < 60,rows + " rows were drawn");
         assert.equal(height,(count + 1) * 26);
         await picture("history");
@@ -156,11 +156,11 @@ await sandbox(async t => {
             const at = performance.now();
             await place(Math.round(count * 26 * part));
             times.push(performance.now() - at);
-            const seen = await l(graph + " .g-row:not(.changes) .subject").allTextContents();
+            const seen = await l(graph + " .git-row:not(.changes) .subject").allTextContents();
             assert.equal(new Set(seen).size,seen.length,"A commit is shown twice");
             for (const subject of seen) assert(order.includes(subject),subject + " is not a commit");
         }
-        const last = await l(graph + " .g-row .subject").evaluateAll(all => all.map(e => [parseFloat(e.closest(".g-row").style.top),e.textContent]).sort((a,b) => b[0] - a[0])[0][1]);
+        const last = await l(graph + " .git-row .subject").evaluateAll(all => all.map(e => [parseFloat(e.closest(".git-row").style.top),e.textContent]).sort((a,b) => b[0] - a[0])[0][1]);
         assert.equal(last,"첫 커밋 1");
         await picture("first-commit");
         return `5 jumps, median ${ms(median(times))}, slowest ${ms(Math.max(...times))} until every row has its commit, the end is the first commit`;
@@ -179,12 +179,12 @@ await sandbox(async t => {
         await place(26 * 30000);
         // By place on the screen: the rows are not in order in the document, and some lie outside the visible part.
         const middle = {x:box.x + box.width / 2,y:box.y + box.height / 2}, tab = name => l(panel).getByRole("tab",{name});
-        const subject = await page.evaluate(({x,y}) => document.elementFromPoint(x,y).closest(".g-row").querySelector(".subject").textContent,middle);
-        const chosen = l(graph + " .g-row[aria-selected=true]"), height = () => l(graph + " .g-sizer").evaluate(e => e.offsetHeight), was = await height();
+        const subject = await page.evaluate(({x,y}) => document.elementFromPoint(x,y).closest(".git-row").querySelector(".subject").textContent,middle);
+        const chosen = l(graph + " .git-row[aria-selected=true]"), height = () => l(graph + " .git-sizer").evaluate(e => e.offsetHeight), was = await height();
         const y = async () => (await chosen.boundingBox()).y;
         await page.mouse.click(middle.x,middle.y);
         // In a narrow panel the commit takes the place of the list. The user goes back to the list.
-        await l(panel + " .g-detail").getByText(subject).waitFor();
+        await l(panel + " .git-detail").getByText(subject).waitFor();
         await tab("기록").click();
         await t.until(async () => await chosen.count(),"the chosen commit after going back");
         assert.equal(await chosen.locator(".subject").textContent(),subject);
@@ -214,7 +214,7 @@ await sandbox(async t => {
     // 3. Panels and sessions, again and again.
     const tool = (name, shown) => ({click:`[data-tool="${name}"]`,shown:`[data-panel="${name}"] ${shown}`}), to = id => ({click:`.tree [data-key="s:${id}"]`,shown:`.tree [data-key="s:${id}"][aria-current]`});
     const pageOf = name => ({click:`[data-key="v:${name}"]`,shown:`[data-page="${name}"]`});
-    const targets = [to(first),tool("git",".g-bar"),to(third),tool("files",".file-list"),pageOf("dashboard"),to(second),tool("terminal",".term"),pageOf("graph"),pageOf("inbox"),pageOf("settings")];
+    const targets = [to(first),tool("git",".git-bar"),to(third),tool("files",".file-list"),pageOf("dashboard"),to(second),tool("terminal",".term"),pageOf("graph"),pageOf("inbox"),pageOf("settings")];
     let sizes;
     const switched = await clause("150 changes of panel and session","real",async () => {
         const start = await memory(page);
@@ -280,7 +280,7 @@ await sandbox(async t => {
     let seen;
     await show(first);
     await l('[data-tool="git"]').click();
-    await l(panel + " .g-bar").waitFor();
+    await l(panel + " .git-bar").waitFor();
     if (!await t.until(async () => (await inView()).at(-1)?.startsWith("sh-"),"prompt",1000).catch(() => false)) await page.reload(); // so the next clauses do not depend on the one above
     await l(center + " .stage[data-owner=true]").waitFor();
     await clause("Questions of a page that is on screen, with a shell and Git","real",async () => {
