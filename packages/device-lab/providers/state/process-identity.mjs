@@ -169,10 +169,32 @@ function readNativeProcessIdentity(pid, remainingMs) {
     return psProcessIdentity(pid, remainingMs);
 }
 
+// What a process records about itself also holds in a fixed locale and time zone.
+// `ps` words times and arguments in those of its caller.
+function stableProcessFacts(pid, timeout) {
+    if (process.platform !== "darwin" || timeout < 1) return undefined;
+    const result = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="], {
+        encoding: "utf-8", timeout, killSignal: "SIGKILL", windowsHide: true, env: { LC_ALL: "C", TZ: "UTC" } });
+    const facts = result.status === 0 ? result.stdout?.trim() : "";
+    return facts ? createHash("sha256").update(facts).digest("hex") : undefined;
+}
+
+let ownFacts;
+function withOwnFacts(identity) {
+    if (!identity || identity.pid !== process.pid) return identity;
+    ownFacts ??= stableProcessFacts(process.pid, 5000);
+    return ownFacts ? { ...identity, stable: ownFacts } : identity;
+}
+
+/** Second look before a recorded process is taken for a different one. */
+export function sameProcessInAnyLocale(expected, pid, timeout = 5000) {
+    return validPid(pid) && expected?.pid === pid && typeof expected.stable === "string" && expected.stable === stableProcessFacts(pid, timeout);
+}
+
 export function readProcessIdentity(pid, options = {}) {
     const remainingMs = captureRemainingMs(10_000, options);
     const identity = readNativeProcessIdentity(pid, remainingMs);
-    return identity && remainingMs() >= 1 ? identity : null;
+    return identity && remainingMs() >= 1 ? withOwnFacts(identity) : null;
 }
 
 export async function readProcessIdentityAsync(pid, options = {}) {
@@ -181,7 +203,7 @@ export async function readProcessIdentityAsync(pid, options = {}) {
     const identity = process.platform === "win32" ? await windowsProcessIdentityAsync(pid, remainingMs)
         : process.platform === "linux" ? linuxProcessIdentity(pid, remainingMs)
             : await psProcessIdentityAsync(pid, remainingMs);
-    return identity && remainingMs() >= 1 ? identity : null;
+    return identity && remainingMs() >= 1 ? withOwnFacts(identity) : null;
 }
 
 export async function waitForProcessIdentity(pid, timeoutMs = 1000, options = {}) {
@@ -264,7 +286,7 @@ export function inspectProcessIdentity(expected, pid, options = {}) {
     if (!validPid(pid) || !(remainingMs() >= 1)) return unavailable;
     const current = (options.readIdentity || ((pid) => readNativeProcessIdentity(pid, remainingMs)))(pid);
     if (current) {
-        const matches = processIdentityMatches(expected, current);
+        const matches = processIdentityMatches(expected, current) || sameProcessInAnyLocale(expected, current.pid, nativeTimeout(remainingMs));
         if (matches && !(remainingMs() >= 1)) return unavailable;
         return {
             status: matches ? "match" : "mismatch",

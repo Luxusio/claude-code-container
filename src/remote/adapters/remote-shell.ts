@@ -632,8 +632,7 @@ export function remoteContainerStartScript(projectPath: string, profile?: string
 $_ccc_mounts
 CCC_MOUNTS
 `;
-    const command = `${resolveRemoteClaudeDir}
-    _ccc_container_id=$(docker inspect --format ${shellEscapeArg("{{.Id}}")} ${shellEscapeArg(containerName)} 2>/dev/null || true)
+    const command = `${resolveRemoteClaudeDir}; _ccc_container_id=$(docker inspect --format ${shellEscapeArg("{{.Id}}")} ${shellEscapeArg(containerName)} 2>/dev/null || true)
     if [ -n "$_ccc_container_id" ]; then
         _ccc_bind_assert || exit 74
         ${verifyMounts}

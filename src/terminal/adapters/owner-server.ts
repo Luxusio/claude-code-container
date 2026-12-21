@@ -25,8 +25,7 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
             case "resize": { const r = requests.resize.parse(input); return sessions.resize(r.project,r.id,r.client,{cols:r.cols,rows:r.rows},r.lease); }
             case "stop": {
                 const r = requests.stop.parse(input);
-                const ending = sessions.stop(r.project,r.id,r.client,r.lease);
-                if (r.settle) await ending;
+                await sessions.stop(r.project,r.id,r.client,r.lease);
                 return;
             }
             case "complete": { const r = requests.complete.parse(input); return sessions.complete(r.project,r.id,r.completed); }

@@ -1,0 +1,142 @@
+import type { App, Panel, Scope } from "../app/contract";
+import { RequestError } from "../app/contract";
+
+interface Page { html: string; revision: string; name: string; queries: string[] }
+export interface PageChoice {
+    extension: string;
+    /** File name from the `page` of a panel or widget. */
+    page: string;
+    scope?: Scope;
+    /** Settings of this widget in the layout. Never secrets. */
+    settings?: Record<string, unknown>;
+}
+
+// Runs first inside the frame. The page only ever sees this port.
+const bridge = `(()=>{let port,next=0;const waiting=new Map(),queued=[],listeners=new Set();let context={scope:{},settings:{}};
+const send=m=>port?port.postMessage(m):queued.push(m);
+const fire=()=>{for(const l of listeners)l(context)};
+addEventListener("message",function init(e){if(port||e.source!==parent||!e.ports[0])return;port=e.ports[0];context=e.data;removeEventListener("message",init);
+port.onmessage=({data})=>{if(data.n){const w=waiting.get(data.n);waiting.delete(data.n);if(w)data.error?w.no(Object.assign(new Error(data.error.message),{code:data.error.code})):w.ok(data.value)}else{context=data.context;fire()}};
+for(const m of queued.splice(0))port.postMessage(m);fire()});
+window.ccc=Object.freeze({query:(name,parameters)=>new Promise((ok,no)=>{const n=++next;waiting.set(n,{ok,no});send({n,name,parameters})}),
+onRefresh:l=>{listeners.add(l);return()=>listeners.delete(l)},get scope(){return context.scope},get settings(){return context.settings}})})()`;
+
+function documentOf(html: string, root: HTMLElement) {
+    // DOMParser runs nothing. The frame inherits the policy of this page, so its scripts need the same nonce.
+    const page = new DOMParser().parseFromString(html,"text/html");
+    const nonce = document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || Array.from(crypto.getRandomValues(new Uint8Array(16)),b => b.toString(16)).join("");
+    // The page can read its nonce. This second policy allows inline scripts only, so the nonce loads nothing from elsewhere.
+    const policy = page.createElement("meta");
+    policy.httpEquiv = "Content-Security-Policy";
+    policy.content = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+    const first = page.createElement("script");
+    first.textContent = bridge;
+    const {color} = getComputedStyle(root), light = (color.match(/[\d.]+/g) ?? []).slice(0,3).reduce((sum,v) => sum + Number(v),0) > 382;
+    const style = page.createElement("style");
+    style.textContent = ":root{color-scheme:" + (light ? "dark" : "light") + ";color:" + color + "}";
+    page.head.prepend(policy,style,first);
+    for (const script of page.querySelectorAll("script")) script.setAttribute("nonce",nonce);
+    const bytes = new TextEncoder().encode("<!doctype html>" + page.documentElement.outerHTML);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i,i + 32768));
+    // A data address has an origin of its own and, unlike srcdoc, does not reveal the private address of this page.
+    return {url:"data:text/html;charset=utf-8;base64," + btoa(binary),scheme:light ? "dark" : "light"};
+}
+
+/** Shows a page of an extension. It gets answers to declared read queries and nothing else. */
+export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoice): Panel {
+    const {extension,page} = choice;
+    let scope = choice.scope ?? {}, visible = false, disposed = false, loading = false, running = 0;
+    let current: Page | undefined, port: MessagePort | undefined, stopEvents: (() => void) | undefined, lifetime = new AbortController();
+    let recent: number[] = [];
+    const context = () => ({scope:{...scope},settings:{...choice.settings}});
+
+    function clear() {
+        lifetime.abort();
+        lifetime = new AbortController();
+        port?.close();
+        port = undefined;
+        current = undefined;
+        running = 0;
+    }
+    function message(text: string) {
+        clear();
+        const line = document.createElement("p"), retry = document.createElement("button");
+        line.textContent = text;
+        retry.textContent = "다시 시도";
+        retry.onclick = () => void load();
+        root.replaceChildren(line,retry);
+    }
+    async function answer(target: MessagePort, shown: Page, signal: AbortSignal, data: unknown) {
+        const {n,name,parameters} = (data ?? {}) as {n?: unknown; name?: unknown; parameters?: unknown};
+        if (typeof n !== "number") return;
+        const refuse = (code: string, text: string) => target.postMessage({n,error:{code,message:text}});
+        if (typeof name !== "string" || !shown.queries.includes(name)) return refuse("permission-denied","이 화면에 허용되지 않은 조회입니다.");
+        const now = Date.now();
+        recent = recent.filter(at => now - at < 1000);
+        if (running >= 8 || recent.length >= 30) return refuse("busy","조회가 너무 많습니다. 잠시 후 다시 시도하세요.");
+        recent.push(now);
+        running++;
+        try {
+            const {value} = await app.request<{value: unknown}>("extensionQuery",{extension,revision:shown.revision,query:name,...(parameters === undefined ? {} : {parameters})},signal);
+            if (!signal.aborted) target.postMessage({n,value});
+        } catch (error) {
+            if (signal.aborted) return;
+            if ((error as RequestError).code === "changed") return void load();
+            refuse((error as RequestError).code ?? "failed",(error as Error).message);
+        } finally { if (!signal.aborted) running--; }
+    }
+    function show(next: Page) {
+        clear();
+        current = next;
+        const frame = document.createElement("iframe"), {url,scheme} = documentOf(next.html,root);
+        frame.setAttribute("sandbox","allow-scripts");
+        frame.referrerPolicy = "no-referrer";
+        frame.title = next.name;
+        frame.style.cssText = "display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:" + scheme;
+        let loaded = false;
+        frame.onload = () => {
+            // The second load means that the page left its own document.
+            if (loaded) return message("Extension 화면이 다른 주소로 이동해 닫았습니다.");
+            loaded = true;
+            const channel = new MessageChannel(), {signal} = lifetime;
+            port = channel.port1;
+            port.onmessage = event => { if (visible) void answer(channel.port1,next,signal,event.data); else channel.port1.postMessage({n:(event.data as {n?: number})?.n,error:{code:"hidden",message:"숨은 화면은 조회할 수 없습니다."}}); };
+            frame.contentWindow!.postMessage(context(),"*",[channel.port2]);
+        };
+        frame.src = url;
+        root.replaceChildren(frame);
+    }
+    async function load() {
+        if (loading || disposed) return;
+        loading = true;
+        try {
+            const next = await app.request<Page>("extensionPage",{extension,page});
+            if (disposed) return;
+            if (next.revision === current?.revision) port?.postMessage({context:context()});
+            else show(next);
+        } catch (error) { if (!disposed) message((error as Error).message); }
+        finally { loading = false; }
+    }
+    return {
+        setVisible(next) {
+            if (next === visible || disposed) return;
+            visible = next;
+            stopEvents?.();
+            stopEvents = undefined;
+            if (!visible) return;
+            stopEvents = app.onEvents(["extension.changed","session.started","session.ended"],(events,gap) => {
+                if (gap || events.some(e => e.type === "extension.changed" && e.data?.extension === extension)) void load();
+                else if (events.some(e => e.type !== "extension.changed")) port?.postMessage({context:context()});
+            });
+            void load(); // Something may have changed while nobody looked.
+        },
+        setScope(next) { scope = next; if (visible) port?.postMessage({context:context()}); },
+        dispose() {
+            disposed = true;
+            stopEvents?.();
+            clear();
+            root.replaceChildren();
+        },
+    };
+}

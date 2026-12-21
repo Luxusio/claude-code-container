@@ -3,13 +3,14 @@ import { once } from "node:events";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { startInbox } from "../../agent/presentation/inbox.js";
 import { coordinator } from "../../agent/adapters/server.js";
+import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { agentsDirectory, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
+import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
@@ -54,9 +55,10 @@ async function become(entry: string, folder: string) {
             const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
             const from = refs && "cwdRef" in refs ? refs : undefined;
             const {checkout} = projects.resolve(project,from?.cwdRef);
+            const others = (from?.checkouts ?? []).filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
             const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
-                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,entry})};
+            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
+                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,folders:others.map(o => o.cwd),entry})};
         }),undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
             resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
         // Running agents know this port. Keep it, or say that they lost messaging.
@@ -108,7 +110,8 @@ async function become(entry: string, folder: string) {
             if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
         }).catch(report);
     }
-    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),started(session) {
+    const services: FeatureContext["services"] = {};
+    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime}});
         observe(session.project,session.id,runtime);
@@ -116,8 +119,10 @@ async function become(entry: string, folder: string) {
 
     const dashboard = await startInbox(undefined,undefined,first.checkout.path);
     const page = new URL(dashboard.url);
-    const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services:{},origin:() => page.origin,report};
+    const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services,origin:() => page.origin,report};
     const features = factories.map(create => create(context));
+    // A feature may have connected, moved or removed a folder.
+    events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
     /** Requests this server adds. Everything else stays with the existing page handler. */
     async function extra(req: IncomingMessage, res: ServerResponse) {
@@ -147,9 +152,20 @@ async function become(entry: string, folder: string) {
         else for (const listener of existing) listener.call(server,req,res);
     });
 
+    // Clients of every version find coordinators in run/, which may be deleted at any time.
+    const republish = setInterval(() => {
+        for (const {root,port,coordinator:agents} of hosts.values()) if (!closing && !coordinatorIsPublished(root,agents.admin)) {
+            void folderIsServed(root).then(taken => {
+                if (closing || taken) return;
+                preparePrivateDirectory(agentsDirectory());
+                publishCoordinator(root,{port,admin:agents.admin});
+            }).catch(report);
+        }
+    },3000);
     function stop() {
         if (closing) return;
         closing = true;
+        clearInterval(republish);
         withdrawServer(id);
         for (const feature of features) void Promise.resolve().then(() => feature.stop?.()).catch(report);
         for (const {root,coordinator:agents} of hosts.values()) {

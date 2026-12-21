@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { nativeProjects } from "../project/composition/native.js";
 import { terminalSessions } from "../terminal/application/sessions.js";
 import { TerminalReplay } from "../terminal/domain/replay.js";
 import { createTerminalService } from "../terminal/presentation/service.js";
@@ -24,11 +25,11 @@ it("bounds replay, preserves Unicode packet boundaries and reports history loss"
 });
 
 it("limits open and retained sessions and wakes blocked readers during shutdown", async () => {
-    const close = vi.fn(async () => undefined);
+    const close = vi.fn(async () => true);
     const exits: Array<() => void> = [];
     const cancel = vi.fn();
     const manager = terminalSessions({
-        id:randomUUID, now:()=>1, changed:vi.fn(), reclaim:vi.fn(async () => undefined),
+        id:randomUUID, now:()=>1, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone",
         open(_command,_size,_output,exit) {
             exits.push(exit);
             return {pid:exits.length,write:vi.fn(),resize:vi.fn(),kill:close};
@@ -80,6 +81,32 @@ it("starts only on explicit requests, rejects paths, commands and invalid dimens
         vi.unstubAllEnvs();
     }
     await expect(service.handle("terminalStart",start)).rejects.toThrow(/closing/);
+});
+
+it("does not follow a folder that was replaced or turned into a link", async () => {
+    const home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    const a = join(home,"a"), b = join(home,"b");
+    for (const path of [a,b]) mkdirSync(path);
+    const projects = nativeProjects();
+    const {project} = projects.open(a);
+    projects.open(b);
+    const service = createTerminalService(a,{launcher});
+    const start = () => service.handle("terminalStart",{client:randomUUID(),cols:80,rows:24});
+    try {
+        renameSync(a,join(home,"moved"));
+        mkdirSync(a);
+        await expect(start()).rejects.toMatchObject({code:"folder-replaced"});
+        rmSync(a,{recursive:true});
+        symlinkSync(b,a);
+        await expect(start()).rejects.toMatchObject({code:"folder-missing"});
+        await expect(service.handle("terminalList",{})).rejects.toMatchObject({code:"folder-missing"});
+        expect(projects.open(join(home,"moved")).project.id).toBe(project.id);
+    } finally {
+        service.dispose();
+        rmSync(home,{recursive:true,force:true});
+        vi.unstubAllEnvs();
+    }
 });
 
 it.skipIf(process.platform==="win32")("runs three local PTYs, isolates input, transfers ownership and replays the exit", async () => {

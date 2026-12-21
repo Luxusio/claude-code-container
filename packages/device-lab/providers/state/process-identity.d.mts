@@ -152,3 +152,4 @@ export function inspectProcessIdentity(expected: unknown, pid: unknown, options?
 export function signalOwnedRuntimeProcess(runtime: unknown, signal?: ProcessSignal, options?: ProcessSignalOptions): ProcessSignalResult;
 export function terminateOwnedRuntimeProcess(runtime: unknown, label: string, options?: ProcessTerminationOptions): Promise<ProcessTerminationResult>;
 export function terminateOwnedRuntimeProcessTree(runtime: unknown, label: string, options?: ProcessTreeTerminationOptions): Promise<ProcessTreeTerminationResult>;
+export function sameProcessInAnyLocale(expected: unknown, pid: unknown, timeout?: number): boolean;

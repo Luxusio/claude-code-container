@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { OwnerLauncher } from "../../terminal/adapters/owner-client.js";
@@ -19,8 +19,8 @@ export async function gone(pid: number, timeout = 5000) {
     return false;
 }
 export function ownerPid(home: string): number | undefined {
-    const file = join(home,".ccc/run/pty/owner.json");
-    return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined;
+    const file = join(home,".ccc/server/pty/owner.json");
+    try { return JSON.parse(readFileSync(file,"utf8")).identity.pid; } catch { return undefined; }
 }
 export async function stopOwner(home: string) {
     const pid = ownerPid(home);

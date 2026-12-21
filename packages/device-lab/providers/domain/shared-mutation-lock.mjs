@@ -1,4 +1,4 @@
-/** @typedef {{pid:number,startToken:string,commandHash:string}} LockProcessIdentity */
+/** @typedef {{pid:number,startToken:string,commandHash:string,stable?:string}} LockProcessIdentity */
 /** @typedef {{token:string,pid:number,host:string,bootId?:string,createdAt?:string,processIdentityStatus?:'recorded'|'unavailable',processIdentity?:LockProcessIdentity}} MutationLockRecord */
 /** @param {unknown} value */
 export function validMutationLockToken(value) { return typeof value === 'string' && /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(value); }
@@ -8,7 +8,8 @@ function admittedIdentity(value,pid) {
         || !('pid' in value) || value.pid !== pid || !('startToken' in value) || typeof value.startToken !== 'string'
         || value.startToken.length < 1 || value.startToken.length > 512
         || !('commandHash' in value) || typeof value.commandHash !== 'string' || !/^[a-f0-9]{64}$/i.test(value.commandHash)) return null;
-    return {pid,startToken:value.startToken,commandHash:value.commandHash};
+    const stable = 'stable' in value && typeof value.stable === 'string' && /^[a-f0-9]{64}$/.test(value.stable) ? value.stable : undefined;
+    return {pid,startToken:value.startToken,commandHash:value.commandHash,...(stable ? {stable} : {})};
 }
 /** @param {unknown} value @returns {MutationLockRecord|null} */
 export function admitMutationLock(value) {

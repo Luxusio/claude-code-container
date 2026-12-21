@@ -12,7 +12,7 @@ import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { ownerStatus } from "../adapters/owner-client.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
-import { journalFile, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
+import { journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
     removeStaleSockets, withdrawDescriptor, writeJournal } from "../adapters/state.js";
 
 const emptyMs = 5000;           // nothing to keep
@@ -72,14 +72,20 @@ async function main() {
     async function shutdown() {
         if (stopping) return;
         stopping = true;
-        withdrawDescriptor(directory,id);
+        // Refuses new shells from here on. A successor waits for the lock, so it cannot
+        // write its journal before this one has written its last.
+        const ended = manager.dispose();
+        if (existsSync(directory)) await withSharedMutationLockAsync(lockFile(directory),async () => {
+            await ended;
+            if ((journalOwner(directory) ?? id) === id) {
+                // Nothing left to report, so leave no state either.
+                if (manager.size()) journal();
+                else rmSync(journalFile(directory),{force:true});
+            }
+            withdrawDescriptor(directory,id);
+        },{waitMs:15000}).catch(error => console.error("Last state not saved: " + (error as Error).message));
+        await ended;
         server?.close();
-        await manager.dispose();
-        if (existsSync(directory)) {
-            // Nothing left to report, so leave no state either.
-            if (manager.size()) journal();
-            else rmSync(journalFile(directory),{force:true});
-        }
         process.exit(0);
     }
     for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,() => void shutdown());
@@ -88,22 +94,29 @@ async function main() {
     process.on("uncaughtException",error => console.error("Unexpected: " + error.message));
     process.on("unhandledRejection",error => console.error("Unexpected: " + String((error as Error)?.message ?? error)));
 
-    let checking = false;
+    /** Undefined unless clients can read who the owner is. */
+    const published = () => { try { return existsSync(directory) ? readDescriptor(directory) : undefined; } catch { return undefined; } };
+    let checking = false, reported = "";
     setInterval(() => {
         const idle = Date.now() - lastUse;
         if (!manager.busy() && idle > (manager.size() ? finishedMs : emptyMs)) return void shutdown();
         if (checking || stopping) return;
         checking = true;
         void (async () => {
-            // run/ is documented as disposable. Become reachable again if it was removed.
             if (!existsSync(homedir())) return shutdown();
-            if (!existsSync(directory) || !readDescriptor(directory)) {
+            if (!published()) {
+                // Removed or damaged. Nobody else can end or show these shells, so become reachable again.
                 preparePrivateDirectory(directory);
                 await withSharedMutationLockAsync(lockFile(directory),async () => {
-                    if (!readDescriptor(directory)) { await listen(manager); journal(); }
+                    if (!published()) { await listen(manager); journal(); }
                 },{waitMs:5000});
             }
-        })().catch(error => console.error("State check: " + (error as Error).message)).finally(() => { checking = false; });
+            reported = "";
+        })().catch(error => {
+            const {message} = error as Error;
+            if (message !== reported) console.error("State check: " + message);
+            reported = message;
+        }).finally(() => { checking = false; });
     },watchMs);
 }
 

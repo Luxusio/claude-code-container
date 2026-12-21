@@ -1,0 +1,77 @@
+import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
+
+export interface Status {
+    head?: string;
+    branch?: string;
+    upstream?: string;
+    ahead?: number;
+    behind?: number;
+    changes: number;
+    /** Changes other than files that are merely absent. */
+    edits: number;
+}
+export interface Leftovers { unpushed: number; commits: {sha: string; subject: string}[]; ignored: string[]; submodules: boolean; submoduleWork: string[] }
+/** Real Git state. Nothing here repairs links, prunes registrations or touches the folder of a user. */
+export interface Git {
+    link(path: string): GitLink;
+    status(path: string): Promise<Status>;
+    /** Submodules without files, as Git leaves them in a new worktree. */
+    emptySubmodules(path: string): Promise<number>;
+    operation(directory: string): string | undefined;
+    locked(directory: string): boolean;
+    /** What would be lost with this folder. `branch` is the copy's own branch and does not count as another place. */
+    leftovers(path: string, branch?: string): Promise<Leftovers>;
+    contains(path: string, commit: string): Promise<boolean>;
+    /** Clones into a new folder. Answers `false` for the branch if the remote has no commits. */
+    clone(url: string, directory: string): Promise<{defaultBranch?: string}>;
+    origin(common: string): Promise<{url?: string; defaultBranch?: string}>;
+    refresh(common: string): Promise<void>;
+    /** Every ref or commit that a name can stand for. */
+    candidates(common: string, name: string): Promise<Base[]>;
+    ancestor(common: string, older: string, newer: string): Promise<boolean>;
+    worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    createBranch(common: string, name: string, start: string, upstream?: string): Promise<void>;
+    /** Only if the branch still points at `at`. */
+    deleteBranch(common: string, name: string, at: string): Promise<boolean>;
+    addWorktree(common: string, path: string, branch: string): Promise<void>;
+    /** `false` until the files of a new worktree are complete. */
+    complete(directory: string): Promise<boolean>;
+    fill(path: string, branch: string): Promise<void>;
+    removeWorktree(common: string, path: string, force: boolean): Promise<void>;
+}
+export interface Places {
+    exists(path: string): boolean;
+    canonical(path: string): string;
+    identity(path: string): FolderIdentity | undefined;
+    /** Folder for a new worktree, beside its source. */
+    beside(common: string, branch: string): string;
+    branchName(name: string): string;
+    /** Where a managed original lives. One place per repository. */
+    original(key: string, name: string): string;
+    /** Runs `fill` on a new folder and moves the finished result into place. Removes what earlier attempts left. */
+    publish<T>(directory: string, fill: (partial: string) => Promise<T>): Promise<T>;
+    digest(text: string): string;
+}
+export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
+export interface ProjectView { id: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+export interface Registry {
+    list(archived?: boolean): ProjectView[];
+    connect(project: string, path: string): ProjectView;
+    relink(project: string, checkout: string, path: string): ProjectView;
+    disconnect(project: string, checkout: string): ProjectView;
+}
+export interface Ports {
+    git: Git;
+    places: Places;
+    store: Store;
+    projects: Registry;
+    /** Exclusive across processes, by name. */
+    exclusive<T>(name: string, work: () => Promise<T>): Promise<T>;
+    operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
+    /** Checkout IDs of sessions that may still run. */
+    busy(project: string): Promise<string[]>;
+    /** Sessions of the ccc command and running containers that use this folder. */
+    outsideUsers(path: string): Promise<number>;
+    changed(project: string): void;
+    clock: {id(): string; now(): number};
+}
