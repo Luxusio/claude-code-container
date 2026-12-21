@@ -60,7 +60,7 @@ function facts(request: Request, preview: Preview): Node[] {
     if (f.files?.length) { const files = list(request.kind === "commit" || request.kind === "continue" ? "커밋할 파일" : request.kind === "stash" ? "stash에 넣을 변경" : request.kind === "abort" || request.kind === "skip" ? "되돌아가는 파일" : "바뀌는 파일",f.files.slice(0,shownFiles).map(x => el("span",{},fileText(x))),f.fileCount ?? f.files.length); files.open = request.kind === "commit" || request.kind === "stash" || request.kind === "abort" || request.kind === "skip"; rows.push(files);
         const more = (f.fileCount ?? f.files.length) - Math.min(f.files.length,shownFiles);
         if (more > 0) rows.push(el("p",{class:"warn"},`목록이 길어 ${more}개는 표시하지 않습니다. 표시하지 않은 파일도 모두 포함됩니다.`)); }
-    if (f.ignored?.length) { const ignored = list("함께 삭제되어 되돌릴 수 없는 파일",f.ignored.map(x => el("span",{},x))); ignored.open = true; rows.push(ignored); }
+    if (f.ignored?.length) { const ignored = list("함께 사라지고 되돌릴 수 없는 파일",f.ignored.map(x => el("span",{},x))); ignored.open = true; rows.push(ignored); }
     for (const text of preview.warnings) rows.push(el("p",{class:"warn"},text));
     return rows;
 }
