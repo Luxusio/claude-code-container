@@ -114,6 +114,8 @@ function expectTerminalRestored(output: string): void {
     }
     for (const mode of [1000, 1002, 1003, 1006, 1004, 2004, 1049]) expect(modes.get(mode)).toBe(false);
     expect(modes.get(25)).toBe(true);
+    // Without this the cursor of the main screen jumps back to where it was once saved.
+    expect(output).toContain("\u001b7\u001b[?1049l");
     expect(keyboardAfter("").release).toBe("\u001b[97;1:3u");
     expect(keyboardAfter(output)).toEqual({ flags: { main: 0, alternate: 0 }, screen: "main", modifiedKeys: 0, release: "", text: "a" });
     expect(output).not.toMatch(/\u001b\[(?:\?u|<\d*u)/);

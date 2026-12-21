@@ -202,6 +202,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         for (const runtime of profile.routed) node.append(element("p",names[runtime] + "는 환경 변수 " + pools[runtime] + "가 계정을 고릅니다. 여기에 계정을 연결하면 연결이 우선합니다."));
         if (!accounts.length && !profile.routed.length) node.append(element("small","연결한 계정이 없습니다. 이 Profile 자체 로그인을 그대로 씁니다."));
         accounts.forEach((account,index) => node.append(accountRow(data,profile,account,index)));
+        if (accounts.length > 1) node.append(element("small","이 Profile의 Docker 세션은 한 컨테이너에서 같은 사용자로 실행됩니다. 서로의 단기 인증을 읽을 수 있으므로, 계정을 확실히 나누려면 다른 Profile을 쓰세요."));
         const choices = data.logins.filter(l => l.stable && !(l.account && profile.accounts.includes(l.account) && l.connected) && (l.renewal === "host" || l.source === profile.name));
         if (choices.length) {
             const select = element("select"), key = "connect:" + profile.name;
