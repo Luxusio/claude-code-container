@@ -20,7 +20,7 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
 (async () => {
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), root = join(home,"app");
     mkdirSync(root);
-    const server = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd:root,env:{HOME:home,PATH:"/usr/bin:/bin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0"}});
+    const server = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd:root,env:{HOME:home,PATH:"/usr/bin:/bin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0"}});
     let browser, web;
     try {
         const url = await new Promise((done,fail) => { setTimeout(() => fail(Error("no server")),15000).unref(); server.stdout.on("data",c => { const m = /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(String(c)); if (m) done(m[0]); }); });
@@ -71,7 +71,7 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         await tab("화면 편집");
         await page.locator(".cm-content").getByText("한글").waitFor();
         await tab("미리보기");
-        await page.locator(".auto-main .primary",{hasText:"미리보기"}).last().click();
+        await page.locator(".auto-main .auto-primary",{hasText:"미리보기"}).last().click();
         await page.getByText("쓰기 권한").first().waitFor();
         await shot("preview");
         assert(!(await page.evaluate(() => window.calls)).includes("sessionStart"));
@@ -136,7 +136,7 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
     } finally {
         await browser?.close(); web?.closeAllConnections(); web?.close();
         server.kill("SIGTERM"); if (server.exitCode === null) await once(server,"exit");
-        const file = join(home,".ccc/run/pty/owner.json"), fs = require("node:fs");
+        const file = join(home,".ccc/server/pty/owner.json"), fs = require("node:fs");
         if (fs.existsSync(file)) { const {pid} = JSON.parse(fs.readFileSync(file,"utf8")).identity; try { process.kill(pid,"SIGTERM"); } catch { /* ended */ } await new Promise(r => setTimeout(r,800)); }
         rmSync(home,{recursive:true,force:true});
     }
