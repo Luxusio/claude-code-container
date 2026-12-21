@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, blocked, branchName, headOf, listed, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, blocked, branchName, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
 import { commitOf, digest, fileState, identify, isAncestor, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
-import { maybe, read, text, write } from "./run.js";
+import { maybe, text, write } from "./run.js";
 import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
@@ -79,18 +77,9 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
         ...(only.total ? {confirm:{field:"unmerged",message:`이 브랜치에만 있는 커밋 ${only.total}개를 더 이상 브랜치로 찾을 수 없게 됩니다.`}} : {})});
 }
 
-/** Merges in memory to name likely conflicts and the files that will be written. New objects go to a folder that is deleted afterwards. */
-async function predicted(repo: Repository, ours: string, theirs: string) {
-    const folder = await mkdtemp(join(tmpdir(),"ccc-merge-"));
-    try {
-        const env = {GIT_OBJECT_DIRECTORY:folder,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(repo.commonDir,"objects")};
-        const {code,out} = await read(repo.cwd,["merge-tree","--write-tree","--name-only","--no-messages","-z",ours,theirs],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
-        if (code !== 0 && code !== 1) return undefined;
-        const [tree,...conflicts] = out.toString("utf8").split("\0").filter(Boolean);
-        return {conflicts,writes:await files(repo,ours,tree,env)};
-    } catch { return undefined; } // Only a forecast. The merge itself decides.
-    finally { await rm(folder,{recursive:true,force:true}); }
-}
+/** Likely conflicts and the files that will be written. Only a forecast: the merge itself decides. */
+const predicted = (repo: Repository, ours: string, theirs: string) =>
+    merged(repo,[ours,theirs],async (tree,conflicts,env) => ({conflicts,writes:await files(repo,ours,tree,env)}));
 export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,source),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
@@ -144,6 +133,7 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     const coming = waiting && queue ? await upcoming(repo,queue) : undefined, done = coming?.at === 1;
     // Git would leave out a commit that it could not begin, so that one is applied on its own first.
     const retry = kind === "continue" && waiting && !done, options = retry ? await repeated(repo) : [];
+    const ofMerge = retry && !!coming?.first && !!await commitOf(repo,coming.first + "^2");
     const left = queue && queue.kind === active?.kind ? queue.todo.slice(retry ? 0 : 1) : [], began = all ? active?.original : queue?.moved ? undefined : queue?.began;
     const back = kind === "continue" || committed ? [] : await identify(repo,now.all.filter(row => row.layer !== "untracked" && (all || row.layer !== "unstaged")));
     const quiet = kind !== "continue" && all ? await hidden(repo.cwd,"reset") : [];
@@ -160,7 +150,7 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     const own = new Set(now.all.flatMap(row => row.layer === "unstaged" ? [] : [row.path]));
     const unsafe = active && await protect(repo,[...(kind === "continue" || committed || !target ? [] : [...await absent(repo,target),...displaced(now).filter(({path}) => all || own.has(path))]),
         ...(kind !== "abort" && remains ? await applied(repo,remains) : [])]);
-    const name = active?.current?.sha.slice(0,8) ?? "", title = name + " " + (active?.current?.subject ?? "");
+    const name = (active?.current?.sha ?? (waiting ? queue?.todo[0] : undefined))?.slice(0,8) ?? "", title = [name,active?.current?.subject].filter(Boolean).join(" ");
     const others = all ? "" : " 이 작업과 관계없는 수정은 그대로 둡니다.";
     const confirm = quiet.length ? {confirm:{field:"hidden",message:`Git에 숨긴 수정(assume-unchanged) ${quiet.length}개도 함께 사라지고 되돌릴 수 없습니다: ${names(quiet)}.`}} : {};
     return plan(ids,facts,async () => {
@@ -176,11 +166,14 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         : kind === "skip" && done ? blocked("invalid","멈췄던 커밋은 이미 처리했습니다. 계속하거나 중단하세요.")
         : (kind === "continue" || kind === "skip" && committed) && waiting && now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")
         : retry && !coming!.first ? blocked("missing",`다음 커밋을 찾을 수 없습니다. 터미널에서 git ${active.kind} --continue나 --abort로 끝내세요.`)
-        : retry && !options ? blocked("options",`추가 옵션(-x 등)으로 시작한 작업이라 여기서는 이 커밋을 적용할 수 없습니다. 터미널에서 git ${active.kind} <옵션> ${name}으로 적용하고, 이어서 git ${active.kind} --continue를 실행하세요. 빼려면 건너뛰기를 누르세요.`)
+        : retry && !options ? blocked("options",`추가 옵션(-x 등)으로 시작한 작업이라 여기서는 이 커밋을 적용할 수 없습니다. 터미널에서 git ${active.kind} <옵션> ${name}으로 적용하고, 이어서 git ${active.kind} --continue를 실행하세요.${ofMerge ? " 병합 커밋이라 -m 옵션도 있어야 합니다." : ""} 빼려면 건너뛰기를 누르세요.`)
+        : ofMerge ? blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 해서 여기서는 적용할 수 없습니다: ${title}. 터미널에서 git ${active.kind} -m 1 ${name}을 실행하고, 이어서 git ${active.kind} --continue를 실행하세요. 빼거나 이미 적용했다면 건너뛰기를 누르세요.`)
         : unsafe ?? (kind === "abort" && committed ? {warnings:["남은 커밋을 적용하지 않고 끝냅니다. 이미 만든 커밋과 작업 파일은 그대로 둡니다."]}
         : kind === "abort" ? {...confirm,warnings:["작업을 시작하기 전 커밋으로 돌아갑니다. 되돌아가는 파일에서 커밋하지 않은 해결 내용과 수정은 사라집니다." + others,...unnamed(now)]}
         : kind === "skip" && committed ? {warnings:["이 커밋을 적용하지 않고 계속합니다: " + title]}
-        : kind === "skip" ? {...confirm,warnings:["지금 적용하던 커밋을 빼고 계속합니다. 이 커밋에서 해결하던 내용은 사라집니다." + others,...unnamed(now)]}
+        // Nothing of it was begun, but Git also takes staged edits back.
+        : kind === "skip" && waiting ? {warnings:["이 커밋을 적용하지 않고 계속합니다: " + title,...(back.length ? ["되돌아가는 파일의 커밋하지 않은 변경은 사라집니다." + others] : []),...unnamed(now)]}
+        : kind === "skip" ? {...confirm,warnings:["지금 적용하던 커밋을 빼고 계속합니다" + (title ? ": " + title : "") + ". 이 커밋에서 해결하던 내용은 사라집니다." + others,...unnamed(now)]}
         : retry && active.unsure ? {warnings:[`이 커밋을 이미 적용했는지 확인할 수 없습니다: ${title}. '계속'은 이 커밋부터 적용합니다. 이미 적용했다면 '건너뛰기'를 누르거나 터미널에서 git ${active.kind} --continue를 실행하세요.`]}
         : done && coming.first ? {warnings:["이미 적용한 커밋이라 다시 적용하지 않습니다: " + coming.first.slice(0,8)]} : {}));
 }

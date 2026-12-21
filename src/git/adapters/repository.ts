@@ -105,16 +105,17 @@ export async function repeated(repo: Repository) {
     for (const entry of raw.split("\0").filter(Boolean)) {
         const [key,value = ""] = entry.split("\n");
         // Git also stores this one, without a key, if the user signs every commit.
-        if (key !== "options.gpg-sign") return undefined;
-        options.push("-S" + value);
+        if (key === "options.gpg-sign") options.push("-S" + value);
+        else if (key === "options.edit") options.push(value === "false" ? "--no-edit" : "--edit");
+        else return undefined;
     }
     return options;
 }
 /** What the panel adds to the record of HEAD when it commits what a cherry-pick or revert stopped at. */
 export const mark = (id: string, sha?: string) => " [ccc " + id + (sha ? " " + sha : "") + "]";
-/** Changes of single commits as Git compares them, without line numbers. */
+/** Changes of single commits as Git compares them, without line numbers. A merge counts against its first parent, as with `-m 1`. */
 async function patchIds(repo: Repository, shas: string[]) {
-    const {out,truncated} = await read(repo.cwd,["diff-tree","--stdin","--patch","--no-ext-diff","--no-textconv"],{input:shas.join("\n") + "\n",limit:64 * 1024 * 1024});
+    const {out,truncated} = await read(repo.cwd,["diff-tree","--stdin","--patch","--diff-merges=first-parent","--no-ext-diff","--no-textconv"],{input:shas.join("\n") + "\n",limit:64 * 1024 * 1024});
     const ids = truncated ? "" : await text(repo.cwd,["patch-id","--stable"],{input:out});
     return new Map(ids.split("\n").filter(Boolean).map(entry => entry.split(" ").reverse() as [string,string]));
 }

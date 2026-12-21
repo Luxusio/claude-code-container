@@ -44,7 +44,11 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   names, by author and time, or by the same change. If it is not, the panel applies it before the others.
   If the traces do not settle it (`unsure`), for example after a commit in a terminal, the panel says so. Continue then
   applies that commit, skip leaves it out, and the text names the command for the terminal.
-  A series with options such as `-x` is not repeated here. The text names the commands. Signing is repeated.
+  A series with options such as `-x` is not repeated here. The text names the commands. Signing and `--no-edit` are repeated.
+- Git has many reasons not to begin the next commit: an edit, a hidden edit, the lock of another process, a merge without
+  `-m`. The panel advises to leave a commit out only if applying it to HEAD in memory changes nothing (Git 2.40 or later),
+  and otherwise shows Git's own words. A merge commit is not applied here, because the user has to choose its parent. The
+  text names `git cherry-pick -m 1 <commit>` for the terminal. Skip always names the commit that it leaves out.
 - Stash works between two commits of a series, because a local edit is often what is in the way. After any commit since
   the last stop, abort only drops the rest of the list, because Git then leaves HEAD where it is.
 - While there are conflicts, the status is read without the search for renames. Git would take a deleted file for the
