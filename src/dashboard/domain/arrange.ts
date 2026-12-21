@@ -35,15 +35,23 @@ function at(node: LayoutNode, path: number[], change: (target: LayoutNode) => La
     const split = node as Split;
     return {...split,children:split.children.map((c,i) => i === path[0] ? at(c,path.slice(1),change) : c)};
 }
-/** `path` names a group of the given tree. The last panel cannot be removed. */
-export function movePanel(root: LayoutNode, panel: string, path: number[], side: Side): LayoutNode {
+/** The path of the group that holds this panel. */
+export function groupOf(root: LayoutNode, panel: string): number[] | undefined {
+    if (isTabs(root)) return root.tabs.includes(panel) ? [] : undefined;
+    for (const [i,child] of (root as Split).children.entries()) { const inner = groupOf(child,panel); if (inner) return [i,...inner]; }
+    return undefined;
+}
+/** Brings a panel to the front of its group. */
+export const frontPanel = (root: LayoutNode, panel: string): LayoutNode => at(root,groupOf(root,panel) ?? [],group => isTabs(group) && group.tabs.includes(panel) && (group.active ?? group.tabs[0]) !== panel ? {...group,active:panel} : group);
+/** `path` names a group of the given tree, `share` is what a new group takes of it. The last panel cannot be removed. */
+export function movePanel(root: LayoutNode, panel: string, path: number[], side: Side, share = .5): LayoutNode {
     const group = path.reduce<LayoutNode | undefined>((node,i) => node && !isTabs(node) ? (node as Split).children[i] : undefined,root);
     // Splitting a group off itself changes nothing. A new group would lose the settings of the old one.
     if (group && isTabs(group) && group.tabs.length === 1 && group.tabs[0] === panel) return root;
     const next = at(without(root,panel),path,target => {
         if (side === "center" && isTabs(target)) return {...target,tabs:[...target.tabs,panel],...(target.active === undefined ? {} : {active:panel})};
         const added: LayoutNode = {tabs:[panel]}, first = side === "left" || side === "above";
-        return {split:side === "above" || side === "below" ? "column" : "row",sizes:[1,1],children:first ? [added,target] : [target,added]};
+        return {split:side === "above" || side === "below" ? "column" : "row",sizes:first ? [share,1 - share] : [1 - share,share],children:first ? [added,target] : [target,added]};
     });
     return tidy(next) ?? root;
 }

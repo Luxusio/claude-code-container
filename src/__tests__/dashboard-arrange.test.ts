@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { connectArrangement } from "../../web/dashboard/arrangement.js";
-import { adopt, buildGraph, checkLayout, fromDock, layoutGraph, movePanel, node, panelsOf, parseCode, removePanel, toDock, type EdgeKind, type GraphSession, type LayoutNode } from "../dashboard/domain/index.js";
+import { adopt, buildGraph, checkLayout, fromDock, frontPanel, groupOf, layoutGraph, movePanel, node, panelsOf, parseCode, removePanel, toDock, type EdgeKind, type GraphSession, type LayoutNode } from "../dashboard/domain/index.js";
 
 const known = {widgets:[]};
 const valid = (root: LayoutNode) => expect(checkLayout({schemaVersion:1,id:"l",root},known)).toEqual([]);
@@ -23,6 +23,15 @@ it("moving panels keeps every panel once and drops empty groups", () => {
         expect(new Set(panelsOf(root)).size).toBe(panelsOf(root).length);
     }
     expect(panelsOf(root).sort()).toEqual(["editor","git","session","terminal"]);
+});
+
+it("a panel opens beside another one by its name, takes the given share and comes to the front", () => {
+    const start: LayoutNode = {split:"row",sizes:[.8,.2],children:[{split:"column",sizes:[.75,.25],children:[{tabs:["session"],note:"mine"},{tabs:["terminal"]}]},{tabs:["git","files"],active:"git"}]};
+    expect([groupOf(start,"session"),groupOf(start,"files"),groupOf(start,"none"),groupOf({tabs:["session"]},"session")]).toEqual([[0,0],[1],undefined,[]]);
+    expect(movePanel({tabs:["session"]},"git",[],"right",.4)).toEqual({split:"row",sizes:[.6,.4],children:[{tabs:["session"]},{tabs:["git"]}]});
+    expect(movePanel({tabs:["session"]},"git",[],"left",.4)).toEqual({split:"row",sizes:[.4,.6],children:[{tabs:["git"]},{tabs:["session"]}]});
+    expect(frontPanel(start,"files")).toEqual({...start,children:[(start as {children: LayoutNode[]}).children[0],{tabs:["git","files"],active:"files"}]});
+    for (const id of ["session","git","none"]) expect(frontPanel(start,id)).toEqual(start);
 });
 
 it("screen -> document -> screen gives the same arrangement and keeps what the screen does not know", () => {
@@ -113,7 +122,7 @@ function arranged() {
         onEvents(_types: string[], handle: typeof notify) { notify = handle; return () => {}; },
         say(text: string) { said.push(text); },
     };
-    const link = connectArrangement(app as never,{titles:() => new Map([...titles].filter(([id]) => !off.has(id))),state:() => screen,size:() => ({width:1000,height:800}),apply(state) { screen = state; }});
+    const link = connectArrangement(app as never,{titles:() => new Map([...titles].filter(([id]) => !off.has(id))),state:() => fromDock(screen),apply(root) { screen = toDock(root,new Map([...titles].filter(([id]) => !off.has(id))),1000,800)!; }});
     return {link,item,asked,said,layout,off,panels:() => panelsOf(fromDock(screen)!),saved:() => panelsOf(item.doc.root),
         screen(root: LayoutNode) { screen = toDock(root,titles,1000,800)!; },
         slow(ms: number) { listing = ms; }, offline(value: boolean) { down = value; },

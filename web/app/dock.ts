@@ -1,7 +1,7 @@
 import { createDockview, themeDark, type AddPanelPositionOptions } from "dockview-core";
 import "dockview-core/dist/styles/dockview.css";
 import "./dock.css";
-import { fromDock, type DockState, type LayoutNode } from "../../src/dashboard/domain/index.js";
+import { fromDock, frontPanel, groupOf, movePanel, panelsOf, removePanel, toDock, type DockState, type LayoutNode, type Side } from "../../src/dashboard/domain/index.js";
 import { connectArrangement } from "../dashboard/arrangement";
 import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon } from "./dom";
@@ -19,8 +19,9 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     /** A panel opened for a certain folder keeps it until the user moves to another project or session. */
     const own = new Map<string,Scope>();
     const parts = new Map<string,{root: HTMLElement; host: Host}>();
-    /** Closed by the user while the window is narrow, where the wide arrangement is only kept. */
-    const closed = new Set<string>();
+    /** The wide arrangement as the saved document or the user left it. In a narrow window all panels share one tab strip,
+     *  and what the user opens or closes there changes this one. The size of the window never does. */
+    let desktop: LayoutNode = {tabs:[sessionPanel.id]}, shown = "";
     let active = false, narrow = false, changing = false, scope: Scope = {};
 
     function part(id: string) {
@@ -33,8 +34,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     async function close(id: string) {
         if (parts.get(id)?.host.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다.",action:"변경을 버리고 닫기",danger:true})) return;
-        if (narrow) closed.add(id);
         remove(id);
+        if (narrow) edited(removePanel(desktop,id));
     }
     function remove(id: string) {
         const panel = dock.getPanel(id);
@@ -55,8 +56,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             }
             return {element,init() {}};
         },
-        // A saved arrangement may name a panel of an extension that is off now. `load` removes it.
-        createComponent:({id}) => ({element:known.has(id) ? part(id).root : h("div"),init() {}}),
+        createComponent:({id}) => ({element:part(id).root,init() {}}),
     });
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
      *  Leaving the field before that completes the syllable. */
@@ -66,9 +66,12 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         run();
         if (own?.isConnected && document.activeElement === document.body) own.focus({preventScroll:true});
     }
-    function load(saved: ReturnType<typeof dock.toJSON>) {
-        dock.fromJSON(saved);
-        for (const panel of [...dock.panels]) if (!known.has(panel.id)) dock.removePanel(panel);
+    const titles = () => new Map([...known.values()].map(e => [e.id,e.title]));
+    const screen = () => fromDock(dock.toJSON() as unknown as DockState);
+    /** Leaves out panels of extensions that are off now. */
+    function load() {
+        const state = toDock(desktop,titles(),root.clientWidth || 1200,root.clientHeight || 800);
+        if (state) dock.fromJSON(state as unknown as ReturnType<typeof dock.toJSON>);
     }
     function sync() {
         for (const [id,{host}] of parts) {
@@ -77,32 +80,34 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             host.setVisible(visible);
         }
     }
-    function position(id: string): AddPanelPositionOptions | undefined {
-        if (id === sessionPanel.id) return undefined;
+    /** Where a panel goes that opens beside these ones. Without `panel` it goes to the edge of the whole area. */
+    function position(id: string, others: string[]): {panel?: string; side: Side} {
         const place = known.get(id)!.place;
-        if (narrow || place === "center") return {referencePanel:sessionPanel.id,direction:"within"};
-        if (place === "below") return {referencePanel:sessionPanel.id,direction:"below"};
-        const sibling = dock.panels.find(p => p.id !== id && known.get(p.id)?.place === "right");
-        return sibling ? {referencePanel:sibling.id,direction:"within"} : {direction:"right"};
+        if (place !== "right") return {panel:sessionPanel.id,side:place === "below" ? "below" : "center"};
+        const sibling = others.find(p => p !== id && known.get(p)?.place === "right");
+        return sibling ? {panel:sibling,side:"center"} : {side:"right"};
     }
     // Activating attaches the panel again, which would take the focus from a terminal inside.
     function activate(panel: NonNullable<ReturnType<typeof dock.getPanel>>) { if (dock.activePanel !== panel) rearrange(() => panel.api.setActive()); }
     function open(id: string, at?: Scope, inactive = false) {
         if (!known.has(id)) return;
-        closed.delete(id);
         if (at) own.set(id,at); else own.delete(id);
         const existing = dock.getPanel(id);
         if (existing) { activate(existing); return settle(); }
-        const target = position(id);
+        const {panel,side} = narrow ? {panel:sessionPanel.id,side:"center" as const} : position(id,dock.panels.map(p => p.id)), direction = side === "center" ? "within" : side;
+        const target: AddPanelPositionOptions | undefined = id === sessionPanel.id ? undefined : panel ? {referencePanel:panel,direction} : {direction:"right"};
         rearrange(() => dock.addPanel({id,component:id,title:known.get(id)!.title,position:target,inactive,
             initialWidth:target?.direction === "right" ? Math.min(460,Math.round(root.clientWidth * .4)) : undefined,
             initialHeight:target?.direction === "below" ? Math.round(root.clientHeight * .4) : undefined}));
+        if (!narrow || changing || groupOf(desktop,id)) return;
+        const wide = position(id,panelsOf(desktop));
+        edited(movePanel(desktop,id,wide.panel && groupOf(desktop,wide.panel) || [],wide.side,.4));
     }
     /** Dockview forgets the shares of a column that it rebuilds for a new or closed neighbour. The size that a group has already makes it note them. */
     function keepShares() { for (const {api,width,height} of dock.groups) api.setSize({width,height}); }
     /** Closes the arrangement, not the panels: unsaved input stays until its panel is opened again. */
     function reset() {
-        if (narrow) for (const id of kept()) closed.add(id);
+        if (narrow) edited({tabs:[sessionPanel.id]});
         rearrange(() => { dock.clear(); open(sessionPanel.id); });
     }
     function settle() {
@@ -110,27 +115,32 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         sync();
         focus(dock.activePanel?.id ?? "");
     }
-    let desktop: ReturnType<typeof dock.toJSON> | undefined, shown = "";
-    const kept = () => Object.keys(desktop?.panels ?? {});
-    const wide = () => (narrow && desktop ? desktop : dock.toJSON()) as unknown as DockState;
+    function edited(next: LayoutNode) {
+        desktop = next;
+        arrangement.changed();
+    }
+    /** Looks for what the user moved, resized, opened or closed on the wide screen. */
+    function noticed() {
+        const now = screen();
+        if (!now || shape(now) === shown) return;
+        shown = shape(now);
+        keepShares();
+        edited(now);
+    }
     reset();
     const arrangement = connectArrangement(app,{
-        titles:() => new Map([...known.values()].map(e => [e.id,e.title])),
-        state:wide,
-        size:() => ({width:root.clientWidth || 1200,height:root.clientHeight || 800}),
+        titles,
+        // The screen has the exact end of a drag. It differs more if the window is too small for the shares.
+        state() { const now = narrow ? undefined : screen(); return now && shape(now) === shape(desktop) ? now : desktop; },
         /** From the server: another window, the code editor or an imported file. Panels that disappear keep unsaved input. */
-        apply(state) {
-            const next = state as unknown as ReturnType<typeof dock.toJSON>;
+        apply(next) {
+            desktop = next;
             if (narrow) {
-                // The tab strip follows, except for what the user opened or closed in it.
-                const before = kept();
-                desktop = next;
-                shown = shape(fromDock(wide()));
                 rearrange(() => {
                     changing = true;
                     try {
-                        for (const id of before) { const panel = kept().includes(id) ? undefined : dock.getPanel(id); if (panel && id !== sessionPanel.id) dock.removePanel(panel); }
-                        for (const id of kept()) if (!closed.has(id) && !dock.getPanel(id)) open(id,own.get(id),true);
+                        for (const panel of [...dock.panels]) if (panel.id !== sessionPanel.id && !groupOf(next,panel.id)) dock.removePanel(panel);
+                        for (const id of panelsOf(next)) if (!dock.getPanel(id)) open(id,own.get(id),true);
                     } finally { changing = false; }
                 });
                 settle();
@@ -138,30 +148,29 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             }
             rearrange(() => {
                 changing = true;
-                try { load(next); } catch { dock.clear(); } finally { changing = false; }
+                try { load(); } catch { dock.clear(); } finally { changing = false; }
                 open(sessionPanel.id);
             });
             if (active) dock.layout(root.clientWidth,root.clientHeight);
-            shown = shape(fromDock(wide()));
+            shown = shape(screen());
             settle();
         },
     });
-    shown = shape(fromDock(wide()));
+    shown = shape(screen());
 
     function resize() {
         if (!active || !root.clientWidth || !root.clientHeight) return;
         const next = root.clientWidth < 680;
+        if (!narrow) noticed();
         if (narrow !== next) {
-            // Keep the wide arrangement while the same panels share one tab strip.
             const ids = dock.panels.map(p => p.id), selected = dock.activePanel?.id;
-            if (next) { desktop = dock.toJSON(); closed.clear(); }
+            if (!next && selected) { const front = frontPanel(desktop,selected); if (shape(front) !== shape(desktop)) edited(front); }
             narrow = next;
             rearrange(() => {
                 changing = true;
                 try {
                     dock.clear();
-                    if (!narrow && desktop) load(desktop);
-                    for (const panel of [...dock.panels]) if (closed.has(panel.id)) dock.removePanel(panel);
+                    if (!narrow) load();
                     open(sessionPanel.id);
                     for (const id of ids) if (!dock.getPanel(id)) open(id,own.get(id));
                     if (selected) open(selected,own.get(selected));
@@ -169,6 +178,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             });
         }
         dock.layout(root.clientWidth,root.clientHeight);
+        // A panel at its smallest size takes another share now. That is not a change of the user.
+        if (!narrow) shown = shape(screen());
         settle();
     }
     const observer = new ResizeObserver(resize);
@@ -178,11 +189,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     dock.onDidLayoutChange(() => {
         if (changing || !active) return;
         settle();
-        const now = narrow ? shown : shape(fromDock(wide()));
-        if (now === shown) return;
-        shown = now;
-        if (!narrow) keepShares();
-        arrangement.changed();
+        if (!narrow) noticed();
     });
     return {
         open(id: string, at?: Scope) { if (at) parts.get(id)?.host.setScope(at,true); open(id,at); },
@@ -193,7 +200,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             // Not a change of the user: the place of such a panel stays in the saved arrangement.
             changing = true;
             try { for (const id of new Set([...parts.keys(),...dock.panels.map(panel => panel.id)])) if (!known.has(id)) remove(id); } finally { changing = false; }
-            if (!narrow) shown = shape(fromDock(wide()));
+            if (!narrow) shown = shape(screen());
             settle();
             arrangement.entries();
         },

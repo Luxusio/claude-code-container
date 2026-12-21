@@ -1,14 +1,13 @@
-import { adopt, fromDock, panelsOf, sameDocument, toDock, type DockState, type LayoutDocument } from "../../src/dashboard/domain/index.js";
+import { adopt, panelsOf, sameDocument, type LayoutDocument, type LayoutNode } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 
 /** The part of the dock this module needs. */
 export interface DockPort {
     /** Titles of the panels that exist here, by ID. */
     titles(): ReadonlyMap<string,string>;
-    state(): DockState;
-    /** Shows an arrangement without reporting it as a change of the user. */
-    apply(state: DockState): void;
-    size(): {width: number; height: number};
+    state(): LayoutNode | undefined;
+    /** Shows an arrangement without reporting it as a change of the user. It may name panels that do not exist here. */
+    apply(root: LayoutNode): void;
 }
 interface Item { id: string; revision: number; doc: LayoutDocument }
 
@@ -28,9 +27,8 @@ export function connectArrangement(app: App, dock: DockPort) {
         current = next;
         const titles = dock.titles();
         if (known?.id === next.id && sameDocument(known.doc.root,next.doc.root) && ![...absent].some(id => titles.has(id))) return;
-        const {width,height} = dock.size(), state = toDock(next.doc.root,titles,width,height);
         absent = new Set(away());
-        if (state) dock.apply(state);
+        if (panelsOf(next.doc.root).some(id => titles.has(id))) dock.apply(next.doc.root);
     }
     async function load() {
         const next = await latest();
@@ -40,7 +38,7 @@ export function connectArrangement(app: App, dock: DockPort) {
     async function write() {
         do {
             again = false;
-            const root = fromDock(dock.state()), base = current;
+            const root = dock.state(), base = current;
             if (!root) return;
             if (!base) {
                 // It could not be read before. Saving now would replace an arrangement that nobody has seen.
