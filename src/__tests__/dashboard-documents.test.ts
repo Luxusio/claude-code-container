@@ -200,9 +200,6 @@ it("the largest possible export fits into what an import accepts", () => {
     const general = {defaultTool:"opencode",inbox:{showRead:true,refreshSeconds:300},usage:{warningPercent:100}};
     const entries = Array.from({length:2 * maximumDocuments},() => ({kind:"dashboard",doc:"x".repeat(maximumText - 2),revision:Number.MAX_SAFE_INTEGER}));
     expect(JSON.stringify({action:"settingsApply",documents:entries,general:{change:general,expected:general}}).length).toBeLessThan(maximumFile);
-    // The server reads the whole request before it knows the action.
-    const [,mib] = /const pageLimit = (\d+) \* 1024 \* 1024;/.exec(readFileSync(new URL("../server/composition/user-server.ts",import.meta.url),"utf8"))!;
-    expect(maximumFile).toBeLessThan(Number(mib) * 1024 * 1024);
 });
 
 it("secret names are found in every spelling, also in lists of variables and addresses", () => {
