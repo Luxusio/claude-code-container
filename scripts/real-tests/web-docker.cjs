@@ -24,6 +24,7 @@ else if(a[0]==="inspect"&&c&&(a.includes(c.Id)||a.includes(c.Name)))console.log(
 else if(a[0]==="inspect"&&a[1]==="ccc")console.log("sha256:"+"1".repeat(64));
 else if(a[0]==="exec"&&c)process.exit(0);
 else{console.error("Error: No such object");process.exit(1)}`);
+    t.folder(".ccc/profiles/work/claude");
     const server = await t.serve(one);
     await server.api("projectOpen",{path:two});
     const {projects} = await server.api("projectList"), project = projects.find(p => p.name === "two");
@@ -31,6 +32,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url), l = s => page.locator(s);
     const dialog = async () => { await page.getByLabel("two에 새 세션").click(); await l("dialog select[name=runtime]").selectOption("codex"); await l("dialog select[name=environment]").selectOption("docker"); };
     const chosen = () => l('.environments select[data-key="project"] option:checked').textContent();
+    const shown = () => l('.environments select[data-key="profile"]').inputValue();
     const answered = () => /^container inspect a{64}$/m.test(t.content("docker.log"));
 
     for (let round = 0; round < 2; round++) {
@@ -44,6 +46,19 @@ else{console.error("Error: No such object");process.exit(1)}`);
         await l('.environments select[data-key="project"]').selectOption({label:"one"});
         await t.until(async () => await chosen() === "one","the own choice");
         if (!round) await l('[data-section="general"]').click();
+    }
+    // The container of the chosen profile, first in a panel that shows another one, then in a new page.
+    for (const fresh of [false,true]) {
+        if (fresh) { await l('[data-section="general"]').click(); await page.reload(); await l(".dot.running").first().waitFor(); }
+        await dialog();
+        await l("dialog select[name=profile]").selectOption("work");
+        await l("dialog .prepare").getByText(/work 프로필 컨테이너가 실행 중이 아닙니다/).waitFor();
+        const asked = page.waitForRequest(r => { const body = r.method() === "POST" && r.url().endsWith("/api") && r.postDataJSON(); return body?.action === "environmentState"; });
+        await l('dialog [data-action="environments"]').click();
+        await l("dialog").waitFor({state:"detached"});
+        assert.equal((await asked).postDataJSON().profile,"work");
+        await t.until(async () => await chosen() === "two" && await shown() === "work","the environments of the profile",8000);
+        await l('.environments [data-key="prepare"]').waitFor();
     }
     // Without the early answer the refused start offers the same.
     await page.route("**/api",route => route.request().postDataJSON()?.action === "environmentState" ? route.fulfill({status:409,contentType:"application/json",body:'{"code":"invalid","message":""}'}) : route.continue());

@@ -77,6 +77,12 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         external.delete(id);
         save();
     }
+    /** Takes back `open` when no terminal came out of it. */
+    function discard(id: string) {
+        registry.discard(id);
+        revoke(id);
+        save();
+    }
     const server = createServer(async (req, res) => {
         const authorization = req.headers.authorization ?? "";
         const key = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
@@ -169,7 +175,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         server.close();
         server.closeAllConnections();
     }
-    return {server, admin, registry, external: () => Array.from(external), close, save,
+    return {server, admin, registry, external: () => Array.from(external), close, discard, save,
         /** Identity for a terminal that this server starts itself. */
         open(provider: Provider, parent?: string) {
             const id = registry.open(provider, parent);

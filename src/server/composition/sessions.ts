@@ -225,7 +225,8 @@ export function createSessions(ports: SessionPorts) {
             if (error instanceof TerminalError && error.code === "unconfirmed") {
                 host.watch(id);
                 if (account) { const {started,failed} = account; void settleStart(owner,project.id,id,pid => pid === undefined ? failed() : started(pid)); }
-            } else { host.coordinator.close(id); account?.failed(); }
+            // Callers that wait for room try again and again, so a refusal must leave nothing in the lists.
+            } else { host.coordinator.discard(id); account?.failed(); }
             throw error;
         }
     }

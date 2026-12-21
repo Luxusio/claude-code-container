@@ -74,7 +74,7 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
     let projects: Project[] = [], list: List | undefined, state: State | undefined, failure = "", known = false;
     let review: (Review & {purpose: "stop" | "replace"}) | undefined, working = false;
     let left: Left[] = [], leaving: string | undefined, leftFailure = "";
-    let project = first.project, checkout = first.checkout, profile: string | undefined;
+    let project = first.project, checkout = first.checkout, profile = first.profile;
     const target = () => ({project,...(checkout ? {checkout} : {}),...(profile ? {profile} : {})});
     const view = add(root,"div","","environments");
     add(root,"style",css);
@@ -356,8 +356,8 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
             if (visible) void load(); else { turn++; clearTimeout(timer); }
         },
         setScope(scope) {
-            if (!scope.project || (scope.project === project && scope.checkout === checkout)) return;
-            project = scope.project; checkout = scope.checkout; profile = undefined; state = undefined; review = undefined; failure = "";
+            if (!scope.project || (scope.project === project && scope.checkout === checkout && (!scope.profile || scope.profile === profile))) return;
+            project = scope.project; checkout = scope.checkout; profile = scope.profile; state = undefined; review = undefined; failure = "";
             if (visible) void load(); else turn++;
         },
         dispose() { disposed = true; turn++; clearTimeout(timer); unsubscribe(); root.replaceChildren(); },

@@ -57,5 +57,6 @@ Docker 세션은 그 작업 사본과 프로필의 컨테이너가 이미 실행
 - `scripts/real-tests/web-local.cjs`: 세션 3개, 한글 조합, 창 두 개, 서버 교체, 브라우저 강제 종료, 이미지 두 장, 터미널 소유자 유실
 - `scripts/real-tests/web-panels.cjs`: 파일, 외부 변경, 늦은 응답, 배치, 좁은 화면, 전송량·메모리·요청 수
 - `scripts/real-tests/web-faults.cjs`: 포트를 차지한 다른 프로그램, 새로고침과 복제한 탭, 늦은 응답, 가려진 터미널, 위험한 붙여넣기, 두 프로그램이 바꾼 파일
-- `scripts/real-tests/web-docker.cjs`: 새 세션 창에서 실행 환경으로 이동, 이미지가 오래된 컨테이너에서 에이전트 시작 (대역 docker)
+- `scripts/real-tests/web-room.cjs`: 세션 기록이 가득 찬 동안 자동화가 기다리고 목록에 아무것도 남기지 않음, 세션 제거 후 시작 (3분)
+- `scripts/real-tests/web-docker.cjs`: 새 세션 창에서 고른 프로젝트와 프로필의 실행 환경으로 이동, 이미지가 오래된 컨테이너에서 에이전트 시작 (대역 docker)
 - `scripts/real-tests/web-extensions.cjs`: 여러 폴더, Extension 화면과 실행 환경, 설정 주소

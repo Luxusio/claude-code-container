@@ -29,15 +29,19 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
         if (!target || !visible(caller, target, sessions)) throw new Error("Unknown session");
         return target;
     }
+    function forget(session: Session) {
+        sessions.splice(sessions.indexOf(session), 1);
+        for (let i = notices.length; i--;) if (notices[i].session === session.id) notices.splice(i, 1);
+        for (const other of sessions) other.peers = other.peers.filter(peer => peer !== session.id);
+    }
     function create(provider: string, phase: "open" | "running", parent?: string) {
         if (!isProvider(provider)) throw new Error("Invalid provider");
         const active = (s: Session) => s.phase === "open" || s.phase === "running" || s.phase === "cancelling";
         if (sessions.length >= 256) {
             // Forget the oldest finished session that nothing active still belongs to.
-            const old = sessions.findIndex(s => !active(s) && !sessions.some(child => child.parent === s.id && active(child)));
-            if (old < 0) throw new Error("Session capacity reached");
-            const [gone] = sessions.splice(old, 1);
-            for (let i = notices.length; i--;) if (notices[i].session === gone.id) notices.splice(i, 1);
+            const old = sessions.find(s => !active(s) && !sessions.some(child => child.parent === s.id && active(child)));
+            if (!old) throw new Error("Session capacity reached");
+            forget(old);
         }
         const session: Session = {id: host.id(), provider, parent, phase, inbox: [], retrieved: 0, peers: []};
         sessions.push(session);
@@ -116,6 +120,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
         },
         /** `parent` records who created the terminal. It grants nothing to sessions outside this project. */
         open: (provider: string, parent?: string) => create(provider, "open", parent).id,
+        /** For a session whose terminal was never opened. A closed one stays in the lists and counts. */
+        discard: (id: string) => forget(lookup(undefined, id)),
         close(id: string) {
             const session = lookup(undefined, id);
             if (session.phase === "open") {

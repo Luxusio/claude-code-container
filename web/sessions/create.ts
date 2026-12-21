@@ -52,7 +52,7 @@ export async function createSession(app: App, projectId: string, like?: Session)
     const containers = new Map<string,string | undefined>(), place = () => JSON.stringify([checkout.value,profile.value]);
     const prepare = h("div",{class:"line prepare",hidden:true},h("span",{}),h("button",{type:"button",class:"plain",data:{action:"environments"},onclick:() => {
         prepare.closest("dialog")!.close();
-        app.open("environments",{project:projectId,checkout:checkout.value});
+        app.open("environments",{project:projectId,checkout:checkout.value,profile:profile.value});
     }},"실행 환경 열기"));
     // Looking at logins takes a moment, so only for a choice that needs it. Without an answer the profile chooses.
     let connected: Accounts | undefined, looking = false;
