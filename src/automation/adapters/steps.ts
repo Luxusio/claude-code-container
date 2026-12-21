@@ -8,6 +8,10 @@ import type { ExtensionService } from "../../server/presentation/services.js";
 export const builtin = "automation";
 const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = randomUUID();
 interface Start { checkout?: string; checkouts?: string[]; environment: "local" | "docker"; runtime: "shell" | "claude" | "codex" | "antigravity"; profile?: string; prompt?: string }
+const full: Record<string,string | undefined> = {
+    limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 종료하면 시작합니다.",
+    "history-full":"세션 기록이 가득 찼습니다. 필요 없는 보관한 세션을 제거하면 시작합니다.",
+};
 const projectOf = (context: StepContext) => {
     if (!context.project) throw new ServerError("invalid","이 단계에는 프로젝트가 필요합니다. 자동화에서 프로젝트를 선택하세요.");
     return context.project;
@@ -16,10 +20,6 @@ const projectOf = (context: StepContext) => {
 /** Steps that work in the project of their run. */
 export const inProject: ReadonlySet<string> = new Set(["session.start","repository.prepare","git.summary"]);
 
-const full: Record<string,string | undefined> = {
-    limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 종료하면 시작합니다.",
-    "history-full":"세션 기록이 가득 찼습니다. 필요 없는 보관한 세션을 제거하면 시작합니다.",
-};
 /** Steps that use other parts of CCC. They go through the same services as the page. */
 export function builtinSteps({projects,sessions,services}: FeatureContext, now: () => number): AutomationStep[] {
     const result = (s: {id: string; project: string; refs: object}, input: Start) =>
