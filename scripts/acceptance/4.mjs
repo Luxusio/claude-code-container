@@ -103,16 +103,16 @@ await sandbox(async t => {
         await serve(); await open();
         let shots = 0;
         picture = async name => { if (pictures) await page.screenshot({path:join(pictures,String(++shots).padStart(2,"0") + "-" + name + ".png")}); };
-        const l = selector => page.locator(selector), panel = () => l('[data-panel="git"]'), sheet = () => l(".g-sheet");
+        const l = selector => page.locator(selector), panel = () => l('[data-panel="git"]'), sheet = () => l(".git-sheet");
         const show = async id => { await l(`.tree [data-key="s:${id}"]`).click(); await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,"s:" + id); };
-        const button = name => panel().getByRole("button",{name,exact:true}), row = name => panel().locator(".g-work .g-row",{hasText:name});
+        const button = name => panel().getByRole("button",{name,exact:true}), row = name => panel().locator(".git-work .git-row",{hasText:name});
         async function press(name) { await sheet().getByRole("button",{name,exact:true}).click(); await sheet().waitFor({state:"detached"}); }
         const tab = async name => { const it = panel().getByRole("tab",{name,exact:true}); if (await it.isVisible()) await it.click(); };
         async function branchMenu(name, item) {
             await tab("브랜치");
-            const remote = panel().locator(".g-refs .g-group",{hasText:"원격 브랜치"});
+            const remote = panel().locator(".git-refs .git-group",{hasText:"원격 브랜치"});
             if ((await remote.textContent()).startsWith("▸")) await remote.click();
-            const it = panel().locator(".g-refs .g-row").filter({has:page.locator(".name",{hasText:new RegExp("^(● )?" + name + "$")})});
+            const it = panel().locator(".git-refs .git-row").filter({has:page.locator(".name",{hasText:new RegExp("^(● )?" + name + "$")})});
             await it.hover(); await it.getByRole("button",{name:"메뉴"}).click();
             await page.getByRole("menuitem",{name:item}).click();
         }
@@ -198,14 +198,14 @@ await sandbox(async t => {
             assert.equal(await say(docker,"sed -i 's/^line 9$/line 9 from docker/' login.txt; echo todo > notes.txt; echo ok"),"ok");
             const state = await both();
             await l('[data-tool="git"]').click();
-            await panel().locator(".g-bar .g-branch",{hasText:"feature/login"}).waitFor();
+            await panel().locator(".git-bar .git-branch",{hasText:"feature/login"}).waitFor();
             await row("login.txt").click();
-            for (const text of ["line 3 from host","line 9 from docker"]) await panel().locator(".g-code .plus",{hasText:text}).waitFor();
+            for (const text of ["line 3 from host","line 9 from docker"]) await panel().locator(".git-code .plus",{hasText:text}).waitFor();
             await row("notes.txt").waitFor();
             await picture("same-changes");
             // Staged in the page, then asked in both shells.
             await row("login.txt").hover(); await row("login.txt").getByRole("button",{name:"스테이징"}).click();
-            await panel().locator(".g-group",{hasText:"스테이징됨 1"}).waitFor();
+            await panel().locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
             assert.equal(await say(docker,"git diff --cached --name-only"),"login.txt");
             return state + ", then " + await both() + " after staging in the page";
         },joined);
@@ -216,21 +216,21 @@ await sandbox(async t => {
             const profile = at(".ccc/profiles/default/claude"), before = git(folder,"rev-parse","HEAD");
             put(join(profile,"ai.sh"),"while [ ! -f ~/.claude/go ]; do sleep 0.1; done\necho 'from the AI' > ai.txt\ngit add ai.txt\necho done > ~/.claude/went\n");
             await say(docker,"sh ~/.claude/ai.sh > /dev/null 2>&1 & echo ok");
-            await panel().locator(".g-commit textarea").fill("로그인 두 줄");
+            await panel().locator(".git-commit textarea").fill("로그인 두 줄");
             await button("커밋…").click();
             await sheet().getByText("커밋할 파일 1").waitFor();
             put(join(profile,"go"),"");
             await until(() => existsSync(join(profile,"went")),"the AI stages its file");
             await sheet().getByRole("button",{name:"커밋",exact:true}).click();
             await sheet().getByText("새로 포함됨 A ai.txt").waitFor();
-            await sheet().locator(".g-change .plus",{hasText:"from the AI"}).waitFor();
+            await sheet().locator(".git-change .plus",{hasText:"from the AI"}).waitFor();
             await picture("ai-staged");
             assert.equal(git(folder,"rev-parse","HEAD"),before);
             // The user does not want that file in this commit.
             await sheet().getByRole("button",{name:"닫기",exact:true}).click();
             await row("ai.txt").hover(); await row("ai.txt").getByRole("button",{name:"스테이징 해제"}).click();
-            await panel().locator(".g-group",{hasText:"스테이징됨 1"}).waitFor();
-            assert.equal(await panel().locator(".g-commit textarea").inputValue(),"로그인 두 줄");
+            await panel().locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
+            assert.equal(await panel().locator(".git-commit textarea").inputValue(),"로그인 두 줄");
             await button("커밋…").click();
             await sheet().getByText("커밋할 파일 1").waitFor();
             await press("커밋");
@@ -250,14 +250,14 @@ await sandbox(async t => {
             await panel().getByText("병합 진행 중").waitFor();
             assert.equal(await say(docker,"git diff --name-only --diff-filter=U; git ls-files -u | wc -l"),"login.txt3");
             await row("login.txt").first().click();
-            const text = panel().locator(".g-conflict textarea");
-            await panel().locator(".g-conflict").getByRole("button",{name:"둘 다"}).click();
+            const text = panel().locator(".git-conflict textarea");
+            await panel().locator(".git-conflict").getByRole("button",{name:"둘 다"}).click();
             await text.fill((await text.inputValue()).replace("line 3 from host\nline 3 from colleague","line 3 from host and colleague"));
             await panel().getByText("남은 충돌 표시 없음").waitFor();
             await picture("conflict");
             await button("이 내용으로 해결").click();
-            await panel().locator(".g-op").getByText("충돌 없음").waitFor();
-            await panel().locator(".g-op").getByRole("button",{name:"계속"}).click();
+            await panel().locator(".git-op").getByText("충돌 없음").waitFor();
+            await panel().locator(".git-op").getByRole("button",{name:"계속"}).click();
             await press("계속");
             await until(() => git(folder,"log","-1","--format=%P") === ours + " " + theirs,"merge commit");
             assert.equal(readFileSync(join(folder,"login.txt"),"utf8"),lines({3:"line 3 from host and colleague",9:"line 9 from docker"}));
@@ -291,7 +291,7 @@ await sandbox(async t => {
         }
         /** Opens the work again as after a crash. */
         async function back() { await serve(); await open(); await show(docker); if (!await panel().isVisible()) await l('[data-tool="git"]').click(); }
-        const stopped = async () => { const text = panel().locator(".g-op"); await text.getByText("Rebase 진행 중").waitFor({timeout:20000}); assert.match(await text.textContent(),/1\/2.*six from host.*충돌 1개/); };
+        const stopped = async () => { const text = panel().locator(".git-op"); await text.getByText("Rebase 진행 중").waitFor({timeout:20000}); assert.match(await text.textContent(),/1\/2.*six from host.*충돌 1개/); };
 
         let alike;
         const aborted = await clause("First rebase: browser and server die at the conflict, the new page shows it, and abort restores everything","real",async () => {
@@ -308,7 +308,7 @@ await sandbox(async t => {
             await picture("rebase-after-crash");
             assert.match(await say(docker,"git status | head -1"),/rebase in progress/);
             await both();
-            await panel().locator(".g-op").getByRole("button",{name:"중단"}).click();
+            await panel().locator(".git-op").getByRole("button",{name:"중단"}).click();
             await sheet().getByText(/^되돌아가는 파일/).waitFor();
             await picture("abort");
             await press("중단");
@@ -332,18 +332,18 @@ await sandbox(async t => {
             await crash();
             assert(alive(busy),"Git goes on without the server");
             await back();
-            await panel().locator(".g-op").getByText("Git 실행 중").waitFor({timeout:20000});
-            assert.equal(await panel().locator(".g-op button").count(),0,"neither continue nor abort is offered while Git works");
+            await panel().locator(".git-op").getByText("Git 실행 중").waitFor({timeout:20000});
+            assert.equal(await panel().locator(".git-op button").count(),0,"neither continue nor abort is offered while Git works");
             await picture("git-still-running");
             put(at("release"),""); await stopped(); rmSync(hook);
             await row("login.txt").first().click();
-            const text = panel().locator(".g-conflict textarea");
-            await panel().locator(".g-conflict").getByRole("button",{name:"둘 다"}).click();
+            const text = panel().locator(".git-conflict textarea");
+            await panel().locator(".git-conflict").getByRole("button",{name:"둘 다"}).click();
             await text.fill((await text.inputValue()).replace("line 6 from colleague\nline 6 from host","line 6 from both"));
             await picture("rebase-conflict");
             await button("이 내용으로 해결").click();
-            await panel().locator(".g-op").getByText("충돌 없음").waitFor();
-            await panel().locator(".g-op").getByRole("button",{name:"계속"}).click();
+            await panel().locator(".git-op").getByText("충돌 없음").waitFor();
+            await panel().locator(".git-op").getByRole("button",{name:"계속"}).click();
             await press("계속");
             await until(() => git(folder,"branch","--show-current") === "feature/login","rebase over");
             assert.equal(git(folder,"log","--format=%s",upstream + "..HEAD"),"file from docker\nsix from host");
@@ -352,14 +352,14 @@ await sandbox(async t => {
             assert.equal(git(folder,"status","--porcelain"),"?? ai.txt\n?? notes.txt");
             assert.deepEqual(await processes(),alike);
             await l('[data-tool="git"]').click().catch(() => undefined);
-            await tab("기록"); await panel().locator(".g-graph .subject",{hasText:"file from docker"}).first().waitFor();
+            await tab("기록"); await panel().locator(".git-graph .subject",{hasText:"file from docker"}).first().waitFor();
             await picture("done");
             return "both commits once, on top of the new develop, with the text of the page. " + await both();
         },prepared);
 
         await clause("The other repository was never touched","real",async () => {
             await panel().getByLabel("저장소",{exact:true}).selectOption({label:"shop — main · 변경 3"});
-            await panel().locator(".g-bar .g-branch",{hasText:"main"}).waitFor();
+            await panel().locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
             await tab("변경"); await row("cart.txt").waitFor();
             await picture("other-repository");
             assert.deepEqual(record(shop),untouched);

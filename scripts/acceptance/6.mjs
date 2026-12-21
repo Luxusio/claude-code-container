@@ -116,8 +116,8 @@ await sandbox(async t => {
         const l = s => page.locator(s), auto = l(".auto"), press = name => auto.getByRole("button",{name,exact:true}).first().click();
         const show = id => l(`aside [data-key="v:${id}"]`).click();
         const settings = async (section, tab) => { await l("#settings").click(); await l(`[data-section="${section}"]`).click(); if (tab) await page.getByRole("tab",{name:tab,exact:true}).click(); };
-        const issues = l(".ccc-integrations section:not([hidden])"), item = text => issues.locator(".item").filter({hasText:text}).first();
-        const notice = text => l("article.g-card").filter({hasText:text}).first();
+        const issues = l(".ccc-integrations section:not([hidden])"), item = text => issues.locator(".ig-item").filter({hasText:text}).first();
+        const notice = text => l("article.dash-card").filter({hasText:text}).first();
         const accept = async () => { await l("dialog button[type=submit]").click(); await l("dialog").waitFor({state:"detached"}); };
         /** Opens one run of the main rule in the page. */
         async function openRun(key) {
@@ -166,7 +166,7 @@ await sandbox(async t => {
         });
         async function addSolution(name, match) {
             await issues.getByRole("button",{name:"솔루션 추가"}).click();
-            const card = l(".ccc-integrations section:not([hidden]) > .card").last();
+            const card = l(".ccc-integrations section:not([hidden]) > .ig-card").last();
             await card.getByLabel("솔루션",{exact:true}).fill(name);
             await card.getByLabel(/fixVersions 값/).fill(match);
             await card.getByLabel(/^프로젝트/).selectOption({label:"app"});
@@ -344,29 +344,29 @@ await sandbox(async t => {
         });
 
         // 7. The user commits the work of AB-1. The answers get lost -------------------------------------------------
-        const panel = l('[data-panel="git"]'), sheet = panel.locator(".g-sheet"), copy = join(home,"app--feature-AB-1");
+        const panel = l('[data-panel="git"]'), sheet = panel.locator(".git-sheet"), copy = join(home,"app--feature-AB-1");
         const count = () => Number(git(copy,"rev-list","--count","develop..HEAD"));
         async function openWork(key) {
             const {session} = (await records())[key];
             await l(`.tree [data-key="s:${session}"]`).click();
             await l(center + " .stage").waitFor();
             if (!await panel.isVisible()) await l('[data-tool="git"]').click();
-            await panel.locator(".g-branch").filter({hasText:"feature/" + key}).waitFor();
+            await panel.locator(".git-branch").filter({hasText:"feature/" + key}).waitFor();
         }
         /** The narrow panel shows changes and history one at a time. */
         async function history(subject) {
             await panel.getByRole("tab",{name:"기록",exact:true}).click();
-            const row = panel.locator(".g-graph .subject",{hasText:subject});
+            const row = panel.locator(".git-graph .subject",{hasText:subject});
             await row.first().waitFor();
             assert.equal(await row.count(),1);
             await panel.getByRole("tab",{name:"변경",exact:true}).click();
         }
         async function commit(file, message) {
-            const row = panel.locator(".g-work .g-row",{hasText:file});
+            const row = panel.locator(".git-work .git-row",{hasText:file});
             await row.hover();
             await row.getByRole("button",{name:"스테이징",exact:true}).click();
             await until(() => git(copy,"diff","--cached","--name-only") === file,"staged " + file);
-            await panel.locator(".g-commit textarea").fill(message);
+            await panel.locator(".git-commit textarea").fill(message);
             await panel.getByRole("button",{name:"커밋…"}).click();
             await sheet.getByText("커밋할 파일 1").waitFor();
             await sheet.getByRole("button",{name:"커밋",exact:true}).click();
@@ -374,7 +374,7 @@ await sandbox(async t => {
         await clause("git-screen","the Git panel is readable after the Inbox was used in the same page (no control is cut off)",["next-day"],async () => {
             await openWork("AB-1");
             await shot("10-git");
-            const cut = await panel.locator(".g-bar button:visible, .g-commit button:visible").evaluateAll(all => all.filter(b => b.scrollWidth > b.clientWidth + 1 && getComputedStyle(b).textOverflow !== "ellipsis").map(b => b.textContent + " " + b.clientWidth + "/" + b.scrollWidth + " px"));
+            const cut = await panel.locator(".git-bar button:visible, .git-commit button:visible").evaluateAll(all => all.filter(b => b.scrollWidth > b.clientWidth + 1 && getComputedStyle(b).textOverflow !== "ellipsis").map(b => b.textContent + " " + b.clientWidth + "/" + b.scrollWidth + " px"));
             assert.equal(cut.join(", "),"","controls narrower than their text");
         });
         await clause("commit-lost","the answer of a commit is lost on the way: one commit, the page says so and sends nothing again",["next-day"],async () => {
@@ -387,13 +387,13 @@ await sandbox(async t => {
                 await route.fetch(); await route.abort("connectionreset");
             });
             await commit("result.txt","AB-1 결과");
-            await sheet.getByText(/결과를 받지 못했습니다/).waitFor({timeout:15000});
+            await panel.getByText(/연결이 끊겼지만 커밋된 것을 확인했습니다/).waitFor({timeout:15000});
             await shot("11-commit-lost");
             await t.delay(1500);
             await page.unroute("**/api");
             assert.deepEqual([sent,count()],[1,1]);
-            await sheet.getByRole("button",{name:"닫기"}).click();
-            // What the user would press next finds nothing left to commit.
+            // What the user would press next finds nothing left to commit, and no message for it.
+            assert.deepEqual([await sheet.count(),await panel.locator(".git-commit textarea").inputValue()],[0,""]);
             assert(await panel.getByRole("button",{name:"커밋…"}).isDisabled(),"nothing is staged any more");
             await shot("12-commit-after");
             await history("AB-1 결과");
@@ -434,7 +434,7 @@ await sandbox(async t => {
             await show("inbox");
             await notice("AB-1 병합 요청을 만들까요?").waitFor();
             await shot("13a-inbox-after-git");
-            const places = await l("article.g-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
+            const places = await l("article.dash-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
             assert(places.every(([x],i) => x === places[0][0] && (!i || places[i][1] > places[i - 1][1])),"cards at [x, y, width]: " + JSON.stringify(places));
         });
         await clause("restart-approval","server killed while the approval is open, second night: the same approval, no merge request yet",["place-free"],async () => {
@@ -451,7 +451,7 @@ await sandbox(async t => {
             await show("inbox");
             const card = notice("AB-1 병합 요청을 만들까요?");
             await shot("13-approval");
-            await card.locator(".g-actions button.main").first().click();
+            await card.locator(".dash-actions button.main").first().click();
             await until(() => posts() === 1,"creation");
             await settled({"AB-1":"unconfirmed"},"unclear merge request");
             assert.deepEqual([lab.merges.length,posts()],[1,1]);
@@ -465,7 +465,7 @@ await sandbox(async t => {
             assert.equal(posts(),1);
             lab.faults.length = 0;
             await show("inbox");
-            await l("article.g-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
+            await l("article.dash-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
             await settled({"AB-1":"done"},"finished run");
             const step = (await state())["AB-1"].steps.at(-1).activity;
             assert.deepEqual([lab.merges.length,posts(),lab.merges[0].source,lab.merges[0].target,step.how,step.output.requests[0].id],[1,1,"feature/AB-1","develop","reconciled","1"]);
@@ -488,7 +488,7 @@ await sandbox(async t => {
             await page.keyboard.press("Control+d");
             await settled({"AB-2":"approval"},"approval of AB-2");
             await show("inbox");
-            await notice("AB-2 병합 요청을 만들까요?").locator(".g-actions button.main").first().click();
+            await notice("AB-2 병합 요청을 만들까요?").locator(".dash-actions button.main").first().click();
             await settled({"AB-2":"done"},"finished AB-2");
             assert.deepEqual([lab.merges.length,posts()],[2,2]);
         });

@@ -72,15 +72,15 @@ await sandbox(async t => {
     context.on("request",r => { if (/^(http|ws)/.test(r.url())) hosts.add(new URL(r.url()).hostname); });
     const page = await t.page(context,server.url), l = (selector, options) => page.locator(selector,options);
     page.setDefaultTimeout(15000);
-    const panel = l('[data-panel="git"]'), sheet = l(".g-sheet"), alert = l("#alert");
-    const row = name => panel.locator(".g-work .g-row[role=option]",{hasText:name}), group = text => panel.locator(".g-work .g-group",{hasText:text});
-    const reference = name => panel.locator(".g-refs .g-row[role=option]",{hasText:name}), subject = text => panel.locator(".g-graph .subject",{hasText:text});
+    const panel = l('[data-panel="git"]'), sheet = l(".git-sheet"), alert = l("#alert");
+    const row = name => panel.locator(".git-work .git-row[role=option]",{hasText:name}), group = text => panel.locator(".git-work .git-group",{hasText:text});
+    const reference = name => panel.locator(".git-refs .git-row[role=option]",{hasText:name}), subject = text => panel.locator(".git-graph .subject",{hasText:text});
     /** All changed lines of the open diff and the number of its parts. Only rows in view exist, so this scrolls like a user. */
-    const diff = () => panel.locator(".g-code").evaluate(async code => {
+    const diff = () => panel.locator(".git-code").evaluate(async code => {
         const rows = new Map(), next = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
         for (let top = 0;; top += code.clientHeight / 2) {
             code.scrollTop = top; await next();
-            for (const r of code.querySelectorAll(".g-row")) rows.set(parseInt(r.style.top),r.classList.contains("hunk") ? "@@" : (r.querySelector("b")?.textContent ?? "") + (r.querySelector(".text")?.textContent ?? ""));
+            for (const r of code.querySelectorAll(".git-row")) rows.set(parseInt(r.style.top),r.classList.contains("hunk") ? "@@" : (r.querySelector("b")?.textContent ?? "") + (r.querySelector(".text")?.textContent ?? ""));
             if (top + code.clientHeight >= code.scrollHeight) break;
         }
         code.scrollTop = 0; await next();
@@ -88,7 +88,7 @@ await sandbox(async t => {
     });
     const shows = (expected, what) => t.until(async () => JSON.stringify(await diff()) === JSON.stringify(expected),what).catch(async () => assert.deepEqual(await diff(),expected,what));
     const tab = name => panel.getByRole("tab",{name}).click();
-    const line = (kind, text) => panel.locator(".g-code ." + kind,{hasText:text}).locator(".gutter");
+    const line = (kind, text) => panel.locator(".git-code ." + kind,{hasText:text}).locator(".gutter");
     const tool = async id => { await l(`[data-tool="${id}"]`).click(); await l(`[data-panel="${id}"]`).waitFor(); };
     let shots = 0;
     const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,String(++shots).padStart(2,"0") + "-" + name + ".png")}); };
@@ -182,19 +182,19 @@ await sandbox(async t => {
     });
     const seen = await clause("The Git diff beside the shell shows exactly these changes",async () => {
         await tool("git");
-        await panel.locator(".g-bar .g-branch",{hasText:"main"}).waitFor();
+        await panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
         await group("작업 중 2").waitFor(); await group("새 파일 1").waitFor();
         for (const name of ["Fetch","Pull","Push"]) assert(await panel.getByRole("button",{name,exact:true}).isDisabled(),name + " without a remote");
         await row("README.md").click();
-        await panel.locator(".g-code .plus",{hasText:"- 세금"}).waitFor();
+        await panel.locator(".git-code .plus",{hasText:"- 세금"}).waitFor();
         await row("cart.js").click();
-        await panel.locator(".g-code .plus",{hasText:"TAX = 0.1"}).waitFor();
+        await panel.locator(".git-code .plus",{hasText:"TAX = 0.1"}).waitFor();
         await shows(["@@",...tax,"@@","+" + guard,"+" + debug,...sum,"@@","+" + discount],"the diff of cart.js");
         await picture("diff");
         return "2 changed files and 1 new one, cart.js in 3 parts";
     },changed);
     const staged = await clause("One part and single lines of the same file are staged, a wrong line is taken back",async () => {
-        await panel.locator(".g-code .hunk",{hasText:"@@ -1,"}).getByRole("button",{name:"이 부분 스테이징"}).click();
+        await panel.locator(".git-code .hunk",{hasText:"@@ -1,"}).getByRole("button",{name:"이 부분 스테이징"}).click();
         await group("스테이징됨 1").waitFor();
         assert.equal(raw("show",":src/cart.js"),byShell,"only the first part");
         // The diff is read again, now with the two parts that are left.
@@ -205,7 +205,7 @@ await sandbox(async t => {
         await shows(["@@","+" + discount],"the staged lines leave the diff");
         assert.equal(raw("show",":src/cart.js"),swap(edited,discount + "\n",""));
         await row("cart.js").first().click();
-        await panel.locator(".g-diff .note",{hasText:"스테이징됨"}).waitFor();
+        await panel.locator(".git-diff .note",{hasText:"스테이징됨"}).waitFor();
         await line("plus","debug").click();
         await panel.getByRole("button",{name:"선택한 1줄 스테이징 해제"}).click();
         await shows(["@@",...tax,"@@","+" + guard,...sum],"the line leaves the staged diff");
@@ -216,7 +216,7 @@ await sandbox(async t => {
     },seen);
     let partial;
     const committed = await clause("The commit holds exactly the chosen lines, the rest is still an uncommitted change",async () => {
-        await panel.locator(".g-commit textarea").fill("세금과 빈 장바구니 처리");
+        await panel.locator(".git-commit textarea").fill("세금과 빈 장바구니 처리");
         await panel.getByRole("button",{name:"커밋…"}).click();
         await sheet.getByText("커밋할 파일 1").waitFor();
         await sheet.getByText("김 신입 <new@example.org>").waitFor();
@@ -234,9 +234,9 @@ await sandbox(async t => {
         await tab("기록");
         await subject("처음 버전").waitFor();
         await subject("세금과 빈 장바구니 처리").click();
-        await panel.locator(".g-detail code",{hasText:partial}).waitFor();
+        await panel.locator(".git-detail code",{hasText:partial}).waitFor();
         await row("cart.js").click();
-        await panel.locator(".g-code .plus",{hasText:"TAX = 0.1"}).waitFor();
+        await panel.locator(".git-code .plus",{hasText:"TAX = 0.1"}).waitFor();
         await shows(["@@",...tax,"@@","+" + guard,...sum],"the diff of the commit");
         await picture("history");
         return "both commits, and the new one with its author, ID and lines";
@@ -246,19 +246,19 @@ await sandbox(async t => {
         await group("작업 중 2").waitFor();
         await t.delay(500);
         await picture("back-from-history");
-        if (!await panel.locator(".g-diff").isVisible()) return "it is closed";
-        const lines = await diff(), title = await panel.locator(".g-diff .g-head").innerText();
+        if (!await panel.locator(".git-diff").isVisible()) return "it is closed";
+        const lines = await diff(), title = await panel.locator(".git-diff .git-head").innerText();
         assert(!lines.includes(tax[1]),"Under the working changes the panel still shows committed lines as changes of src/cart.js (" + tax[1] + ") and does not say that they belong to a commit. Heading: " + title.replace(/\s+/g," "));
         return "it shows the working file";
     },history);
     const branched = await clause("A new branch takes the uncommitted changes along",async () => {
         const before = state();
-        await panel.locator(".g-bar .g-branch").click();
+        await panel.locator(".git-bar .git-branch").click();
         await page.getByRole("menuitem",{name:"새 브랜치"}).click();
         await sheet.getByLabel("브랜치 이름").fill("feature/discount");
         await sheet.getByLabel("만든 뒤 전환").check();
         await confirm("만들기","new-branch");
-        await panel.locator(".g-bar .g-branch",{hasText:"feature/discount"}).waitFor();
+        await panel.locator(".git-bar .git-branch",{hasText:"feature/discount"}).waitFor();
         assert.deepEqual(state(),{...before,branch:"feature/discount"});
         assert.equal(file("src/cart.js"),edited);
         assert.match(await type("git branch --show-current"),/^feature\/discount$/m);
@@ -275,19 +275,19 @@ await sandbox(async t => {
         await tool("git"); await tab("변경");
         await row("cart.js").click();
         await shows(["@@","+" + discount],"only the last part is left");
-        const stage = async () => { await row("cart.js").hover(); await row("cart.js").getByRole("button",{name:"스테이징"}).click(); await group("스테이징됨 1").or(panel.locator(".g-notice.error")).first().waitFor(); };
+        const stage = async () => { await row("cart.js").hover(); await row("cart.js").getByRole("button",{name:"스테이징"}).click(); await group("스테이징됨 1").or(panel.locator(".git-notice.error")).first().waitFor(); };
         await stage();
         // The panel looks for changes every few seconds. Until then it may refuse the file that was just saved, and says so.
-        const refused = await panel.locator(".g-notice.error").isVisible();
+        const refused = await panel.locator(".git-notice.error").isVisible();
         if (refused) {
-            await panel.locator(".g-notice").getByText("확인한 뒤 저장소가 바뀌었습니다.").waitFor();
+            await panel.locator(".git-notice").getByText("확인한 뒤 저장소가 바뀌었습니다.").waitFor();
             assert.equal(git("diff","--cached","--name-only"),"");
             await picture("refused");
             await t.delay(1000);
             await stage();
         }
         await group("스테이징됨 1").waitFor();
-        await panel.locator(".g-commit textarea").fill("할인 추가");
+        await panel.locator(".git-commit textarea").fill("할인 추가");
         await panel.getByRole("button",{name:"커밋…"}).click();
         await sheet.getByText("커밋할 파일 1").waitFor();
         await confirm("커밋");
@@ -300,7 +300,7 @@ await sandbox(async t => {
     const back = await clause("Changing back to main changes the file on disk and in the open editor, and keeps the uncommitted files",async () => {
         await menu("main","이 브랜치로 전환");
         await confirm("전환","switch");
-        await panel.locator(".g-bar .g-branch",{hasText:"main"}).waitFor();
+        await panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
         assert.deepEqual([git("branch","--show-current"),file("src/cart.js")],["main",chosen]);
         assert.equal(raw("status","--porcelain")," M README.md\n?? notes.txt\n");
         await tool("editor");

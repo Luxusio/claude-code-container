@@ -140,7 +140,7 @@ await sandbox(async t => {
     /** Right click on the working copy in the Git panel. Before its state has arrived the panel has no menu. */
     const gitMenu = async () => {
         await page.waitForFunction(() => { const b = [...document.querySelectorAll('[data-panel="git"] button')].find(e => e.textContent === "main"); return b && !b.disabled; });
-        await l(".g-refs [role=option]",{hasText:"● app"}).first().click({button:"right"});
+        await l(".git-refs [role=option]",{hasText:"● app"}).first().click({button:"right"});
         await page.getByRole("menuitem").first().waitFor();
         return page.getByRole("menuitem",{name:"메모 남기기"});
     };
@@ -514,6 +514,7 @@ await sandbox(async t => {
         await show(shell);
         await t.delay(1000);
         const open = await tab(board).count();
+        await picture("on-again-before-reload"); await same(placed,"before a reload"); assert.equal(open,1,"open before a reload");
         await page.reload();
         await t.delay(1500);
         await picture("on-again");
