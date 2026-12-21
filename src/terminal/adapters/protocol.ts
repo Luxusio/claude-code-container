@@ -9,6 +9,8 @@ const holder = {...target,client:z.uuid()};
 /** Requests a web server may send to the terminal owner. */
 export const requests = {
     hello:z.strictObject({}),
+    /** Ends an owner that holds no running session, so that another version can take over. */
+    retire:z.strictObject({}),
     list:z.strictObject({project:text}),
     start:z.strictObject({
         project:text, client:z.uuid(), size:z.strictObject(size), label:z.string().regex(/^[^\u0000-\u001f\u007f]{1,120}$/),

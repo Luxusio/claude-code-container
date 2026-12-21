@@ -1,0 +1,159 @@
+// The server section of the settings page in a real Chromium: update notice, restart, a held update.
+//   PW=<playwright-core> BIN=<chromium> [SHOTS=<folder>] node scripts/real-tests/system-panel.mjs
+// Runs a copy of the built dist in a temporary HOME. The start-at-login switch is only read here,
+// because it would reach the real launchd. src/__tests__/system-login.test.ts covers it with a stand-in.
+import { strict as assert } from "node:assert";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { rebuildPage } from "./system-page-build.mjs";
+
+const root = realpathSync(mkdtempSync("/tmp/ccc-y-")), home = join(root,"h"), app = join(root,"app"), project = join(root,"project"), bin = join(root,"bin");
+for (const folder of [home,app,project,bin]) mkdirSync(folder);
+symlinkSync(process.execPath,join(bin,"node"));
+cpSync("dist",join(app,"dist"),{recursive:true});
+symlinkSync(join(process.cwd(),"node_modules"),join(app,"node_modules"));
+// CCC_PROFILE keeps the usage display away from the login of this Mac.
+const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default"};
+const json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } catch { return undefined; } };
+const owner = () => json(join(home,".ccc/server/pty/owner.json"))?.identity.pid;
+const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
+async function until(check, what, timeout = 20000) {
+    for (const end = Date.now() + timeout; Date.now() < end; await delay(50)) { const value = await check(); if (value) return value; }
+    throw new Error("Timed out: " + what);
+}
+/** Stands in for an installation: the same files with another version, put in place at once. */
+let current = json("package.json").version;
+function install(version, change) {
+    const replace = (path,edit) => { const file = join(app,path); writeFileSync(file + ".new",edit(readFileSync(file,"utf8"))); renameSync(file + ".new",file); };
+    replace("dist/utils.js",text => text.replace('"' + current + '"','"' + version + '"'));
+    if (change) replace(...change);
+    const assets = join(app,"dist/web/assets");
+    cpSync(assets,assets + ".new",{recursive:true});
+    rebuildPage(assets + ".new",version);
+    rmSync(assets,{recursive:true});
+    renameSync(assets + ".new",assets);
+    writeFileSync(join(app,"package.json"),JSON.stringify({...json("package.json"),version}));
+    current = version;
+}
+install("9.0.1");
+
+let browser, child;
+try {
+    child = spawn(process.execPath,[join(app,"dist/index.js"),"agent","serve"],{cwd:project,env,stdio:["ignore","pipe","inherit"]});
+    let text = "";
+    child.stdout.on("data",chunk => { text += chunk; });
+    const url = await until(() => /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0],"server");
+    const api = async (action, params = {}) => {
+        const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
+        const value = await response.json();
+        assert(response.ok,JSON.stringify(value));
+        return value;
+    };
+    const id = (await api("projectList")).projects[0].id;
+    const session = await api("sessionStart",{project:id,environment:"local",runtime:"shell",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+
+    browser = await createRequire(import.meta.url)(process.env.PW).chromium.launch({executablePath:process.env.BIN,headless:true});
+    const page = await browser.newPage({viewport:{width:1200,height:860}});
+    page.setDefaultTimeout(8000);
+    const errors = [], calls = [];
+    page.on("pageerror",error => errors.push(error.message));
+    page.on("request",r => { if (r.method() === "POST") try { calls.push(r.postDataJSON()?.action); } catch { /* not JSON */ } });
+    const shot = async name => { if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"system-" + name + ".png")}); };
+    await page.goto(url);
+    await page.locator("#settings").click();
+    await page.locator("[data-section=system]").click();
+    const panel = page.locator(".system"), shows = value => panel.getByText(value).first().waitFor({timeout:20000});
+    await shows("9.0.1");
+    await shows("1개");
+    assert.equal(await panel.locator("input[type=checkbox]").isChecked(),false);
+    await shot("plain");
+    const asked = calls.filter(c => c === "systemState").length;
+    await delay(1500);
+    assert.equal(calls.filter(c => c === "systemState").length,asked,"an open panel does not poll");
+
+    // The switch is answered here, because the real answer would reach launchd.
+    let login = "off";
+    await page.route("**/api",async route => {
+        const {action,on} = route.request().postDataJSON();
+        if (action === "systemLogin") { login = on ? "on" : "off"; return route.fulfill({json:{login}}); }
+        if (action !== "systemState") return route.continue();
+        const response = await route.fetch();
+        return route.fulfill({response,json:{...await response.json(),login}});
+    });
+    const focused = () => page.evaluate(() => document.activeElement === window.kept && document.activeElement !== document.body);
+    const keep = locator => locator.evaluate(e => { e.focus(); window.kept = e; });
+    await keep(panel.locator("input[type=checkbox]"));
+    await page.keyboard.press("Space");
+    await shows("다음 로그인부터 CCC 서버가 자동으로 시작됩니다.");
+    assert(await focused(),"the switch keeps the keyboard focus");
+    const line = await panel.locator("[role=status]").elementHandle();
+    await keep(panel.getByRole("button",{name:"서버 끄기"}));
+    const other = await api("sessionStart",{project:id,environment:"local",runtime:"shell",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    await shows("2개");
+    assert(await focused(),"a session event leaves the focus alone");
+    await api("sessionClaim",{project:id,id:other.id,client:other.id});
+    await api("sessionStop",{project:id,id:other.id,client:other.id});
+    await panel.getByText("1개",{exact:true}).waitFor();
+    assert(await line.evaluate(e => e.isConnected),"results are announced in one lasting place");
+
+    install("9.0.2");
+    await shows("CCC 9.0.2 설치됨");
+    await shot("update");
+    await panel.getByText("다시 시작해서 적용").click();
+    await page.locator("dialog").getByText("실행 중인 세션 1개는 계속됩니다.").waitFor();
+    await shot("confirm");
+    await page.locator("dialog button",{hasText:"다시 시작"}).click();
+    await shows("서버를 다시 시작했습니다.");
+    assert(await line.evaluate(e => e.isConnected && e.textContent.includes("다시 시작했습니다")));
+    await panel.getByText("9.0.2",{exact:true}).waitFor();
+    assert.equal(page.url().split("#")[0],url,"the open page finds the next server");
+    assert(alive(session.pid));
+    assert.equal(await panel.locator(".news:visible").count(),0);
+    await shot("restarted");
+    // The open page still belongs to the earlier version. The page shell offers to load the new one.
+    await Promise.all([page.waitForEvent("load"),page.getByText("새 버전으로 새로고침").click()]);
+    await page.locator("#settings").click();
+    await page.locator("[data-section=system]").click();
+    await panel.getByText("9.0.2",{exact:true}).waitFor();
+
+    install("9.0.3",["dist/terminal/adapters/state.js",source => source.replace("export const protocol = 1;","export const protocol = 2;")]);
+    await shows("CCC 9.0.3 설치됨");
+    await panel.getByText("다시 시작해서 적용").click();
+    await page.locator("dialog button",{hasText:"다시 시작"}).click();
+    await shows("새 버전은 실행 중인 세션에 다시 연결할 수 없습니다.");
+    await shot("held");
+    await page.setViewportSize({width:390,height:800});
+    await delay(300);
+    await shot("narrow");
+    assert(await panel.evaluate(e => e.scrollWidth <= e.clientWidth),"nothing is cut off on a narrow screen");
+    await page.setViewportSize({width:1200,height:860});
+    await panel.locator("ul button").last().click();
+    await page.locator('[data-panel="session"] .term-screen:not([hidden])').waitFor();
+    assert(alive(session.pid) && alive(owner()));
+    await page.locator("#settings").click();
+    await page.locator("[data-section=system]").click();
+    await panel.getByText("서버 끄기").click();
+    const gone = once(child,"exit");
+    await page.locator("dialog button",{hasText:"서버 끄기"}).click();
+    await gone;
+    assert(alive(session.pid),"turning the server off keeps the shell");
+    await shows("서버를 껐습니다.");
+    await shot("off");
+    assert.deepEqual(errors,[]);
+    console.log("PASS system-panel");
+} catch (error) {
+    const page = browser?.contexts()[0]?.pages()[0];
+    if (process.env.SHOTS) await page?.screenshot({path:join(process.env.SHOTS,"system-failed.png")});
+    throw error;
+} finally {
+    await browser?.close();
+    if (child?.exitCode === null) { child.kill("SIGTERM"); await Promise.race([once(child,"exit"),delay(6000)]); }
+    const pid = owner();
+    if (pid && alive(pid)) { process.kill(pid,"SIGTERM"); await until(() => !alive(pid),"owner end").catch(() => undefined); }
+    rmSync(root,{recursive:true,force:true,maxRetries:5});
+}

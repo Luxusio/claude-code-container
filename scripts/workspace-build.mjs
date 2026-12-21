@@ -198,6 +198,7 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
         }
         manifests.set(manifest.name, { manifest, destination });
     }
+    writeVersion(projectRoot);
     for (const file of filesUnder(dist)) {
         const path = relative(dist, file).split(sep).join("/");
         if (path.startsWith("real-tests/") || !/\.(?:[cm]?js|[cm]?ts)$/.test(file)) continue;
@@ -230,6 +231,15 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
     }
 }
 
+/** The compiled CLI, server and terminal owner report this version. */
+function writeVersion(projectRoot) {
+    const utils = join(projectRoot, "dist/utils.js");
+    if (!existsSync(utils)) return;
+    const { version } = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8"));
+    const source = readFileSync(utils, "utf8"), written = source.replace("__CLI_VERSION__", version);
+    if (written !== source) writeFileSync(utils, written);
+}
+
 function buildAll(projectRoot = root) {
     const npmCli = process.env.npm_execpath;
     if (!npmCli) throw new Error("Run the complete build through npm run build.");
@@ -244,9 +254,7 @@ function buildAll(projectRoot = root) {
             "bundle:hyper-v:windows:library-test", "bundle:hyper-v:windows:library-privileged-test",
             "bundle:hyper-v:windows:network-host-test",
         ]) npm(script);
-        const utils = join(projectRoot, "dist/utils.js");
-        const version = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")).version;
-        writeFileSync(utils, readFileSync(utils, "utf8").replace("__CLI_VERSION__", version));
+        writeVersion(projectRoot);
         npm("build:device-lab-mcp");
         npm("build:web");
         assembleWorkspaceRuntimeInside(projectRoot);

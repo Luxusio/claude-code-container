@@ -71,6 +71,16 @@ it("serves one private address: known files, own origin, strict policy", async (
     } finally { page.server.close(); page.server.closeAllConnections(); }
 });
 
+it("keeps serving its own page after an update replaced the files", async () => {
+    const page = await startPage({assets:assets()});
+    try {
+        rmSync(join(home,"assets"),{recursive:true});
+        for (const encoding of ["gzip","identity"]) for (const name of ["app.js","app.css","panel-ABC.js"])
+            expect(await (await fetch(page.url + "/" + name,{headers:{"Accept-Encoding":encoding}})).text()).toBe("/*" + name + "*/");
+    } finally { page.server.close(); page.server.closeAllConnections(); }
+    expect(() => builtAssets(join(home,"assets"))).toThrow();
+});
+
 it("proves itself to an open page, keeps the address for the next server, and changes both parts if the port is taken", async () => {
     const first = await startPage({assets:assets()});
     first.serve({api:async () => ({status:200,body:{}})});
