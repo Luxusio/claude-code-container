@@ -33,8 +33,10 @@ export interface Git {
     locked(directory: string): boolean;
     /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
     leftovers(path: string, branch?: string): Promise<Leftovers>;
-    /** Files that are not part of `start`. Also answers for a checkout that broke off. */
-    strangers(path: string, start: string): Promise<string[]>;
+    /** Files that are not as in the commit, also for a checkout that broke off. A new checkout would keep those that were added and overwrite the changed ones. */
+    foreign(path: string, commit: string): Promise<{added: string[]; changed: string[]}>;
+    /** Git holds the index of this worktree, as during its first checkout. */
+    preparing(directory: string): boolean;
     contains(path: string, commit: string): Promise<boolean>;
     /** Clones into a new folder. Answers `false` for the branch if the remote has no commits. */
     clone(url: string, directory: string): Promise<{defaultBranch?: string}>;

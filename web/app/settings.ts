@@ -7,7 +7,9 @@ import { panels } from "./panels";
 import "./settings.css";
 
 interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
-const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"},{value:"opencode",label:"OpenCode"}];
+const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
+/** The ccc command knows it, the page cannot start it. Shown only if it is chosen already, so nothing changes unasked. */
+const opencode = h("option",{value:"opencode"},"OpenCode (터미널 전용, 웹에서는 Shell)");
 
 function general(root: HTMLElement, app: App): Panel {
     let saved: Settings | undefined, preview: {current: Settings; incoming: Settings} | undefined;
@@ -18,7 +20,7 @@ function general(root: HTMLElement, app: App): Panel {
     const row = (label: string, input: HTMLElement) => h("label",{class:"setting"},label,input);
     const button = (label: string, run: () => void | Promise<void>, primary = false) => h("button",{type:"button",class:primary ? "primary" : "plain",onclick:() => void run()},label);
     const changes = h("section",{hidden:true},h("h2",{},"변경 내용"),diff,h("div",{class:"line"},button("적용",apply,true),button("취소",() => { if (saved) fill(saved); reset(); })));
-    const controls = h("fieldset",{disabled:true},row("기본 도구",tool),row("Inbox에서 확인한 알림도 표시",showRead),row("알림 갱신 주기 (초)",seconds),row("잔여 사용량 경고 기준 (%)",warning),
+    const controls = h("fieldset",{disabled:true},row("기본 도구",tool),row("Inbox에서 확인한 알림도 표시",showRead),row("프로젝트·세션 목록 갱신 주기 (초)",seconds),row("잔여 사용량 경고 기준 (%)",warning),
         h("div",{class:"line"},button("변경 검토",() => { if (seconds.reportValidity() && warning.reportValidity()) return review(); },true)),changes);
     root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"이 컴퓨터에서 사용하는 CCC 설정입니다. 기본 도구는 새 세션부터 적용됩니다."),controls,message,
         h("p",{class:"quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),h("div",{class:"line"},button("설정 파일",() => page().store.show({page:"settings-file"})))));
@@ -26,7 +28,8 @@ function general(root: HTMLElement, app: App): Panel {
     const entered = (): Settings => ({version:1,defaultTool:tool.value,inbox:{showRead:showRead.checked,refreshSeconds:seconds.valueAsNumber},usage:{warningPercent:warning.valueAsNumber}});
     /** With `was`, a field that no longer shows that value was changed by the user and is left alone. */
     function fill(s: Settings, was?: Settings) {
-        const now = entered();
+        const now = entered(), known = [s,saved].some(v => v?.defaultTool === "opencode");
+        if (known !== tool.contains(opencode)) { if (known) tool.append(opencode); else opencode.remove(); }
         if (!was || now.defaultTool === was.defaultTool) tool.value = s.defaultTool;
         if (!was || now.inbox.showRead === was.inbox.showRead) showRead.checked = s.inbox.showRead;
         if (!was || now.inbox.refreshSeconds === was.inbox.refreshSeconds) seconds.value = String(s.inbox.refreshSeconds);
@@ -40,7 +43,7 @@ function general(root: HTMLElement, app: App): Panel {
             const next = await app.request<Settings>("pageSettings");
             if (preview && JSON.stringify(next) === JSON.stringify(saved)) return true;
             const outdated = Boolean(preview);
-            fill(next,saved); saved = next; controls.disabled = false;
+            const before = saved; saved = next; fill(next,before); controls.disabled = false;
             reset(outdated ? "그 사이 설정이 바뀌었습니다. 변경을 다시 검토하세요." : "");
             return true;
         }
@@ -55,7 +58,7 @@ function general(root: HTMLElement, app: App): Panel {
             saved = a;
             fill(b);
             const lines: [string,string,string][] = [["기본 도구",a.defaultTool,b.defaultTool],["확인한 알림",shown(a.inbox.showRead),shown(b.inbox.showRead)],
-                ["갱신 주기",a.inbox.refreshSeconds + "초",b.inbox.refreshSeconds + "초"],["잔여량 경고",a.usage.warningPercent + "%",b.usage.warningPercent + "%"]];
+                ["목록 갱신 주기",a.inbox.refreshSeconds + "초",b.inbox.refreshSeconds + "초"],["잔여량 경고",a.usage.warningPercent + "%",b.usage.warningPercent + "%"]];
             diff.replaceChildren(...lines.filter(([,x,y]) => x !== y).map(([label,x,y]) => h("div",{class:"setting"},h("span",{},label),h("b",{},x + " → " + y))));
             if (diff.childElementCount) changes.hidden = false; else reset("저장된 설정과 같습니다.");
         } catch { reset("설정 값이 올바르지 않습니다."); }
@@ -63,7 +66,7 @@ function general(root: HTMLElement, app: App): Panel {
     async function apply() {
         if (!preview) return;
         const {incoming,current} = preview;
-        try { saved = await app.request<Settings>("pageSettingsApply",{candidate:incoming,expected:current}); fill(saved); reset("설정을 적용했습니다."); }
+        try { saved = await app.request<Settings>("pageSettingsApply",{candidate:incoming,expected:current}); fill(saved); reset("설정을 적용했습니다."); void page().store.loadOptions().catch(() => undefined); }
         catch (error) { reset((error as {code?: string}).code === "changed" ? "그 사이 설정이 바뀌었습니다. 변경 검토로 최신 값과 비교하세요." : (error as Error).message); }
     }
     return {setVisible(visible) { if (visible) void load(); },dispose() {}};

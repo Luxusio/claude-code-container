@@ -1,0 +1,105 @@
+/** Where new sessions run. Only a default: a running session keeps the environment it started with. */
+export interface Choice { environment: string; profile: string }
+export interface Settings { standard: Choice; projects: Record<string,Choice> }
+export const initialSettings = (): Settings => ({standard:{environment:"docker",profile:"default"},projects:{}});
+
+/** Internal hand-over from the server to the `ccc` process of one agent: the ID of the container it joins,
+ *  or `routed` if account variables of the user choose another profile and thereby another container. */
+export const preparedContainerVariable = "CCC_PREPARED_CONTAINER";
+
+/** One project folder with one profile. This pair is what a CCC container belongs to. */
+export interface Place { project: string; checkout: string; profile: string; root: string; container: string;
+    /** The folder is gone or no longer connected. Its container can only be stopped. */
+    left?: boolean;
+}
+
+export type Action = "prepare" | "stop" | "replace";
+export type Phase = "waiting" | "checking" | "image" | "starting" | "setup" | "stopping" | "removing";
+/** The latest operation of a container. Finished ones only explain what happened last. */
+export interface Operation {
+    id: string;
+    container: string;
+    project: string;
+    checkout: string;
+    profile: string;
+    /** Finds the container again after its folder is gone. */
+    root?: string;
+    action: Action;
+    state: "running" | "done" | "failed" | "unconfirmed";
+    phase: Phase;
+    at: number;
+    updated: number;
+    code?: string;
+    message?: string;
+    process?: {pid: number; startToken: string; commandHash: string; stable?: string};
+}
+/** What the separate process gets to do. `accepted` are the sessions the user agreed to end. */
+export interface Job { id: string; action: Action; root: string; profile: string; container: string; left?: boolean; expected?: string; accepted: string[] }
+
+/** A CCC session that holds the container, whether it was opened in the page or in a terminal. */
+export interface Claim { key: string; pid?: number; tool?: string; session?: string }
+export interface Observation {
+    state: "none" | "stopped" | "running" | "unavailable" | "unverified";
+    /** Why the state is unavailable or unverified. A code, never engine output. */
+    reason?: string;
+    id?: string;
+    outdated?: boolean;
+    /** Processes inside can control the Docker of this computer. */
+    socket?: boolean;
+    /** The page prepared it, so it stays when its last session ends. */
+    kept?: boolean;
+    claims: Claim[];
+}
+export interface Files { total: number; groups: {path: string; count: number}[] }
+
+export interface PageSession { id: string; title: string; runtime: string; pid?: number }
+export interface Affected { key: string; session?: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
+
+const conversations = ["claude","codex","agy","antigravity","opencode"];
+/** Conversations of coding CLIs are files of the profile. Everything else ends with its process. */
+const conversation = (tool?: string) => tool === undefined ? "unknown" : conversations.includes(tool) ? "kept" : "lost";
+
+export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
+    const left = [...sessions];
+    const rows = claims.map((claim): Affected => {
+        const at = left.findIndex(s => s.id === claim.session || (s.pid !== undefined && s.pid === claim.pid));
+        const [s] = at < 0 ? [] : left.splice(at,1);
+        const tool = s?.runtime ?? claim.tool;
+        return {key:claim.key,...(s ? {session:s.id,title:s.title} : {}),...(tool ? {tool} : {}),from:s ? "page" : "terminal",conversation:conversation(tool)};
+    });
+    // A page session without a claim still loses its process.
+    return [...rows,...left.map((s): Affected => ({key:s.id,session:s.id,title:s.title,tool:s.runtime,from:"page",conversation:conversation(s.runtime)}))];
+}
+/** Sessions the user has not seen. Ones that ended meanwhile do not matter. */
+export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));
+
+/** Written again by every CCC start or by Docker itself. Listing them would hide the user's own files. */
+const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
+/** Groups the output of `docker diff`. Folders, mounted paths and `copied` files, which CCC writes again here, are not lost. */
+export function changedFiles(output: string, mounts: string[], copied: string[] = [], shown = 12): Files {
+    const paths = output.split("\n").filter(line => /^[AC] \//.test(line)).map(line => line.slice(2));
+    const parents = new Set<string>();
+    for (const path of [...paths,...mounts]) for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/",end - 1)) {
+        const parent = path.slice(0,end);
+        if (parents.has(parent)) break;
+        parents.add(parent);
+    }
+    const files = paths.filter(path => !parents.has(path) && !recreated.test(path) && !copied.includes(path) && !mounts.some(m => path === m || path.startsWith(m + "/")));
+    const groups = new Map<string,number>();
+    for (const path of files) {
+        const parts = path.split("/").slice(1,-1);
+        const group = "/" + parts.slice(0,parts[0] === "home" ? 3 : 2).join("/");
+        groups.set(group,(groups.get(group) ?? 0) + 1);
+    }
+    return {total:files.length,groups:[...groups].map(([path,count]) => ({path,count})).sort((a,b) => b.count - a.count || (a.path < b.path ? -1 : 1)).slice(0,shown)};
+}
+
+export const active = (operation?: Operation) => operation?.state === "running";
+const kept = 200;
+/** Keeps one operation per container. Running ones are never dropped. */
+export function record(operations: Operation[], next: Operation) {
+    const at = operations.findIndex(o => o.container === next.container);
+    if (at >= 0) operations.splice(at,1);
+    operations.push(next);
+    for (let i = 0; operations.length > kept && i < operations.length;) if (active(operations[i])) i++; else operations.splice(i,1);
+}

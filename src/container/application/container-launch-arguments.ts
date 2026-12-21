@@ -43,7 +43,6 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
             bind(opts.sshAgentSocket, "/tmp/ssh-agent.sock");
             env("SSH_AUTH_SOCK", "/tmp/ssh-agent.sock");
         }
-        env("MISE_TRUSTED_CONFIG_PATHS", opts.projectMountPath);
         if (opts.proxyEnabled) env("CCC_PROXY_ENABLED", "1");
         if (opts.containerHostRemote) env("CCC_CONTAINER_HOST_REMOTE", "1");
         if (opts.labRunner) {

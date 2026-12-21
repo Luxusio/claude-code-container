@@ -126,9 +126,9 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             const own = all.filter(s => s.record.project === project && s.record.mode === command.mode);
             if (own.filter(s => s.shell).length >= maxRunning || all.filter(s => s.shell).length >= maxTotal)
                 throw new TerminalError("limit","Stop an open terminal first.");
-            // A process that may still run stays listed until the user ends it.
-            const evicted = own.length >= maxRetained ? own.find(s => !s.shell && s.record.state !== "unknown") : undefined;
-            if (own.length >= maxRetained && !evicted) throw new TerminalError("limit","Review the unconfirmed sessions first.");
+            // A process that may still run stays listed until the user ends it, and an archived session until the user removes it.
+            const evicted = own.length >= maxRetained ? own.find(s => !s.shell && s.record.state !== "unknown" && !s.record.completed) : undefined;
+            if (own.length >= maxRetained && !evicted) throw new TerminalError("history-full","Remove archived or unconfirmed sessions first. CCC keeps " + maxRetained + " per project.");
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
             const s: Session = {owner:client, lease:1, sequence:0, replay:new TerminalReplay(), readers:new Set(),
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,

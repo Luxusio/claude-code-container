@@ -28,7 +28,7 @@ import { pastedImage } from "../../web/presentation/images.js";
 import { received, reply, startPage } from "../../web/presentation/server.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
-import { agentCommand, createSessions, type HostedProject } from "./sessions.js";
+import { agentCommand, agentContainer, createSessions, type HostedProject } from "./sessions.js";
 
 interface Host extends HostedProject { root: string; project: string }
 
@@ -57,8 +57,10 @@ async function become(entry: string, folder?: string) {
                 const others = (from?.checkouts ?? []).filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
                 const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
                 if (environment === "docker") account = await context.services.accounts?.assign({session,profile,runtime:provider});
+                // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
+                const container = environment === "docker" && from ? agentContainer({provider,cwd:checkout.path,profile,account}) : undefined;
                 return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
-                    command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,folders:others.map(o => o.cwd),entry,account})};
+                    command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,folders:others.map(o => o.cwd),entry,account,container})};
             },pid => pid === undefined ? account?.failed() : account?.started(pid));
         },undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
             resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
@@ -160,7 +162,7 @@ async function become(entry: string, folder?: string) {
         outside:(req,res) => req.url === "/control" ? control(req,res) : hook(req,res).catch(error => { report(error); res.destroy(); })});
     const {server} = page;
 
-    const descriptor = {id,port:page.address.port,key,url:page.url,release:CLI_VERSION};
+    const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
     function repair() {
         try {
@@ -241,7 +243,7 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     void own.replaced.then(async () => process.exit(await replaceServer(own,serverProcess(entry),parent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
-    console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it.");
+    console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. Pages that are open then reconnect by themselves.");
     console.log(folder !== undefined && project === undefined ? homeNote : own.agents ? "CCC agent coordinator ready. Run ccc agent open claude or ccc agent open codex from this project."
         : "An earlier CCC server still coordinates agents in this folder. Stop it and restart this one to move them.");
     console.log("Open terminals keep running after this server stops.");

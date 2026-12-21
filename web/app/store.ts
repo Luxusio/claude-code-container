@@ -22,10 +22,13 @@ export interface Session {
 export type View = {page: string} | {project: string; session?: string};
 export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; refreshSeconds: number }
 
-const parse = (hash: string): View => {
-    const [kind,a,b] = hash.replace(/^#/,"").split("/").map(decodeURIComponent);
+/** A damaged link opens the Inbox. */
+export function parse(hash: string): View {
+    let parts: string[] = [];
+    try { parts = hash.replace(/^#/,"").split("/").map(decodeURIComponent); } catch { /* cut inside a character */ }
+    const [kind,a,b] = parts;
     return kind === "p" && a ? {project:a,...(b ? {session:b} : {})} : {page:kind === "v" && a ? a : "inbox"};
-};
+}
 const format = (view: View) => "page" in view ? "#v/" + encodeURIComponent(view.page) : "#p/" + view.project + (view.session ? "/" + view.session : "");
 
 /** Projects, sessions and what the user looks at. Panels keep everything else themselves. */
@@ -78,6 +81,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         // Sessions opened in another terminal report no event to this server.
         timer = window.setTimeout(() => { if (!document.hidden && connection.online()) void load(); poll(); },options.refreshSeconds * 1000);
     }
+    poll();
     return {
         on(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         load, loadSessions,
