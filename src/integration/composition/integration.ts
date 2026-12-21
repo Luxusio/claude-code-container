@@ -8,7 +8,7 @@ import { addedKinds, addedService, readSettings } from "../adapters/extension.js
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repositoryAt, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repositoryAt, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
     type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type StartPlan, type Watch } from "../domain/index.js";
 import type { RecordChange } from "../ports/index.js";
 
@@ -93,10 +93,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const needsUser = (r: IssueRecord | undefined) => r?.state === "failed" || r?.reason === "mapping" || r?.reason === "copy" || r?.reason === "unconfirmed";
     /** What the user was told last. A new attempt with the same result is no news. */
     const told = new Map<string,string>(), notReady = new Map<string,Set<string>>();
-    const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]), shared = (r: IssueRecord) => "integration:environment:" + r.plan!.project + ":" + (r.text ?? "").slice(0,300);
+    const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]), limited = accountText("limit");
+    /** Issues of a project that wait for the same thing share a notice. An automation tells about the account of its own issues itself. */
+    const shared = (r: IssueRecord | undefined) => r?.plan && (r.reason === "environment" || r.reason === "account" && (r.origin === "manual" || r.watch))
+        ? "integration:" + r.reason + ":" + r.plan.project + ":" + (r.text ?? "").slice(0,300) : undefined;
     function remember(r: IssueRecord) {
         if (needsUser(r)) told.set("integration:" + r.id,said(r));
-        if (r.reason === "environment" && r.plan) notReady.set(shared(r),(notReady.get(shared(r)) ?? new Set()).add(r.id));
+        const common = shared(r);
+        if (common) notReady.set(common,(notReady.get(common) ?? new Set()).add(r.id));
     }
     function notify(changes: RecordChange[]) {
         changed();
@@ -109,13 +113,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                     services.inbox?.raise({key,kind:after.state === "failed" ? "failed" : "question",title:after.key + (after.state === "failed" ? " 시작 실패" : " 시작 대기"),
                         text:(after.text ?? "") + " 설정의 연동에서 확인하세요.",source:{feature:"integration",id:after.id},...(project ? {project} : {})});
             } else if (told.delete(key) || needsUser(before) || before?.state === "starting") services.inbox?.close(key);
-            // One notice for all issues that wait for the same thing.
-            for (const [name,ids] of notReady) if (after?.reason !== "environment" || name !== shared(after)) {
+            const common = shared(after);
+            for (const [name,ids] of notReady) if (name !== common) {
                 ids.delete(r.id);
                 if (!ids.size) { notReady.delete(name); services.inbox?.close(name); }
             }
-            if (after?.reason === "environment" && project && !notReady.has(shared(after)))
-                services.inbox?.raise({key:shared(after),kind:"question",title:"이슈 시작 대기",text:after.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after.id},project});
+            if (after && common && !notReady.has(common))
+                services.inbox?.raise({key:common,kind:after.text === limited ? "limit" : "question",title:"이슈 시작 대기",text:after.text === limited ? limited : after.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after.id},project});
             if (after) remember(after);
         } catch (error) { report(error); }
     }
@@ -232,7 +236,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         () => ensureMergeRequest(forge(c),request,ms => delay(ms)),() => findCreated(forge(c),request));
 
     return {
-        connection,choose,tracks,hosts,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
+        connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
         ensure:(c: Connection, request: NewMergeRequest, signal: AbortSignal) => ensureMergeRequest(forge(c,signal),request,ms => pause(ms,signal)),
         findCreated:(c: Connection, request: NewMergeRequest) => findCreated(forge(c),request),
         config:() => settings.read(),

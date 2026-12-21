@@ -58,7 +58,8 @@ export interface IssueTracker {
     id: string;
     title: string;
     settings: Setting[];
-    /** All matches, at most 200 are used. A waiting issue that is missing here is not started any more. Keys may contain letters, digits and . _ - / # */
+    /** All matches, at most 200 are used. A waiting issue that is missing here is not started any more. Keys may contain letters, digits and . _ - / #
+     *  The same key at the same address (settings that start with http) is the same issue, whatever connection it comes from. */
     search(settings: Readonly<Record<string, unknown>>, query: string, signal: AbortSignal): Promise<Issue[]>;
     get(settings: Readonly<Record<string, unknown>>, key: string, signal: AbortSignal): Promise<Issue>;
 }

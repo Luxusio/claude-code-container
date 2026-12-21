@@ -43,11 +43,12 @@ const tracker = await jira(token,[]), lab = await gitlab(token);
 const forge = join(home,"forge");
 try {
     mkdirSync(forge);
-    writeFileSync(join(forge,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.forge",name:"Forge",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["issueTrackers"],permissions:[]}));
+    writeFileSync(join(forge,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.forge",name:"Forge",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["issueTrackers","repositoryProviders"],permissions:[]}));
     writeFileSync(join(forge,"main.mjs"),`export function activate(context) {
         const issue = s => { if (s.address !== "https://forge.example" || !s.token) throw Object.assign(new Error("no login"),{code:"login"}); return {key:"team/app#7",title:"Forge 이슈 " + s.board,url:"https://forge.example/7",status:"open",fields:{fixVersions:["QMS 9"]}}; };
-        context.register("issueTrackers",{id:"work",title:"Forge",settings:[{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"}],
-            search:async s => [issue(s)],get:async s => issue(s)});
+        const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"}];
+        context.register("issueTrackers",{id:"work",title:"Forge",settings,search:async s => [issue(s)],get:async s => issue(s)});
+        context.register("repositoryProviders",{id:"work",title:"Forge",settings,search:async s => { issue(s); return [{id:"1",name:"team/forge-app",cloneUrl:"https://forge.example/team/app.git",defaultBranch:"main"}]; }});
     }`);
     mkdirSync(bin); mkdirSync(app);
     // Prints its folders and its last argument, then stays open like the real CLI.
@@ -314,6 +315,32 @@ async function page({connection}) {
         await item("team/app#7").getByRole("button",{name:"시작",exact:true}).click();
         await session();
         await item("team/app#7").getByText(/feature\/team\/app-7 → main/).waitFor();
+
+        // Removed and added again, for example to repair it: the running issue is known.
+        const running = async () => (await server.api("integrationState")).records.filter(r => r.key === "team/app#7").map(r => [r.state,r.main]);
+        await tab("연결");
+        await item("Forge").getByRole("button",{name:"연결 삭제"}).click();
+        await p.getByRole("dialog").getByRole("button",{name:"삭제",exact:true}).click();
+        await item("Forge").waitFor({state:"detached"});
+        const back = await server.api("integrationConnectionSave",{kind:"test.forge/work",name:"Forge",settings:{address:"https://forge.example",board:"B"}});
+        await server.api("integrationTokenSet",{id:back.id,secrets:{token},baseUrl:back.baseUrl});
+        await server.api("integrationWatchSave",{connection:back.id,query:"",everySeconds:30,enabled:true,autoStart:true});
+        await until(async () => (await server.api("integrationState")).watches.find(w => w.connection === back.id).status?.count === 1,"watch of the new connection");
+        await p.waitForTimeout(500);
+        assert.deepEqual(await running(),[["started","running"]]);
+        // The repository panel names the entry that uses the connection.
+        await tab("이슈");
+        await item("team/app#7").getByRole("button",{name:"세션 열기"}).click();
+        await panel.waitFor({state:"hidden"});
+        await p.getByRole("navigation",{name:"세션 도구"}).getByRole("button",{name:"저장소"}).click();
+        const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
+        await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
+        assert.deepEqual((await services.locator("option").allTextContents()).filter(t => t.startsWith("Forge")).sort(),["Forge","Forge (연동)"]);
+        await services.selectOption({label:"Forge (연동)"});
+        await repos.getByRole("button",{name:"찾기"}).click();
+        await repos.getByRole("button",{name:"team/forge-app"}).waitFor();
+        await shot("repositories");
+        await open();
 
         // No rule of another panel may name one of our classes, now that all their styles are loaded.
         const foreign = await p.evaluate(() => {

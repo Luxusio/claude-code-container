@@ -1,6 +1,7 @@
 import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { ServerError } from "../../server/adapters/errors.js";
+import { silence } from "../application/index.js";
 import type { Integration } from "../composition/integration.js";
 import { IntegrationError, isExtension, issueKey, type Connection, type ConnectionKind, type Issue, type IssueRecord } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
@@ -77,6 +78,13 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                 pass(page);
             },() => undefined).catch(integration.report);
         }};
+    /** What concerns the whole connection can pass or be repaired, and trying again adds nothing twice. So the run looks again instead of ending. */
+    function later(error: unknown, run: string, c: Connection) {
+        if (!(error instanceof IntegrationError) || !silence.has(error.code)) throw error;
+        // Only the user can end these, so they have to be told.
+        const cause = error.code === "login" ? "login" as const : error.code === "not-configured" ? "setup" as const : undefined;
+        return {wait:{reason:cause ? "limit" as const : "time" as const,...(cause ? {cause} : {}),key:"integration:" + run + ":" + c.id,question:error.message,until:Math.max(error.retryAt ?? 0,integration.now() + 60000)}};
+    }
     const start: AutomationStep = {id:"issue.start",title:"이슈 개발 시작",effect:"write",
         input:{type:"object",required:["issue"],properties:{issue:{...text,description:"이슈 키. 예: {{issue.key}}"},connection:text}},
         output:{type:"object",required:["issue","state","project","session"],properties:{issue:text,state:text,project:text,session:text,
@@ -87,8 +95,9 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         },
         // Looks again on every attempt. The issue itself makes the repetition harmless.
         async execute(input,{run}) {
-            const {issue:key,connection:name} = stepInput.parse(input);
-            const record = await integration.starter.start(choose(name,tracks).id,key,"auto");
+            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);
+            let record: IssueRecord;
+            try { record = await integration.starter.start(c.id,key,"auto"); } catch (error) { return later(error,run,c); }
             if (record.state === "started") return {output:started(record)};
             if (record.state === "failed" || record.state === "dismissed") throw new IntegrationError("refused",record.text ?? record.key + "의 시작을 취소했습니다.");
             const reason = record.reason === "limit" || record.reason === "account" ? "limit" as const : "time" as const;
@@ -123,7 +132,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         }};
     const proposed = (input: unknown) => {
         const {connection:name,issue,...rest} = issueMergeInput.parse(input), c = choose(name,tracks), key = issueKey(c.kind,issue);
-        return {title:rest.title ?? key,body:rest.body,all:() => integration.proposals(c,key)};
+        return {c,title:rest.title ?? key,body:rest.body,all:() => integration.proposals(c,key)};
     };
     /** Repositories and branches come from the start of the issue, so a rule does not repeat the mapping. */
     const mergeAll: AutomationStep = {id:"issue.merge-requests",title:"이슈의 병합 요청 만들기",effect:"write",
@@ -131,15 +140,17 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         output:{type:"object",required:["requests","skipped"],properties:{requests:{type:"array",items:mergeSchema},skipped:{type:"array",items:{type:"object",required:["checkout","note"],properties:{checkout:text,note:text}}}}},
         preview:async input => ({repositories:(await proposed(input).all()).map(({checkout,...p}) => "note" in p ? {checkout,note:p.note} : {checkout,repository:p.repository,source:p.source,target:p.target})}),
         // An open request for the same branches is looked up first, so a repetition adds nothing.
-        async execute(input,{signal}) {
-            const {title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [];
-            for (const p of await all()) {
+        async execute(input,{signal,run}) {
+            const {c,title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [];
+            let found: Awaited<ReturnType<typeof all>>;
+            try { found = await all(); } catch (error) { return later(error,run,c); }
+            for (const p of found) {
                 if ("note" in p) { skipped.push({checkout:p.checkout,note:p.note!}); continue; }
                 const {checkout,connection:at,...where} = p;
                 try { requests.push({...await integration.ensure(at,{...where,title,body},signal),repository:where.repository,checkout}); }
                 catch (error) {
                     // A repository without a pushed change must not stop the others.
-                    if (!(error instanceof IntegrationError) || !["exists","refused","not-found"].includes(error.code)) throw error;
+                    if (!(error instanceof IntegrationError) || !["exists","refused","not-found"].includes(error.code)) return later(error,run,at);
                     skipped.push({checkout,note:error.message});
                 }
             }
@@ -165,7 +176,11 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         if (offering) return;
         offering = true;
         try {
-            const extended = each(connections(c => isExtension(c.kind) && hosts(c)),c => c.name);
+            const extended = each(connections(c => isExtension(c.kind) && hosts(c)),c => {
+                // The extension itself is in the list too. It does not know the address and token of the connection.
+                const title = integration.titleOf(c) ?? c.name;
+                return title + (c.name === title ? " (연동)" : " (" + c.name + ")");
+            });
             for (const [id,repositoryProviders,issueTrackers] of [...git.map(id => [id,providers(id,titles[id]),[tracker(id,titles[id] + " Issues",[id])]] as const),["connected-repositories",extended,[]] as const]) {
                 const names = JSON.stringify(repositoryProviders.map(p => [p.id,p.title])), known = offered.get(id);
                 if (known?.names === names) continue;

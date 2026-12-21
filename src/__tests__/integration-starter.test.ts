@@ -9,6 +9,7 @@ function world() {
     const state = {now:1000,ended:false,records:[] as IssueRecord[],writes:0,reads:0,changes:[] as RecordChange[],limit:3,
         connections:[{id:"c1",kind:"jira-server",name:"Jira",baseUrl:"https://old"}] as Connection[],
         watches:[{id:"w1",enabled:true,autoStart:true}],issues:new Map<string,Issue>(),
+        room:{available:true} as Awaited<ReturnType<StartPorts["capacity"]>>,
         sessions:[] as {id: string; requestId?: string; state: MainSession}[] | undefined,connected:new Set(["app-1","lib-1"])};
     const mapping: Mapping = {...emptyMapping(),solutions:[{id:"s",name:"TMF",match:["TMF"],project:"p",repositories:[{repository:"app",mode:"fork",bases:[{branch:"develop"}]}]}]};
     let count = 0;
@@ -23,7 +24,7 @@ function world() {
     const starter = createStarter({trackers:{connection:id => state.connections.find(c => c.id === id)!,get},
         records:{read:() => { state.reads++; return structuredClone(state.records); },update(change) { state.writes++; return change(state.records); }},
         config:() => ({mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,connected:(_p,c) => state.connected.has(c),continued,
-        prepare:prepare as StartPorts["prepare"],open,capacity:async () => ({available:true}),
+        prepare:prepare as StartPorts["prepare"],open,capacity:async () => state.room,
         describe:e => ({code:(e as {code?: string}).code,message:(e as Error).message,details:(e as {details?: unknown}).details}),
         changed:c => { state.changes.push(...c); },ended:() => state.ended,report:error => { throw error; },now:() => state.now,id:() => "id-" + ++count});
     const issue = (n: number, versions = ["TMF"]) => { const i = {key:"AB-" + n,title:"",url:"",status:"",fields:{fixVersions:versions}}; state.issues.set(i.key,i); return i; };
@@ -72,6 +73,22 @@ it("lets an automation step try a failed issue again, a watch not", async () => 
     expect(w.record(1)!.state).toBe("failed");
     expect(await w.starter.start("c1","AB-1","auto")).toMatchObject({state:"started"});
     expect(w.prepare).toHaveBeenCalledTimes(1);
+});
+it("does not keep waiting for an account that the changed mapping does not use", async () => {
+    const w = world();
+    w.state.limit = 1;
+    w.state.room = {available:false,reason:"limit",retryAt:w.state.now + 9e6};
+    await w.offer([1,2].map(n => w.issue(n)));
+    expect(w.state.records.map(r => r.reason)).toEqual(["account","account"]);
+    w.state.room = {available:true};
+    Object.assign(w.mapping,{profile:"other",environment:"docker"});
+    await w.starter.pump(true);
+    await w.settled();
+    expect(w.state.records.map(r => [r.state,r.reason])).toEqual([["started",undefined],["waiting","limit"]]);
+    w.state.sessions![0].state = "ended";
+    await w.starter.pump();
+    await w.settled();
+    expect(w.record(2)).toMatchObject({state:"started"});
 });
 it("does not lose a session that was opened without an answer", async () => {
     const w = world();
@@ -129,9 +146,13 @@ it("asks a silent service once per round, not once per issue, and never holds up
 it("stops the queue of a watch that was turned off or deleted, but keeps issues the user started", async () => {
     const w = world();
     w.state.limit = 1;
-    await w.offer([1,2,3].map(n => w.issue(n)));
+    await w.offer([w.issue(1)]);
+    w.issue(3);
     await w.starter.start("c1","AB-3");
-    expect(w.state.records.map(r => [r.key,r.state,r.origin])).toEqual([["AB-1","started","auto"],["AB-2","waiting","auto"],["AB-3","waiting","manual"]]);
+    await w.offer([1,2,3].map(n => w.issue(n)));
+    // Looking again is no start of its own.
+    expect(await w.starter.start("c1","AB-2")).toMatchObject({state:"waiting",reason:"limit"});
+    expect(w.state.records.map(r => [r.key,r.state,r.origin])).toEqual([["AB-1","started","auto"],["AB-3","waiting","manual"],["AB-2","waiting","auto"]]);
     w.state.watches = [{id:"w1",enabled:true,autoStart:false}];
     w.state.sessions = [];
     await w.starter.pump();
@@ -277,7 +298,26 @@ it("waits for an account that the start itself refused", async () => {
     w.open.mockRejectedValueOnce(refused("account-limit",{retryAt:w.state.now + 9e6}));
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",until:w.state.now + 9e6});
     w.open.mockRejectedValueOnce(refused("account-login"));
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",text:expect.stringContaining("로그인")});
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",text:"계정에 다시 로그인하세요."});
+    // Only the renewal failed. Nobody has to log in again.
+    w.open.mockRejectedValueOnce(refused("account-renewal",{retryAt:w.state.now + 90000}));
+    const renewal = {state:"waiting",reason:"account",text:expect.stringContaining("잠시 뒤 다시 시도")};
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 90000});
+    w.state.room = {available:false,reason:"login",retryAt:w.state.now + 30000};
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 30000});
+});
+it("tells an automation the state of a queued issue while the service is away, and anybody else the error", async () => {
+    const w = world(), away = new IntegrationError("unreachable","away");
+    w.state.limit = 1;
+    for (const n of [1,2]) { w.issue(n); await w.starter.start("c1","AB-" + n,"auto"); }
+    w.issue(3);
+    w.get.mockRejectedValue(away);
+    expect(await w.starter.start("c1","AB-1","auto")).toMatchObject({state:"started"});
+    expect(await w.starter.start("c1","AB-2","auto")).toMatchObject({state:"waiting",reason:"limit"});
+    await expect(w.starter.start("c1","AB-3","auto")).rejects.toBe(away);
+    await expect(w.starter.start("c1","AB-2")).rejects.toBe(away);
+    w.get.mockRejectedValue(new IntegrationError("not-found","gone"));
+    await expect(w.starter.start("c1","AB-2","auto")).rejects.toMatchObject({code:"not-found"});
 });
 it("keeps the folders of an issue that left the queue and continues in them", async () => {
     const w = world(), one = w.issue(1);
@@ -331,6 +371,7 @@ it("follows an issue that was moved to another Jira project", async () => {
     expect(w.state.records.map(r => [r.key,r.state]).sort()).toEqual([["AB-1","started"],["AB-3","waiting"],["XY-9","started"]]);
     // The old key still names the same work.
     expect(await w.starter.start("c1","AB-2")).toMatchObject({key:"XY-9",state:"started"});
+    expect(w.starter.find("c1","AB-2")).toMatchObject({key:"XY-9"});
     // The new key is already in the queue: one place, not two.
     w.state.issues.set("CD-1",{...w.state.issues.get("AB-3")!,key:"CD-1"});
     await w.starter.start("c1","CD-1");
@@ -339,6 +380,7 @@ it("follows an issue that was moved to another Jira project", async () => {
     await w.starter.pump();
     await w.settled();
     expect(w.state.records.map(r => [r.key,r.state]).sort()).toEqual([["AB-1","started"],["CD-1","started"],["XY-9","started"]]);
+    expect(w.starter.find("c1","AB-3")).toMatchObject({key:"CD-1"});
     expect(w.open).toHaveBeenCalledTimes(3);
 });
 it("does not let the missing container of one copy hold back the others", async () => {

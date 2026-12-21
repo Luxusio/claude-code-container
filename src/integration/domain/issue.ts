@@ -39,9 +39,10 @@ export function issueUrl(connection: Connection, key: string) {
     const [project,number] = key.split("#");
     return connection.baseUrl + "/" + project + (connection.kind === "gitlab" ? "/-/issues/" : "/issues/") + number;
 }
-/** The same issue seen through two connections stays one issue. Nobody can tell that for an extension, so there each connection counts for itself. */
+/** The same issue seen through two connections of one address stays one issue, also after its connection was removed and added again.
+ *  An extension without an address tells nothing, so there each connection counts for itself. */
 export const issueId = ({id,kind,baseUrl}: Pick<Connection,"id" | "kind" | "baseUrl">, key: string) =>
-    isExtension(kind) ? kind + " " + id + " " + key : baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
+    isExtension(kind) ? kind + " " + (baseUrl || id) + " " + key : baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
 
 /** One ID for one assignment, computed only from the issue, so a restart produces the same event. */
 export function assignmentId(connection: Connection, issue: Issue, me: string | undefined) {
@@ -67,6 +68,9 @@ export interface IssueRecord {
     id: string;
     connection: string;
     key: string;
+    /** Keys that others may still use for it, because the issue was moved to another project. */
+    earlier?: string[];
+    /** Who put it into the queue. Looking again does not change that. */
     origin: "manual" | "auto";
     watch?: string;
     /** `left`: it left the queue by itself, but folders were made for it. A watch may take it up again. */

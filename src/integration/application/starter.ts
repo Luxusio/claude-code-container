@@ -4,15 +4,16 @@ import type { IssuePage, RecordChange, StartPorts } from "../ports/index.js";
 
 /** Pause before something is tried again: a service or environment, and a mapping that somebody may have corrected in the tracker or repository. */
 const soon = 60000, later = 5 * 60000;
-/** Failures of a whole connection. Every further question would cost the same patience. Any other refusal concerns one issue. */
-const silence = new Set<IntegrationCode>(["unreachable","limited","not-configured","changed","login"]);
+/** Failures of a whole connection. They can pass, and every further question would cost the same patience. Any other refusal concerns one issue. */
+export const silence: ReadonlySet<IntegrationCode> = new Set<IntegrationCode>(["unreachable","limited","not-configured","changed","login"]);
 /** One text for one meaning, whatever the order of the fields. */
 const meaning = (value: unknown) => JSON.stringify(value,(_key,v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a],[b]) => a < b ? -1 : 1)) : v);
 /** `origin/develop`, `refs/heads/develop` and `develop` name the same line of work. */
 const line = (base: string | undefined) => base && (targetBranch(base,[]) ?? base).replace(/^origin\//,"");
+const full = (limit: number) => "동시에 개발할 수 있는 이슈는 " + limit + "개입니다. 자리가 나면 시작합니다.";
 const place = (r: PlannedRepository) => r.mode === "shared" ? "연결된 폴더" : line(r.base) ?? "";
-/** `auto` is a step of an automation. It may try a failed issue again, a watch may not. */
-interface Ask { connection: string; issue: Issue; asked?: "manual" | "auto" | "watch"; watch?: string; choice?: CopyChoice }
+/** `auto` is a step of an automation. It may try a failed issue again, a watch may not. `called`: the key that was asked for, which may be an earlier one. */
+interface Ask { connection: string; issue: Issue; called?: string; asked?: "manual" | "auto" | "watch"; watch?: string; choice?: CopyChoice }
 
 /** Starts one main session per issue. Page, watch and automation step all come through here. */
 export function createStarter(ports: StartPorts) {
@@ -57,9 +58,14 @@ export function createStarter(ports: StartPorts) {
     }
     /** Without what only a waiting issue needs. */
     const settled = ({reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,onlyNew:_onlyNew,withdrawn:_withdrawn,...rest}: IssueRecord) => rest;
+    /** Also by a key that the issue had before it was moved. */
+    function find(connection: string, key: string) {
+        const at = trackers.connection(connection), id = issueId(at,key);
+        return one(id) ?? records.read().find(r => r.id === issueId(at,r.key) && r.earlier?.some(k => issueId(at,k) === id));
+    }
     /** Jira answers with the new key of an issue that was moved to another project. */
     function follow(connection: string, key: string, issue: Issue) {
-        const at = trackers.connection(connection), record = one(issueId(at,key)), id = issueId(at,issue.key);
+        const at = trackers.connection(connection), record = find(connection,key), id = issueId(at,issue.key);
         if (record && record.id !== id && record.state !== "starting") write(one(id) ? [] : [{...record,id,key:issue.key}],[record.id]);
     }
     async function mainSessions(more: string[] = []) {
@@ -102,8 +108,8 @@ export function createStarter(ports: StartPorts) {
             if (begun) return begun;
             const queued = old?.state === "waiting" ? old : undefined;
             const watched = watch ?? queued?.watch, choice = chosen ?? queued?.choice;
-            const base: IssueRecord = {id,connection,key:issue.key,...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin:asked === "manual" ? "manual" : queued?.origin ?? "auto",at:queued?.at ?? now,state:"waiting",
-                ...(watched ? {watch:watched} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
+            const base: IssueRecord = {id,connection,key:issue.key,...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin:queued?.origin ?? (asked === "manual" ? "manual" : "auto"),at:queued?.at ?? now,state:"waiting",
+                ...(watched ? {watch:watched} : {}),...(old?.earlier ? {earlier:old.earlier} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
             // The answer of the user stays until it was used.
             const wait = (reason: IssueRecord["reason"], text: string, until?: number, bases?: IssueRecord["bases"]): IssueRecord => ({...base,reason,text,
                 ...(until === undefined ? {} : {until}),...(choice ? {choice} : {}),...(bases ? {bases} : {})});
@@ -118,15 +124,17 @@ export function createStarter(ports: StartPorts) {
             const other = rows.filter(({wanted,was,copy}) => copy && was && (was.mode !== wanted.mode || (wanted.mode === "fork" && line(was.base) !== line(wanted.base))));
             if (other.length && !choice) return wait("copy","지난 작업은 " + other.map(r => place(r.was!)).join(", ") + "에서 시작했고 지금 매핑은 " + other.map(r => place(r.wanted)).join(", ") + "입니다. 기존 사본으로 계속하거나 새로 만드세요.");
             const stuck = asked === "manual" || force ? undefined : blocked.get(meaning(plan));
-            if (stuck && stuck.until > now) return wait(stuck.reason,stuck.text,stuck.until,stuck.bases);
+            // The plan says whom the notice concerns and which rule the user may correct. With folders it describes how they were made.
+            const planned = (record: IssueRecord): IssueRecord => old?.checkouts ? record : {...record,plan};
+            if (stuck && stuck.until > now) return planned(wait(stuck.reason,stuck.text,stuck.until,stuck.bases));
             const others = [...all.values()].filter(r => r.id !== id);
             const taken = others.filter(r => takesPlace(r,sessions.of(r))).length;
             const ahead = others.filter(r => r.state === "waiting" && r.reason === "limit" && r.at < base.at).length;
-            if (taken + ahead >= limit) return wait("limit","동시에 개발할 수 있는 이슈는 " + limit + "개입니다. 자리가 나면 시작합니다.");
+            if (taken + ahead >= limit) return wait("limit",full(limit));
             const kind = meaning([plan.runtime,plan.profile,plan.environment]);
             if (!rooms.has(kind)) rooms.set(kind,ports.capacity(plan));
             const room = await rooms.get(kind)!;
-            if (!room.available) return wait("account",accountText(room.reason),room.retryAt ?? now + soon);
+            if (!room.available) return planned(wait("account",accountText(room.reason,room.retryAt),room.retryAt ?? now + soon));
 
             const fresh = choice === "new";
             const copy = (old?.copy ?? 1) + (fresh && (!other.length || other.some(r => r.was!.mode === "fork")) ? 1 : 0);
@@ -139,7 +147,9 @@ export function createStarter(ports: StartPorts) {
         }
         const result: IssueRecord[] = [];
         for (const ask of asks) {
-            const id = idOf(ask), next = await judge(ask,id);
+            const id = idOf(ask), {called} = ask;
+            let next = await judge(ask,id);
+            if (called !== undefined && issueId(trackers.connection(ask.connection),called) !== id && !next.earlier?.includes(called)) next = {...next,earlier:[...(next.earlier ?? []),called]};
             all.set(id,next);
             result.push(next);
         }
@@ -202,6 +212,11 @@ export function createStarter(ports: StartPorts) {
             const due = force || (record.until === undefined ? !needsUser : record.until <= ports.now());
             // It may have been given up while others were looked at.
             if (record.state === "starting" && record.reason === "unconfirmed" && due) background(launch(one(record.id) ?? {...record,state:"dismissed"}));
+            // What it waited for may not concern it any more after the change. Now it only needs a place.
+            if (force && record.state === "waiting" && !needsUser && free <= 0 && record.reason !== "limit") await serial(async () => {
+                const now = one(record.id);
+                if (now?.state === "waiting" && now.reason === record.reason) save({...now,reason:"limit",text:full(limit),until:undefined});
+            });
             if (record.state !== "waiting" || !due || (!needsUser && free <= 0)) continue;
             let issue: Issue | undefined, failure = silent.get(record.connection);
             if (!failure) try { issue = await trackers.get(record.connection,record.key); } catch (error) { failure = error; }
@@ -211,7 +226,7 @@ export function createStarter(ports: StartPorts) {
                 if (waiting?.state !== "waiting") return undefined;
                 if (issue) {
                     follow(record.connection,record.key,issue);
-                    return (await settle([{connection:record.connection,issue}],force))[0];
+                    return (await settle([{connection:record.connection,issue,called:record.key}],force))[0];
                 }
                 const known = failure instanceof IntegrationError ? failure : undefined;
                 if (known?.code === "not-found") return save({...settled(waiting),state:"failed",text:"이슈를 찾을 수 없습니다."});
@@ -242,12 +257,19 @@ export function createStarter(ports: StartPorts) {
     return {
         pump,prune,align,
         async start(connection: string, key: string, asked: "manual" | "auto" = "manual", choice?: CopyChoice) {
-            const issue = await trackers.get(connection,key);
+            let issue: Issue;
+            try { issue = await trackers.get(connection,key); }
+            catch (error) {
+                // The queue keeps the issue and asks again by itself.
+                const known = asked === "auto" && !(error instanceof IntegrationError && error.code === "not-found") ? find(connection,key) : undefined;
+                if (known && (known.state === "waiting" || known.state === "starting" || known.state === "started")) return known;
+                throw error;
+            }
             return launch((await serial(async () => {
-                const old = one(issueId(trackers.connection(connection),key));
+                const old = find(connection,key);
                 if (old?.state === "starting") return [old];
                 follow(connection,key,issue);
-                return settle([{connection,issue,asked,...(choice ? {choice} : {})}]);
+                return settle([{connection,issue,called:key,asked,...(choice ? {choice} : {})}]);
             }))[0]);
         },
         /** Result of an enabled watch. */
@@ -265,7 +287,7 @@ export function createStarter(ports: StartPorts) {
             });
             for (const record of claimed) background(launch(record));
         },
-        find: (connection: string, key: string) => one(issueId(trackers.connection(connection),key)),
+        find,
         /** Takes back what only an automation queued. The automation may ask for it again, a watch does not. */
         withdraw: (id: string) => serial(async () => {
             const record = one(id);

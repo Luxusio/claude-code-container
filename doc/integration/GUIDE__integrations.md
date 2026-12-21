@@ -10,10 +10,11 @@ Optional. Without a connection nothing is polled and projects, sessions and Git 
 - **One main session per issue.** `~/.ccc/server/integration/issues.json` links the issue to its session. The record and its request IDs are written before anything starts. After a crash or a normal stop the start continues with the same IDs. A server that ends writes nothing more. Cancelling a start without an answer first looks for its session. Delegated child sessions are not counted here.
 - **Starting again.** The folders of the issue are used again while they are connected. Removed ones are prepared anew. If the mapping now says another base or kind of folder, the issue waits until the user chooses the earlier work or a new copy (`feature/AB-1-2`).
 - **Leaving the queue.** An issue for which folders were made keeps its record in the state `left`, so a later start continues in them. Others are removed.
-- **Moved issues.** When Jira answers with another key, the record moves to that key.
-- **Waiting.** Mapping problems wait for the settings, or are looked at again every 5 minutes when no watch covers the issue. An issue also waits when a container, account, login or remote repository is not ready, whoever started it. It is tried again every minute, once for all issues with the same plan. A separate copy without its container holds back only itself. Turning off or deleting a watch empties its queue.
+- **Moved issues.** When Jira answers with another key, the record moves to that key. Its earlier keys still find it, so a rule that began with the old one goes on.
+- **Waiting.** Mapping problems wait for the settings, or are looked at again every 5 minutes when no watch covers the issue. An issue also waits when a container, account, login or remote repository is not ready, whoever started it. It is tried again every minute, once for all issues with the same plan. A separate copy without its container holds back only itself. Turning off or deleting a watch empties its queue, also of issues that the user had looked at again. After a change of the settings, issues without a free place wait only for a place.
+- **Accounts.** An ended login or a used-up limit makes the issue wait. When only the renewal of a login failed, it is tried again and nobody has to log in.
 - **Refused questions.** No answer, a refused token and a request limit stop the questions to the connection for this round. Any other refusal concerns one issue, and the next one is asked.
-- **Notices.** The inbox gets a reason once. The same result of another attempt is no news. One notice stands for all issues of a project that wait for the same thing.
+- **Notices.** The inbox gets a reason once. The same result of another attempt is no news. One notice stands for all issues of a project that wait for the same program, container, remote repository or account. An automation tells about the account and places of its own issues.
 - **Limit.** Issues that are starting or whose main session runs take a place. Default 3. A session that ended or was marked completed gives its place back. The rest waits in order.
 - **Same assignment, same event.** The event ID consists of service address, issue key and account. A second assignment of the same issue to the same account has the same ID and starts nothing. Start it by hand.
 - **Untrusted text.** Titles are shown as text only. The start command accepts `{{issue.key}}` and `{{issue.url}}`; the key is checked and the address is built from the connection.
@@ -34,10 +35,13 @@ Issue trackers and repository providers of installed extensions are further kind
 - Search, watch, mapping, start, automation and merge requests work like with the built-in services. Titles, keys, fields and addresses in the answers are checked like those of an outside service. Keys may contain letters, digits and `. _ - / #`.
 - An answer without an error counts as complete: a queued issue that is missing in it leaves the queue.
 - Merge requests need `findMergeRequest`. Without a way to look first, a lost answer could end in a second one.
-- The same issue in two connections of an extension counts twice. Only the built-in services have an address that tells it.
+- The same key at the same address is the same issue, also in two connections or after a connection was removed and added again. Without an address among its settings each connection counts for itself.
+- The repository search lists a connection as `<title> (<name>)`, or `<title> (연동)` when it has the name of the extension. The entry without an addition is the extension itself. It knows only the settings of the extension, not the address and token of a connection.
 - While the extension is turned off its connections stay, and their watches continue when it is back.
 
-Cancelling or pausing an automation run takes its waiting issue out of the queue, unless the user or a watch wants it too. The record stays `dismissed` with its prepared folders. Only an automation that asks again, or the user, starts it.
+While the issue service is away, `issue.start` answers with the state of the queued issue. For an issue that is not queued yet, and for `issue.merge-requests`, the run waits and looks again after a minute, or when the service allows it. A refused token or an extension that is turned off is also shown in the inbox. An issue that the service does not know ends the run as failed.
+
+Cancelling or pausing an automation run takes its waiting issue out of the queue, unless the user or a watch had queued it. The record stays `dismissed` with its prepared folders. Only an automation that asks again, or the user, starts it.
 
 The setting `connection` is the name or ID of a connection. It may be empty when only one fits. With several connections of one kind the repository search lists each of them.
 

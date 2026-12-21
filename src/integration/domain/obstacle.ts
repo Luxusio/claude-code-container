@@ -24,7 +24,9 @@ const environment: Record<string,string> = {
     undelivered:"터미널을 여는 프로그램에 연결할 수 없습니다.",
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 쓰고 있습니다. 그 서버를 끝내세요.",
 };
-export const accountText = (reason: "limit" | "login") => reason === "login" ? "계정에 다시 로그인하세요." : "계정 사용 한도가 풀리면 시작합니다.";
+const account = {limit:"계정 사용 한도가 풀리면 시작합니다.",login:"계정에 다시 로그인하세요.",renewal:"계정 로그인을 갱신하지 못했습니다. 잠시 뒤 다시 시도합니다."};
+/** With a time for the next attempt the login itself is still good, only its renewal failed. */
+export const accountText = (reason: "limit" | "login", retryAt?: number) => account[reason === "login" && retryAt !== undefined ? "renewal" : reason];
 const text = (value: unknown) => typeof value === "string" ? value : undefined;
 /** The shortest name that stands for exactly this ref. */
 const exact = (ref: string) => ref.startsWith("refs/remotes/") ? ref.slice(13) : ref;
@@ -43,7 +45,7 @@ export function obstacle(code: string | undefined, details: unknown, plan: Start
     if (code === "branch-in-use" && project === plan.project && text(checkout)) return {reason:"copy",text:branch + "의 작업 폴더가 이미 있습니다: " + text(path) + " 그 폴더에서 계속하거나 새 사본을 만드세요."};
     if (code === "branch-in-use" || code === "folder-in-way") return {reason:"copy",onlyNew:true,text:(text(path) ? branch + "의 작업 폴더를 만들 수 없습니다. 이 위치를 이미 쓰고 있습니다: " + text(path) : branch + "의 작업 폴더를 만들 수 없습니다.") + " 그 폴더를 정리하고 다시 확인하거나 새 사본을 만드세요."};
     if (code === "environment-not-ready") return {reason:"environment",text:"작업 폴더의 컨테이너가 실행 중이 아닙니다. " + (text(path) ? text(path) + " 폴더" : "그 폴더") + "에서 ccc를 실행해 컨테이너를 시작하세요."};
-    if (code === "account-login" || code === "account-limit") return {reason:"account",text:accountText(code === "account-login" ? "login" : "limit")};
+    if (code === "account-login" || code === "account-limit" || code === "account-renewal") return {reason:"account",text:account[code.slice(8) as keyof typeof account]};
     if (code === undefined) return undefined;
     if (Object.hasOwn(mapping,code)) return {reason:"mapping",text:mapping[code]};
     if (Object.hasOwn(environment,code)) return {reason:"environment",text:environment[code]};

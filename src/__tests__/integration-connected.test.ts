@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountFeature } from "../account/presentation/feature.js";
@@ -24,21 +24,23 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 const secret = "s3cret-VALUE";
 const kind = "test.forge/work";
 /** Issues and merge requests live in one file, so the test sees what the extension was asked. */
-const forge = `import { readFileSync, writeFileSync } from "node:fs";
+const forge = `import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 const read = file => JSON.parse(readFileSync(file,"utf8"));
+const write = (file, state) => { writeFileSync(file + ".new",JSON.stringify(state)); renameSync(file + ".new",file); };
 function open(settings, call) {
     const file = new URL(settings.address).searchParams.get("x") ?? decodeURIComponent(new URL(settings.address).pathname), state = read(file);
     state.calls.push([call,settings]);
-    writeFileSync(file,JSON.stringify(state));
+    write(file,state);
     if (settings.token !== "${secret}") throw Object.assign(new Error("refused " + settings.token),{code:"login"});
-    return {state,save:() => writeFileSync(file,JSON.stringify(state))};
+    return {state,faults:existsSync(file + ".faults") ? read(file + ".faults") : {},save:() => write(file,state)};
 }
 const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"},{key:"size",title:"개수",type:"number",default:50}];
 export function activate(context) {
     context.register("settings",{key:"size",title:"개수",type:"number",default:7});
     context.register("issueTrackers",{id:"work",title:"Forge",settings,
         search:async (s,query) => open(s,"search").state.issues.filter(i => i.key.includes(query)),
-        get:async (s,key) => { const found = open(s,"get").state.issues.find(i => i.key === key); if (!found) throw Object.assign(new Error("none"),{code:"not-found"}); return found; }});
+        get:async (s,key) => { const {state,faults:{away,moved = {}}} = open(s,"get"), now = moved[key]; if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
+            const found = now ? {...state.issues.find(i => i.key === key),key:now} : state.issues.find(i => i.key === key || i.key === Object.keys(moved).find(k => moved[k] === key)); if (!found) throw Object.assign(new Error("none"),{code:"not-found"}); return found; }});
     context.register("repositoryProviders",{id:"work",title:"Forge",settings,
         search:async s => open(s,"repositories").state.repositories,
         findMergeRequest:async (s,repository,source) => open(s,"find").state.merges.filter(m => m.repository === repository && m.source === source).at(-1),
@@ -69,6 +71,8 @@ afterEach(async () => {
 const git = (...args: string[]) => execFileSync("git",args,{cwd:join(home,"app"),encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://forge.example/i/" + n + " x",status:"open",fields:{product:{name:"TMF 1"},assignee:["me"],cycle:n === 3 ? [] : ["정기"]}});
 const stored = () => JSON.parse(readFileSync(service,"utf8")) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
+/** Read by the extension only, so the test may change it while the extension works. */
+const faults = (value: {away?: boolean; moved?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
 type Session = {id: string; requestId: string; state: string; refs: {checkouts: string[]; runtime: string}};
@@ -99,6 +103,34 @@ async function install(w: World) {
     await w.call("extensionApprove",{extension:"test.forge",revision:waiting.revision,permissions:waiting.permissions});
 }
 const address = () => "https://forge.example" + service;
+const rule = {trigger:{type:"issue.assigned",settings:{connection:"Forge",query:"",everySeconds:30}},limit:3,steps:[
+    {id:"start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"{{connection}}"}},{id:"merge",type:"issue.merge-requests",input:{issue:"{{issue.key}}",connection:"{{connection}}"}}]};
+let ahead = 0;
+/** The first two issues with a rule and one place: one works, one waits for it. */
+async function busy() {
+    const now = Date.now.bind(Date);
+    ahead = 0;
+    // Before the features keep it.
+    vi.spyOn(Date,"now").mockImplementation(() => now() + ahead);
+    cleanup.push(() => vi.restoreAllMocks());
+    change(s => { s.issues.splice(2); });
+    const w = await serve([]);
+    await install(w);
+    const connection = await connect(w);
+    await map(w);
+    await w.call("integrationLimitSave",{limit:1});
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"이슈",project:w.project,draft:rule});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const runs = async () => (await w.call("automationRuns",{rule:made.id})).runs as any[], states = async () => (await runs()).map(r => r.status).sort();
+    await until(async () => (await states()).join() === "done,limit","one done, one waiting");
+    const second = async () => (await w.call("integrationState")).records.find((r: any) => r.session !== w.sessions[0].id);
+    return {w,connection,runs,states,second,waiting:(await runs()).find(r => r.status === "limit").id as string};
+}
+/** The engine looks at the clock every five seconds. */
+async function passing(check: () => Promise<boolean>, what: string) {
+    for (let i = 0; i < 150 && !await check(); i++) { ahead += 10000; await new Promise(next => setTimeout(next,100)); }
+    expect(await check(),what).toBe(true);
+}
 async function connect(w: World, token = secret, name = "Forge") {
     const c = await w.call("integrationConnectionSave",{kind,name,settings:{address:address(),board:"B"}});
     await w.call("integrationTokenSet",{id:c.id,secrets:{token},baseUrl:c.baseUrl});
@@ -143,7 +175,9 @@ it("connects a service of an extension like a built-in one, with its own setting
     await until(async () => (await record(w,2))?.state === "started","watched issue");
 
     // Repository search and merge requests of the same connection.
-    const provider = (await w.call("repositoryProviders")).providers.find((p: any) => p.id === kind + ":" + connection);
+    const {providers} = await w.call("repositoryProviders"), provider = providers.find((p: any) => p.id === kind + ":" + connection);
+    // The extension itself stays in the list, for one that needs no connection.
+    expect(providers.filter((p: any) => p.id.startsWith(kind)).map((p: any) => p.title).sort()).toEqual(["Forge","Forge (연동)"]);
     expect((await w.call("repositorySearch",{provider:provider.id,query:"app"})).repositories).toHaveLength(2);
     const {id} = started, [link] = (await w.call("integrationMergeRequests",{id})).repositories;
     expect(link).toMatchObject({connection,repository:"team/app",source:"feature/team/app-1",target:"develop",requests:[]});
@@ -175,15 +209,14 @@ it("runs an issue from its assignment to its merge request with the real engine,
     const connection = await connect(w);
     await map(w);
     await w.call("integrationLimitSave",{limit:1});
-    const definition = {trigger:{type:"issue.assigned",settings:{connection:"Forge",query:"",everySeconds:30}},limit:3,steps:[
-        {id:"start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"{{connection}}"}},{id:"merge",type:"issue.merge-requests",input:{issue:"{{issue.key}}",connection:"{{connection}}"}}]};
+    const definition = rule;
     const shown = await w.call("automationPreview",{project:w.project,draft:definition,event:{type:"issue.assigned",data:{issue:issue(1),connection}}});
     expect(shown.steps[0]).toMatchObject({state:"ready"});
     expect(w.starts).toEqual([]);
-    const rule = await w.call("automationCreate",{requestId:randomUUID(),name:"이슈",project:w.project,draft:definition});
-    expect(rule.problems).toEqual([]);
-    await w.call("automationActivate",{rule:rule.id,revision:rule.revision});
-    const runs = async () => (await w.call("automationRuns",{rule:rule.id})).runs.map((r: any) => r.status).sort();
+    const created = await w.call("automationCreate",{requestId:randomUUID(),name:"이슈",project:w.project,draft:definition});
+    expect(created.problems).toEqual([]);
+    await w.call("automationActivate",{rule:created.id,revision:created.revision});
+    const runs = async () => (await w.call("automationRuns",{rule:created.id})).runs.map((r: any) => r.status).sort();
     // One works, one waits for its place, one has no cycle.
     await until(async () => (await runs()).filter((s: string) => s === "done").length === 1 && await record(w,2) && (await record(w,3))?.reason === "mapping","first round");
     expect(await runs()).toHaveLength(3);
@@ -234,4 +267,80 @@ it("tells the inbox once, and waits for a profile whose login ended", {timeout:6
     const asked = await w.call("integrationIssueStart",{connection,key:"team/app#5"}), room = await w.context.services.accounts!.capacity("company","codex");
     expect(room.available).toBe(false);
     expect(asked).toMatchObject({state:"waiting",reason:"account",text:expect.stringContaining("로그인")});
+});
+it("keeps the run of a rule while the issue service is away, and finishes it with a merge request", {timeout:60000}, async () => {
+    const {w,states,second} = await busy(), asked = () => stored().calls.filter(([call]) => call === "get").length;
+    faults({away:true});
+    const before = asked();
+    // The run looks again while nothing answers.
+    await passing(async () => asked() > before,"question to the silent service");
+    await until(async () => !(await states()).includes("running"),"end of the look");
+    expect(await states()).toEqual(["done","limit"]);
+    faults({});
+    w.end(w.sessions[0].id);
+    await passing(async () => (await states()).join() === "done,done","second run");
+    expect((await second()).state).toBe("started");
+    expect([w.starts.length,stored().merges.length]).toEqual([2,2]);
+});
+it("does not start an issue later when the run that queued it was cancelled", {timeout:60000}, async () => {
+    const {w,states,second,waiting} = await busy();
+    await w.call("automationCancel",{run:waiting});
+    await until(async () => (await second()).state === "dismissed","issue out of the queue");
+    w.end(w.sessions[0].id);
+    await new Promise(next => setTimeout(next,500));
+    expect(await states()).toEqual(["cancelled","done"]);
+    expect(w.starts).toHaveLength(1);
+});
+it("finishes the run of an issue that was moved to another project while it waited", {timeout:60000}, async () => {
+    const {w,states,second} = await busy(), {key} = await second();
+    // Only the old name is still known to the query. The service answers with the new one.
+    faults({moved:{[key]:"team/other#9"}});
+    w.end(w.sessions[0].id);
+    await until(async () => (await second())?.key === "team/other#9" && w.starts.length === 2,"start under the new key");
+    await passing(async () => !(await states()).some(s => ["limit","time","running","queued","resumed"].includes(s)),"end of the runs");
+    expect((await states()).filter(s => s !== "done")).toEqual([]);
+    expect(stored().merges).toHaveLength(2);
+});
+it("tells the inbox once when automatic issues wait for an account, or for a program that is missing", {timeout:60000}, async () => {
+    change(s => { s.issues = [1,2,3,4,5,6].map(issue).map(i => ({...i,fields:{...i.fields,cycle:["정기"]}})); });
+    const w = await serve([]);
+    await install(w);
+    const connection = await connect(w);
+    logins.codex("company","B",Date.now() + 3600000);
+    const step = {kind:"connect",profile:"company",runtime:"codex",source:"company",alias:"own"};
+    await w.call("accountApply",{change:step,requestId:randomUUID(),stamp:(await w.call("accountPreview",{change:step})).stamp});
+    for (const place of ["profiles/company/codex","server/account/logins/company"]) rmSync(join(home,".ccc",place),{recursive:true,force:true});
+    await map(w,{environment:"docker",runtime:"codex",profile:"company"});
+    const waiting = async (reason: string) => (await w.call("integrationState")).records.filter((r: any) => r.reason === reason).length;
+    const notices = async () => (await w.call("inboxList")).notices.filter((n: any) => n.feature === "integration" && n.state === "open");
+    await w.call("integrationWatchSave",{connection,query:"",everySeconds:30,enabled:true,autoStart:true});
+    await until(async () => await waiting("account") === 6,"wait for the account");
+    expect(await notices()).toMatchObject([{kind:"question",title:"이슈 시작 대기",text:expect.stringContaining("다시 로그인")}]);
+
+    // More issues than places: the last ones never tried and wait for the same thing.
+    w.refusal.code = "runtime-missing";
+    await map(w,{},1);
+    await until(async () => await waiting("environment") === 6,"wait for the program");
+    expect(await notices()).toMatchObject([{kind:"question",text:expect.stringContaining("CLI가 이 컴퓨터에 없습니다")}]);
+    expect((await w.call("integrationState")).records.every((r: any) => r.plan?.project === w.project)).toBe(true);
+    expect(w.report.mock.calls).toEqual([]);
+    // One after the other leaves. The notice stays until nobody waits for it.
+    const records = (await w.call("integrationState")).records as {id: string}[];
+    for (const [i,{id}] of records.entries()) { expect(await notices(),"before " + i).toHaveLength(1); await w.call("integrationIssueCancel",{id}); }
+    expect(await notices()).toEqual([]);
+});
+it("knows a running issue again after its connection was removed and added", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    const watch = async () => w.call("integrationWatchSave",{connection:await connect(w),query:"",everySeconds:30,enabled:true,autoStart:true});
+    const first = await watch();
+    await map(w);
+    await until(async () => (await record(w,1))?.state === "started","first start");
+    await w.call("integrationConnectionRemove",{id:first.connection});
+    const again = await watch();
+    await until(async () => (await w.call("integrationState")).watches.find((x: any) => x.id === again.id).status?.count === 1,"new watch");
+    await new Promise(next => setTimeout(next,300));
+    expect((await w.call("integrationState")).records).toHaveLength(1);
+    expect(w.starts).toHaveLength(1);
 });

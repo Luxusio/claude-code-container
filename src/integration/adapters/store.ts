@@ -27,7 +27,7 @@ export const settingsStore = () => jsonStore<Settings>({file:"integration/settin
     initial:() => ({connections:[],watches:[],limit:3,mapping:emptyMapping(),revision:0}),
     schema:z.object({connections:z.array(connection),watches:z.array(watch),limit,mapping,revision:z.int().nonnegative()})});
 
-const record = z.object({id:z.string(),connection:z.uuid(),key:z.string(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
+const record = z.object({id:z.string(),connection:z.uuid(),key:z.string(),earlier:z.array(z.string()).optional(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
     state:z.enum(["waiting","starting","started","failed","dismissed","left"]),url:z.string().optional(),at:z.number(),
     reason:z.enum(["mapping","copy","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),
     copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string())}).optional(),onlyNew:z.boolean().optional(),
