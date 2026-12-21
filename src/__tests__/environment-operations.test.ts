@@ -66,7 +66,7 @@ it("combines claims with page sessions and says what stays of each", () => {
 
 it("counts files that a replacement loses, without folders, mounts and files CCC writes again", () => {
     const diff = ["C /tmp","A /tmp/a","A /tmp/dir","A /tmp/dir/b","D /etc/gone","C /home","C /home/ccc","A /home/ccc/.cache","A /home/ccc/.cache/x/y",
-        "A /home/ccc/.claude","A /home/ccc/.claude/token","A /project","A /project/app-1","C /usr/local/bin/xclip","A /usr/local/bin/mine","A /usr/local/bin/ccc-open-url",""].join("\n");
+        "A /home/ccc/.claude","A /home/ccc/.claude/token","A /project","A /project/app-1","C /usr/local/bin/xclip","A /usr/local/bin/mine","A /usr/local/bin/ccc-open-url","C /opt/ccc/dist/x11-mcp","C /opt/ccc/dist/x11-mcp/server.mjs",""].join("\n");
     expect(changedFiles(diff,["/home/ccc/.claude","/project/app-1"])).toEqual({total:4,groups:[
         {path:"/tmp",count:1},{path:"/tmp/dir",count:1},{path:"/home/ccc/.cache",count:1},{path:"/usr/local",count:1}].sort((a,b) => a.path < b.path ? -1 : 1)});
 });
