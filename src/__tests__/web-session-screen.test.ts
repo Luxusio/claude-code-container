@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { treeRows, type TreeSession } from "../../web/app/tree.js";
-import { createInput, droppedPath, type InputPorts } from "../../web/terminal/input.js";
+import { parse } from "../../web/app/store.js";
+import { decode, encode } from "../../web/files/text.js";
+import { createInput, droppedPath, pastedText, type InputPorts } from "../../web/terminal/input.js";
 
 const s = (id: string, parent?: string, extra: Partial<TreeSession> = {}): TreeSession => ({id,parent,state:"running",source:"ccc",...extra});
 const shape = (rows: {id: string; depth: number}[]) => rows.map(r => r.depth + r.id);
@@ -104,4 +106,24 @@ it("drops input when another window takes over, and starts anew after a claim", 
 it("inserts a path like a dropped file, without a line end", () => {
     expect(droppedPath("/a b/$(x)'한.png",false)).toBe("/a\\ b/\\$\\(x\\)\\'한.png ");
     expect(droppedPath("/a.png",true)).toBe("\x1b[200~/a.png \x1b[201~");
+});
+
+it("pastes text that cannot leave the paste or press keys", () => {
+    expect(pastedText("title\x1b[201~\ntouch x\r\n\t한글\x9b201~\x03\x7f끝")).toBe("title[201~\ntouch x\r\n\t한글201~끝");
+});
+
+it("opens the Inbox for a damaged address", () => {
+    for (const hash of ["#p/%","#v/%E0%A4","","#p","#x/y"]) expect(parse(hash)).toEqual({page:"inbox"});
+    expect(parse("#p/a/b")).toEqual({project:"a",session:"b"});
+    expect(parse("#v/test.kit%2Fboard")).toEqual({page:"test.kit/board"});
+});
+
+it("writes back every line end as it was read", () => {
+    for (const [content,shown,mixed] of [["a\nb\n","a\nb\n",false],["\uFEFFa\r\nb\r\n","a\nb\n",false],["a\nb\r\nc\n","a\nb\r\nc\n",true],["a\rb\n","a\rb\n",true],["a\r\r\nb\r\n","a\r\r\nb\r\n",true],["a\rb","a\rb",true],["",  "",false]] as const) {
+        const file = decode(content);
+        expect([file.text,file.mixed]).toEqual([shown,mixed]);
+        expect(encode(file,file.text)).toBe(content);
+    }
+    expect(encode(decode("a\r\nb\r\n"),"a\nX\nb\n")).toBe("a\r\nX\r\nb\r\n");
+    expect(encode(decode("a\nb\r\nc\n"),"a\nb\r\ncX\n")).toBe("a\nb\r\ncX\n");
 });

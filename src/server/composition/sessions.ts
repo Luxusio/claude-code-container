@@ -129,12 +129,16 @@ export function createSessions(ports: SessionPorts) {
                 agent:links.get(a.id)})),
         ]};
     }
-    /** Keeps other ccc commands from stopping the container under a web shell. */
+    /** Keeps other ccc commands from stopping the container under a web shell. The command of an agent claims it by
+     *  itself, but would replace a container that nobody else uses and stop it at the end. A second claim prevents both. */
     async function protect(session: OwnerReplies["start"]) {
-        if (session.refs.environment !== "docker" || session.refs.runtime !== "shell" || session.state !== "running") return;
+        if (session.refs.environment !== "docker" || session.state !== "running") return;
         const {profile} = session.refs;
-        try { await (ports.claim ?? claimContainer)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id); }
-        catch { throw new ServerError("not-protected","The shell runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
+        const claim = (ports.claim ?? claimContainer)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id);
+        // Fails only while another ccc command works on the container, whose own claim has the same effect.
+        if (session.refs.runtime !== "shell") return void claim.catch(() => undefined);
+        try { await claim; }
+        catch { throw new ServerError("not-protected","The session runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
     }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
@@ -171,6 +175,9 @@ export function createSessions(ports: SessionPorts) {
             return session;
         }
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
+        // `ccc` would pull an image, create a container or replace a stopped one. That needs its own decision of the user.
+        // It uses the container of the folder it is started in.
+        if (environment === "docker") (ports.container ?? preparedContainer)(cwd,cwd,profile === "default" ? undefined : profile);
         const host = await ports.host(project.id);
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;

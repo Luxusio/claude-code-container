@@ -1,36 +1,53 @@
 import { RequestError } from "./contract";
 import { explain } from "./messages";
 
-const offline = () => new RequestError("offline","CCC 서버에 연결되어 있지 않습니다. 다시 연결하는 중입니다.");
+const refused = (code: string, details?: unknown) => new RequestError(code,explain(code,"",details),details);
 const unconfirmed = () => new RequestError("unconfirmed","서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.");
-const hex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes),b => b.toString(16).padStart(2,"0")).join("");
+const text = new TextEncoder();
+const hex = (bytes: Uint8Array) => Array.from(bytes,b => b.toString(16).padStart(2,"0")).join("");
+const fromHex = (value: string) => Uint8Array.from(value.match(/../g) ?? [],pair => parseInt(pair,16));
+export const maxImageBytes = 20 * 1024 * 1024;
 
-export interface Change { online: boolean; /** Another server process answers now. */ replaced: boolean; /** It serves a different build of this page. */ outdated: boolean }
+export interface Change { online: boolean; /** Another server process answers now. */ replaced: boolean; /** It serves a different build of this page. */ outdated: boolean;
+    /** Nobody, or another program, answers here for some time. The server may have a new address. */ missing: boolean }
 
-/** The only way to the server. A failed request is never sent again from here. */
-export function createConnection(path: string, build: string) {
+/** The only way to the server. A failed request is never sent again from here. `key` stays in this closure. */
+export function createConnection({key,build}: {key: string; build: string}) {
     const listeners = new Set<(change: Change) => void>();
-    let online = false, instance = "", outdated = false;
+    let path = location.pathname, online = false, instance = "", outdated = false, missing = false;
     let checking: Promise<boolean> | undefined;
-    const text = new TextEncoder();
-    const secret = crypto.subtle.importKey("raw",text.encode(path),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+    let open = 0, answered = 0, since = Date.now(), strangers = 0;
+    const secret = crypto.subtle.importKey("raw",fromHex(key),"AES-GCM",false,["decrypt"]);
+    const tell = (replaced = false) => { for (const listener of [...listeners]) listener({online,replaced,outdated,missing}); };
 
-    /** Someone else could have taken the port of a stopped server. The private address is
-     *  sent only after the other side has proven that it knows it already. */
+    /** Every server has another private path. Reloading this page has to ask the present one. */
+    function address() { if (location.pathname !== path) history.replaceState(history.state,"",path + location.hash); }
+    window.addEventListener("popstate",address);
+
+    /** Someone else could have taken the port of a stopped server. Only a CCC server of this user can seal its
+     *  path for this page, this port and this question. Until then nothing private is sent. */
     async function prove() {
         const challenge = hex(crypto.getRandomValues(new Uint8Array(32)));
+        let response: Response;
+        try { response = await fetch("/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge}),signal:AbortSignal.timeout(4000)}); }
+        catch { return false; }
+        if (response.status === 503) return false; // still starting
+        let answer: {path: string; instance: string; build: string};
         try {
-            const response = await fetch("/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge}),signal:AbortSignal.timeout(4000)});
-            if (!response.ok) return false;
-            const answer = await response.json() as {proof: string; instance: string; build: string};
-            if (answer.proof !== hex(await crypto.subtle.sign("HMAC",await secret,text.encode(challenge)))) return false;
-            const replaced = instance !== "" && instance !== answer.instance;
-            instance = answer.instance;
-            outdated = answer.build !== build;
-            online = true;
-            for (const listener of [...listeners]) listener({online,replaced,outdated});
-            return true;
-        } catch { return false; }
+            const {sealed} = await response.json() as {sealed: string};
+            const bytes = Uint8Array.from(atob(sealed),c => c.charCodeAt(0));
+            answer = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12),additionalData:text.encode(challenge + " " + location.host)},await secret,bytes.slice(12)))) as typeof answer;
+        } catch { strangers++; return false; }
+        const replaced = instance !== "" && instance !== answer.instance, news = !online || replaced || outdated !== (answer.build !== build);
+        ({path,instance} = answer);
+        outdated = answer.build !== build;
+        online = true;
+        missing = false;
+        strangers = 0;
+        answered = performance.now();
+        address();
+        if (news) tell(replaced);
+        return true;
     }
     /** One question at a time. Requests made meanwhile wait for the answer. */
     const check = () => checking ??= prove().finally(() => { checking = undefined; });
@@ -38,37 +55,57 @@ export function createConnection(path: string, build: string) {
     async function recover(delay: number) {
         clearTimeout(timer);
         if (document.hidden) return; // `visibilitychange` continues
-        if (!await check()) timer = window.setTimeout(() => void recover(Math.min(delay * 1.6,3000)),delay);
+        if (await check()) return;
+        const strange = strangers >= 3;
+        if (!missing && (strange || Date.now() - since > 30000)) { missing = true; tell(); }
+        clearTimeout(timer);
+        timer = window.setTimeout(() => void recover(Math.min(delay * 1.6,strange ? 15000 : 3000)),delay);
     }
     function lost() {
         if (!online) return;
         online = false;
-        for (const listener of [...listeners]) listener({online,replaced:false,outdated});
+        since = Date.now();
+        tell();
         void recover(250);
     }
     document.addEventListener("visibilitychange",() => { if (!document.hidden) void check().then(ok => { if (!ok) { lost(); void recover(250); } }); });
 
+    /** Resolves only if the server has proven itself just now. */
+    async function reachable() {
+        if (await check()) return;
+        lost();
+        throw refused("offline");
+    }
     async function send<T>(address: string, type: string, body: BodyInit, signal?: AbortSignal): Promise<T> {
         if (checking) await checking;
-        if (!online) throw offline();
+        // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
+        else if (online && !open && performance.now() - answered > 1000) await reachable();
+        if (!online) throw refused("offline");
         let response: Response, value: unknown;
+        open++;
         try {
             response = await fetch(path + address,{method:"POST",headers:{"Content-Type":type},body,signal});
-            value = await response.json();
+            value = await response.json().catch(error => { if (response.ok || signal?.aborted) throw error; });
         } catch (error) {
             if (signal?.aborted) throw new RequestError("aborted","요청을 취소했습니다.");
             if (error instanceof TypeError || error instanceof SyntaxError) lost();
             throw unconfirmed();
-        }
-        if (response.ok) return value as T;
-        const {code = "invalid",message = "",details} = value as {code?: string; message?: string; details?: unknown};
-        throw new RequestError(code,explain(code,message),details);
+        } finally { open--; }
+        if (response.ok) { answered = performance.now(); return value as T; }
+        // Only a server that does not know this path answers so. It has not processed anything.
+        if (response.status === 404 && !value) { lost(); throw refused("offline"); }
+        const {code = "invalid",message = "",details} = (value ?? {}) as {code?: string; message?: string; details?: unknown};
+        throw new RequestError(code,explain(code,message,details),details);
     }
     return {
         start: () => recover(250),
         online: () => online,
+        reachable,
         request: <T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>("/api","application/json",JSON.stringify({...params,action}),signal),
-        image: (project: string, session: string, image: Blob) => send<{path: string}>("/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image),
+        async image(project: string, session: string, image: Blob) {
+            if (image.size > maxImageBytes) throw refused("image-large");
+            return send<{path: string}>("/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image);
+        },
         onChange(listener: (change: Change) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };
 }

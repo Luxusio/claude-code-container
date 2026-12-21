@@ -104,6 +104,10 @@ export function createInput(ports: InputPorts) {
 }
 export type Input = ReturnType<typeof createInput>;
 
+/** Text from the clipboard may contain the end of a bracketed paste and then a command. A paste is text, never keys. */
+// eslint-disable-next-line no-control-regex
+export const pastedText = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"");
+
 /** A path as terminals insert it for a dropped file. Programs that attach images recognise it. */
 export const droppedPath = (path: string, bracketed: boolean) => {
     const text = path.replace(/[\s'"\\$`!&;()<>|*?[\]{}#~]/g,"\\$&") + " ";
