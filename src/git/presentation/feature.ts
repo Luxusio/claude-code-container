@@ -7,15 +7,15 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
-import { commitDetail, compare, graphPage, references, reflog, search } from "../adapters/history.js";
-import type { Context, Surroundings } from "../adapters/plan.js";
+import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
+import type { Context, Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { pointState, pointStore } from "../adapters/points.js";
-import { openRepository, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
+import { allow, openRepository, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
-import type { Point, RepositorySummary, Worktree } from "../domain/model.js";
+import type { Point, RepositorySummary, Request, Worktree } from "../domain/model.js";
 import { schemas } from "./schemas.js";
 
 type In<K extends keyof typeof schemas> = z.infer<typeof schemas[K]>;
@@ -28,6 +28,9 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     const reading = new Map<string,Promise<Snapshot>>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
+
+    /** Fetches that the user can still stop. */
+    const stops = new Map<string,AbortController>();
 
     const locate = async ({project,checkout}: Place) => {
         const found = projects.resolve(project,checkout);
@@ -119,16 +122,27 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     async function prepare(place: Place, repo: Repository, id: string): Promise<Context> {
         return {repo,now:await snapshot(repo),around:around(place.project,id)};
     }
+    async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
+        // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
+        const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}},run() { throw new ServerError(code,message); }});
+        if (repo.untrusted) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
+        const now = await prepare(place,repo,id);
+        if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
+        return planFor({...now,signal},request);
+    }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);
-        return (await planFor(await prepare(input,repo,id),input.request)).preview;
+        return (await planned(input,repo,id,input.request)).preview;
     }
     async function gitRun(input: In<"gitRun">) {
         const {project,requestId,request,seen} = input, {id,repo} = await locate(input);
         // Only a hash is stored: messages and file contents do not belong into the record of requests.
         const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
+        const stop = new AbortController();
+        if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
         return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
-            const {preview,run} = await planFor(await prepare(input,repo,id),request);
+            const {preview,run} = await planned(input,await openRepository(repo.cwd),id,request,stop.signal);
+            if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) await run();
             const differs = differences(preview.ids,seen);
             if (differs.length) throw new ServerError("changed","확인한 뒤 저장소가 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.",{differs,now:preview});
             if (preview.blocked) throw new ServerError(preview.blocked.code,preview.blocked.message);
@@ -136,7 +150,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 throw new ServerError("confirm",preview.confirm.message,{field:preview.confirm.field});
             // A refused change may still have moved something, so everybody looks again in both cases.
             try { return await run(); } finally { await changed(project,id,repo,{action:request.kind}); }
-        }),() => outcomeOf(repo,request,seen));
+        }),() => outcomeOf(repo,around(project,id),request,seen)).finally(() => { if (stops.get(requestId) === stop) stops.delete(requestId); });
     }
 
     async function gitPointAdd({project,session,requestId,note}: In<"gitPointAdd">): Promise<Point> {
@@ -180,6 +194,9 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 return {...refs,worktrees:list};
             }),
             gitReflog:action(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
+            gitLost:action(schemas.gitLost,async input => lostCommits(await at(input))),
+            gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
+            gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
             gitConflict:action(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
             gitPreview:action(schemas.gitPreview,gitPreview),
             gitRun:action(schemas.gitRun,gitRun),

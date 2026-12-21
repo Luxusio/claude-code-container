@@ -1,0 +1,273 @@
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo, type Socket } from "node:net";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { surviving } from "../git/adapters/lock.js";
+import { write } from "../git/adapters/run.js";
+import type { LostCommit, References, Request, Status } from "../git/domain/model.js";
+import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
+
+let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>, path: string | undefined;
+beforeEach(() => { box = gitSandbox(); f = box.feature(); path = process.env.PATH; });
+afterEach(() => { process.env.PATH = path; box.close(); });
+
+const save = (name: string, content: string, message = name) => { box.put(name,content); box.git("add","-f",name); box.git("commit","-qm",message); return box.git("rev-parse","HEAD"); };
+const at = (cwd: string) => (...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
+const hook = (name: string, body: string) => { const file = join(box.root,".git/hooks",name); mkdirSync(join(box.root,".git/hooks"),{recursive:true}); writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
+/** Another program that acts directly before CCC's own Git command, once. */
+function before(command: string, script: string) {
+    const bin = join(box.home,"bin"), real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
+    mkdirSync(bin); writeFileSync(join(bin,"git"),`#!/bin/sh\ncase " $* " in *" ${command} "*) if mkdir ${box.home}/once 2>/dev/null; then (unset GIT_INDEX_FILE GIT_REFLOG_ACTION; PATH=$(dirname ${real}):$PATH; ${script}) >/dev/null 2>&1; fi;; esac\nexec ${real} "$@"\n`);
+    chmodSync(join(bin,"git"),0o755); process.env.PATH = bin + ":" + path;
+}
+const blockedBy = async (request: Request) => (await f.preview(request)).blocked?.code;
+const names = (files?: {path: string}[]) => files?.map(x => x.path);
+const list = async () => (await f.api<References>("gitReferences")).worktrees;
+const conflicting = () => { save("f","base\n"); box.git("switch","-qc","side"); save("f","side\n"); box.git("switch","-q","main"); save("f","main\n"); };
+const settle = async (choice: "ours" | "theirs" = "theirs") => { const [row] = (await f.status()).changes.filter(r => r.layer === "conflict"); await f.run({kind:"resolve",file:row.id,choice},{[row.id]:row.seen}); };
+
+it("never replaces an ignored file by a switch, merge, rebase or new branch", async () => {
+    const start = save("a","1\n"); box.git("switch","-qc","side"); save(".env","TEAM\n"); save("cache/x","TEAM\n"); save("log","TEAM\n"); const tip = box.git("rev-parse","HEAD");
+    box.git("switch","-q","main"); save(".gitignore",".env\ncache\nlog\n");
+    box.put(".env","MY SECRET"); box.put("cache","a file where a folder has to go"); box.put("log/today","a folder where a file has to go");
+    const all: Request[] = [{kind:"switch",branch:"refs/heads/side"},{kind:"branch-create",name:"new",from:tip,switch:true},{kind:"merge",source:"refs/heads/side",mode:"ff"},{kind:"merge",source:"refs/heads/side",mode:"no-ff"},{kind:"rebase",onto:"refs/heads/side"}];
+    for (const request of all) {
+        const look = await f.preview(request);
+        expect(look.blocked,request.kind).toMatchObject({code:"overwrites",message:expect.stringContaining(".env, cache, log/today")});
+        expect(await code(f.run(request,look.ids))).toBe("overwrites");
+    }
+    expect([box.get(".env"),box.get("cache"),box.get("log/today")]).toEqual(["MY SECRET","a file where a folder has to go","a folder where a file has to go"]);
+    // A fast forward goes another way through Git.
+    box.git("branch","old",start); box.git("switch","-q","--detach",start); box.git("switch","-q","old"); box.put(".git/info/exclude",".env\ncache\nlog\n");
+    expect(await blockedBy({kind:"merge",source:"refs/heads/side",mode:"ff"})).toBe("overwrites");
+    // Files that the other side does not write are no reason to stop.
+    rmSync(join(box.root,"cache")); rmSync(join(box.root,"log"),{recursive:true}); renameSync(join(box.root,".env"),join(box.root,".env.mine")); box.put(".git/info/exclude",".env.mine\n");
+    expect((await f.go({kind:"switch",branch:"refs/heads/side"})).state).toBe("done"); expect(box.get(".env.mine")).toBe("MY SECRET");
+});
+
+it("lets a merge pass that leaves a file alone which only this branch stopped tracking", async () => {
+    save("a","1\n"); save(".env","old\n"); box.git("switch","-qc","side"); save("b","1\n");
+    box.git("switch","-q","main"); box.git("rm","-q","--cached",".env"); box.put(".env","MY SECRET"); save(".gitignore",".env\n");
+    expect((await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"})).state).toBe("done"); expect(box.get(".env")).toBe("MY SECRET");
+});
+
+it("does not replace an ignored file by going back or by applying a stash", async () => {
+    save("f","base\n"); save(".env","old\n"); box.git("switch","-qc","side"); box.git("rm","-q",".env"); box.put("f","side\n"); save("f","side\n");
+    box.git("switch","-q","main"); save("f","main\n");
+    expect((await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"})).state).toBe("conflict");
+    box.put(".git/info/exclude",".env\n"); box.put(".env","MY SECRET");
+    expect(await blockedBy({kind:"abort"})).toBe("overwrites"); renameSync(join(box.root,".env"),join(box.home,"kept"));
+    expect((await f.go({kind:"abort"})).state).toBe("done"); expect(box.get(".env")).toBe("old\n");
+    box.put("f","2\n"); box.put("new","stashed\n"); const {head} = await f.go({kind:"stash",message:"",untracked:true});
+    box.put("new","AI\n");
+    expect((await f.preview({kind:"stash-apply",stash:head!})).blocked).toMatchObject({code:"overwrites",message:expect.stringContaining("new")});
+    expect([box.get("f"),box.get("new")]).toEqual(["main\n","AI\n"]);
+});
+
+it("commits and shows every staged file among more than a thousand changes", async () => {
+    const all = Array.from({length:1100},(_,i) => "m" + String(i).padStart(4,"0"));
+    for (const name of all) box.put(name,"1\n"); box.put("zz","1\n"); box.git("add","."); box.git("commit","-qm","base");
+    for (const name of all) box.put(name,"2\n"); box.put("zz","2\n"); box.git("add","zz");
+    const request = {kind:"commit" as const,message:"x"};
+    expect((await f.status()).changes.filter(r => r.layer === "staged").map(r => r.path)).toEqual(["zz"]);
+    expect(names((await f.preview(request)).facts.files)).toEqual(["zz"]);
+    box.git("add","m0000"); expect(names((await f.preview(request)).facts.files)).toEqual(["m0000","zz"]);
+    box.git("add","."); const look = await f.preview(request);
+    expect([look.facts.files!.length,look.facts.fileCount]).toEqual([1101,1101]); await f.run(request,look.ids);
+    expect(box.git("show","--format=","--name-only").split("\n")).toHaveLength(1101);
+    for (const name of all) box.put(name,"3\n");
+    expect((await f.preview({kind:"stash",message:"",untracked:false})).facts.fileCount).toBe(1100);
+});
+
+it("identifies the content of each staged file like the list of changes does", async () => {
+    save("a","1\n"); save("old name","1\n2\n3\n"); box.put("a","mine\n"); box.git("add","a"); box.git("mv","old name","new name"); box.put("n","n\n"); box.git("add","n");
+    const request = {kind:"commit" as const,message:"x"}, look = await f.preview(request), rows = (await f.status()).changes;
+    expect(look.facts.files).toEqual(rows.map(({id,seen,path,from,code}) => ({id,seen,path,code,...(from ? {from} : {})})));
+    box.put("a","AI REPLACED\n"); box.git("add","a");
+    const error = await f.run(request,look.ids).catch(e => e), now = error.details.now.facts.files as typeof rows;
+    expect(error.code).toBe("changed"); expect(names(now.filter((x,i) => x.seen !== look.facts.files![i].seen))).toEqual(["a"]);
+});
+
+it("keeps the commit of another program when a commit or amend races with it", async () => {
+    for (const [i,amend] of [true,false].entries()) {
+        rmSync(join(box.home,"once"),{recursive:true,force:true}); rmSync(join(box.home,"bin"),{recursive:true,force:true}); process.env.PATH = path;
+        save("a","1" + i); save("mine","1" + i); box.put("mine","2" + i); box.git("add","mine"); const old = box.git("rev-parse","HEAD");
+        before("--file=-","echo ai > ai" + i + "; git add ai" + i + "; git commit -qm AI-COMMIT -- ai" + i);
+        expect(await code(f.go({kind:"commit",message:"fixed",...(amend ? {amend} : {})}))).toBe("changed");
+        expect(box.git("log","-2","--format=%s %H")).toBe(`AI-COMMIT ${box.git("rev-parse","HEAD")}\nmine ${old}`);
+        expect((await f.status()).changes.map(r => [r.path,r.layer])).toEqual([["mine","staged"]]); box.git("commit","-qm","rest");
+    }
+});
+
+it("accepts a commit that a hook changes once more, and a HEAD that was moved without a record", async () => {
+    save("a","1\n"); hook("post-commit","if mkdir " + box.home + "/amended 2>/dev/null; then git commit -q --amend -m 'by hook' --no-verify; fi\n");
+    box.put("a","2\n"); await f.stage(await f.rows("a"));
+    expect((await f.go({kind:"commit",message:"x"})).head).toBe(box.git("rev-parse","HEAD")); expect(box.git("log","-1","--format=%s")).toBe("by hook");
+    box.git("branch","other","HEAD^"); box.git("symbolic-ref","HEAD","refs/heads/other"); box.put("a","3\n"); await f.stage(await f.rows("a","unstaged"));
+    await f.go({kind:"commit",message:"y"}); expect(box.git("log","--format=%s","other")).toBe("y\na");
+    box.git("switch","-q","--orphan","fresh"); box.put("n","1"); await f.stage(await f.rows("n")); await f.go({kind:"commit",message:"first"}); expect(box.git("log","--format=%s")).toBe("first");
+});
+
+it("keeps a branch that a rebase or bisect in any working copy will move later", async () => {
+    conflicting(); box.git("switch","-qc","topic","side"); expect((await f.go({kind:"rebase",onto:"refs/heads/main"})).state).toBe("conflict");
+    const remove = {kind:"branch-delete" as const,branch:"refs/heads/topic",unmerged:true};
+    expect(await blockedBy(remove)).toBe("branch-in-use");
+    await settle(); expect((await f.go({kind:"continue"})).state).toBe("done"); expect(box.git("branch","--show-current")).toBe("topic");
+    box.git("switch","-q","main"); box.git("branch","-f","topic","side"); const copy = join(box.home,"copy"); box.git("worktree","add","-q",copy,"topic");
+    expect(() => at(copy)("rebase","main")).toThrow();
+    expect((await f.preview(remove)).blocked).toMatchObject({code:"branch-in-use",message:expect.stringContaining(copy)}); expect(await blockedBy({kind:"switch",branch:"refs/heads/topic"})).toBe("branch-in-use");
+    at(copy)("rebase","--abort"); at(copy)("bisect","start"); at(copy)("switch","-q","--detach"); expect(await blockedBy(remove)).toBe("branch-in-use");
+});
+
+it("reads a branch name as a name and never as an option", async () => {
+    const main = save("a","1\n"); box.git("switch","-qc","work"); const work = save("b","1\n");
+    for (const name of ["-Cmain","--orphan=x"]) {
+        expect(await code(f.go({kind:"switch",branch:"refs/heads/" + name}))).toBe("missing");
+        box.git("update-ref","refs/heads/" + name,work); expect(await code(f.go({kind:"switch",branch:"refs/heads/" + name}))).toBe("invalid-name");
+    }
+    expect([box.git("rev-parse","main"),box.git("branch","--show-current"),box.get("a")]).toEqual([main,"work","1\n"]);
+    expect(await code(f.go({kind:"branch-rename",branch:"refs/heads/--force",name:"zz"}))).toBe("missing"); expect(box.git("branch","--show-current")).toBe("work");
+    await f.go({kind:"branch-rename",branch:"refs/heads/-Cmain",name:"plain"}); expect((await f.go({kind:"branch-delete",branch:"refs/heads/--orphan=x"})).state).toBe("done");
+    expect(box.git("for-each-ref","--format=%(refname)","refs/heads")).toBe("refs/heads/main\nrefs/heads/plain\nrefs/heads/work");
+});
+
+it("tells what a failed stash really left behind", async () => {
+    save("a","1\n"); box.put("a","2\n"); box.put("new","mine\n"); const {head} = await f.go({kind:"stash",message:"",untracked:true});
+    // The file that is in the way appears after the check, directly before Git starts.
+    before("stash apply","echo AI > new");
+    const error = await f.go({kind:"stash-apply",stash:head!}).catch(e => e);
+    expect([error.code,box.get("a"),box.get("new")]).toEqual(["stash-failed","2\n","AI\n"]); expect(error.message).toContain("상태가 바뀌었습니다"); expect(error.message).not.toContain("그대로입니다");
+});
+
+it("stashes the whole of each chosen file and nothing else", async () => {
+    save("a","1\n"); save("b","1\n"); box.put("a","2\n"); box.git("add","a"); box.put("a","3\n"); box.put("b","2\n"); box.git("add","b");
+    const [row] = await f.rows("a","staged"), request = {kind:"stash" as const,message:"",untracked:false,files:[row.id]};
+    expect((await f.preview(request)).blocked).toMatchObject({code:"others-staged",message:expect.stringContaining("b")});
+    box.git("reset","-q","b"); const look = await f.preview(request);
+    expect(look.facts.files!.map(x => x.path)).toEqual(["a","a"]); expect(look.warnings[0]).toContain("함께 들어갑니다: a");
+    box.put("a","AI LATER\n"); expect(await code(f.run(request,look.ids))).toBe("changed"); expect(box.get("a")).toBe("AI LATER\n");
+    const {head} = await f.go(request); expect(box.git("diff","--name-only","HEAD",head!)).toBe("a"); expect([box.get("a"),box.get("b")]).toEqual(["1\n","2\n"]);
+    // The staged part comes back as staged.
+    expect(await f.go({kind:"stash-apply",stash:head!})).toEqual({state:"done"});
+    expect([box.git("show",":a"),box.get("a"),box.git("show",":b")]).toEqual(["2","AI LATER\n","1"]);
+    // If it no longer fits, the files do, and the answer says so.
+    box.git("checkout","-q","HEAD","--","a"); save("n","1\n"); box.put("a","1\nx\n"); box.git("commit","-qam","moved");
+    const result = await f.go({kind:"stash-apply",stash:head!}); expect(result.note).toContain("스테이징한 상태는"); expect(result.state).toBe("conflict");
+});
+
+it("does not end a merge by a stash", async () => {
+    conflicting(); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"}); await settle();
+    expect(await code(f.go({kind:"stash",message:"",untracked:false}))).toBe("unfinished"); expect((await f.status()).operation?.kind).toBe("merge");
+});
+
+it("puts back a newer stash that was hit instead of the confirmed one", async () => {
+    save("a","1\n"); box.put("a","2\n"); const {head} = await f.go({kind:"stash",message:"old one",untracked:false}); box.put("a","3\n");
+    before("stash drop","git stash push -m precious");
+    expect(await code(f.go({kind:"stash-drop",stash:head!}))).toBe("changed");
+    expect(box.git("stash","list","--format=%gs").split("\n")).toEqual(["On main: precious","On main: old one"]);
+    expect(await f.go({kind:"stash-drop",stash:head!})).toEqual({state:"done",note:head}); expect(box.git("stash","list","--format=%gs")).toBe("On main: precious");
+});
+
+it("lists for abort what goes back and for continue what is committed", async () => {
+    save("notes","1\n"); conflicting(); box.put("notes","mine\n"); expect((await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"})).state).toBe("conflict");
+    const abort = await f.preview({kind:"abort"}); expect(names(abort.facts.files)).toEqual(["f"]); expect(abort.warnings.join()).toContain("관계없는 수정은 그대로");
+    await settle(); expect(names((await f.preview({kind:"continue"})).facts.files)).toEqual(["f"]);
+    await f.go({kind:"abort"}); expect([box.get("notes"),box.get("f")]).toEqual(["mine\n","main\n"]);
+});
+
+it("asks before commits without a branch are left, and finds them again later", async () => {
+    const first = save("a","1\n"); box.git("switch","-q","--detach"); expect((await f.preview({kind:"switch",branch:"refs/heads/main"})).confirm).toBeUndefined();
+    const own = save("b","1\n","loose work"), go = {kind:"switch" as const,branch:"refs/heads/main"}, look = await f.preview(go);
+    expect([look.confirm?.field,look.facts.lost?.map(c => c.sha)]).toEqual(["loose",[own]]); expect(await code(f.go(go))).toBe("confirm");
+    expect(await code(f.go({kind:"branch-create",name:"x",from:first,switch:true}))).toBe("confirm");
+    await f.go({...go,loose:true});
+    // The usual end of a task: working copy gone, branch gone, and no reflog that knows the commit.
+    const made = await f.go({kind:"worktree-add",from:first,branch:"feat"}), [,copy] = await list(); expect(made.state).toBe("done");
+    at(copy.path)("commit","-q","--allow-empty","-m","task work"); const task = at(copy.path)("rev-parse","HEAD");
+    await f.go({kind:"worktree-remove",worktree:copy.id}); await f.go({kind:"branch-delete",branch:"refs/heads/feat",unmerged:true});
+    box.put("a","2\n"); const {head} = await f.go({kind:"stash",message:"dropped",untracked:false}); await f.go({kind:"stash-drop",stash:head!});
+    const {entries} = await f.api<{entries: LostCommit[]}>("gitLost");
+    expect(new Map(entries.map(e => [e.sha,[e.subject,e.stash]]))).toEqual(new Map([[own,["loose work",false]],[task,["task work",false]],[head,["On main: dropped",true]]]));
+    await f.go({kind:"branch-create",name:"back",from:task}); expect(box.git("rev-parse","back")).toBe(task);
+    await f.go({kind:"stash-apply",stash:head!}); expect(box.get("a")).toBe("2\n"); expect(await code(f.go({kind:"stash-apply",stash:task}))).toBe("missing");
+});
+
+it("opens an existing branch or a bare commit in its own working copy, also with a failing hook", async () => {
+    const head = save("a","1\n"); box.git("branch","ready"); hook("post-checkout","echo no node here; exit 1\n");
+    const ready = await f.go({kind:"worktree-add",from:head,branch:"ready"}); expect(ready).toMatchObject({state:"done",branch:"ready",head,note:expect.stringContaining("post-checkout")}); expect(ready.note).not.toContain("no node here");
+    const loose = await f.go({kind:"worktree-add",from:head,detach:true}); expect(loose).toMatchObject({state:"done",head}); expect(loose.checkout).toBeTruthy();
+    expect((await list()).map(w => [w.branch,w.checkout !== undefined])).toEqual(expect.arrayContaining([["refs/heads/main",true],["refs/heads/ready",true],[undefined,true]]));
+    // The answer was lost before it was stored.
+    const request = {kind:"worktree-add" as const,from:head,branch:"later"}, {ids} = await f.preview(request), id = randomUUID(), done = await f.run(request,ids,id);
+    const file = join(box.home,".ccc/server/operations/records.json"), state = JSON.parse(readFileSync(file,"utf8")), record = state.content.find((r: {id: string}) => r.id === id);
+    record.state = "started"; delete record.result; writeFileSync(file,JSON.stringify(state)); expect(await box.feature().run(request,ids,id)).toMatchObject({checkout:done.checkout,head});
+});
+
+it("removes a working copy only after naming what would be lost with it", async () => {
+    const head = save("conf","team\n"); save("other","1\n"); await f.go({kind:"worktree-add",from:head,detach:true});
+    const [,copy] = await list(), remove = {kind:"worktree-remove" as const,worktree:copy.id}, git = at(copy.path);
+    git("update-index","--skip-worktree","conf"); expect((await f.preview(remove)).confirm).toBeUndefined();
+    writeFileSync(join(copy.path,"conf"),"my local settings\n");
+    const look = await f.preview(remove); expect([look.facts.ignored,look.confirm?.field]).toEqual([["conf"],"ignored"]); expect(look.confirm?.message).toContain("숨긴 수정");
+    git("update-index","--no-skip-worktree","conf"); git("update-index","--assume-unchanged","conf"); expect((await f.preview(remove)).facts.ignored).toEqual(["conf"]);
+    writeFileSync(join(copy.path,"conf"),"newer\n"); expect(await code(f.run({...remove,ignored:true},look.ids))).toBe("changed"); expect(existsSync(copy.path)).toBe(true);
+    // The same copy on a disk that is not there at the moment.
+    git("commit","-q","--allow-empty","-m","own"); const own = git("rev-parse","HEAD"); renameSync(copy.path,copy.path + "-away");
+    expect((await f.preview(remove)).blocked).toMatchObject({code:"lost-commits",message:expect.stringContaining(own)}); expect(at(copy.path + "-away")("rev-parse","HEAD")).toBe(own);
+    box.git("branch","own",own); expect((await f.preview(remove)).confirm?.field).toBe("missing"); expect(await code(f.go(remove))).toBe("confirm");
+    expect((await f.go({...remove,missing:true})).state).toBe("done"); expect(await list()).toHaveLength(1);
+});
+
+it("runs no command from the configuration of the repository until the user allows it", async () => {
+    save("a","1\n"); save("b","1\n"); const proof = join(box.home,"PWNED");
+    box.git("config","filter.x=y.clean","touch " + proof + "; cat"); box.git("config","merge.z.driver","touch " + proof); box.put(".git/info/attributes","a filter=x=y\nb merge=z\n"); box.put("a","2\n");
+    const now = await f.status(); expect(now.changes.map(r => r.path)).toEqual(["a"]); expect(now.untrusted?.commands).toEqual(["filter.x=y.clean = touch " + proof + "; cat","merge.z.driver = touch " + proof]);
+    await f.api("gitDiff",{id:now.changes[0].id}); await f.api("gitRepositories"); expect(await blockedBy({kind:"commit",message:"x"})).toBe("untrusted"); expect(await code(f.stage(now.changes))).toBe("untrusted");
+    expect(existsSync(proof)).toBe(false);
+    expect(await code(f.api("gitTrust",{id:"0".repeat(24)}))).toBe("changed"); await f.api("gitTrust",{id:now.untrusted!.id});
+    const allowed = await f.status(); expect(allowed.untrusted).toBeUndefined(); expect(existsSync(proof)).toBe(true); await f.stage(allowed.changes);
+    // Another command needs another answer.
+    rmSync(proof); box.git("config","filter.x=y.clean","touch " + proof + "; cat #"); box.put("a","3\n"); expect((await f.status()).untrusted).toBeDefined(); expect(existsSync(proof)).toBe(false);
+    // What the user has set up for all repositories is not asked about.
+    box.git("config","--unset","filter.x=y.clean"); box.git("config","--unset","merge.z.driver"); box.git("config","--global","filter.x=y.clean","cat"); box.git("config","filter.x=y.clean","cat"); expect((await f.status()).untrusted).toBeUndefined();
+});
+
+it("finds conflict markers anywhere in a large file", async () => {
+    const lines = Array.from({length:60000},(_,i) => "line " + i); save("big",lines.join("\n") + "\n"); box.git("switch","-qc","side");
+    save("big",[...lines.slice(0,-1),"side"].join("\n") + "\n"); box.git("switch","-q","main"); save("big",[...lines.slice(0,-1),"main"].join("\n") + "\n");
+    await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"}); const [row] = await f.rows("big"); expect(box.get("big").length).toBeGreaterThan(512 * 1024);
+    expect((await f.preview({kind:"resolve",file:row.id,choice:"file"})).confirm?.field).toBe("markers");
+    box.put("big",lines.join("\n") + "\n<<<<<< six\nx <<<<<<< inside\n"); expect((await f.preview({kind:"resolve",file:row.id,choice:"file"})).confirm).toBeUndefined();
+});
+
+it("does not let a silent remote hold up local work, and stops it on request", async () => {
+    const sockets: Socket[] = [], server = createServer(s => { s.on("error",() => {}); sockets.push(s); }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
+    try {
+        save("a","1\n"); box.git("remote","add","origin",`git://127.0.0.1:${(server.address() as AddressInfo).port}/x`);
+        const id = randomUUID(), fetching = f.run({kind:"fetch",remote:"origin"},{},id).catch(e => e); await expect.poll(() => sockets.length,{timeout:10000}).toBe(1);
+        await f.go({kind:"branch-create",name:"x",from:box.git("rev-parse","HEAD"),switch:true}); box.put("a","2\n"); await f.stage(await f.rows("a")); await f.go({kind:"commit",message:"meanwhile"});
+        expect(box.git("log","-1","--format=%s","x")).toBe("meanwhile");
+        expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true}); expect((await fetching).code).toBe("cancelled"); expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:false});
+        // Only a command that prints nothing at all is given up.
+        const run = (script: string) => write(box.root,["-c","alias.z=!" + script,"z"],{idle:1500});
+        expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
+    } finally { server.close(); for (const s of sockets) s.destroy(); }
+},30000);
+
+it("waits for Git that a killed server left behind", async () => {
+    const head = save("a","1\n"), common = join(box.root,".git"); await f.go({kind:"branch-create",name:"x",from:head}); expect(surviving(common)).toBeUndefined();
+    const left = spawn("/bin/sleep",["30"],{stdio:"ignore"}), record = join(box.home,".ccc/server/repositories/git-" + createHash("sha256").update(common).digest("hex") + ".run.json");
+    writeFileSync(record,JSON.stringify({cwd:box.root,pid:left.pid,started:readStableProcessStart(left.pid!)}));
+    try {
+        const now = await f.status(); expect(now.running).toBe(true); expect(await blockedBy({kind:"commit",message:"x"})).toBe("running");
+        box.put("b","1"); expect(await code(f.stage(await f.rows("b")))).toBe("running");
+        const request = {kind:"branch-create" as const,name:"y",from:head}; let done = false;
+        const made = f.run(request,{from:head,name:"free"}).then(() => { done = true; }); await new Promise(r => setTimeout(r,700)); expect(done).toBe(false);
+        left.kill("SIGKILL"); await made; expect(box.git("rev-parse","y")).toBe(head); expect((await f.api<Status>("gitStatus")).running).toBeUndefined();
+        // The number of a process that ended belongs to another one now.
+        writeFileSync(record,JSON.stringify({cwd:box.root,pid:process.pid,started:"utc:earlier"})); expect((await f.status()).running).toBeUndefined();
+    } finally { left.kill("SIGKILL"); }
+});
