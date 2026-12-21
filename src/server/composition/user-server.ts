@@ -65,9 +65,12 @@ async function become(entry: string, folder?: string) {
         agents.save();
         // Terminals that ended while no server ran are closed now.
         const external = new Map(agents.external());
-        for (const s of agents.registry.list()) if (s.phase === "open") {
+        const present = await sessions.list(project).then(list => new Set(list.sessions.filter(s => s.source === "ccc").map(s => s.id)),() => undefined);
+        for (const s of agents.registry.saved()) if (s.phase === "open") {
             const terminal = external.get(s.id);
-            if (!external.has(s.id)) watch(s.id);
+            // The server ended before this one opened. Whoever asked repeats the request. Delegated ones stay, because an agent would otherwise start them twice.
+            if (!external.has(s.id) && !s.request && present && !present.has(s.id)) agents.close(s.id,"never");
+            else if (!external.has(s.id)) watch(s.id);
             else if (terminal && survivor(terminal) === "gone") agents.close(s.id);
         }
         publishCoordinator(root,{port,admin:agents.admin});

@@ -255,6 +255,22 @@ const retried = scenario("a refused child can be asked for again; an uncertain o
     assert.equal(await code("delegateStart",lost),"uncertain");
     assert(!runs().some(r => r.last.endsWith("도중에 끊김")));
     assert.notEqual((await api("delegateStart",{...lost,requestId:randomUUID()})).id,dead.id);
+
+    // The same for a session of the page. It leaves no trace, and the page's repetition opens it once.
+    const {pid} = JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity;
+    process.kill(pid,"SIGTERM");
+    await until(() => !alive(pid),"owner exit");
+    const states = join(home,".ccc/server/state"), saved = () => readdirSync(states).filter(f => f.startsWith("coordinator-")).flatMap(f => JSON.parse(readFileSync(join(states,f),"utf8")).sessions).filter(s => s.provider === "codex" && s.phase === "open" && !s.request);
+    const plain = {environment:"local",runtime:"codex",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()}, before = saved().length;
+    const opening = api("sessionStart",plain).catch(() => undefined);
+    const ghost = (await until(() => saved().length > before && saved(),"registered session")).at(-1).id;
+    await replace("SIGKILL");
+    await opening;
+    const listed = async () => (await api("sessionList",{})).sessions.map(s => s.id);
+    assert(!(await listed()).includes(ghost),"a session that never opened is not listed");
+    const opened = await api("sessionStart",plain);
+    assert.equal((await api("sessionStart",plain)).id,opened.id);
+    assert((await listed()).includes(opened.id));
 });
 
 const honest = scenario("a fetched message is not called undelivered; a job of a shell has a real environment",async ({open,api,code,view,messagesOf,runs,home,replace}) => {
