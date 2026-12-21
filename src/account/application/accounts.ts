@@ -133,8 +133,8 @@ export function createAccounts(ports: AccountPorts) {
             const replaced = state.accounts.find(a => a !== same && a.runtime === change.runtime && a.sources.includes(change.source));
             if (same) effects.push({fact:"same-login",values:[same.alias]});
             if (replaced) effects.push({fact:"replaces-login",values:[replaced.alias]});
-            // Left there by an earlier disconnect. This one takes its place.
-            else if (place!.held === "stays" && login.renewal === "host") effects.push({fact:"login-dropped",values:[change.source]});
+            // Left there by an earlier disconnect, and another sign-in takes its place. Next to an API key the held login itself is connected.
+            else if (place!.mounted && place!.held === "stays" && login.renewal === "host") effects.push({fact:"login-dropped",values:[change.source]});
             if (!accountsOf(state,change.profile,change.runtime).length) effects.push({fact:"chooses-connected",values:[names[change.runtime]]});
             effects.push({fact:login.renewal === "host" ? "renewal-host" : "renewal-cli"});
             effects.push(...(change.source !== "mac" && login.renewal === "host" && !login.held ? [{fact:"login-moves" as const,values:[change.source]},{fact:"login-copy" as const},{fact:"login-back" as const}] : [{fact:"login-stays" as const}]),{fact:"running-stay"});
