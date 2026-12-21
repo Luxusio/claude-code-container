@@ -51,7 +51,6 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
     },stop() { stop?.(); },actions:{
         accountList:action(z.strictObject({}),() => accounts.list()),
         accountUsage:action(z.strictObject({}),() => accounts.refresh()),
-        accountChoices:action(z.strictObject({profile,runtime}),input => accounts.choices(input.profile,input.runtime)),
         accountPreview:action(z.strictObject({change}),input => accounts.preview(input.change)),
         accountApply:action(z.strictObject({requestId:z.uuid(),stamp:z.string().length(64),change}),input =>
             context.operations.run(input.requestId,"account:" + JSON.stringify([input.change,input.stamp]),async () => {

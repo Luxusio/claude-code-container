@@ -2,7 +2,7 @@ import { RequestError, type PanelModule } from "../app/contract";
 
 type Runtime = "claude" | "codex" | "antigravity";
 interface Usage { state: "ready" | "unsupported" | "failed" | "login" | "limited"; checkedAt: number; measuredAt?: number; windows: {label: string; remaining: number; reset?: number}[] }
-interface Account { id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; state: "ready" | "expired" | "changed" | "login"; renewalFailedAt?: number; sessions: number; limit?: {until?: number}; usage?: Usage }
+interface Account { id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; state: "ready" | "changed" | "login"; expired?: boolean; renewalFailedAt?: number; sessions: number; limit?: {until?: number}; usage?: Usage }
 interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[]; routed: Runtime[] }
 interface Login { runtime: Runtime; source: string; stable: boolean; renewal: "host" | "cli"; account?: string; connected: boolean; usage?: Usage }
 interface Resume { kept: "profile" | "container"; survivesContainer: boolean; otherAccount: boolean; readsRenewedLogin: boolean }
@@ -12,7 +12,7 @@ type Change = {kind: string} & Record<string, unknown>;
 
 const names: Record<Runtime, string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 const place = (source: string) => source === "mac" ? "이 Mac의 로그인" : "Profile " + source + "의 로그인";
-const states = {ready:"로그인 저장됨",expired:"만료됨 · 다음에 쓸 때 갱신",changed:"다른 계정으로 바뀜",login:"로그인 필요"};
+const states = {ready:"로그인 저장됨",changed:"다른 계정으로 바뀜",login:"로그인 필요"};
 const pools: Record<Runtime, string> = {claude:"CCC_CLAUDE_ACCOUNTS",codex:"CCC_CODEX_ACCOUNTS",antigravity:"CCC_AGY_ACCOUNTS"};
 const renewals = {host:"이 컴퓨터에서 한 번만 갱신",cli:"컨테이너 안의 CLI가 갱신"};
 const missing = {ready:"",unsupported:"사용량 조회를 지원하지 않는 로그인",failed:"조회 실패. 한도에 도달했다는 뜻은 아닙니다",login:"다시 로그인해야 조회할 수 있음",limited:"조회 횟수 제한. 잠시 뒤 다시 확인하세요"};
@@ -156,7 +156,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
     function accountRow(data: List, profile: Profile, account: Account, index: number) {
         const node = element("div","","account");
         const failed = account.renewalFailedAt === undefined ? "" : "갱신 실패 (" + time(account.renewalFailedAt) + ")";
-        const status = element("span",account.state === "expired" && failed ? failed : states[account.state] + (account.state === "ready" && failed ? " · " + failed : ""),account.state === "ready" && !failed ? "" : "bad");
+        const status = element("span",account.state !== "ready" ? states[account.state] : (account.expired ? "로그인 만료됨" + (failed ? "" : " · 다음에 쓸 때 갱신") : states.ready) + (failed && " · " + failed),account.state === "ready" && !failed ? "" : "bad");
         const title = element("div","","grow");
         title.append(element("b",account.alias),document.createTextNode(" " + names[account.runtime] + " · "),status,document.createTextNode(" · 실행 중 " + account.sessions + "개"));
         const actions = [];

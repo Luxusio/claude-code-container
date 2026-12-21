@@ -26,11 +26,15 @@ export interface Copy {
     /** CCC created the branch, so it may delete it with the copy. */
     newBranch: boolean;
     upstream?: string;
+    /** Made for the sessions of the project to share. Every other copy belongs to one task. */
+    shared?: boolean;
     state: "planned" | "ready" | "removing";
     checkout?: string;
     /** Commit that was checked as safe when its removal began. */
     last?: string;
     identity?: FolderIdentity;
+    /** Identity of its entry in .git/worktrees. Stays the same when the folder is moved to another volume. */
+    registration?: FolderIdentity;
     at: number;
 }
 export interface Member { repository: string; head?: string }

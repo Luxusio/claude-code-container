@@ -4,12 +4,17 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { ExtensionError, operations, type Manifest } from "../domain/index.js";
 
 const project = {project:z.uuid()};
+/** An environment or runtime of an extension. */
+const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/) as z.ZodType<`${string}/${string}`>;
 const schemas = {
     "projects.list":z.strictObject({}),
     "sessions.list":z.strictObject(project),
     "git.summary":z.strictObject({...project,checkout:z.uuid()}),
-    "sessions.start":z.strictObject({...project,checkout:z.uuid().optional(),environment:z.enum(["local","docker"]),runtime:z.enum(["shell","claude","codex","antigravity"]),
-        profile:z.string().max(64).optional(),parent:z.uuid().optional(),requestId:z.uuid()}),
+    "sessions.start":z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),
+        profile:z.string().max(64).optional(),parent:z.uuid().optional(),
+        /** The session service refuses it where a first input is not possible. */
+        prompt:z.string().trim().min(1).max(20000).optional(),requestId:z.uuid()}),
     "notices.raise":z.strictObject({key:z.string().min(1).max(200),kind:z.enum(["completed","failed"]),title:z.string().min(1).max(200),text:z.string().max(4000).optional(),
         project:z.uuid().optional(),session:z.uuid().optional()}),
     "automations.start":z.strictObject({rule:z.string().min(1).max(200),requestId:z.string().min(1).max(200),input:z.unknown().optional()}),

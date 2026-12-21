@@ -14,11 +14,11 @@ interface List { builtin: {id: string; version: string; contributions: Contribut
 
 const permissionText: Record<string,string> = {
     "project.read":"프로젝트 이름과 연결된 폴더 목록 보기", "session.read":"세션 목록과 상태 보기", "session.events":"세션 시작과 종료 알림 받기",
-    "session.start":"세션 시작하기", "session.provide":"새 세션에서 실행할 명령 정하기", "git.read":"브랜치와 변경 여부 보기",
+    "session.start":"세션을 시작하고 첫 지시문 보내기", "session.provide":"새 세션에서 실행할 명령 정하기", "git.read":"브랜치와 변경 여부 보기",
     "notice.write":"Inbox에 알림 남기기", "automation.start":"자동화 실행하기",
 };
 const kindText: Record<string,string> = {
-    settings:"설정", widgets:"대시보드 위젯", panels:"화면", steps:"자동화 단계", triggers:"자동화 시작 조건", issueTrackers:"이슈 연동", repositoryProviders:"저장소 연동",
+    settings:"설정", widgets:"대시보드 위젯", panels:"화면", steps:"자동화 단계", triggers:"자동화 시작 조건", issueTrackers:"이슈 연동(아직 이슈 화면에서 선택할 수 없음)", repositoryProviders:"저장소 검색",
     sessionListeners:"세션 이벤트", queries:"조회", gitActions:"Git 작업", runtimes:"세션 도구", environments:"실행 환경",
 };
 const stateText = {running:"사용 중",disabled:"꺼짐",review:"확인 필요",failed:"실행 안 됨"};
@@ -115,7 +115,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             const common = {name,disabled:busy.has(id)};
             const keep = (next: string | boolean, original: unknown) => { if (next === original) drafts.delete(name); else drafts.set(name,next); save.disabled = !items.some(i => drafts.has(key(i))); };
             const input = s.type === "boolean" ? h("input",{...common,type:"checkbox",checked:!!value,onchange(e: Event) { keep((e.target as HTMLInputElement).checked,!!s.value); }})
-                : s.type === "choice" ? h("select",{...common,onchange(e: Event) { keep((e.target as HTMLSelectElement).value,s.value); }},...(s.value === undefined ? [h("option",{value:""},"선택")] : []),...(s.choices ?? []).map(c => h("option",{value:c,selected:c === value},c)))
+                : s.type === "choice" ? h("select",{...common,onchange(e: Event) { keep((e.target as HTMLSelectElement).value,s.value ?? ""); }},...((s.choices ?? []).includes(value as string) ? [] : [h("option",{value:""},"선택")]),...(s.choices ?? []).map(c => h("option",{value:c,selected:c === value},c)))
                 : h("input",{...common,type:s.type === "secret" ? "password" : s.type === "number" ? "number" : "text",value:String(value ?? ""),autocomplete:s.type === "secret" ? "new-password" : "off",
                     placeholder:s.type === "secret" && s.saved ? "저장됨. 바꾸려면 새 값을 입력하세요" : "",oninput(e: Event) { keep((e.target as HTMLInputElement).value,s.type === "secret" ? "" : String(s.value ?? "")); }});
             if (input instanceof HTMLInputElement && s.type === "number") input.step = "any";
@@ -152,7 +152,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             v.ran && h("button",{disabled:off,onclick:() => void save(e,v)},"파일로 저장")));
         const remove = async () => {
             const used = e.inUse ? "실행 중인 작업 " + e.inUse + "개가 이 Extension을 사용하고 있습니다. " : "";
-            if (await app.confirm({title:e.name + " 제거",text:used + "설정과 저장된 버전을 지웁니다. 연결한 폴더의 파일은 그대로 둡니다.",action:"제거",danger:true})) void act(id,"extensionRemove",{extension:id},"제거했습니다.");
+            if (await app.confirm({title:e.name + " 제거",text:used + "설정, 저장된 버전과 이 Extension이 CCC 안에 저장한 데이터를 지웁니다. 연결한 폴더의 파일은 그대로 둡니다.",action:"제거",danger:true})) void act(id,"extensionRemove",{extension:id},"제거했습니다.");
         };
         return h("article",{},
             h("header",{},h("b",{},e.name),current && h("span",{},current.version),h("span",{className:"ext-state ext-" + e.state},off ? "처리 중…" : stateText[e.state])),

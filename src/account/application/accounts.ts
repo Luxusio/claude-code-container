@@ -77,7 +77,9 @@ export function createAccounts(ports: AccountPorts) {
             const measured = usage.known(account.runtime,account.identity);
             const failedAt = Math.max(...matching.map(m => m.login.failedAt ?? 0));
             return {id:account.id,runtime:account.runtime,alias:account.alias,sources:account.sources,renewal,
-                state:matching.some(m => !expired(m.login)) ? "ready" as const : matching.length ? "expired" as const : other ? "changed" as const : "login" as const,
+                state:matching.length ? "ready" as const : other ? "changed" as const : "login" as const,
+                // The next start renews it, or says why it cannot.
+                ...(matching.length && matching.every(m => expired(m.login)) ? {expired:true} : {}),
                 ...(failedAt > 0 ? {renewalFailedAt:failedAt} : {}),
                 sessions:active.get(account.runtime)!.filter(identity => identity === account.identity).length,
                 usage:measured,limit:limitOf(measured)};
@@ -113,13 +115,6 @@ export function createAccounts(ports: AccountPorts) {
         const account = connected().accounts.find(a => a.id === id);
         return account && await usageOf(account);
     }
-    /** For the dialog of a new session. Asks nobody. */
-    async function choices(profile: string, runtime: Runtime) {
-        known(profile);
-        const {accounts,profiles:all} = await list(), wanted = all.find(p => p.name === profile)!.accounts;
-        return wanted.flatMap(id => accounts.filter(a => a.id === id && a.runtime === runtime)).map(({id,alias,state,limit}) => ({id,alias,state,...(limit ? {limit} : {})}));
-    }
-
     /** Checks a change against the state now. Changes nothing. */
     async function examine(state: Connections, change: Change) {
         const effects: Preview["effects"] = [];
@@ -263,6 +258,6 @@ export function createAccounts(ports: AccountPorts) {
         if (choice.wait === "renewal") return {available:false,reason:"login",retryAt:ports.now() + renewalPause};
         return {available:false,reason:choice.wait,...(choice.until === undefined ? {} : {retryAt:choice.until})};
     }
-    return {profiles:profiles.list,list,refresh,choices,usageRows,usageById,preview,apply,assign,binding,recount,ended,capacity};
+    return {profiles:profiles.list,list,refresh,usageRows,usageById,preview,apply,assign,binding,recount,ended,capacity};
 }
 export type Accounts = ReturnType<typeof createAccounts>;

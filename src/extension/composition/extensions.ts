@@ -36,7 +36,7 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
                 const last = args.at(-1) as AbortSignal | StepContext | undefined;
                 const signal = last instanceof AbortSignal ? last : last && typeof last === "object" && (last as StepContext).signal instanceof AbortSignal ? (last as StepContext).signal : undefined;
                 // A step sees the settings of its extension. Values of the step itself win.
-                const sent = kind === "steps" ? args.map(a => a === last && signal ? {...last,settings:{...lifecycle.settings(extension),...(last as StepContext).settings}} : a) : args;
+                const sent = kind === "steps" ? args.map(a => a === last && signal ? {...last,settings:{...lifecycle.settings(extension,version.revision),...(last as StepContext).settings}} : a) : args;
                 return host.invoke({kind,id,method,args:sent,signal,timeout:timeouts[method],write:writes({kind,data},method)});
             }]));
         return {kind,id:extension + "/" + id,value:{...data,...functions,id:extension + "/" + id,extension:{id:extension,version:version.manifest.version,revision:version.revision}}};
@@ -46,9 +46,9 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
         open(id,version,settings,hostEvents) {
             const {revision,manifest} = version;
             let files: string[] = [];
-            return extensionHost({id,version:manifest.version,directory:copies.directory(id,revision),main:manifest.main,settings,limits,launcher:options.launcher,events:hostEvents,
+            return extensionHost({id,data:copies.data(id),version:manifest.version,directory:copies.directory(id,revision),main:manifest.main,settings,limits,launcher:options.launcher,events:hostEvents,
                 secrets:() => Object.values(secrets.read(id)),
-                async verify() { files = (await copies.verify(id,revision)).map(f => f.path); },
+                async prepare() { files = (await copies.verify(id,revision)).map(f => f.path); await copies.prepareData(id); },
                 admit:items => admit(manifest,files,items),
                 call:(operation,input) => carryOut(manifest,operation,input)});
         },
@@ -58,9 +58,9 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
         changed:id => events.publish({type:"extension.changed",data:{extension:id,running:registry.has(id)}}),
     },registry);
 
-    async function read({source}: Installed) {
+    async function read({source}: Installed, signal: AbortSignal) {
         if (source.type === "folder") { const {files} = await readFolder(source.path); return {source,files}; }
-        if (source.type === "git") { const {files,commit} = await readRepository(source.url,source.ref); return {source:{...source,commit},files}; }
+        if (source.type === "git") { const {files,commit} = await readRepository(source.url,source.ref,signal); return {source:{...source,commit},files}; }
         throw new ExtensionError("unsupported","패키지 파일로 설치했습니다. 새 파일을 선택하세요.");
     }
     const renew = (id: string, automatic = false) => lifecycle.renew(id,read,automatic ? {revision:revisionOf} : undefined);
@@ -73,22 +73,21 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
             return lifecycle.pinned(id.split("/")[0],revision).find(r => r.kind === kind && r.id === id)?.value as typeof current;
         },
         registerBuiltin(id,version,contributions) {
-            if (registry.has(id)) throw new ExtensionError("duplicate","Already registered: " + id);
-            registry.replace(id,Object.entries(contributions).flatMap(([kind,items]) => (items as {id?: string; key?: string}[]).map(item => {
+            return registry.builtin(id,Object.entries(contributions).flatMap(([kind,items]) => (items as {id?: string; key?: string}[]).map(item => {
                 const own = item.id ?? item.key!;
                 return {kind,id:own,value:{...item,id:own,extension:{id,version}}};
             })));
-            return () => registry.remove(id);
         },
         changed:registry.changed,
-        hold:lifecycle.hold,release:lifecycle.release,settings:lifecycle.settings,
+        hold:lifecycle.hold,release:lifecycle.release,settings:id => lifecycle.settings(id),
     };
+    const ended = new AbortController();
     const unsubscribe = events.subscribe(event => {
         lifecycle.dispatch(event);
         for (const listener of service.list("sessionListeners")) if (!listener.extension.revision && listener.events.includes(event.type))
-            void Promise.resolve().then(() => listener.handle(event)).catch(report);
+            void Promise.resolve().then(() => listener.handle(event,ended.signal)).catch(report);
     });
     return {service,registry,lifecycle,renew,carryOut,
-        async stop() { unsubscribe(); await lifecycle.stop(); }};
+        async stop() { unsubscribe(); ended.abort(); await lifecycle.stop(); }};
 }
 export type Extensions = ReturnType<typeof createExtensions>;

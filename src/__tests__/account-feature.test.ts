@@ -227,11 +227,11 @@ it("tells a failed renewal from a missing login, on the page and to those who wa
     logins.codex("mac","A",Date.now() - 1000);
     await expect(assign({account:company})).resolves.toMatchObject({label:"company"});
     const account = async () => (await list()).accounts[0];
-    expect(await account()).toMatchObject({state:"expired"});
+    expect(await account()).toMatchObject({state:"ready",expired:true});
     expect((await account()).renewalFailedAt).toBeUndefined();
     await apply({kind:"disconnect",profile:"work",account:company});
     await expect(assign()).rejects.toMatchObject({code:"account-renewal"});
-    expect(await account()).toMatchObject({state:"expired",renewalFailedAt:expect.any(Number)});
+    expect(await account()).toMatchObject({state:"ready",expired:true,renewalFailedAt:expect.any(Number)});
     const room = await service.capacity("work","codex");
     expect(room).toMatchObject({available:false,reason:"login"});
     expect("retryAt" in room && room.retryAt).toBeGreaterThan(Date.now());
@@ -278,7 +278,7 @@ it("does not hold up a start with one account for the renewal of another", async
     expect((await assign())!.label).toBe("personal");
     expect(Date.now() - started).toBeLessThan(5000);
     // The renewal goes on for the next start.
-    await vi.waitFor(async () => expect((await list()).accounts[1].state).toBe("ready"),{timeout:12000});
+    await vi.waitFor(async () => expect((await list()).accounts[1].expired).toBeUndefined(),{timeout:12000});
     expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
 }, 30000);
 
@@ -333,13 +333,11 @@ it("shows the current alias of an account for sessions that already run", async 
     expect(service.accountOf(session)?.label).toBe("renamed");
 });
 
-it("names the pool variable that chooses for a profile without connections, and the choices for a new session", async () => {
-    const {personal,company} = await two();
+it("names the pool variable that chooses for a profile without connections", async () => {
+    await two();
     vi.stubEnv("CCC_CODEX_ACCOUNTS","default,work");
     const {profiles} = await list();
     expect(profiles.map((p: {name: string; routed: string[]}) => [p.name,p.routed])).toEqual([["default",["codex"]],["work",[]]]);
-    expect((await request("accountChoices",{profile:"work",runtime:"codex"})).body).toEqual([{id:personal,alias:"personal",state:"ready"},{id:company,alias:"company",state:"ready"}]);
-    expect((await request("accountChoices",{profile:"work",runtime:"claude"})).body).toEqual([]);
 });
 
 it("does not count another process that got the number of an ended session", async () => {
