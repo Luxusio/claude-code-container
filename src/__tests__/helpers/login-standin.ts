@@ -39,6 +39,7 @@ const file=${JSON.stringify(keychain)},k=JSON.parse(fs.readFileSync(file));
 renew(k.account,k.refresh).then(n=>fs.writeFileSync(file,JSON.stringify({...k,...n,expiresAt:Date.now()+3600000})));`);
     const jwt = `const jwt=(a,exp,id)=>"x."+Buffer.from(JSON.stringify({exp,iat:exp-3600,jti:id,"https://api.openai.com/auth":{chatgpt_account_id:a,chatgpt_user_id:a}})).toString("base64url")+".x";\n`;
     script("codex",renew + jwt + `const file=path.join(process.env.CODEX_HOME||path.join(process.env.HOME,".codex"),"auth.json"),d=JSON.parse(fs.readFileSync(file)),a=d.tokens.account_id;
+if(fs.existsSync(${JSON.stringify(join(home,"lazy"))})&&JSON.parse(Buffer.from(d.tokens.access_token.split(".")[1],"base64url")).exp*1000>Date.now())process.exit(0);
 renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/1000)+3600,n.access);fs.writeFileSync(file,JSON.stringify({tokens:{account_id:a,access_token:t,id_token:t,refresh_token:n.refresh}}));});`);
 
     const host: LoginHost = {platform:"darwin",home,username:"tester",security:join(bin,"security"),binaries:[bin]};
@@ -49,6 +50,8 @@ renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/100
     return {
         host,refreshes,
         fail(value: boolean) { failing = value; },
+        /** Codex renews only what has expired. */
+        lazy() { writeFileSync(join(home,"lazy"),""); },
         /** From now on the OAuth server needs this long. */
         slow(milliseconds: number) { delay = milliseconds; },
         /** The Claude login of the stand-in Mac. */

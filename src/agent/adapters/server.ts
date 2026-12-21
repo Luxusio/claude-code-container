@@ -11,6 +11,7 @@ const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 export type Launch = (key: string, provider: Provider, prompt: string, finish: Finish, id: string, parent?: string) => () => void;
 
 const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),id:z.string().regex(/^[\w.-]{1,128}$/),type:z.string().max(200).transform(t => t.slice(0,60))});
+const conversationEvent = z.object({id:z.guid()});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
     port:z.int().min(1).max(65535),
@@ -30,7 +31,8 @@ export interface Continuity {
     resume(id: string, provider: Provider, finish: Finish): () => void;
 }
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity) {
+/** `conversation` hears which conversation the CLI of a session shows. */
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, conversation?: (session: string, id: string) => void) {
     const admin = secret();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -104,6 +106,10 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/subagent") {
                 const {event, id, type} = subagentEvent.parse(data);
                 registry.subagent(caller, id, type, event === "SubagentStart" ? "running" : "ended");
+                return reply({});
+            }
+            if (caller && req.url === "/conversation") {
+                conversation?.(caller, conversationEvent.parse(data).id);
                 return reply({});
             }
             if (caller && req.url === "/notify") {

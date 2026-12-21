@@ -1,1 +1,1 @@
-export type { AccountPorts, Binding, FoundLogin, Usage } from "./accounts.js";
+export type { AccountPorts, Binding, Conversation, FoundLogin, Usage } from "./accounts.js";

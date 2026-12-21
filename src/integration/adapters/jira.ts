@@ -1,24 +1,12 @@
 import { IntegrationError, issueKey, issueUrl, type Connection, type Issue } from "../domain/index.js";
-import { httpClient, maxPages, plain, readable, type HttpOptions } from "./http.js";
+import { httpClient, maxPages, plain, readable, values, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { key?: unknown; fields?: Record<string,unknown> }
 const always = ["summary","status","assignee","fixVersions","labels"];
 const fieldsMs = 10 * 60000;
 
-/** Text of a field, whatever its type: version, option, user, cascade, list or plain value. */
-function values(value: unknown): string[] {
-    if (value === null || value === undefined) return [];
-    if (Array.isArray(value)) return value.flatMap(values);
-    if (typeof value === "object") {
-        const v = value as Record<string,unknown>;
-        return values(v.value ?? v.name ?? v.accountId ?? v.key);
-    }
-    const text = plain(value);
-    return text ? [text] : [];
-}
-
-export function jira(connection: Connection, token: () => string, options?: HttpOptions): Service {
+export function jira(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
     const cloud = connection.kind === "jira-cloud";
     const api = "/rest/api/" + (cloud ? "3" : "2");
     const call = httpClient(connection,connection.baseUrl,() => ({"X-Atlassian-Token":"no-check",

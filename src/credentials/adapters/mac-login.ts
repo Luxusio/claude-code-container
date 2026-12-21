@@ -60,13 +60,16 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, script: string, 
 }
 
 // Files in a profile that belong to one account or one process. Everything else is a setting or a conversation.
+const ofProcess = "*daemon*|app-server*|*.sock|*.socket|*.pid|*.lock|*.log";
 const personal = {
-    claude: "*auth*|*credential*|*token*|*cache*|*.lock|*.log|statsig|telemetry|debug|backups|ide|sessions|session-env|shell-snapshots|remote-settings.json|policy-limits.json",
-    codex: "*auth*|*credential*|*token*|*cache*|*.lock|*.log|*.sqlite*|log|logs|tmp|installation_id|version.json|cloud*",
-    agy: "*auth*|*cred*|*account*|*token*|*cache*|*.lock|*.log|log|logs|tmp|history|installation_id|user_id|antigravity-cli|conversations|brain|media_cas",
+    claude: ofProcess + "|*auth*|*credential*|*token*|*cache*|statsig|telemetry|debug|backups|ide|jobs|sessions|session-env|shell-snapshots|remote-settings.json|policy-limits.json",
+    codex: ofProcess + "|*auth*|*credential*|*token*|*cache*|*.sqlite*|sqlite|log|logs|tmp|shell_snapshots|installation_id|version.json|cloud*",
+    agy: ofProcess + "|*auth*|*cred*|*account*|*token*|*cache*|log|logs|tmp|history|installation_id|user_id|antigravity-cli|conversations|brain|media_cas",
 };
-/** Links what the profile already has, unless the session folder has its own. Hidden files are never settings here. */
-const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n="\${f##*/}"; if [ ! -e "$f" ] || [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then continue; fi; case "$n" in ${personal[tool]}) continue;; esac; /bin/ln -s "$f" "${to}/$n"; done`;
+/** Links what the profile already has, unless the session folder has its own. Hidden files are never settings here.
+ *  Whatever holds a socket or pipe belongs to a running process, which can use another account. */
+const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n="\${f##*/}"; if [ ! -e "$f" ] || [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then continue; fi; case "$n" in ${personal[tool]}) continue;; esac; `
+    + `if [ -n "$(/usr/bin/find -H "$f" -maxdepth 2 '(' -type s -o -type p ')' 2>/dev/null)" ]; then continue; fi; /bin/ln -s "$f" "${to}/$n"; done`;
 
 /**
  * Gives one session its own login folder. Only the short-lived access token goes into the container's memory, which is small

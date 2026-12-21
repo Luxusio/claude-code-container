@@ -1,4 +1,4 @@
-import type { Connection, Issue, RemoteRepository } from "../domain/index.js";
+import type { BuiltinKind, Connection, Issue, RemoteRepository } from "../domain/index.js";
 import type { IssuePage, MergeRequests } from "../ports/index.js";
 import { github } from "./github.js";
 import { gitlab } from "./gitlab.js";
@@ -7,8 +7,8 @@ import { jira } from "./jira.js";
 
 /** What CCC uses of one outside service. */
 export interface Service {
-    /** Account of the token. */
-    me(signal?: AbortSignal): Promise<{id: string; name: string}>;
+    /** Account of the token. An extension does not tell it. */
+    me?(signal?: AbortSignal): Promise<{id: string; name: string}>;
     /** `fields`: names or IDs that the mapping reads. */
     search(query: string, fields: string[], max: number, signal?: AbortSignal): Promise<IssuePage>;
     get(key: string, fields: string[], signal?: AbortSignal): Promise<Issue>;
@@ -17,7 +17,7 @@ export interface Service {
 }
 const kinds = {"jira-cloud":jira,"jira-server":jira,github,gitlab};
 /** `signal` of the options ends every call of this service. */
-export function service(connection: Connection, token: () => string, options: HttpOptions = {}): Service {
+export function service(connection: Connection & {kind: BuiltinKind}, token: () => string, options: HttpOptions = {}): Service & Required<Pick<Service,"me">> {
     const made = kinds[connection.kind](connection,token,options);
     return {...made,search(query,fields,max,signal) {
         const deadline = AbortSignal.timeout(options.searchMs ?? 60000);

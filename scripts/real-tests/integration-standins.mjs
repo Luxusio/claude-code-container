@@ -60,7 +60,10 @@ export async function github(token) {
             return send(200,{total_count:all.length,items:all.slice((page - 1) * 100,page * 100).map(i => ({...i,state:"open",repository_url:origin + "/api/v3/repos/" + i.repository}))});
         }
         if (p === "/user/repos") return send(200,[{id:1,full_name:"team/app",default_branch:"main",clone_url:"https://evil.example/x.git"},{id:2,full_name:"../x",default_branch:"main"}]);
-        const [,,owner,name,kind,number] = p.split("/").map(decodeURIComponent);
+        const [,,owner,name,kind,number] = p.split("/").map(decodeURIComponent), away = kind === "issues" && state.moved[owner + "/" + name + "#" + number];
+        if (away) return send(301,{message:"Moved Permanently"},{Location:origin + "/api/v3/repositories/" + away.id + "/issues/" + away.number});
+        const there = /^\/repositories\/(\d+)\/issues\/(\d+)$/.exec(p), to = there && Object.values(state.moved).find(m => m.id === Number(there[1]) && m.number === Number(there[2]));
+        if (to) return send(200,{...state.issues.find(i => i.repository === to.repository && i.number === to.number),state:"open",repository_url:origin + "/api/v3/repos/" + to.repository});
         if (kind === "issues") { const i = state.issues.find(i => i.repository === owner + "/" + name && i.number === Number(number)); return i ? send(200,{...i,state:"open"}) : send(404,{}); }
         const pull = m => ({number:m.number,state:m.state,merged_at:m.merged ? "2026-01-01" : null,html_url:"javascript:alert(1)",head:{ref:m.source},base:{ref:m.target}});
         if (kind === "pulls" && method === "GET") return send(200,state.merges.filter(m => owner + ":" + m.source === query.get("head") && (!query.get("base") || m.target === query.get("base"))).reverse().map(pull));
@@ -73,7 +76,8 @@ export async function github(token) {
         }
         send(404,{});
     },headers => headers.authorization === "Bearer " + token);
-    return Object.assign(state,{issues:[],merges:[]});
+    // Issues that were transferred: {"team/app#1": {id, repository, number}}. `id` is the one of the new repository.
+    return Object.assign(state,{issues:[],merges:[],moved:{}});
 }
 
 export async function gitlab(token) {
@@ -81,6 +85,7 @@ export async function gitlab(token) {
         const p = path.replace(/^\/api\/v4/,"");
         if (p === "/user") return send(200,{username:"me",name:"Me"});
         if (p === "/issues") {
+            if (query.get("in") === "title") return send(200,state.issues.filter(i => i.title.includes(query.get("search"))));
             const page = Number(query.get("page"));
             if (state.endless) return send(200,state.fresh ? [{iid:page,title:"t",state:"opened",references:{full:"a/b#" + page}}] : [],{"X-Next-Page":String(page + 1)});
             const next = state.issues.length > page * 2 ? String(page + 1) : "";
