@@ -30,7 +30,7 @@ sandbox(async t => {
     assert.equal(await send(old,"2"),202);
     // Another program takes the port while CCC is off.
     await server.end("SIGTERM");
-    const other = createServer(socket => socket.destroy()).listen(Number(new URL(old).port),"127.0.0.1");
+    const other = createServer(socket => socket.destroy()).unref().listen(Number(new URL(old).port),"127.0.0.1");
     await once(other,"listening");
     server = await t.serve(root);
     const {browser} = await t.browser();
@@ -60,10 +60,27 @@ sandbox(async t => {
     assert.equal(await told(),1);
     await shot("webhook"); await fits("webhook");
     assert.equal(await send(next,"3"),202);
-    await page.getByRole("button",{name:"새 주소로 바꿨음"}).click();
-    await main.getByText("이전 주소: " + old).waitFor({state:"detached"});
+    const moved = page.getByRole("button",{name:"새 주소로 바꿨음"}), former = main.getByText("이전 주소: " + old);
+    await moved.click();
+    await former.waitFor({state:"detached"});
     assert.equal(await told(),0);
-    other.close();
+    // The port is taken once more. A new secret says the same as the button, and stays in view.
+    await server.end("SIGTERM");
+    const second = createServer(socket => socket.destroy()).unref().listen(Number(new URL(next).port),"127.0.0.1");
+    await once(second,"listening");
+    server = await t.serve(root);
+    await page.goto(server.url);
+    await page.locator('[data-key="v:automation"]').click();
+    await rule("외부 알림");
+    await main.getByText("이전 주소: " + next).waitFor();
+    await page.getByRole("button",{name:"비밀 값 다시 만들기"}).click();
+    await page.locator("dialog button[type=submit]").click();
+    await main.getByText("Authorization: Bearer").waitFor();
+    await main.getByText("이전 주소:",{exact:false}).waitFor({state:"detached"});
+    assert.deepEqual([await moved.count(),await main.getByText("주소가 바뀌었습니다",{exact:false}).count()],[0,0]);
+    assert.equal((await server.api("inboxList")).notices.filter(n => n.text?.includes("Webhook")).length,0);
+    await shot("secret"); await fits("secret");
+    other.close(); second.close();
 
     await rule("배포 확인");
     await page.getByLabel("동시 실행").waitFor();

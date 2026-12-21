@@ -145,18 +145,20 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const box = add(main,"section","auto-card");
         add(box,"b","","Webhook 주소");
         if (!rule?.webhook) { add(box,"p","auto-muted","저장하면 이 컴퓨터에서만 쓸 수 있는 주소가 만들어집니다."); return; }
-        if (rule.webhook.before) {
-            add(box,"p","auto-problem","서버가 이전 포트를 쓸 수 없어 주소가 바뀌었습니다. 보통 다른 프로그램이 그 포트를 사용 중일 때 생깁니다. 보내는 쪽에 아래의 새 주소를 넣으세요.");
-            add(box,"p","auto-muted","이전 주소: " + rule.webhook.before);
-        }
+        const moved: HTMLElement[] = [];
+        if (rule.webhook.before) moved.push(
+            add(box,"p","auto-problem","서버가 이전 포트를 쓸 수 없어 주소가 바뀌었습니다. 보통 다른 프로그램이 그 포트를 사용 중일 때 생깁니다. 보내는 쪽에 아래의 새 주소를 넣으세요."),
+            add(box,"p","auto-muted","이전 주소: " + rule.webhook.before));
         add(box,"pre","",rule.webhook.url);
-        if (rule.webhook.before) button(box,"새 주소로 바꿨음",() => once(async () => { rule.webhook = (await app.request<RuleDetail>("automationWebhookMoved",{rule:rule.id})).webhook; void draw(); }),"auto-primary");
+        if (rule.webhook.before) moved.push(button(box,"새 주소로 바꿨음",() => once(async () => { rule.webhook = (await app.request<RuleDetail>("automationWebhookMoved",{rule:rule.id})).webhook; void draw(); }),"auto-primary"));
         add(box,"p","auto-muted","POST로 보내고 X-CCC-Delivery에 전달 ID를 넣으세요. 같은 ID는 한 번만 실행합니다. 서버를 다시 켜도 주소는 보통 그대로입니다. 바뀌면 여기와 Inbox에 표시합니다.");
         const shown = add(box,"pre"); shown.hidden = true;
         button(box,rule.webhook.ready ? "비밀 값 다시 만들기" : "비밀 값 만들기",() => once(async () => {
             if (rule.webhook!.ready && !await app.confirm({title:"비밀 값 다시 만들기",text:"지금 쓰는 비밀 값은 바로 무효가 됩니다.",action:"다시 만들기",danger:true})) return;
             const {secret} = await app.request<{secret: string}>("automationWebhook",{rule:rule.id});
-            rule.webhook!.ready = true;
+            // Whoever gets the new secret gets the new address with it. The server sees it the same way.
+            rule.webhook = {url:rule.webhook!.url,ready:true};
+            for (const e of moved) e.remove();
             shown.hidden = false; shown.textContent = "Authorization: Bearer " + secret + "\n(지금만 표시합니다)";
         }));
     }
