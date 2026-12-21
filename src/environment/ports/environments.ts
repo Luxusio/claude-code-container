@@ -9,6 +9,8 @@ export interface EnvironmentPorts {
     /** Connected folders that exist. */
     roots(): string[];
     profiles(): string[];
+    /** Whether an extension that is switched on provides this environment. */
+    extended(environment: string): boolean;
     /** Checks the folder again on every use. Refuses new work in an archived project when `fresh` is set. */
     place(project: string, checkout: string | undefined, profile: string, fresh?: boolean): Place;
     /** Reads only. Runs outside this process, because the container code waits synchronously. */

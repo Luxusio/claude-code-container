@@ -13,7 +13,7 @@ import { normalizeProfile } from "../../home-layout.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, keeper, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
 import { untilEnded } from "../application/keeper.js";
 import type { Job, Phase } from "../domain/environment.js";
 
@@ -82,8 +82,8 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     }
 }
 
-/** Claims that may end with this job: sessions the user agreed to end, and the process that keeps the container. */
-const accepts = (job: Job, prefix: string, name: string) => job.accepted.includes(claimKey(name)) || readClaim(prefix,name).tool === keeper;
+/** Claims that may end with this job: sessions the user agreed to end, and those of CCC itself. */
+const accepts = (job: Job, prefix: string, name: string) => job.accepted.includes(claimKey(name)) || internal(readClaim(prefix,name).tool);
 function lifecycle(job: Job) {
     return createNativeContainerDestructiveLifecycle({
         resolvePath:path => path,projectId:getProjectId,containerName:getContainerName,

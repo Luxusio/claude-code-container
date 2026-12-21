@@ -1,5 +1,5 @@
 // Runs the synchronous container code of CCC outside the server. `run` outlives the server
-// and, once a container is prepared, stays until that container ends.
+// and, once a container is prepared, stays until that container ends. `shell` stays as long as one shell of the page.
 import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { containerFiles, observeContainer } from "../adapters/container.js";
 import { operationStore } from "../adapters/state.js";
@@ -41,11 +41,14 @@ async function run(job: Job) {
     }
 }
 
-const [mode,first = "",second = "",third] = process.argv.slice(2);
+const [mode,first = "",second = "",third,fourth = ""] = process.argv.slice(2);
 if (mode === "observe" || mode === "files") {
     // Container code may print hints. Only the answer belongs on stdout.
     const {log} = console;
     console.log = console.error;
     log(JSON.stringify(mode === "observe" ? observeContainer(first,second,third === "left") : containerFiles(first)));
+} else if (mode === "shell") {
+    const {endWithShell} = await import("./page-shell.js");
+    await endWithShell(first,second,Number(third),fourth).finally(() => process.exit());
 } else if (mode === "run") await run(JSON.parse(first) as Job).finally(() => process.exit());
 else throw new Error("Unknown mode");
