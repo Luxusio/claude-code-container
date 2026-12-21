@@ -1,0 +1,195 @@
+// Panels in the browser: files of two projects, saving, outside changes, late answers, layout,
+// narrow windows, settings, quota without a known account. Measures transfer, memory and requests.
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-panels.cjs
+const assert = require("node:assert/strict");
+const { readFileSync, symlinkSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { sandbox, center } = require("./web-support.cjs");
+
+sandbox(async t => {
+    const one = t.folder("one"), two = t.folder("two");
+    t.folder("one/src");
+    writeFileSync(join(one,"src/demo.ts"),"\uFEFFconst text = \"한글\";\r\n");
+    writeFileSync(join(two,"same.txt"),"two");
+    writeFileSync(join(one,"same.txt"),"one");
+    symlinkSync(join(two,"same.txt"),join(one,"link.txt"));
+    t.program("codex","process.stdout.write('codex ready\\n');setInterval(()=>{},1000)");
+    const server = await t.serve(one);
+    await server.api("projectOpen",{path:two});
+    const {projects} = await server.api("projectList");
+    const id = name => projects.find(p => p.name === name).id;
+    const {browser} = await t.browser();
+    const context = await browser.newContext({viewport:{width:1360,height:860}});
+    const page = await t.page(context,server.url);
+    const l = s => page.locator(s), kb = n => (n / 1024).toFixed(1) + " KiB";
+    const files = () => page.evaluate(() => performance.getEntriesByType("resource").map(e => e.name.split("/").pop()).filter(n => /\.(js|css)$/.test(n)));
+    const tab = name => l(`.dv-default-tab[data-tab="${name}"]`);
+    const chosen = () => page.evaluate(() => document.querySelector(".tree [aria-current]")?.dataset.key);
+
+    // First screen: no arrangement, terminal or editor code.
+    await page.waitForLoadState("networkidle").catch(() => undefined);
+    await t.delay(300);
+    const first = await t.transfer(page), firstHeap = await t.heap(page);
+    assert(!(await files()).some(n => /^(dock|view|editor|surface|terminal)/.test(n)));
+    assert(first < 32653,"smaller than the inline page before");
+    assert.equal(await l("nav.tools").isVisible(),false);
+    console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
+
+    // The settings entry stays at the bottom while the tree scrolls.
+    const fixed = async () => page.evaluate(() => {
+        const tree = document.querySelector(".tree"), extra = document.createElement("div"), button = document.getElementById("settings"), side = document.querySelector("aside").getBoundingClientRect();
+        extra.style.height = "2000px"; tree.append(extra);
+        const top = button.getBoundingClientRect(); tree.scrollTop = 500;
+        const ok = tree.scrollTop > 0 && button.getBoundingClientRect().top === top.top && side.bottom - top.bottom < 12;
+        extra.remove(); tree.scrollTop = 0; return ok;
+    });
+    assert(await fixed());
+
+    // Files open on the right, the editor in the middle. A link is listed and not followed.
+    const select = async name => { await l(`.tree [data-key="p:${id(name)}"]`).click(); await page.locator(".overview h1").getByText(name).waitFor(); };
+    await select("one");
+    await l('[data-tool="files"]').click();
+    await l('.file-list [data-path="src"]').click();
+    const middle = await l(center).boundingBox(), right = await l('[data-panel="files"]').boundingBox();
+    assert(right.x >= middle.x + middle.width - 1,"files open on the right");
+    assert.match(await l(".file-list .link").textContent(),/link\.txt/);
+    assert(!(await files()).some(n => /^editor-(?!panel)/.test(n)),"the editor is loaded with the first file");
+    await l('.file-list [data-path="src/demo.ts"]').click();
+    await l(".cm-content").click();
+    const withEditor = await t.transfer(page);
+    await page.keyboard.press("ControlOrMeta+End");
+    await page.keyboard.insertText("// 변경");
+    await page.keyboard.press("ControlOrMeta+s");
+    await l(".file-status").getByText(/디스크 내용을 확인/).waitFor();
+    const demo = () => readFileSync(join(one,"src/demo.ts"),"utf8");
+    assert.equal(demo(),"\uFEFFconst text = \"한글\";\r\n// 변경");
+    // Unchanged here, changed outside: read again. Changed on both sides: the user decides.
+    writeFileSync(join(one,"src/demo.ts"),"outside 1\n");
+    await l(".cm-content").getByText("outside 1").waitFor();
+    await l(".cm-content").click();
+    await page.keyboard.insertText("mine ");
+    writeFileSync(join(one,"src/demo.ts"),"outside 2\n");
+    await page.keyboard.press("ControlOrMeta+s");
+    await l(".file-status").getByText(/다른 프로그램이/).waitFor();
+    assert.equal(demo(),"outside 2\n");
+    assert.match(await l(".cm-content").innerText(),/mine/);
+
+    // Another project: its own files, no text of the first one, and the unsaved text waits.
+    await select("two");
+    await l('.file-list [data-path="same.txt"]').click();
+    await page.waitForFunction(() => document.querySelector(".document:not([hidden]) .cm-content")?.textContent === "two");
+    await select("one");
+    await tab("editor").click();
+    assert.match(await l(".document:not([hidden]) .cm-content").innerText(),/mine/);
+    await l('[data-action="keep"]').click();
+    await l(".file-status").getByText(/디스크 내용을 확인/).waitFor();
+    assert.match(demo(),/mine/);
+
+    // A late file list of the project that was left must not appear in the next one.
+    let release;
+    const held = new Promise(done => { release = done; });
+    await select("two");
+    await page.route("**/api",async route => {
+        const body = route.request().postDataJSON();
+        if (body.action === "fileList" && body.project === id("one")) { const response = await route.fetch(); await held; await route.fulfill({response}).catch(() => undefined); }
+        else await route.continue();
+    });
+    const asked = page.waitForRequest(r => r.postDataJSON()?.action === "fileList" && r.postDataJSON().project === id("one"));
+    await select("one"); await asked;
+    await select("two");
+    await l('.file-list [data-path="same.txt"]').waitFor();
+    release();
+    await t.delay(200);
+    assert.equal(await l('.file-list [data-path="src"]').count(),0);
+    await page.unroute("**/api");
+    // The server itself refuses a checkout of another project.
+    const checkout = name => projects.find(p => p.name === name).checkouts[0].id;
+    await assert.rejects(server.api("fileRead",{project:id("one"),checkout:checkout("two"),path:"same.txt"}),{code:"unknown-checkout"});
+    await assert.rejects(server.api("fileRead",{project:id("one"),path:"link.txt"}),{code:"file-link"});
+    console.log("PASS files of two projects, saving, outside changes, late answers");
+
+    // Closing a tab with unsaved text asks. Resetting the arrangement keeps the text.
+    await l('.file-list [data-path="same.txt"]').click();
+    await l(".document:not([hidden]) .cm-content").click();
+    await page.keyboard.insertText("unsaved ");
+    await tab("editor").getByRole("button").click();
+    await l("dialog").getByText(/저장하지 않은 변경/).first().waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByLabel("배치 초기화").click();
+    assert.equal(await l("#docks .dv-tab").count(),1);
+    await l('[data-tool="editor"]').click();
+    assert.match(await l(".document:not([hidden]) .cm-content").innerText(),/unsaved/);
+    await page.keyboard.press("ControlOrMeta+s");
+    await l(".document:not([hidden]) .cm-content").click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await l(".file-status").getByText(/디스크 내용을 확인/).waitFor();
+
+    // Drag the editor below the files, then reload: same arrangement, same view.
+    await l('[data-tool="files"]').click();
+    const from = await tab("editor").boundingBox(), to = await l('[data-panel="files"]').boundingBox();
+    await page.mouse.move(from.x + 12,from.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 100,to.y + to.height - 24,{steps:25});
+    await page.mouse.move(to.x + 101,to.y + to.height - 23);
+    await t.delay(250);
+    await page.mouse.up();
+    await t.until(async () => await l(".dv-groupview").count() === 3,"three groups");
+    await t.delay(200);
+    const view = await chosen();
+    await page.reload();
+    await l('.file-list [data-path="same.txt"]').waitFor();
+    assert.equal(await l(".dv-groupview").count(),3);
+    assert.equal(await chosen(),view);
+    console.log("PASS arrangement by drag, kept over a reload");
+
+    // Quota of a runtime whose account is unknown: no number is shown as this session's.
+    await t.start(page,"one","codex");
+    await l("#usage").getByText("사용 중인 계정 미확인").waitFor();
+    await l("#usage").click();
+    await l("#quota").getByText(/배정된 계정을 확인할 수 없습니다/).waitFor();
+    await page.keyboard.press("Escape");
+
+    // Memory over 150 switches between a terminal, files and another project.
+    const agent = (await server.api("sessionList",{project:id("one")})).sessions[0].id;
+    const start = await t.heap(page), sizes = [];
+    for (let n = 1; n <= 150; n++) {
+        await l(n % 3 === 0 ? `.tree [data-key="p:${id("two")}"]` : n % 3 === 1 ? `.tree [data-key="s:${agent}"]` : `.tree [data-key="v:settings"], #settings`).first().click();
+        if (n % 50 === 0) { await t.delay(150); sizes.push((await t.heap(page)).toFixed(1)); }
+    }
+    console.log("JS heap before / after 50, 100, 150 switches",start.toFixed(1),sizes.join(" "),"MiB; loaded with editor",kb(withEditor));
+    assert(sizes[2] - sizes[0] < 3,"memory does not grow with every switch");
+    assert((await l(".xterm").count()) <= 6);
+
+    // Requests of an idle page for ten seconds, visible and hidden.
+    await l(`.tree [data-key="s:${agent}"]`).click();
+    const idle = async () => { await t.delay(1200); const from = page.calls.length; await t.delay(10000); return page.calls.slice(from); };
+    const seen = await idle();
+    await t.hidden(page,true);
+    const unseen = await idle();
+    await t.hidden(page,false);
+    await l(center + ' .stage[data-owner]').waitFor();
+    const count = list => JSON.stringify(list.reduce((n,a) => ({...n,[a]:(n[a] ?? 0) + 1}),{}));
+    console.log("requests in 10 s: visible",seen.length,count(seen),"hidden",unseen.length,count(unseen));
+    assert.equal(unseen.length,0);
+
+    // Settings keep the check against changes from elsewhere.
+    await l("#settings").click();
+    await l(".general input[type=number]").first().fill("20");
+    await page.getByRole("button",{name:"변경 검토"}).click();
+    await l(".diff").getByText("10초 → 20초").waitFor();
+    await page.getByRole("button",{name:"적용"}).click();
+    await page.getByText("설정을 적용했습니다.").waitFor();
+
+    // Narrow window: one group of tabs, side bar as a drawer, nothing wider than the screen.
+    await page.setViewportSize({width:390,height:780});
+    await page.getByLabel("사이드바",{exact:true}).click();
+    assert(await fixed());
+    await l(`.tree [data-key="s:${agent}"]`).click();
+    await t.until(async () => await l(".dv-groupview").count() === 1,"tabs on a narrow screen");
+    await l('[data-tool="files"]').click();
+    await l('.file-list [data-path="same.txt"]').waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({width:1360,height:860});
+    await t.until(async () => await l(".dv-groupview").count() === 3,"wide arrangement returns");
+    console.log("PASS quota, settings, narrow and wide");
+});

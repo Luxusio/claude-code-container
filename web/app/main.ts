@@ -11,7 +11,7 @@ import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
 import { createStore } from "./store";
 import { createUsage } from "./usage";
-import { workspacePanels } from "./workspace";
+import { sessionPanel, workspacePanels } from "./workspace";
 
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
 const connection = createConnection(location.pathname,document.documentElement.dataset.build ?? "");
@@ -65,7 +65,7 @@ document.body.append(sidebar.root,h("main",{},
 /** Pages stay loaded after the first visit, hidden and silent. */
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
-let dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: string[] = [];
+let dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: string[] = [], visits = 0;
 function openTool(id: string) {
     if ("page" in store.view()) return;
     if (dock) dock.open(id); else pending.push(id);
@@ -106,6 +106,8 @@ function draw() {
     else if (!dock) loadDock();
     else {
         dock.show(store.scope());
+        // A choice in the side bar brings the session to the front, also when a file covered it.
+        if (visits !== store.visits()) { visits = store.visits(); dock.open(sessionPanel.id); }
         for (const id of pending.splice(0)) dock.open(id);
     }
     usage.show(session?.project,session?.id,session?.refs.runtime);
