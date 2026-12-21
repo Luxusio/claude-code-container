@@ -384,12 +384,7 @@ it("the next conflict is told also when the resolved commit became empty and HEA
         const f = box.feature(), commit = (file: string, text: string) => { box.put(file,text); box.git("add","-A"); box.git("commit","-qm",text.trim()); };
         commit("f","base\n"); commit("g","base g\n"); box.git("switch","-qc","side"); commit("f","side f\n"); commit("g","side g\n");
         box.git("switch","-q","main"); commit("f","main f\n"); commit("g","main g\n"); box.git("switch","-q","side");
-        // The Git feature does not name the commit yet. Git does.
-        const git = f.services.git!, services = {...f.services,git:{...git,unfinished:async (project: string, checkout: string) => {
-            const found = await git.unfinished!(project,checkout);
-            return found && {current:box.git("rev-parse","REBASE_HEAD"),...found};
-        }}};
-        const s = await server(undefined,undefined,{projects:f.projects,services,sessions:{list:async () => ({sessions:[]})}}), look = () => s.events.publish({type:"git.changed"});
+        const s = await server(undefined,undefined,{projects:f.projects,services:f.services,sessions:{list:async () => ({sessions:[]})}}), look = () => s.events.publish({type:"git.changed"});
         const conflicts = async () => (await s.list()).map(n => [n.state,n.attention]);
         expect(() => box.git("rebase","main")).toThrow(); look();
         await vi.waitFor(async () => expect(await conflicts()).toEqual([["open",true]]),{timeout:5000});
