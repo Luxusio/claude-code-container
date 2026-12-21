@@ -313,3 +313,14 @@ it("follows its issue at once when a place is free or the mapping was added",asy
     await vi.waitFor(() => expect(shown(mapping)[0]).toBe("event"));
     expect(opened()).toEqual(["AB-1","AB-2","AB-4"]);
 },60000);
+it("waits instead of failing while nobody can tell whether an earlier attempt opened a session",async () => {
+    const rule = make(3), start = vi.spyOn(context.sessions,"start");
+    start.mockRejectedValueOnce(new Error("strange"));
+    expect(shown(await begin(rule,"AB-1"))[0]).toBe("failed");
+    owner = "silent";
+    const run = await begin(rule,"AB-1");
+    expect(shown(run)[0]).toBe("time");
+    owner = "well";
+    await later(61000);
+    expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
+},60000);

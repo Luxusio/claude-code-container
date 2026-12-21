@@ -306,6 +306,10 @@ async function page({connection,project,close}) {
         await item("Forge").getByText("준비됨").waitFor();
         await item("Forge").getByRole("button",{name:"연결 확인"}).click();
         await said("Forge: 연결했습니다.");
+        // The entry of the extension itself knows no address and token, so only its connection can be searched.
+        const {providers} = await server.api("repositoryProviders"), forges = providers.filter(x => x.id.startsWith("test.forge/"));
+        assert.equal(forges.length,1);
+        assert.deepEqual((await server.api("repositorySearch",{provider:forges[0].id,query:""})).repositories.map(r => r.name),["team/forge-app"]);
         await tab("이슈");
         await panel.getByLabel(/^조건/).first().selectOption({label:"새 조건"});
         await panel.getByLabel(/^연결/).selectOption({label:"Forge"});
@@ -315,6 +319,7 @@ async function page({connection,project,close}) {
         await item("team/app#7").getByRole("button",{name:"시작",exact:true}).click();
         await session();
         await item("team/app#7").getByText(/feature\/team\/app-7 → main/).waitFor();
+        await p.locator(".tree").getByText(/^team\/app#7 Forge 이슈 B · Claude \d+$/).waitFor();
 
         // Removed and added again, for example to repair it: the running issue is known.
         const running = async () => (await server.api("integrationState")).records.filter(r => r.key === "team/app#7").map(r => [r.state,r.main]);

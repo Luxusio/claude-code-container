@@ -3,10 +3,12 @@ import type { ExtensionService } from "../../server/presentation/services.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { silence } from "../application/index.js";
 import type { Integration } from "../composition/integration.js";
-import { IntegrationError, isExtension, issueKey, repairOf, type Connection, type ConnectionKind, type Issue, type IssueRecord, type Repair } from "../domain/index.js";
+import { IntegrationError, isExtension, issueKey, repairOf, type Connection, type ConnectionKind, type IntegrationCode, type Issue, type IssueRecord, type Repair } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
 
 const version = "1.0.0";
+/** After these nobody knows yet what is true, neither at the service nor about open sessions (`in-use`). */
+const undecided: ReadonlySet<IntegrationCode> = new Set<IntegrationCode>([...silence,"failed","in-use"]);
 const connection: Setting = {key:"connection",title:"연결 이름",type:"text",description:"비워 두면 하나뿐인 연결을 사용합니다. 주소와 토큰은 설정의 연동에서 관리합니다."};
 /** Every field has a title, because the editor shows it to the user. */
 const text = (title: string, more: object = {}) => ({type:"string",title,...more});
@@ -84,7 +86,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         }};
     /** Without a clear answer of the service nothing is decided, and trying again adds nothing twice. So the run looks again instead of ending. */
     function later(error: unknown, run: string, c: Connection) {
-        if (!(error instanceof IntegrationError) || error.code !== "failed" && !silence.has(error.code)) throw error;
+        if (!(error instanceof IntegrationError) || !undecided.has(error.code)) throw error;
         // Only the user can end these, so they have to be told.
         return repair("integration:" + run + ":" + c.id,error.message,repairOf(error.code),error.retryAt);
     }

@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { ensureMergeRequest, findCreated } from "../integration/application/index.js";
 import { serviceAddress } from "../integration/adapters/http.js";
+import { addedService } from "../integration/adapters/extension.js";
 import { service } from "../integration/adapters/service.js";
 import { IntegrationError, issueKey, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
 
@@ -189,4 +190,19 @@ it("tells where a moved GitLab issue went when only its ID is known, and lists n
     // A search that fails tells nothing.
     lab.faults.push({match:"GET /api/v4/issues",status:500});
     await expect(gl.get("group/app#1",[])).rejects.toMatchObject({code:"failed"});
+});
+it("looks for a merge request when an extension fails without a clear answer, and never sends it twice", async () => {
+    const request = {repository:"a/b",source:"s",target:"t",title:"",body:""}, tried = async (error: object, made: boolean) => {
+        const merges: object[] = [];
+        let sent = 0;
+        const provider = {id:"x/y",title:"",settings:[],extension:{id:"x",version:"1",revision:"r"},search:async () => [],findMergeRequest:async () => merges[0] as never,
+            async createMergeRequest() { sent++; if (made) merges.push({id:"1",url:"",state:"open",source:"s",target:"t"}); throw error; }};
+        const added = addedService({id:"1",kind:"x/y",name:"X",baseUrl:""},{kind:() => ({kind:"x/y",extension:"x",title:"",settings:[],provider}),shared:() => ({}),secrets:() => ({})});
+        const result = await ensureMergeRequest(added.mergeRequests!(),request,async () => undefined).catch((e: {code?: string}) => e.code);
+        return [typeof result === "string" ? result : result?.id,sent];
+    };
+    const plain = new TypeError("fetch failed"), coded = (code: string) => Object.assign(new Error(code),{code});
+    expect(await tried(plain,true)).toEqual(["1",1]);
+    for (const error of [plain,coded("timeout"),coded("crashed"),coded("unconfirmed")]) expect(await tried(error,false),String(error)).toEqual(["unconfirmed",1]);
+    expect(await tried(coded("refused"),false)).toEqual(["refused",1]);
 });

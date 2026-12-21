@@ -142,7 +142,7 @@ export function issuesView(host: Host): View {
         const box = h("div",{className:"ig-card"},h("b",{},l.repository ?? "저장소"),l.note && h("p",{},l.note),...(l.requests ?? []).map(show));
         if (!l.requests || l.requests.some(m => m.state === "open")) return box;
         // One ID for one intent: sent again after a lost answer, it finds the first result.
-        let requestId = crypto.randomUUID(), title = (r.key + " " + (issue?.title ?? "")).trim().slice(0,255), target = l.target ?? "", body = "";
+        let requestId = crypto.randomUUID(), title = (r.key + " " + (issue?.title ?? r.title ?? "")).trim().slice(0,255), target = l.target ?? "", body = "";
         const text = h("textarea",{rows:3,oninput:() => { body = text.value; }});
         const make = button(l.kind === "gitlab" ? "MR 만들기" : l.kind === "github" ? "PR 만들기" : "병합 요청 만들기",() => void host.act(async () => {
             if (!title.trim() || !target.trim()) return host.say("제목과 대상 브랜치를 입력하세요.","error");
@@ -163,7 +163,7 @@ export function issuesView(host: Host): View {
     function row(connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const status = r && describe(r), decision = issue?.decision;
         const note = r?.text ?? (!r && decision ? (decision.state === "waiting" ? "시작하면 대기합니다. " : "") + decision.explanation.at(-1) : undefined);
-        return h("div",{className:"ig-item"},h("div",{className:"ig-title"},issue?.url || r?.url ? link(key,issue?.url || r!.url!) : h("b",{},key),issue ? " " + issue.title : "",issue && h("small",{},issue.status),status && h("small",{className:status.tone},status.text)),
+        return h("div",{className:"ig-item"},h("div",{className:"ig-title"},issue?.url || r?.url ? link(key,issue?.url || r!.url!) : h("b",{},key),(issue?.title ?? r?.title) ? " " + (issue?.title ?? r?.title) : "",issue && h("small",{},issue.status),status && h("small",{className:status.tone},status.text)),
             actions(connection,key,r,issue),note && h("p",{className:"ig-wide"},note),...(r?.checkouts ?? []).map(c => place(r!,c)),r && merges.get(r.id));
     }
     function drawList() {

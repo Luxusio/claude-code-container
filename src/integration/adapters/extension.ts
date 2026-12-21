@@ -46,6 +46,8 @@ function address(value: unknown) {
     } catch { return ""; }
 }
 const codes = new Set<string>(["not-found","login","limited","refused","unreachable","exists","unconfirmed","invalid","failed"] satisfies IntegrationCode[]);
+/** After these nobody knows whether a write was carried out. */
+const lost: ReadonlySet<IntegrationCode> = new Set<IntegrationCode>(["failed","unreachable","changed"]);
 /** Reported by CCC because the process of the extension did not answer. */
 const silent = new Set(["timeout","cancelled","busy","extension-stopped","closing","crashed","hang","flood","protocol","activation-failed","activation-timeout","integrity"]);
 
@@ -117,7 +119,10 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
             },
             create:async request => {
                 if (!provider.createMergeRequest) throw new IntegrationError("unsupported",connection.name + "에서는 병합 요청을 만들 수 없습니다.");
-                return merge(await ask(({provider:p},settings,s) => p!.createMergeRequest!(settings,request,s),signal,60000));
+                return merge(await ask(({provider:p},settings,s) => p!.createMergeRequest!(settings,request,s),signal,60000).catch((error: unknown) => {
+                    // Without a clear refusal it may have been created. It is looked up and not sent again.
+                    throw error instanceof IntegrationError && lost.has(error.code) ? new IntegrationError("unconfirmed",error.message) : error;
+                }));
             },
         })} satisfies Pick<Service,"mergeRequests"> : {}),
     };
