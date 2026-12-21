@@ -9,8 +9,8 @@ export interface Failure { code?: string; message: string; details?: Details }
 const known = (error: unknown): error is Failure => typeof error === "object" && error !== null && typeof (error as Failure).code === "string";
 /** The request may have been carried out although nobody can say so. */
 export const unclear = (error: unknown) => !known(error) || ["unconfirmed","network","offline","disconnected","lost","timeout","aborted"].includes(error.code!);
-export function failureText(error: unknown) {
-    return known(error) && !unclear(error) ? error.message : "결과를 받지 못했습니다. 다시 보내지 않고 저장소의 실제 상태를 새로 읽었습니다. 아래 상태를 확인한 뒤 결정하세요." + (known(error) && error.code === "unconfirmed" ? " " + error.message : "");
+export function failureText(error: unknown, where = "아래") {
+    return known(error) && !unclear(error) ? error.message : "결과를 받지 못했습니다. 다시 보내지 않고 저장소의 실제 상태를 새로 읽었습니다. " + where + " 상태를 확인한 뒤 결정하세요." + (known(error) && error.code === "unconfirmed" ? " " + error.message : "");
 }
 export const outputOf = (error: unknown) => known(error) && typeof error.details?.output === "string" ? error.details.output : "";
 
@@ -27,6 +27,8 @@ export interface SheetOptions {
     /** What the panel showed when the user asked. Differences are pointed out from the start. */
     shown?: Seen;
     done?(outcome: Outcome): void;
+    /** After a lost answer and a new look: tells whether it was carried out all the same. Then nothing is left to decide. */
+    lost?(): Promise<boolean>;
 }
 export interface SheetHost {
     preview(request: Request): Promise<Preview>;
@@ -34,7 +36,7 @@ export interface SheetHost {
     /** Present lines of a changed file. */
     diff(file: FileChange): Promise<string[]>;
     /** After every attempt, whatever its result. */
-    after(): void;
+    after(): Promise<void>;
 }
 const list = (title: string, items: Node[], total = items.length) => el("details",{class:"git-facts"},el("summary",{},`${title} ${total}`),el("ul",{},...items.map(i => el("li",{},i))));
 const shownFiles = 2000;
@@ -128,12 +130,13 @@ export function openSheet(root: HTMLElement, host: SheetHost, options: SheetOpti
     }
     function fail(error: unknown) {
         const output = outputOf(error);
-        message.replaceChildren(el("p",{},failureText(error)),...(output ? [el("pre",{tabIndex:0},output)] : []));
+        message.replaceChildren(el("p",{},failureText(error,"이 창을 닫고 변경 목록과 기록에서")),...(output ? [el("pre",{tabIndex:0},output)] : []));
     }
     async function run() {
         const request = options.request();
         if (!request || !preview || busy) return;
         const seen = preview, full = seen.confirm ? {...request,[seen.confirm.field]:true} as Request : request;
+        let missed = false;
         busy = true; allow(); cancel.disabled = true; message.replaceChildren(el("p",{class:"note"},"실행 중… 훅이 있으면 시간이 걸릴 수 있습니다."));
         try {
             const outcome = await host.run(full,seen.ids);
@@ -145,8 +148,15 @@ export function openSheet(root: HTMLElement, host: SheetHost, options: SheetOpti
             if (known(error) && error.code === "changed" && details?.now) {
                 message.replaceChildren(); check.checked = false; preview = details.now; generation++;
                 draw(news({ids:seen.ids,files:seen.facts.files},details.now,details.differs));
-            } else { preview = undefined; fail(error); allow(); cancel.focus(); }
-        } finally { host.after(); }
+            } else {
+                // What it listed was the state before.
+                if (missed = unclear(error)) body.replaceChildren();
+                preview = undefined; fail(error); allow(); cancel.focus();
+            }
+        }
+        const mine = generation;
+        await host.after();
+        if (missed && await options.lost?.().catch(() => false) && mine === generation) close();
     }
     const sheet = el("div",{class:"git-sheet",role:"dialog","aria-modal":"true","aria-label":options.title},
         el("form",{},el("h3",{},options.title),...(options.fields?.(change) ?? []),body,message,el("div",{class:"git-line end"},cancel,go)));
