@@ -8,7 +8,7 @@ interface RawRepository { id?: unknown; full_name?: unknown; default_branch?: un
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
 const texts = (all: unknown[]) => all.map(v => plain(v,200)).filter(Boolean);
 
-export function github(connection: Connection, token: () => string, options?: HttpOptions): Service {
+export function github(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
     const {baseUrl} = connection;
     const call = httpClient(connection,baseUrl === "https://github.com" ? "https://api.github.com" : baseUrl + "/api/v3",
         () => ({Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",Authorization:"Bearer " + token()}),options);
@@ -48,7 +48,9 @@ export function github(connection: Connection, token: () => string, options?: Ht
         },
         async get(key, _fields, signal) {
             const [repository,number] = issueKey("github",key).split("#");
-            return issue((await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],signal})).value as RawIssue,repository);
+            const raw = (await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],moved:/^\/repositories\/\d+\/issues\/\d+$/,signal})).value as RawIssue;
+            // After a transfer or a new name of the repository the answer tells where the issue is now.
+            return issue(raw,raw?.repository_url ? undefined : repository);
         },
         async repositories(query, signal) {
             const {value} = await call(query.trim() ? {path:"/search/repositories",query:{q:query,per_page:"100"},signal} : {path:"/user/repos",query:{sort:"updated",per_page:"100"},signal});

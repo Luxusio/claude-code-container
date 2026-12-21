@@ -123,4 +123,4 @@ export function startPrompt(mapping: Mapping, plan: StartPlan, issue: Pick<Issue
     return template && (plan.runtime === "claude" || plan.runtime === "codex") ? expandPrompt(template,issue) : undefined;
 }
 /** Branch of a separate working copy. The key contains no other special characters. */
-export const issueBranch = (key: string, copy = 1) => "feature/" + key.replace("#","-") + (copy > 1 ? "-" + copy : "");
+export const issueBranch = (key: string, copy = 1) => "feature/" + key.replaceAll("#","-") + (copy > 1 ? "-" + copy : "");

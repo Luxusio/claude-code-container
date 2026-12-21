@@ -19,7 +19,7 @@ import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { ServerError } from "../adapters/errors.js";
 import { sessionApi } from "../presentation/api.js";
-import type { FeatureContext } from "../presentation/feature.js";
+import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
 import type { AccountAssignment } from "../presentation/services.js";
 import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
@@ -63,7 +63,10 @@ async function become(entry: string, folder?: string) {
                     command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,folders:others.map(o => o.cwd),entry,account,container})};
             },pid => pid === undefined ? account?.failed() : account?.started(pid));
         },undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
-            resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
+            resume:(session,provider,finish) => jobs.resume(session,provider,finish)},(session,id) => void sessions.list(project).then(({sessions:open}) => {
+            const refs = open.find(s => s.id === session && s.source === "ccc")?.refs;
+            if (refs && "environment" in refs) services.accounts?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
+        }).catch(report));
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
         if (saved) await listen(saved.port).catch(async () => {
@@ -131,8 +134,8 @@ async function become(entry: string, folder?: string) {
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
-        events,operations:nativeOperations(),services,origin:() => page.origin,report};
-    const features = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
+        events,operations:nativeOperations(),services,origin:() => page.origin,report,beforeDisconnect:(project,checkout) => askBeforeDisconnect(features,project,checkout)};
+    const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});

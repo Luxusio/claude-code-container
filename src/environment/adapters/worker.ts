@@ -25,14 +25,17 @@ export function worker(launcher = defaultLauncher()) {
         const {stdout} = await run(launcher.command,[...launcher.args,...args],{...options(),timeout:90000,killSignal:"SIGKILL",maxBuffer:4 * 1024 * 1024});
         return schema.parse(JSON.parse(stdout));
     }
+    const detached = (args: string[], failed: (error: Error) => void) => {
+        const child = spawn(launcher.command,[...launcher.args,...args],{...options(),detached:true,stdio:"ignore"});
+        child.once("error",failed);
+        child.unref();
+    };
     return {
         observe: (root: string, profile: string, left = false) => read(observation,["observe",root,profile,...(left ? ["left"] : [])]),
         files: async (container: string) => await read(files,["files",container]) ?? undefined,
-        launch(job: Job, failed: (error: Error) => void) {
-            const child = spawn(launcher.command,[...launcher.args,"run",JSON.stringify(job)],{...options(),detached:true,stdio:"ignore"});
-            child.once("error",failed);
-            child.unref();
-        },
+        launch: (job: Job, failed: (error: Error) => void) => detached(["run",JSON.stringify(job)],failed),
+        /** `started` tells the process of the shell from a later one with the same number. */
+        shell: (root: string, profile: string, pid: number, started: string | null, failed: (error: Error) => void) => detached(["shell",root,profile,String(pid),started ?? ""],failed),
         async ended(process: NonNullable<Operation["process"]>) {
             const {status} = await inspectDeviceRuntimeProcessIdentityAsync(process,process.pid);
             return status === "exited" || status === "mismatch";

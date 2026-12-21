@@ -78,6 +78,14 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 const at = projects.find(path);
                 return at?.project.checkouts.length === 1 ? "프로젝트 " + at.project.name + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요." : undefined;
             },
+            async needed(path) {
+                const at = projects.find(path);
+                try { if (at) await context.beforeDisconnect?.(at.project.id,at.checkout.id); }
+                catch (error) {
+                    if (!(error instanceof ServerError)) throw error;
+                    return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
+                }
+            },
             disconnect(path) {
                 const at = projects.find(path);
                 if (!at) return;

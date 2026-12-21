@@ -33,7 +33,7 @@ export interface Operation {
     message?: string;
     process?: {pid: number; startToken: string; commandHash: string; stable?: string};
 }
-/** What the separate process gets to do. `accepted` are the sessions the user agreed to end. */
+/** What the separate process gets to do. `accepted` are the claims of the sessions that the user agreed to end. */
 export interface Job { id: string; action: Action; root: string; profile: string; container: string; left?: boolean; expected?: string; accepted: string[] }
 
 /** A CCC session that holds the container, whether it was opened in the page or in a terminal. */
@@ -53,22 +53,18 @@ export interface Observation {
 export interface Files { total: number; groups: {path: string; count: number}[] }
 
 export interface PageSession { id: string; title: string; runtime: string; pid?: number }
-export interface Affected { key: string; session?: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
+export interface Affected { key: string; /** What the process that stops or replaces the container compares. */ claims: string[]; session?: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
 
 const conversations = ["claude","codex","agy","antigravity","opencode"];
 /** Conversations of coding CLIs are files of the profile. Everything else ends with its process. */
 const conversation = (tool?: string) => tool === undefined ? "unknown" : conversations.includes(tool) ? "kept" : "lost";
 
+/** One row per session. The claim of a page shell names the session, that of an agent only its `ccc` process. */
 export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
-    const left = [...sessions];
-    const rows = claims.map((claim): Affected => {
-        const at = left.findIndex(s => s.id === claim.session || (s.pid !== undefined && s.pid === claim.pid));
-        const [s] = at < 0 ? [] : left.splice(at,1);
-        const tool = s?.runtime ?? claim.tool;
-        return {key:claim.key,...(s ? {session:s.id,title:s.title} : {}),...(tool ? {tool} : {}),from:s ? "page" : "terminal",conversation:conversation(tool)};
-    });
-    // A page session without a claim still loses its process.
-    return [...rows,...left.map((s): Affected => ({key:s.id,session:s.id,title:s.title,tool:s.runtime,from:"page",conversation:conversation(s.runtime)}))];
+    const own = sessions.map(s => ({s,held:claims.filter(c => c.session === s.id || (s.pid !== undefined && c.pid === s.pid))}));
+    const page = new Set(own.flatMap(({held}) => held));
+    return [...own.map(({s,held}): Affected => ({key:s.id,claims:held.map(c => c.key),session:s.id,title:s.title,tool:s.runtime,from:"page",conversation:conversation(s.runtime)})),
+        ...claims.filter(c => !page.has(c)).map(({key,tool}): Affected => ({key,claims:[key],...(tool ? {tool} : {}),from:"terminal",conversation:conversation(tool)}))];
 }
 /** Sessions the user has not seen. Ones that ended meanwhile do not matter. */
 export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));
