@@ -2,6 +2,7 @@ import type { App, Panel, Scope } from "./contract";
 import { choices } from "./dialogs";
 import { h } from "./dom";
 import { createHost, type Host } from "./host";
+import { page } from "./page";
 import { panels } from "./panels";
 import "./settings.css";
 
@@ -75,9 +76,13 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
     const nav = h("nav",{class:"sections",ariaLabel:"설정 구역"}), stage = h("div",{class:"section"});
     root.append(h("div",{class:"settings"},nav,stage));
     let chosen = "general", visible = false;
+    const {store} = page();
     function draw() {
+        const view = store.view();
+        if (!("page" in view)) return;
+        chosen = sections.some(s => s.id === view.page) ? view.page : "general";
         nav.replaceChildren(...sections.map(s => {
-            const button = h("button",{type:"button",data:{section:s.id},onclick:() => { chosen = s.id; draw(); }},s.title);
+            const button = h("button",{type:"button",data:{section:s.id},onclick:() => store.show({page:s.id === "general" ? "settings" : s.id})},s.title);
             button.setAttribute("aria-pressed",String(s.id === chosen));
             return button;
         }));
@@ -88,9 +93,10 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
         }
         for (const [id,{root:element,host}] of hosts) { element.hidden = id !== chosen; host.setVisible(visible && id === chosen); }
     }
+    const off = store.on(() => { if (visible) draw(); });
     return {
-        setVisible(next) { visible = next; draw(); },
+        setVisible(next) { visible = next; if (next) draw(); else for (const {host} of hosts.values()) host.setVisible(false); },
         dirty: () => [...hosts.values()].some(({host}) => host.dirty()),
-        dispose() { for (const {host} of hosts.values()) host.dispose(); },
+        dispose() { off(); for (const {host} of hosts.values()) host.dispose(); },
     };
 }

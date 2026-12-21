@@ -1,7 +1,7 @@
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 
-export interface StartChoice { project: string; checkout?: string; environment: "local" | "docker"; runtime: string; profile?: string; parent?: string }
+export interface StartChoice { project: string; checkout?: string; checkouts?: string[]; environment: string; runtime: string; profile?: string; parent?: string }
 
 /** One intent of the user. Calling the result again repeats the same request, which opens nothing twice. */
 export function startSession(choice: StartChoice) {

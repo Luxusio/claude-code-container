@@ -26,10 +26,15 @@ const app: App = {
     request:connection.request,
     onEvents:events.on,
     open(panel,scope) {
-        if (panels.some(p => p.id === panel && p.entry === "page")) return store.show({page:panel});
-        if (panel === "settings" || panels.some(p => p.id === panel && p.entry === "settings")) return store.show({page:"settings"});
-        if (scope?.project) store.show({project:scope.project,...(scope.session ? {session:scope.session} : {})});
-        openTool(panel);
+        if (panel === "settings" || isPage(panel) || isSetting(panel)) {
+            if (scope) pageScopes.set(panel,scope);
+            return store.show({page:panel});
+        }
+        const view = store.view(), here = "project" in view ? view : undefined;
+        // A panel of the project the user already works in does not close the session.
+        if (scope?.project && (scope.project !== here?.project || (scope.session && scope.session !== here.session)))
+            store.show({project:scope.project,...(scope.session ? {session:scope.session} : {})});
+        openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
     // Never moves the focus: the user may be typing or composing somewhere else.
@@ -42,6 +47,7 @@ const app: App = {
     },
     confirm,
 };
+const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => import("../sessions/create");
 const failed = (error: unknown) => app.say(error instanceof Error ? error.message : "화면을 불러오지 못했습니다.","error");
 const newSession = (project: string, like?: Parameters<Awaited<ReturnType<typeof creating>>["createSession"]>[2]) => void creating().then(m => m.createSession(app,project,like)).catch(failed);
@@ -53,7 +59,18 @@ const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 const buttons = new Map(tools.map(t => [t.id,iconButton(t.id,t.title,() => openTool(t.id))]));
 for (const [id,button] of buttons) button.dataset.tool = id;
-const toolbar = h("nav",{class:"tools",ariaLabel:"세션 도구",hidden:true},...buttons.values(),iconButton("layout","배치 초기화",() => dock?.reset()));
+// Panels of extensions share one button, so installing some does not crowd the bar.
+const extra = h("div",{id:"extra",popover:"auto",ariaLabel:"Extension 화면"}), more = iconButton("more","Extension 화면");
+more.popoverTargetElement = extra;
+more.hidden = true;
+let external: PanelEntry[] = [];
+async function loadExternal() {
+    external = await import("./extensions").then(m => m.extensionPanels(app));
+    more.hidden = !external.length;
+    extra.replaceChildren(...external.map(p => h("button",{type:"button",data:{extension:p.id},onclick:() => { extra.hidePopover(); openTool(p.id); }},p.title)));
+    dock?.setEntries([...tools,...external]);
+}
+const toolbar = h("nav",{class:"tools",ariaLabel:"세션 도구",hidden:true},...buttons.values(),more,extra,iconButton("layout","배치 초기화",() => dock?.reset()));
 const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true}), welcome = h("div",{class:"empty",hidden:true});
 const state = h("i",{class:"dot unknown"}), link = h("span",{class:"clip"},"연결하는 중");
 const reload = h("button",{type:"button",class:"plain",hidden:true,onclick:() => location.reload()},"새 버전으로 새로고침");
@@ -63,43 +80,48 @@ document.body.append(sidebar.root,h("main",{},
     h("footer",{},h("span",{class:"line clip"},state,link),reload,message,...usage.nodes));
 
 /** Pages stay loaded after the first visit, hidden and silent. */
+const pageScopes = new Map<string,Scope>();
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
-let dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: string[] = [], visits = 0;
-function openTool(id: string) {
+let dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+function openTool(id: string, scope?: Scope) {
     if ("page" in store.view()) return;
-    if (dock) dock.open(id); else pending.push(id);
+    if (dock) dock.open(id,scope && {...store.scope(),...scope}); else pending.push([id,scope]);
 }
 function loadDock() {
-    loadingDock ??= import("./dock").then(module => {
-        dock = module.mountDock(dockRoot,app,tools,id => { for (const [tool,button] of buttons) button.setAttribute("aria-pressed",String(tool === id)); });
+    // Known before the saved arrangement is read. Without them the page works as usual.
+    loadingDock ??= Promise.all([import("./dock"),loadExternal().catch(() => undefined)]).then(([module]) => {
+        dock = module.mountDock(dockRoot,app,[...tools,...external],id => { for (const [tool,button] of buttons) button.setAttribute("aria-pressed",String(tool === id)); });
         draw();
     }).catch(error => { loadingDock = undefined; failed(error); });
 }
 function draw() {
-    const view = store.view(), isPage = "page" in view;
-    const project = isPage ? undefined : store.project(view.project), session = isPage ? undefined : store.session(view.project,view.session);
-    const entry = isPage ? view.page === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === view.page && p.entry === "page") : undefined;
-    const heading = isPage ? entry?.title ?? "" : session ? session.source === "external" ? runtimes[session.refs.runtime] : session.title : project?.name ?? "";
+    const view = store.view(), page = "page" in view ? view.page : undefined;
+    const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
+    // All settings sections are one page.
+    const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
+    const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && p.entry === "page");
+    const heading = page !== undefined ? entry?.title ?? "" : session ? session.source === "external" ? runtimes[session.refs.runtime] : session.title : project?.name ?? "";
     setText(title,heading);
     setText(place,session && project ? project.name : "");
     document.title = "CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : "");
-    if (isPage && !entry) return store.show({page:"inbox"});
-    const missing = !isPage && store.ready() && !project;
-    welcome.hidden = isPage || !missing;
+    if (page !== undefined && !entry) return store.show({page:"inbox"});
+    const missing = page === undefined && store.ready() && !project;
+    welcome.hidden = !missing;
     if (missing) welcome.textContent = "이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.";
-    const usable = !isPage && !!project;
+    const usable = !!project;
     toolbar.hidden = dockRoot.hidden = !usable;
     buttons.get("terminal")!.hidden = !session;
-    pageRoot.hidden = !isPage;
-    if (isPage && !pages.has(view.page)) {
-        const root = h("div",{class:"page",data:{page:view.page}});
+    pageRoot.hidden = page === undefined;
+    if (shownPage !== undefined && !pages.has(shownPage)) {
+        const root = h("div",{class:"page",data:{page:shownPage}});
         pageRoot.append(root);
-        pages.set(view.page,{root,host:createHost(view.page === "settings" ? settings : panels.find(p => p.id === view.page)!,root,app,{})});
+        pages.set(shownPage,{root,host:createHost(shownPage === "settings" ? settings : panels.find(p => p.id === shownPage)!,root,app,pageScopes.get(shownPage) ?? {})});
     }
     for (const [id,{root,host}] of pages) {
-        const shown = isPage && id === view.page;
+        const shown = id === shownPage;
         root.hidden = !shown;
+        host.setScope(pageScopes.get(id) ?? {});
         host.setVisible(shown && !document.hidden);
     }
     if (!usable) dock?.hide();
@@ -108,11 +130,12 @@ function draw() {
         dock.show(store.scope());
         // A choice in the side bar brings the session to the front, also when a file covered it.
         if (visits !== store.visits()) { visits = store.visits(); dock.open(sessionPanel.id); }
-        for (const id of pending.splice(0)) dock.open(id);
+        for (const [id,scope] of pending.splice(0)) dock.open(id,scope && {...store.scope(),...scope});
     }
-    usage.show(session?.project,session?.id,session?.refs.runtime);
+    usage.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
 }
 store.on(draw);
+events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated}) => {
     state.className = "dot " + (online ? "running" : "failed");

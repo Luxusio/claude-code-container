@@ -54,10 +54,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function sessionBar(s: Session, p?: Project) {
         const {tone,label} = sessionState(s), checkout = p?.checkouts.find(c => c.id === s.refs.cwdRef);
         const own = s.source === "ccc", ended = s.state !== "running";
-        const place = s.refs.environment === "docker" ? "Docker" : "이 컴퓨터 · 사용자 권한 전체";
+        const {environment = ""} = s.refs, others = p?.checkouts.filter(c => c.id !== s.refs.cwdRef && s.refs.checkouts?.includes(c.id)) ?? [];
+        const place = environment === "docker" ? "Docker" : environment.includes("/") ? environment : "이 컴퓨터 · 사용자 권한 전체";
         bar.replaceChildren(h("i",{class:"dot " + tone}),h("b",{data:{state:s.state}},label),
-            own ? h("span",{class:"badge " + (s.refs.environment ?? ""),title:s.refs.environment === "docker" ? "프로젝트의 컨테이너에서 실행" : "이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."},place) : "",
-            own && s.refs.profile !== "default" ? h("span",{class:"badge"},s.refs.profile) : "",checkout ? h("span",{class:"quiet clip grow",title:checkout.path},folderName(checkout.path)) : h("span",{class:"grow"}),
+            own ? h("span",{class:"badge " + (s.refs.environment ?? ""),title:environment === "docker" ? "프로젝트의 컨테이너에서 실행" : environment.includes("/") ? "Extension이 제공하는 실행 환경" : "이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."},place) : "",
+            own && s.refs.profile !== "default" ? h("span",{class:"badge"},s.refs.profile) : "",checkout ? h("span",{class:"quiet clip grow",title:[checkout,...others].map(c => c.path).join("\n")},folderName(checkout.path) + (others.length ? " 외 " + others.length + "개 폴더" : "")) : h("span",{class:"grow"}),
             ...(own ? [ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
                 h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
                 h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},ended ? "제거" : "종료")]

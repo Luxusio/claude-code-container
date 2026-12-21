@@ -16,7 +16,7 @@ export interface Session {
     completed?: boolean;
     createdAt?: number;
     parent?: string;
-    refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; parent?: string};
+    refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string};
     agent?: {phase: string; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};

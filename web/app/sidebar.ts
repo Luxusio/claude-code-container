@@ -60,7 +60,7 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
             ...rows.map(row => sessionRow(p.id,row)),...section(p.id,"보관한 세션",old.map(row => sessionRow(p.id,row)))];
     }
     function draw() {
-        const view = store.view(), selected = "page" in view ? "v:" + view.page : view.session ? "s:" + view.session : "p:" + view.project;
+        const view = store.view(), selected = "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
         const query = search.value.trim().toLowerCase();
         const state = JSON.stringify([selected,query,[...open],store.ready(),store.projects().map(p => [p,store.sessions(p.id)])]);
         if (state === drawn) return;

@@ -30,6 +30,8 @@ const paths: Record<string,string[]> = {
     plus:["M12 5v14M5 12h14"],
     close:["m6 6 12 12M18 6 6 18"],
     usage:["M3 4v16h18M8 16v-5m5 5V5m5 11V8"],
+    messages:["M4 5h16v11H10l-5 4v-4H4z"],
+    more:["M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6"],
     refresh:["M20 10a8 8 0 1 0 0 5m0-11v6h-6"],
     menu:["M4 7h16M4 12h16M4 17h16"],
 };
