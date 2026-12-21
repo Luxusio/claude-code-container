@@ -1,0 +1,292 @@
+// Real CCC server, real container launch and real Docker, in a temporary HOME.
+//   node scripts/real-tests/environment-container.mjs          (after a build)
+// A thin docker front in PATH isolates resource names only: the two shared CCC volumes become
+// volumes of this run, the SSH agent of this computer becomes an empty file, everything created
+// carries the label of this run, and pull, build, tag and image removal are refused. Every decision, status and
+// identity check is real. Needs ccc:latest and its CCC identity image to exist already.
+import { strict as assert } from "node:assert";
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const dist = join(process.cwd(),"dist"), run = "ccc-env-test-" + randomUUID().slice(0,8);
+const realDocker = spawnSync("which",["docker"],{encoding:"utf8"}).stdout.trim();
+const docker = (...args) => {
+    const result = spawnSync(realDocker,args,{encoding:"utf8",timeout:120000,maxBuffer:64 * 1024 * 1024});
+    assert.equal(result.status,0,"docker " + args[0] + ": " + result.stderr);
+    return result.stdout.trim();
+};
+const identities = docker("images","-q","ccc-identity").split("\n").flatMap(id => JSON.parse(docker("image","inspect",id)));
+const derived = image => identities.some(i => i.Config.Labels?.["ccc.identity.base"] === image);
+const image = docker("image","inspect","ccc:latest","--format","{{.Id}}");
+assert(derived(image),"No identity image exists for ccc:latest. This test never builds one.");
+// Any other CCC image that is already prepared stands for an update.
+const newer = identities.map(i => i.Config.Labels?.["ccc.identity.base"]).find(base => base && base !== image && spawnSync(realDocker,["image","inspect",base]).status === 0);
+const before = {containers:docker("ps","-a","--no-trunc","--format","{{.ID}} {{.State}}"),images:docker("images","-q","--no-trunc"),volumes:docker("volume","ls","-q")};
+
+const home = realpathSync(mkdtempSync("/tmp/ccc-e-")), bin = join(home,"bin"), log = join(home,"docker.log"), current = join(home,"image");
+const root = join(home,"app"), socket = join(home,"no-agent");
+for (const path of [bin,root]) mkdirSync(path);
+writeFileSync(log,""); writeFileSync(socket,""); writeFileSync(current,image);
+const volumes = Object.fromEntries(["mise-cache","codex-packages"].map(kind => ["ccc-" + kind + "-v1-desktop-1000-1000",run + "-" + kind]));
+for (const name of Object.values(volumes)) docker("volume","create","--label","ccc.environment.test=" + run,name);
+writeFileSync(join(bin,"docker"),`#!${process.execPath}
+const {spawnSync,spawn}=require("node:child_process"),fs=require("node:fs");
+const volumes=${JSON.stringify(volumes)},agent="/run/host-services/ssh-auth.sock",socket=${JSON.stringify(socket)};
+const original=process.argv.slice(2);
+let at=0; while(original[at]?.startsWith("-")) at+=original[at].includes("=")||original[at]==="--version"?1:2;
+const verb=original[at];
+fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(original.slice(at,at+3))+"\\n");
+if(["pull","build","tag","push"].includes(verb)||verb==="image"&&original[at+1]!=="inspect"||verb==="volume"&&original[at+1]==="rm"){console.error("refused in this test: "+verb);process.exit(95);}
+const args=original.map(a=>{
+ if(a==="ccc"&&["inspect","image"].includes(verb)) return fs.readFileSync(${JSON.stringify(current)},"utf8");
+ for(const [name,own] of Object.entries(volumes)) if(a===name||a.startsWith(name+":")) return own+a.slice(name.length);
+ return a.startsWith(agent+":")?socket+a.slice(agent.length):a;
+});
+if(verb==="run") args.splice(at+1,0,"--pull=never","--label","ccc.environment.test=${run}");
+const env={...process.env,DOCKER_HOST:process.env.DOCKER_HOST};
+if(verb==="wait"||verb==="exec"){const c=spawn(${JSON.stringify(realDocker)},args,{stdio:"inherit",env});for(const s of ["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>c.kill(s));c.on("close",code=>process.exit(code??1));}
+else{
+ const r=spawnSync(${JSON.stringify(realDocker)},args,{stdio:["inherit","pipe","inherit"],env,maxBuffer:64*1024*1024});
+ let out=r.stdout;
+ if(args.includes("inspect")) try{
+  const value=JSON.parse(out.toString());
+  for(const row of [value].flat()){
+   for(const m of row.Mounts||[]){
+    for(const [name,own] of Object.entries(volumes)) if(m.Type==="volume"&&m.Name===own){m.Name=name;m.Source=m.Source.replace(own,name);}
+    if(m.Source.endsWith(socket)) m.Source=agent;
+   }
+   if(row.HostConfig?.Binds) row.HostConfig.Binds=row.HostConfig.Binds.map(b=>{for(const [name,own] of Object.entries(volumes)) if(b.startsWith(own+":")) return name+b.slice(own.length);return b.startsWith(socket+":")?agent+b.slice(socket.length):b;});
+  }
+  out=JSON.stringify(value);
+ }catch{}
+ process.stdout.write(out);process.exitCode=r.status??1;
+}
+`,{mode:0o755});
+// Running this file would leave a trace. Only its existence may be reported.
+writeFileSync(join(root,"mise.toml"),'[hooks]\nenter = "touch /project/*/mise-ran"\n[env]\n_.source = "./leak.sh"\n');
+writeFileSync(join(root,"leak.sh"),'touch "$(dirname "$0")/mise-ran"\n');
+
+const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",DOCKER_HOST:"unix://" + realpathSync("/var/run/docker.sock"),
+    CCC_DEVICE_BROKER_AUTO_START:"0",CCC_DISABLE_PROXY:"1",CCC_RUNTIME:"docker"};
+const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
+async function until(check, what, timeout = 30000) {
+    for (const end = Date.now() + timeout; Date.now() < end; await delay(100)) { const value = await check(); if (value) return value; }
+    throw new Error("Timed out: " + what);
+}
+let server;
+async function serve() {
+    const child = spawn(process.execPath,[join(dist,"index.js"),"agent","serve"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
+    let text = "";
+    for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
+    const url = await until(() => { if (child.exitCode) throw new Error(text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },"server");
+    const post = async (action,params = {}) => {
+        const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
+        const value = await response.json();
+        if (response.status !== 200) throw Object.assign(new Error(action + ": " + JSON.stringify(value)),{code:value.code,details:value.details});
+        return value;
+    };
+    server = {child,url,post,text:() => text};
+    return server;
+}
+const code = promise => promise.then(() => "ok",error => error.code);
+const seconds = since => ((Date.now() - since) / 1000).toFixed(1) + " s";
+const pass = text => console.log("PASS " + text);
+const calls = verb => readFileSync(log,"utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(l => l[0] === verb).length;
+const helpers = new Set();
+let project, target, container;
+
+/** Waits for one operation and measures how the server answers meanwhile. */
+async function finish(operation, wanted = "done") {
+    const phases = [];
+    let slowest = 0;
+    const result = await until(async () => {
+        const at = performance.now();
+        const {operation:now} = await server.post("environmentOperation",target);
+        slowest = Math.max(slowest,performance.now() - at);
+        assert.equal(now.id,operation);
+        if (phases.at(-1) !== now.phase) phases.push(now.phase);
+        return now.state !== "running" && now;
+    },"operation",600000);
+    assert.equal(result.state,wanted,JSON.stringify(result) + server.text());
+    return {...result,phases,slowest:Math.round(slowest)};
+}
+const inside = (...args) => docker("exec",container,...args);
+const jobs = () => spawnSync("ps",["-axo","pid=,rss=,command="],{encoding:"utf8"}).stdout.split("\n").filter(l => l.includes(dist) && !l.includes("agent serve") && !l.includes("owner-process"));
+
+try {
+    await serve();
+    project = (await server.post("projectList")).projects[0].id;
+    target = {project};
+    let state = await server.post("environmentState",target);
+    assert.equal(state.container.state,"none");
+    assert.equal(state.mise,"mise.toml");
+    assert.equal(state.newSocket,false);
+    const asked = Date.now();
+    await server.post("environmentState",target);
+    pass("no container; one state read takes " + seconds(asked));
+
+    let requestId = randomUUID();
+    let since = Date.now();
+    const {operation} = await server.post("environmentPrepare",{...target,requestId});
+    assert.equal(operation,requestId);
+    assert.equal((await server.post("environmentPrepare",{...target,requestId})).operation,requestId);
+    assert.equal(await code(server.post("environmentPrepare",{...target,requestId:randomUUID()})),"busy");
+    let done = await finish(requestId);
+    state = await server.post("environmentState",target);
+    assert.equal(state.container.state,"running");
+    assert.equal(state.container.kept,true);
+    assert.equal(state.container.socket,false);
+    assert.equal(state.container.outdated,false);
+    assert.deepEqual(state.sessions,[]);
+    assert.equal((await server.post("environmentReview",{...target,purpose:"replace"})).files.total,0,"a fresh container has nothing to lose");
+    container = state.container.id;
+    pass("prepared in " + seconds(since) + ", steps " + done.phases.join(" > ") + ", slowest answer meanwhile " + done.slowest + " ms");
+    const mounts = JSON.parse(docker("inspect",container))[0].Mounts.map(m => m.Source);
+    assert(mounts.every(m => m.startsWith(home) || m.startsWith("/host_mnt" + home) || m.includes(run)),"unexpected mounts " + mounts);
+    assert(!existsSync(join(root,"mise-ran")));
+    assert.equal(inside("sh","-c","ls /home/ccc/.local/state/mise/trusted-configs 2>/dev/null | wc -l"),"0");
+    pass("mise.toml was neither trusted nor run; no socket, agent or shared volume is mounted");
+
+    const client = randomUUID();
+    const shell = await server.post("sessionStart",{project,environment:"docker",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+    await server.post("sessionInput",{project,id:shell.id,client,data:"echo keep > /tmp/note; echo work > /home/ccc/scratch.txt; echo written\n",
+        lease:(await server.post("sessionClaim",{project,id:shell.id,client})).lease});
+    await until(() => spawnSync(realDocker,["exec",container,"cat","/home/ccc/scratch.txt"]).status === 0,"file in the container");
+    // An ordinary terminal session of ccc, without the clipboard server of this computer.
+    const terminal = spawn(process.execPath,["--input-type=module","-e",`
+        import {createNativeContainerExecPorts} from ${JSON.stringify(join(dist,"container/composition/container-exec.js"))};
+        import {createContainerExec} from ${JSON.stringify(join(dist,"container/application/container-exec.js"))};
+        import {ensureDirs} from ${JSON.stringify(join(dist,"index.js"))};
+        const ports={...createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async()=>{},assetDirectory:${JSON.stringify(dist)},trustedCliPath:${JSON.stringify(join(dist,"index.js"))}}),ensureClipboard:async()=>null};
+        process.exit(await createContainerExec(ports).exec(${JSON.stringify(root)},["sleep",process.argv[1]],{interactive:false}));`,"20"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
+    helpers.add(terminal);
+    let terminalText = "";
+    for (const stream of [terminal.stdout,terminal.stderr]) stream.on("data",c => { terminalText += c; });
+    state = await until(async () => { const s = await server.post("environmentState",target); return s.sessions.length === 2 && s.sessions.some(x => x.tool === "command") && s; },"both sessions",20000);
+    assert.deepEqual(state.sessions.map(s => [s.from,s.tool,s.conversation]).sort(),[["page","shell","lost"],["terminal","command","lost"]]);
+    pass("affected sessions of the page and of a terminal are listed");
+    assert.equal(await until(() => terminal.exitCode !== null && "ended","terminal end",90000),"ended");
+    assert.equal(terminal.exitCode,0,terminalText);
+    state = await server.post("environmentState",target);
+    assert.equal(state.container.state,"running");
+    pass("the container stays when a terminal session ends");
+
+    server.child.kill("SIGKILL");
+    await until(() => server.child.signalCode,"server end");
+    await serve();
+    state = await server.post("environmentState",target);
+    assert.equal(state.container.id,container);
+    assert.equal(state.container.kept,true);
+    pass("the environment survives a killed server");
+
+    const empty = {container,accepted:[]};
+    requestId = randomUUID();
+    const refusal = await server.post("environmentStop",{...target,...empty,requestId}).catch(e => e);
+    assert.equal(refusal.code,"changed");
+    assert.equal(refusal.details.sessions[0].session,shell.id);
+    assert.equal(docker("inspect",container,"--format","{{.State.Running}}"),"true");
+    pass("stopping without having seen the shell is refused with the current list");
+    let review = await server.post("environmentReview",{...target,purpose:"stop"});
+    since = Date.now(); requestId = randomUUID();
+    await server.post("environmentStop",{...target,container,accepted:review.sessions.map(s => s.key),requestId});
+    done = await finish(requestId);
+    await until(async () => (await server.post("sessionList",{project})).sessions.every(s => s.state !== "running"),"shell end");
+    state = await server.post("environmentState",target);
+    assert.equal(state.container.state,"stopped");
+    assert.equal(state.container.id,container);
+    assert.equal(await until(() => !jobs().length && "none","keeper end"),"none");
+    pass("explicit stop took " + seconds(since) + ", ended the shell and left no process");
+
+    requestId = randomUUID(); since = Date.now();
+    await server.post("environmentPrepare",{...target,requestId});
+    await finish(requestId);
+    assert.equal((await server.post("environmentState",target)).container.id,container);
+    assert.equal(inside("cat","/home/ccc/scratch.txt"),"work");
+    pass("started the same container again in " + seconds(since) + " with its files");
+    console.log("INFO kept processes (pid, KiB): " + jobs().map(l => l.trim().split(/\s+/).slice(0,2).join(", ") + (l.includes("guardian") ? " guardian" : "")).join("; "));
+
+    if (newer) {
+        review = await server.post("environmentReview",{...target,purpose:"stop"});
+        requestId = randomUUID();
+        await server.post("environmentStop",{...target,container,accepted:[],requestId});
+        await finish(requestId);
+        writeFileSync(current,newer);
+        assert.equal((await server.post("environmentState",target)).container.outdated,true);
+        requestId = randomUUID();
+        await server.post("environmentPrepare",{...target,requestId});
+        assert.equal((await finish(requestId,"failed")).code,"replace-needed");
+        assert.equal(docker("inspect",container,"--format","{{.State.Running}}"),"false");
+        pass("an outdated container is reported and never replaced by starting it");
+        writeFileSync(current,image);
+        // Replacement of a running container, now with the other image as the update.
+        requestId = randomUUID();
+        await server.post("environmentPrepare",{...target,requestId});
+        await finish(requestId);
+        writeFileSync(current,newer);
+    }
+    const second = await server.post("sessionStart",{project,environment:"docker",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+    review = await until(async () => { const r = await server.post("environmentReview",{...target,purpose:"replace"}); return r.sessions.length === 1 && r; },"session in review");
+    assert.equal(review.sessions[0].session,second.id);
+    assert(review.files.total >= 2);
+    console.log("INFO files that a replacement would lose: " + JSON.stringify(review.files));
+    requestId = randomUUID(); since = Date.now();
+    await server.post("environmentReplace",{...target,container,accepted:review.sessions.map(s => s.key),requestId});
+    done = await finish(requestId);
+    state = await server.post("environmentState",target);
+    assert.equal(state.container.state,"running");
+    assert.equal(state.container.outdated,false);
+    assert.notEqual(state.container.id,container);
+    assert.notEqual(spawnSync(realDocker,["inspect",container],{stdio:"ignore"}).status,0);
+    container = state.container.id;
+    assert.notEqual(spawnSync(realDocker,["exec",container,"cat","/home/ccc/scratch.txt"],{stdio:"ignore"}).status,0);
+    pass("explicit replacement took " + seconds(since) + ", steps " + done.phases.join(" > "));
+
+    // Another profile of the same folder is another container with its own login folder.
+    mkdirSync(join(home,".ccc/profiles/work/claude"),{recursive:true});
+    const shared = target, first = container;
+    target = {project,profile:"work"};
+    requestId = randomUUID();
+    await server.post("environmentPrepare",{...target,requestId});
+    await finish(requestId);
+    const work = (await server.post("environmentState",target)).container;
+    assert.notEqual(work.id,first);
+    const login = JSON.parse(docker("inspect",work.id))[0].Mounts.find(m => m.Destination === "/home/ccc/.claude").Source;
+    assert(login.endsWith("/profiles/work/claude"),login);
+    requestId = randomUUID();
+    await server.post("environmentStop",{...target,container:work.id,accepted:[],requestId});
+    await finish(requestId);
+    target = shared;
+    assert.equal((await server.post("environmentState",target)).container.state,"running");
+    pass("a second profile has its own container, and stopping it leaves the first one running");
+
+    // Somebody else ends the container. Nothing of CCC may hold it any longer.
+    docker("stop",container);
+    await until(() => !jobs().length,"keeper end after an outside stop");
+    assert.equal((await server.post("environmentState",target)).container.state,"stopped");
+    pass("an outside stop also ends the keeper");
+    assert(!existsSync(join(root,"mise-ran")));
+    for (const verb of ["pull","build","tag"]) assert.equal(calls(verb),0,verb);
+} catch (error) {
+    console.error(server?.text());
+    throw error;
+} finally {
+    for (const child of helpers) if (child.exitCode === null) child.kill("SIGTERM");
+    if (server) { server.child.kill("SIGTERM"); }
+    const mine = spawnSync(realDocker,["ps","-aq","--filter","label=ccc.environment.test=" + run],{encoding:"utf8"}).stdout.trim().split("\n").filter(Boolean);
+    if (mine.length) docker("rm","-f",...mine);
+    for (const name of Object.values(volumes)) spawnSync(realDocker,["volume","rm",name]);
+    await until(() => !jobs().length,"left processes",20000).catch(() => console.error("Left: " + jobs().join("\n")));
+    const file = join(home,".ccc/server/pty/owner.json");
+    const owner = existsSync(file) && JSON.parse(readFileSync(file,"utf8")).identity.pid;
+    if (owner && alive(owner)) { process.kill(owner,"SIGTERM"); await until(() => !alive(owner),"owner end").catch(() => undefined); }
+    rmSync(home,{recursive:true,force:true});
+    const after = {containers:docker("ps","-a","--no-trunc","--format","{{.ID}} {{.State}}"),images:docker("images","-q","--no-trunc"),volumes:docker("volume","ls","-q")};
+    // Other work on this computer may change them too, so report instead of failing.
+    for (const kind of Object.keys(before)) {
+        const [old,now] = [before[kind],after[kind]].map(text => new Set(text.split("\n")));
+        console.log("INFO " + kind + ": " + [...now].filter(x => !old.has(x)).length + " added, " + [...old].filter(x => !now.has(x)).length + " removed since the start");
+    }
+}

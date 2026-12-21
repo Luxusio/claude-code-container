@@ -1,0 +1,26 @@
+import type { Files, Job, Observation, Operation, PageSession, Place, Settings } from "../domain/environment.js";
+
+export interface Store<T> { read(): T; update<R>(change: (content: T) => R): R }
+
+export interface EnvironmentPorts {
+    settings: Store<Settings>;
+    operations: Store<Operation[]>;
+    projects(): string[];
+    profiles(): string[];
+    /** Checks the folder again on every use. Refuses new work in an archived project when `fresh` is set. */
+    place(project: string, checkout: string | undefined, profile: string, fresh?: boolean): Place;
+    /** Reads only. Runs outside this process, because the container code waits synchronously. */
+    observe(place: Place): Promise<Observation>;
+    files(place: Place, container: string): Promise<Files | undefined>;
+    /** Starts a process that outlives this server and reports through the operation store. */
+    launch(job: Job): void;
+    ended(owner: NonNullable<Operation["process"]>): Promise<boolean>;
+    sessions(place: Place): Promise<PageSession[]>;
+    once<T>(requestId: string, meaning: string, write: () => Promise<T>, reconcile: () => Promise<{result: T} | "not-done">): Promise<T>;
+    refuse(code: string, message: string, details?: unknown): Error;
+    changed(operation: Operation): void;
+    report(error: unknown): void;
+    now(): number;
+    /** Returns the way to cancel. */
+    later(milliseconds: number, run: () => void): () => void;
+}

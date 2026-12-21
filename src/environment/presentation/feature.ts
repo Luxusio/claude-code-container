@@ -1,3 +1,67 @@
-import type { FeatureFactory } from "../../server/presentation/feature.js";
+import { z } from "zod";
+import { getContainerName } from "../../docker.js";
+import { normalizeProfile } from "../../home-layout.js";
+import { listProfiles } from "../../profile.js";
+import { ProjectError } from "../../project/domain/registry.js";
+import { ServerError } from "../../server/adapters/errors.js";
+import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { operationStore, settingsStore } from "../adapters/state.js";
+import { miseFile, worker, type WorkerLauncher } from "../adapters/worker.js";
+import { createEnvironments } from "../application/environments.js";
 
-export const createEnvironmentFeature: FeatureFactory = () => ({});
+const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+const target = {project:z.uuid(),checkout:z.uuid().optional(),profile:profile.optional()};
+const requestId = z.uuid();
+const consent = {requestId,container:z.string().regex(/^[a-f0-9]{64}$/),accepted:z.array(z.string().min(1).max(100)).max(1000)};
+const choice = z.strictObject({environment:z.string().min(1).max(200),profile}).nullable();
+
+export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory => context => {
+    const {projects,sessions,events,operations,report} = context;
+    const processes = worker(launcher), store = operationStore();
+    const environments = createEnvironments({
+        settings:settingsStore(),operations:store,
+        projects:() => projects.list(true).map(p => p.id),
+        profiles:listProfiles,
+        place(id,checkoutId,name,fresh) {
+            const {project,checkout} = projects.resolve(id,checkoutId);
+            if (fresh && project.archived) throw new ProjectError("archived","Restore the project before preparing its container.");
+            return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,container:getContainerName(checkout.path,normalizeProfile(name))};
+        },
+        observe:at => processes.observe(at.root,at.profile),
+        files:(_at,container) => processes.files(container),
+        launch:job => processes.launch(job,error => {
+            report(error);
+            store.update(all => { const own = all.find(o => o.id === job.id); if (own) Object.assign(own,{state:"failed",code:"prepare-failed",message:"The process could not be started.",updated:Date.now()}); });
+        }),
+        ended:processes.ended,
+        sessions:async at => (await sessions.list(at.project)).sessions.flatMap(s => s.source === "ccc" && s.state === "running" && s.refs.environment === "docker"
+            && s.refs.cwdRef === at.checkout && s.refs.profile === at.profile ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid}] : []),
+        once:(id,meaning,write,reconcile) => operations.run(id,meaning,write,reconcile),
+        refuse:(code,message,details) => new ServerError(code,message,details),
+        changed:({project,checkout,profile,action,state}) => events.publish({type:"environment.changed",project,data:{checkout,profile,action,state}}),
+        report,now:Date.now,
+        later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },
+    });
+    return {
+        actions:{
+            environmentList:action(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),
+            environmentChoose:action(z.strictObject({project:z.uuid().optional(),choice}),({project,choice}) => {
+                const result = environments.choose(project,choice);
+                events.publish({type:"environment.chosen",...(project ? {project} : {})});
+                return result;
+            }),
+            environmentState:action(z.strictObject(target),async input => ({...await environments.state(input),
+                mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
+                // The user's own CCC setting for trusted work. The page shows it and never sets it.
+                newSocket:process.env.CCC_DOCKER_SOCKET === "1"})),
+            environmentOperation:action(z.strictObject(target),input => environments.operation(input)),
+            environmentReview:action(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
+            environmentPrepare:action(z.strictObject({...target,requestId}),({requestId,...input}) => environments.prepare(input,requestId)),
+            environmentStop:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.stop(input,requestId,{container,accepted})),
+            environmentReplace:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.replace(input,requestId,{container,accepted})),
+        },
+        start:() => environments.start(),
+        stop:() => environments.end(),
+    };
+};
+export const createEnvironmentFeature: FeatureFactory = environmentFeature();

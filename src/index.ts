@@ -204,7 +204,7 @@ export function containerReplacementBlockReason(
 
 
 // === Helpers ===
-function ensureDirs(profile?: string): void {
+export function ensureDirs(profile?: string): void {
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     const claudeDir = getClaudeDir(profile);
     // A new default-profile folder is marked as the no-profile account (home-layout.ts).
