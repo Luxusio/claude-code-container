@@ -5,6 +5,15 @@ import { nodeProgram } from "./installation.js";
 /** Exit code of a server that wants its successor started. */
 export const replaceCode = 75;
 
+/** Ends this server and has its successor started. Resolves with the exit code of this process.
+ *  `parent` was told to start the next one. If it is gone, this process takes its place. */
+export async function replaceServer(own: {stop(): Promise<void>; stopped(): boolean}, script: string, parent?: number, loader?: string[]): Promise<number> {
+    await own.stop();
+    // Ctrl+C or a stop from the page may arrive after the restart was accepted.
+    if (own.stopped()) return 0;
+    return process.ppid === parent ? replaceCode : superviseServers(script,loader);
+}
+
 /** The first server stays as a small parent of its successors. The terminal, login service or
  *  script that started it keeps one process to watch and to stop. Resolves with the last exit code. */
 export async function superviseServers(script: string, loader: string[] = []): Promise<number> {

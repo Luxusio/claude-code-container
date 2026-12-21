@@ -7,17 +7,21 @@ export interface Readiness {
     release: string;
     /** `silent`: the owner did not answer, so nobody knows what it holds. */
     owner: "reachable" | "absent" | "incompatible" | "silent";
+    /** Saved data without which it cannot serve. `newer`: a later version wrote it. */
+    state: "readable" | "newer" | "unreadable";
 }
-export type Held = "broken" | "sessions" | "owner-silent";
+export type Held = "broken" | "state-newer" | "state-unreadable" | "sessions" | "owner-silent";
 export type Decision = {go: true; replaceOwner: "no" | "try" | "must"} | {go: false; reason: Held};
 
-/** May the installed version take over now? The owner goes only when it holds nothing. */
-export function decide(ready: Readiness | undefined, live: number, ownerRelease?: string): Decision {
+/** May the installed version take over now? The owner goes only when it holds nothing.
+ *  An owner that the installed version can use also keeps the output of ended sessions. */
+export function decide(ready: Readiness | undefined, {live,ended}: {live: number; ended: number}, ownerRelease?: string): Decision {
     if (!ready) return {go:false,reason:"broken"};
+    if (ready.state !== "readable") return {go:false,reason:ready.state === "newer" ? "state-newer" : "state-unreadable"};
     if (ready.owner === "silent") return {go:false,reason:"owner-silent"};
     if (ready.owner === "absent") return {go:true,replaceOwner:"no"};
     if (ready.owner === "incompatible") return live ? {go:false,reason:"sessions"} : {go:true,replaceOwner:"must"};
-    return {go:true,replaceOwner:!live && ownerRelease !== ready.release ? "try" : "no"};
+    return {go:true,replaceOwner:!live && !ended && ownerRelease !== ready.release ? "try" : "no"};
 }
 /** Files that are still being written are absent or change between two looks. */
 export function settledUpdate(running: Installation, before: Installation | undefined, now: Installation | undefined) {

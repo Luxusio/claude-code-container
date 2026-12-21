@@ -1,12 +1,14 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
+import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { homedir } from "node:os";
 import { coordinator } from "../../agent/adapters/server.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
 import { serverProcess } from "../../system/adapters/installation.js";
-import { replaceCode, superviseServers } from "../../system/adapters/supervisor.js";
+import { replaceServer } from "../../system/adapters/supervisor.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
@@ -126,7 +128,7 @@ async function become(entry: string, folder?: string) {
     const page = await startPage({address:savedAddress()});
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
-    const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end:() => void stop()},projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
+    const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
         events,operations:nativeOperations(),services,origin:() => page.origin,report};
     const features = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
@@ -178,9 +180,7 @@ async function become(entry: string, folder?: string) {
             }).catch(report);
         }
     },3000);
-    /** Resolves when a successor can take over every port and file. */
-    async function stop() {
-        if (closing) return;
+    async function shut() {
         closing = true;
         clearInterval(republish);
         withdrawServer(id);
@@ -196,6 +196,11 @@ async function become(entry: string, folder?: string) {
         await Promise.race([Promise.all(ending),new Promise(done => { limit = setTimeout(done,5000); })]);
         clearTimeout(limit);
     }
+    let stopping: Promise<void> | undefined, unwanted = false;
+    /** Resolves when a successor can take over every port and file. */
+    function stop() { return stopping ??= shut(); }
+    /** The user wants no server, so a restart that was just accepted no longer counts. */
+    function end() { unwanted = true; void stop(); }
     try {
         await refresh();
         // The page and other folders must stay usable even if one list cannot be read now.
@@ -208,36 +213,36 @@ async function become(entry: string, folder?: string) {
         saveAddress(page.address);
         publishServer(descriptor);
     } catch (error) { await stop(); throw error; }
-    return {url:page.url,stop,agents:!first || hosts.has(first.project.id),replaced};
+    return {url:page.url,stop,end,stopped:() => unwanted,agents:!first || hosts.has(first.project.id),replaced};
 }
 
-/** `ccc agent serve`: adds this folder to the user's server, or becomes that server.
- *  `supervised`: the parent process starts the next server when this one is replaced. */
-export async function serveUser(entry: string, folder?: string, supervised = false) {
+const homeNote = "The home folder itself is not added. Run ccc agent serve in a project folder to add it.";
+/** `ccc agent serve`: adds this folder to the user's server, or becomes that server. The login item names no folder.
+ *  `parent`: the process that starts the next server when this one is replaced. */
+export async function serveUser(entry: string, folder?: string, parent?: number) {
+    // New terminals open in the home folder. Asking for the address there must not make all of it a project.
+    const project = folder === realpathSync(homedir()) ? undefined : folder;
     preparePrivateDirectory(agentsDirectory());
     preparePrivateDirectory(serverDirectory());
     const result = await withSharedMutationLockAsync(serverLock(),async () => {
         const running = await runningServer();
-        if (!running) return {own:await become(entry,folder)};
-        if (folder !== undefined) await openFolder(running,folder);
+        if (!running) return {own:await become(entry,project)};
+        if (project !== undefined) await openFolder(running,project);
         return {running};
     },{waitMs:60000});
     if (result.running) {
         if (folder === undefined) return;
-        console.log("CCC Web  " + result.running.url + "\nThis folder was added to the CCC server that already runs. Private local link with host shell access. Do not share it.");
+        console.log("CCC Web  " + result.running.url + "\n" + (project === undefined ? homeNote : "This folder was added to the CCC server that already runs.") + " Private local link with host shell access. Do not share it.");
         if (result.running.release !== CLI_VERSION) console.log("That server runs CCC " + result.running.release + ". Restart it in the server settings of the page to use " + CLI_VERSION + ". Open terminals keep running.");
         return;
     }
     const {own} = result;
-    for (const signal of ["SIGINT","SIGTERM","SIGHUP"] as const) process.once(signal,() => void own.stop());
-    void own.replaced.then(async () => {
-        await own.stop();
-        process.exit(supervised ? replaceCode : await superviseServers(serverProcess(entry)));
-    });
+    for (const signal of ["SIGINT","SIGTERM","SIGHUP"] as const) process.once(signal,own.end);
+    void own.replaced.then(async () => process.exit(await replaceServer(own,serverProcess(entry),parent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
     console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it.");
-    console.log(own.agents ? "CCC agent coordinator ready. Run ccc agent open claude or ccc agent open codex from this project."
+    console.log(folder !== undefined && project === undefined ? homeNote : own.agents ? "CCC agent coordinator ready. Run ccc agent open claude or ccc agent open codex from this project."
         : "An earlier CCC server still coordinates agents in this folder. Stop it and restart this one to move them.");
     console.log("Open terminals keep running after this server stops.");
 }

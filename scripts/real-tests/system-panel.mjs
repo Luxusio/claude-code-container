@@ -10,6 +10,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync,
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { rebuildPage } from "./system-page-build.mjs";
 
 const root = realpathSync(mkdtempSync("/tmp/ccc-y-")), home = join(root,"h"), app = join(root,"app"), project = join(root,"project"), bin = join(root,"bin");
 for (const folder of [home,app,project,bin]) mkdirSync(folder);
@@ -31,6 +32,11 @@ function install(version, change) {
     const replace = (path,edit) => { const file = join(app,path); writeFileSync(file + ".new",edit(readFileSync(file,"utf8"))); renameSync(file + ".new",file); };
     replace("dist/utils.js",text => text.replace('"' + current + '"','"' + version + '"'));
     if (change) replace(...change);
+    const assets = join(app,"dist/web/assets");
+    cpSync(assets,assets + ".new",{recursive:true});
+    rebuildPage(assets + ".new",version);
+    rmSync(assets,{recursive:true});
+    renameSync(assets + ".new",assets);
     writeFileSync(join(app,"package.json"),JSON.stringify({...json("package.json"),version}));
     current = version;
 }
@@ -70,6 +76,31 @@ try {
     await delay(1500);
     assert.equal(calls.filter(c => c === "systemState").length,asked,"an open panel does not poll");
 
+    // The switch is answered here, because the real answer would reach launchd.
+    let login = "off";
+    await page.route("**/api",async route => {
+        const {action,on} = route.request().postDataJSON();
+        if (action === "systemLogin") { login = on ? "on" : "off"; return route.fulfill({json:{login}}); }
+        if (action !== "systemState") return route.continue();
+        const response = await route.fetch();
+        return route.fulfill({response,json:{...await response.json(),login}});
+    });
+    const focused = () => page.evaluate(() => document.activeElement === window.kept && document.activeElement !== document.body);
+    const keep = locator => locator.evaluate(e => { e.focus(); window.kept = e; });
+    await keep(panel.locator("input[type=checkbox]"));
+    await page.keyboard.press("Space");
+    await shows("다음 로그인부터 CCC 서버가 자동으로 시작됩니다.");
+    assert(await focused(),"the switch keeps the keyboard focus");
+    const line = await panel.locator("[role=status]").elementHandle();
+    await keep(panel.getByRole("button",{name:"서버 끄기"}));
+    const other = await api("sessionStart",{project:id,environment:"local",runtime:"shell",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    await shows("2개");
+    assert(await focused(),"a session event leaves the focus alone");
+    await api("sessionClaim",{project:id,id:other.id,client:other.id});
+    await api("sessionStop",{project:id,id:other.id,client:other.id});
+    await panel.getByText("1개",{exact:true}).waitFor();
+    assert(await line.evaluate(e => e.isConnected),"results are announced in one lasting place");
+
     install("9.0.2");
     await shows("CCC 9.0.2 설치됨");
     await shot("update");
@@ -78,11 +109,17 @@ try {
     await shot("confirm");
     await page.locator("dialog button",{hasText:"다시 시작"}).click();
     await shows("서버를 다시 시작했습니다.");
-    await shows("9.0.2");
+    assert(await line.evaluate(e => e.isConnected && e.textContent.includes("다시 시작했습니다")));
+    await panel.getByText("9.0.2",{exact:true}).waitFor();
     assert.equal(page.url().split("#")[0],url,"the open page finds the next server");
     assert(alive(session.pid));
-    assert.equal(await panel.locator(".news").count(),0);
+    assert.equal(await panel.locator(".news:visible").count(),0);
     await shot("restarted");
+    // The open page still belongs to the earlier version. The page shell offers to load the new one.
+    await Promise.all([page.waitForEvent("load"),page.getByText("새 버전으로 새로고침").click()]);
+    await page.locator("#settings").click();
+    await page.locator("[data-section=system]").click();
+    await panel.getByText("9.0.2",{exact:true}).waitFor();
 
     install("9.0.3",["dist/terminal/adapters/state.js",source => source.replace("export const protocol = 1;","export const protocol = 2;")]);
     await shows("CCC 9.0.3 설치됨");

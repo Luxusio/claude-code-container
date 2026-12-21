@@ -1,7 +1,7 @@
 // The process that owns every PTY of one OS user. Web servers come and go around it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, renameSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -132,4 +132,14 @@ async function main() {
     },watchMs);
 }
 
-main().catch(error => { console.error("Terminal owner: " + (error as Error).message); process.exit(1); });
+/** Opens one terminal and ends. Before an update this proves that the PTY library and its helper work. */
+async function check() {
+    const host = await nativeTerminalHost(() => {});
+    const code = await new Promise<number | undefined>(done => {
+        host.open({mode:"pty",file:process.execPath,args:["-e",""],cwd:realpathSync(homedir()),env:process.env as Record<string,string>},{cols:80,rows:24},() => {},done);
+    });
+    if (code !== 0) throw new Error("No terminal can be opened.");
+    process.exit(0);
+}
+
+(process.argv[2] === "check" ? check() : main()).catch(error => { console.error("Terminal owner: " + (error as Error).message); process.exit(1); });

@@ -7,12 +7,13 @@ import { strict as assert } from "node:assert";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { rebuildPage } from "./system-page-build.mjs";
 
 const source = process.cwd(), run = promisify(execFile);
 const json = path => JSON.parse(readFileSync(path,"utf8"));
@@ -86,7 +87,8 @@ async function pack(version, change) {
     const edit = (file,from,to) => { const text = readFileSync(join(content,file),"utf8"); assert(text.includes(from),file); writeFileSync(join(content,file),text.replaceAll(from,to)); };
     edit("dist/utils.js",'"' + manifest.version + '"','"' + version + '"');
     writeFileSync(join(content,"package.json"),JSON.stringify({...manifest,version}));
-    change?.(edit,content);
+    if (version !== "9.0.1") rebuildPage(join(content,"dist/web/assets"),version);
+    change?.(edit);
     await run("tar",["-czf",folder + ".tgz","-C",folder,"package"]);
     return folder + ".tgz";
 }
@@ -108,8 +110,13 @@ const owner = () => { try { return json(join(home,".ccc/server/pty/owner.json"))
 
 let browser;
 try {
-    const versions = Object.fromEntries(await Promise.all([["9.0.1"],["9.0.2"],["9.0.3",edit => edit("dist/terminal/adapters/state.js","export const protocol = 1;","export const protocol = 2;")],
-        ["9.0.4",(_,content) => rmSync(join(content,"dist/project"),{recursive:true})]].map(async ([version,change]) => [version,await pack(version,change)])));
+    /** Another terminal protocol, and a project list that earlier versions cannot read. */
+    const later = edit => {
+        edit("dist/terminal/adapters/state.js","export const protocol = 1;","export const protocol = 2;");
+        edit("dist/project/adapters/store.js","value = JSON.parse(source);","value = JSON.parse(source); if (value.version === 2) value.version = 1;");
+        edit("dist/project/adapters/store.js","writeJsonFileAtomically(file, value)","writeJsonFileAtomically(file, { ...value, version: 2 })");
+    };
+    const versions = Object.fromEntries(await Promise.all([["9.0.1"],["9.0.2"],["9.0.3",later],["9.0.4",later]].map(async ([version,change]) => [version,await pack(version,change)])));
     await install(versions["9.0.1"]);
     const installed = join(app,"node_modules/claude-code-container");
     assert.deepEqual(readdirSync(home),[],"the installation leaves the home folder alone");
@@ -151,10 +158,10 @@ try {
     step("page opens in " + (page ? "Chromium" : "a plain request (set PW and BIN for a browser)"));
 
     const client = randomUUID(), folder = (await need("projectList")).projects[0].id;
-    async function shell() {
+    async function shell(input = "i=0; while :; do i=$((i+1)); echo \"n-$i;\"; sleep 0.1; done\r") {
         const session = await need("sessionStart",{project:folder,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
         const target = {project:folder,id:session.id,client};
-        await need("sessionInput",{...target,data:"i=0; while :; do i=$((i+1)); echo \"n-$i;\"; sleep 0.1; done\r"});
+        await need("sessionInput",{...target,data:input});
         return {...target,pid:session.pid,after:0,text:""};
     }
     async function read(target, more) {
@@ -191,6 +198,20 @@ try {
     await install(versions["9.0.2"]);
     await announced("9.0.2");
     assert.equal((await need("systemState")).release,"9.0.1");
+    if (page) {
+        /** Settings load on demand, so this needs files that the update has replaced. */
+        const settings = async tab => {
+            await tab.locator("#settings").click();
+            await tab.locator("[data-section=system]").click();
+            await tab.locator(".system").getByText("CCC 9.0.2 설치됨").waitFor({timeout:8000});
+        };
+        await settings(page);
+        const tab = await browser.newPage();
+        await tab.goto(server().url);
+        await settings(tab);
+        await tab.close();
+    }
+    step("before the restart an open tab and a new tab still show the page of the running server");
     await read(one,3);
     const address = server().url, took = await restart("9.0.2");
     assert.equal(server().identity.pid === first.pid,false);
@@ -200,6 +221,17 @@ try {
     await read(one,10);
     assert(alive(one.pid));
     step("updated 9.0.1 to 9.0.2 in " + took + " ms, same shell, same owner, no output lost, " + (server().url === address ? "same address" : "new address"));
+
+    const finished = await shell("echo IMPORTANT-$((40+2)); exit\r");
+    await until(async () => (await need("systemState")).ended === 1,"end of the second shell");
+    await need("sessionStop",{project:folder,id:one.id,client});
+    await restart("9.0.2");
+    const kept = await need("sessionRead",{project:folder,id:finished.id,client,after:0,wait:0});
+    assert(kept.data.includes("IMPORTANT-42"));
+    assert.equal(owner(),holder);
+    one = await shell();
+    await read(one,3);
+    step("a restart keeps the output of a finished shell");
 
     await install(versions["9.0.3"]);
     await announced("9.0.3");
@@ -220,14 +252,30 @@ try {
 
     await install(versions["9.0.4"]);
     await announced("9.0.4");
-    const broken = await ask("systemRestart",{requestId:randomUUID()});
-    assert.deepEqual([broken.status,broken.value.details.reason],[409,"broken"]);
+    const refused = async (reason, what) => {
+        const {status,value} = await ask("systemRestart",{requestId:randomUUID()});
+        assert.deepEqual([status,value.details?.reason],[409,reason],what);
+    };
+    for (const part of ["dist/project","dist/web/assets","dist/terminal/composition/owner-process.js","../node-pty"]) {
+        renameSync(join(installed,part),at("aside"));
+        await refused("broken",part);
+        renameSync(at("aside"),join(installed,part));
+    }
     await read(one,3);
     step("a damaged installation is refused while the server and shell continue");
 
+    await need("projectRename",{project:folder,name:"renamed"});
+    const projects = join(home,".ccc/server/projects.json"), saved = json(projects);
+    assert.equal(saved.version,2);
     await need("sessionStop",{project:folder,id:one.id,client});
+    one = await shell();
     await install(versions["9.0.1"]);
     await announced("9.0.1");
+    await refused("state-newer","newer project list");
+    await read(one,3);
+    step("going back is refused if the earlier version cannot read the saved data");
+    await need("sessionStop",{project:folder,id:one.id,client});
+    writeFileSync(projects,JSON.stringify({...saved,version:1}));
     await restart("9.0.1");
     one = await shell();
     await read(one,3);
@@ -242,11 +290,56 @@ try {
     await open();
     await read(one,5);
     await need("sessionStop",{project:folder,id:one.id,client});
-    second.kill("SIGTERM");
+    const asked = await run(join(app,"node_modules/.bin/ccc"),["agent","serve"],{cwd:home,env});
+    assert(asked.stdout.includes(server().url) && !asked.stdout.includes("was added"));
+    assert.equal((await need("projectList")).projects.length,1);
+    step("asking for the address in the home folder does not add it");
+
+    process.kill(owner(),"SIGTERM"); // It holds nothing, but an open page keeps it.
+    await until(() => !owner(),"end of the empty owner");
+    await install(versions["9.0.3"]);
+    await announced("9.0.3");
+    for (let i = 0; i < 2; i++) {
+        const {status,value} = await ask("sessionStart",{project:folder,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
+        assert.deepEqual([status,value.code],[409,"restart-needed"]);
+    }
+    assert.equal((await need("systemState")).owner.state,"incompatible");
+    await restart("9.0.3");
+    one = await shell();
+    await read(one,3);
+    step("without an owner a new shell asks for the restart, and works after it");
+
+    second.kill("SIGKILL");
     await once(second,"exit");
+    const orphan = server().identity.pid;
+    await restart("9.0.3");
+    assert(alive(orphan) && server().identity.pid !== orphan,"the server took the role of its lost parent");
+    await read(one,3);
+    step("a restart works although the first process was killed");
+
+    const running = server().identity.pid;
+    await need("systemRestart",{requestId:randomUUID()});
+    process.kill(running,"SIGTERM");
+    await until(() => !alive(running) && !alive(orphan),"end after the stop");
+    assert(!server() && alive(one.pid));
+    const third = await serve();
+    await open();
+    await read(one,3);
+    await need("systemRestart",{requestId:randomUUID()});
+    third.kill("SIGTERM");
+    await until(() => third.exitCode !== null,"end of the first server");
+    assert.deepEqual([third.exitCode,server()],[0,undefined]);
+    step("a stop right after a restart request wins");
+    const fourth = await serve();
+    await need("sessionStop",{project:folder,id:one.id,client});
+    fourth.kill("SIGTERM");
+    await once(fourth,"exit");
     assert(!existsSync(join(home,"Library")),"nothing starts at login unless the user asks for it");
     step("Ctrl+C stops the server, the next ccc agent serve finds the shell again");
     console.log("PASS system-install");
+} catch (error) {
+    try { console.error("owner.log: " + readFileSync(join(home,".ccc/server/pty/owner.log"),"utf8").slice(-2000)); } catch { /* no owner yet */ }
+    throw error;
 } finally {
     await browser?.close();
     const {pid} = server()?.identity ?? {};

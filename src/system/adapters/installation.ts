@@ -26,11 +26,12 @@ export function nodeProgram(path = process.env.PATH ?? "", current = process.exe
     return found.find(file => !real || realpathSync(file) === real) ?? current;
 }
 
-const answer = z.object({release:z.string(),owner:z.enum(["reachable","absent","incompatible","silent"])});
-/** Asks the installed version, with its own code, whether it can reach the terminals that run now. */
+const answer = z.object({release:z.string(),owner:z.enum(["reachable","absent","incompatible","silent"]),state:z.enum(["readable","newer","unreadable"])});
+/** Asks the installed version, with its own code, whether it can start and reach the terminals that run now.
+ *  macOS examines newly installed programs on their first start, so this can take a while. */
 export function readiness(script: string, loader: string[] = []): Promise<Readiness | undefined> {
     return new Promise(done => {
-        execFile(nodeProgram(),[...loader,script,"check"],{cwd:homedir(),timeout:20000,killSignal:"SIGKILL",windowsHide:true,maxBuffer:65536},(error,stdout) => {
+        execFile(nodeProgram(),[...loader,script,"check"],{cwd:homedir(),timeout:45000,killSignal:"SIGKILL",windowsHide:true,maxBuffer:65536},(error,stdout) => {
             if (error) return done(undefined);
             try { done(answer.parse(JSON.parse(stdout.trim().split("\n").pop() ?? ""))); } catch { done(undefined); }
         });

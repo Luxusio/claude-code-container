@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { featureDirectory } from "../../server/adapters/json-store.js";
@@ -7,6 +7,8 @@ import type { LoginItem } from "../ports/system.js";
 import { nodeProgram, serverProcess } from "./installation.js";
 
 const label = "claude-code-container.server";
+const program = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/;
+const unescape = (text: string) => text.replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");
 const escape = (text: string) => text.replace(/[&<>]/g,c => ({"&":"&amp;","<":"&lt;",">":"&gt;"})[c]!);
 
 function launchAgent(entry: string, environment: NodeJS.ProcessEnv) {
@@ -46,7 +48,10 @@ export function launchdLogin(entry: string, options: {launchctl?: string; enviro
             if (content === undefined) return "off";
             if (!content.includes("<string>" + escape(serverProcess(entry)) + "</string>")) return "other";
             const line = (await run("print-disabled",domain).catch(() => "")).split("\n").find(l => l.includes('"' + label + '"')) ?? "";
-            return /=> (disabled|true)\s*$/.test(line) ? "blocked" : "on";
+            if (/=> (disabled|true)\s*$/.test(line)) return "blocked";
+            // Version managers remove the folder of an earlier Node.js.
+            const node = program.exec(content)?.[1];
+            return node && !existsSync(unescape(node)) ? "stale" : "on";
         },
         async set(on) {
             if (!on) return rmSync(file(),{force:true});

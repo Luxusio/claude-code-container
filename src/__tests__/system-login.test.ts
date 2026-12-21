@@ -1,6 +1,6 @@
 // A temporary HOME and a stand-in launchctl. The real launchd and ~/Library are never touched.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -60,4 +60,16 @@ local("tells another installation and a choice in the system settings apart",asy
     expect(await item().state()).toBe("on");
     writeFileSync(join(home,"disabled"),`disabled services = {\n\t"${label}" => disabled\n}\n`);
     expect(await item().state()).toBe("blocked");
+});
+
+local("notices that the saved Node.js was removed by its version manager",async () => {
+    const versioned = join(home,"node & npm/22.1.0/bin"), environment = {PATH:versioned};
+    mkdirSync(versioned,{recursive:true});
+    symlinkSync(process.execPath,join(versioned,"node"));
+    await item(undefined,environment).set(true);
+    expect(await item().state()).toBe("on");
+    rmSync(join(home,"node & npm"),{recursive:true});
+    expect(await item().state()).toBe("stale");
+    await item().set(true);
+    expect(await item().state()).toBe("on");
 });

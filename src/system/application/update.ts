@@ -5,11 +5,11 @@ export function createUpdate(ports: UpdatePorts, running: Installation) {
     let seen: Installation | undefined = running, update: Installation | undefined, restarting: Promise<void> | undefined;
 
     async function restart() {
-        const [ready,owner,live] = await Promise.all([ports.ready(),ports.owner(),ports.live()]);
-        const decision = decide(ready,live.length,typeof owner === "string" ? undefined : owner.release);
+        const [ready,owner,{live,ended}] = await Promise.all([ports.ready(),ports.owner(),ports.sessions()]);
+        const decision = decide(ready,{live:live.length,ended},typeof owner === "string" ? undefined : owner.release);
         if (!decision.go) throw ports.held(decision.reason,live);
         if (decision.replaceOwner !== "no" && !await ports.retireOwner() && decision.replaceOwner === "must")
-            throw ports.held("sessions",await ports.live());
+            throw ports.held("sessions",(await ports.sessions()).live);
         ports.replace();
     }
     return {
@@ -19,7 +19,10 @@ export function createUpdate(ports: UpdatePorts, running: Installation) {
         look() {
             const now = ports.installed(), found = settledUpdate(running,seen,now);
             seen = now;
-            if (now?.stamp === running.stamp) update = undefined; // the earlier version was put back
+            if (update && now?.stamp === running.stamp) {
+                update = undefined;
+                ports.withdrawn();
+            }
             if (!found || found.stamp === update?.stamp) return;
             update = found;
             ports.found(found);

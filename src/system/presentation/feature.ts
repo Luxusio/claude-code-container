@@ -8,22 +8,33 @@ import { installation, readiness, serverProcess } from "../adapters/installation
 import { loginItem } from "../adapters/login-item.js";
 import { createUpdate } from "../application/update.js";
 import type { Held, LiveSession } from "../domain/update.js";
-import type { LoginItem, UpdatePorts } from "../ports/system.js";
+import type { HeldSessions, LoginItem, UpdatePorts } from "../ports/system.js";
 
 const notice = "system-update";
 const messages: Record<Held,string> = {
     broken:"설치된 CCC가 시작되지 않습니다. CCC를 다시 설치한 뒤 시도하세요. 지금 서버는 계속 실행됩니다.",
+    "state-newer":"설치된 CCC보다 새로운 버전이 저장한 데이터가 있어 바꾸면 서버가 시작되지 않습니다. 더 새로운 CCC를 설치하세요. 지금 서버는 계속 실행됩니다.",
+    "state-unreadable":"CCC가 저장한 데이터를 읽을 수 없어 바꾸면 서버가 시작되지 않습니다. ~/.ccc/server의 파일을 확인하세요. 지금 서버는 계속 실행됩니다.",
     sessions:"새 버전은 실행 중인 세션에 다시 연결할 수 없습니다. 아래 세션을 끝낸 뒤 다시 시도하세요.",
     "owner-silent":"터미널을 관리하는 프로세스가 응답하지 않아 세션을 유지할 수 있는지 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.",
 };
+const unnamed = "새 버전은 터미널을 관리하는 프로세스에 연결할 수 없습니다. 실행 중인 세션을 모두 끝낸 뒤 다시 시도하세요.";
+/** The Inbox shows only text, so the sessions are named in it. */
+function named(sessions: LiveSession[]) {
+    const shown = sessions.slice(0,20).map(s => "- " + s.projectName + " · " + s.title);
+    return shown.concat(sessions.length > shown.length ? ["- 외 " + (sessions.length - shown.length) + "개"] : []).map(line => "\n" + line).join("");
+}
 const terminal = (error: unknown, code: string) => error instanceof TerminalError && error.code === code;
 
 export interface SystemOptions { login?: LoginItem; ready?: UpdatePorts["ready"]; every?: number }
 export const systemFeature = (options: SystemOptions = {}): FeatureFactory => context => {
-    const {projects,owner,events,operations,services,server} = context;
+    const {projects,owner,events,operations,services,server,report} = context;
     const {entry} = server;
     const login = options.login ?? loginItem(entry);
     const running = installation(entry) ?? {version:server.release,stamp:""};
+
+    /** An Inbox that is full or cannot be read must neither end the server nor hide the update from the page. */
+    const inform = (tell: () => void) => { try { tell(); } catch (error) { report(error); } };
 
     async function ownerFacts() {
         try {
@@ -32,25 +43,27 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
         } catch (error) {
             if (terminal(error,"owner-absent")) return "absent" as const;
             if (terminal(error,"closing")) throw error;
-            return "silent" as const;
+            return terminal(error,"owner-incompatible") || terminal(error,"restart-needed") ? "incompatible" as const : "silent" as const;
         }
     }
-    async function live(): Promise<LiveSession[]> {
+    async function held(): Promise<HeldSessions> {
+        let ended = 0;
         const lists = await Promise.all(projects.list(true).map(async project => {
             // Without an owner nothing can be lost by replacing it. A silent one is reported by ownerFacts.
             const {sessions} = await owner.call("list",{project:project.id}).catch(error => {
                 if (terminal(error,"closing")) throw error;
                 return {sessions:[]};
             });
+            ended += sessions.filter(s => s.state === "exited").length;
             return sessions.filter(s => s.state === "running").map(s => ({id:s.id,project:project.id,projectName:project.name,title:s.title}));
         }));
-        return lists.flat();
+        return {live:lists.flat(),ended};
     }
     const update = createUpdate({
         installed:() => installation(entry),
         ready:options.ready ?? (() => readiness(serverProcess(entry))),
         owner:ownerFacts,
-        live,
+        sessions:held,
         async retireOwner() {
             try { await owner.call("retire",{}); }
             catch (error) {
@@ -65,11 +78,15 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
         },
         // The page gets its answer first.
         replace:() => void setTimeout(server.replace,300),
-        held:(reason,sessions) => new ServerError("held",messages[reason],{reason,sessions}),
+        held:(reason,sessions) => new ServerError("held",reason === "sessions" && !sessions.length ? unnamed : messages[reason],{reason,sessions}),
         found({version}) {
             events.publish({type:"system.update",data:{version}});
-            services.inbox?.raise({key:notice,kind:"question",title:"CCC " + version + "이(가) 설치되었습니다",
-                text:"서버를 다시 시작하면 새 버전을 씁니다. 실행 중인 세션은 계속됩니다.",choices:[{id:"restart",label:"다시 시작"}],source:{feature:"system",id:version}});
+            inform(() => services.inbox?.raise({key:notice,kind:"question",title:"CCC " + version + "이(가) 설치되었습니다",
+                text:"서버를 다시 시작하면 새 버전을 씁니다. 실행 중인 세션은 계속됩니다. 실행 중인 세션이 없으면 끝난 세션의 화면 기록은 지워질 수 있습니다.",choices:[{id:"restart",label:"다시 시작"}],source:{feature:"system",id:version}}));
+        },
+        withdrawn() {
+            events.publish({type:"system.update"});
+            inform(() => services.inbox?.close(notice));
         },
     },running);
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -79,9 +96,9 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
             systemState:action(z.strictObject({}),async () => {
                 update.look();
                 const pending = update.pending();
-                const [facts,sessions,start] = await Promise.all([ownerFacts(),live(),login ? login.state().catch(() => "unknown" as const) : "unsupported" as const]);
+                const [facts,{live:sessions,ended},start] = await Promise.all([ownerFacts(),held(),login ? login.state().catch(() => "unknown" as const) : "unsupported" as const]);
                 return {id:server.id,release:running.version,startedAt:server.startedAt,now:Date.now(),pid:process.pid,node:process.versions.node,
-                    system:process.platform + " " + systemRelease(),owner:typeof facts === "string" ? {state:facts} : {state:"running",...facts},sessions,
+                    system:process.platform + " " + systemRelease(),owner:typeof facts === "string" ? {state:facts} : {state:"running",...facts},sessions,ended,
                     ...(pending ? {update:{version:pending.version}} : {}),login:start};
             }),
             /** The same request ID answers the same way, also from the next server. */
@@ -96,13 +113,13 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
         },
         start() {
             // Reaching this point means that an earlier update has been applied.
-            services.inbox?.close(notice);
+            inform(() => services.inbox?.close(notice));
             services.inbox?.onAnswer("system",async ({choice}) => {
                 if (choice !== "restart" || !update.pending()) return;
                 try { await update.restart(); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
-                    services.inbox?.raise({key:notice,kind:"question",title:"CCC를 아직 바꿀 수 없습니다",text:error.message,
+                    services.inbox?.raise({key:notice,kind:"question",title:"CCC를 아직 바꿀 수 없습니다",text:error.message + named((error.details as {sessions?: LiveSession[]} | undefined)?.sessions ?? []),
                         choices:[{id:"restart",label:"다시 시도"}],source:{feature:"system",id:"held"}});
                 }
             });

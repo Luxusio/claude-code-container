@@ -128,7 +128,7 @@ describe("npm package contents", () => {
             }
             // The server runs from this copy alone, so the packages it imports come along.
             const server = execFileSync(process.execPath, [join(packageRoot, "dist", "system", "composition", "server-process.js"), "check"], { cwd: fixture.homeDir, env: fixture.env, encoding: "utf8", timeout: 20000 });
-            expect(JSON.parse(server)).toEqual({ release: fixture.version, owner: "absent" });
+            expect(JSON.parse(server)).toEqual({ release: fixture.version, owner: "absent", state: "readable" });
             expect(existsSync(join(packageRoot, "dist", "packages", "device-lab", "providers", "display", "x11.mjs"))).toBe(true);
             expect(existsSync(join(packageRoot, "x11-mcp"))).toBe(false);
             expect(existsSync(join(packageRoot, "dist", "x11-mcp"))).toBe(false);
