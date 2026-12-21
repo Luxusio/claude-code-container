@@ -12,7 +12,7 @@ The version is the first twelve lowercase hexadecimal characters of a SHA-256
 digest, captured once at module import. It hashes a fixed, ordered runtime
 closure: `clipboard-server.js`, `clipboard/domain/snapshot.js`,
 `clipboard/domain/text-write.js`, `clipboard/domain/server-lifecycle.js`,
-`clipboard/application/snapshot.js`, `clipboard/application/text-write.js`,
+`clipboard/application/snapshot.js`, `clipboard/application/change-feed.js`, `clipboard/application/text-write.js`,
 `clipboard/application/server-lifecycle.js`, `clipboard-bind-users.js`,
 `runtime/adapters/runtime-bind-authority.js`, `runtime/adapters/runtime-bind-users.js`,
 `runtime/application/runtime-bind-admission.js` and

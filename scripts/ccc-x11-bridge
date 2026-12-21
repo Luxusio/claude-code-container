@@ -91,14 +91,22 @@ PY
 bridge_http_get() {
     local endpoint=$1 destination=$2
     shift 2
-    http_status=$(curl -fs --connect-timeout 2 --max-time 5 "$@" \
-        -H "Authorization: Bearer $token" -o "$destination" -w '%{http_code}' \
-        "$url/clipboard/$endpoint") || return 1
+    local response
+    response=$(curl -fs --connect-timeout 2 --max-time 5 "$@" \
+        -H "Authorization: Bearer $token" -o "$destination" \
+        -w '%{http_code}:%header{x-ccc-clipboard-marker}' \
+        "$url/clipboard/$endpoint" 2>/dev/null) || return 1
+    http_status=${response%%:*}
+    http_marker=${response#*:}
+    [[ "$http_marker" =~ ^[0-9]{1,20}$ ]] || http_marker=""
     case "$http_status" in 200|204) return 0 ;; *) return 1 ;; esac
 }
 
 bridge_read_host() {
     bridge_http_get image/png "$bridge_tmp/host-image" || return 1
+    # Keep the image observation marker even for empty images. If a copy
+    # races the subsequent text fetch, the wait must wake on that change.
+    host_marker=$http_marker
     if [ "$http_status" = 200 ] && [ -s "$bridge_tmp/host-image" ]; then
         host_mode=image/png
         host_file="$bridge_tmp/host-image"
@@ -177,6 +185,7 @@ bridge_code_signature() {
 
 bridge_cycle() {
     local url token
+    host_marker=""
     bridge_resolve_connection || return 1
     clipboard_x11_sync_cycle
 }
@@ -199,10 +208,25 @@ bridge_mark_ready() {
     fi
 }
 
+# Only current Darwin endpoints advertise a marker. Failed waits, legacy
+# daemons and local-only uploads keep the bounded polling fallback.
+bridge_wait_for_change() {
+    local url token status
+    [[ "${host_marker:-}" =~ ^[0-9]{1,20}$ ]] || return 1
+    bridge_resolve_connection || return 1
+    status=$(curl -fs --connect-timeout 1 --max-time 1 \
+        -H "Authorization: Bearer $token" -o /dev/null -w '%{http_code}' \
+        "$url/clipboard/changes?after=$host_marker" 2>/dev/null) || return 1
+    [[ "$status" = 200 || "$status" = 204 ]]
+}
+
 sync_loop() {
     bridge_init || return 1
     while :; do
-        if bridge_cycle; then bridge_mark_ready || true; fi
+        if bridge_cycle; then
+            bridge_mark_ready || true
+            bridge_wait_for_change && continue
+        fi
         sleep 0.4
     done
 }

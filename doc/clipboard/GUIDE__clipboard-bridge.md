@@ -226,3 +226,20 @@ Policy installation failure leaves the old bridge in place. Cleanup of owned
 stages is attempted on every exit. Deploy or roll back the two assets together. The real
 isolated X11 tests cover bytes, retries, races and process ownership; portable
 X11 evidence does not certify a native macOS pasteboard.
+
+## Darwin change notifications
+
+When the helper supplies a coherent change counter, the image response includes
+`X-CCC-Clipboard-Marker` even on HTTP 204. The X11 bridge keeps that counter
+through any subsequent text read, then waits on the same authenticated service
+with `GET /clipboard/changes?after=<counter>`. A changed marker returns HTTP 200
+without bytes. A 350 ms timeout returns 204. Both start another normal sync
+cycle, so an intervening copy is observed even if it preceded subscription.
+The wait carries no clipboard payload and never authorizes clearing a selection.
+
+At most 64 waiting clients share one serialized native marker probe every 25 ms.
+Disconnected clients release their slots. Excess listeners receive 429 and an
+unavailable marker returns 503. Legacy services, clients without curl header
+support, missing counters and failed waits use the existing 400 ms poll.
+The bounded wait also keeps container-to-host text propagation active.
+A synchronous read immediately after a copy may still see the old X11 selection.

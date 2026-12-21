@@ -48,7 +48,8 @@ import type { ClipboardPortRecord, ClipboardSelection, ClipboardSessionPresence,
 import { sessionLockLiveness } from "./session-lock-liveness.js";
 import { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
 
-import { createClipboardSnapshotReader, createClipboardSnapshotState, buildImageFileClipboardFallbackFromPaths as buildImageFileFallback } from "./clipboard/application/snapshot.js";
+import { createClipboardChangeFeed } from "./clipboard/application/change-feed.js";
+import { createClipboardSnapshotReader, createClipboardSnapshotState, queueClipboardRead, buildImageFileClipboardFallbackFromPaths as buildImageFileFallback } from "./clipboard/application/snapshot.js";
 import { createClipboardTextWriter } from "./clipboard/application/text-write.js";
 import type { ClipboardCaptureObservation, ClipboardMarkerObservation } from "./clipboard/ports/snapshot.js";
 import type { ClipboardTextWriteResult, PreparedClipboardTextWrite } from "./clipboard/ports/text-write.js";
@@ -78,6 +79,7 @@ function getServerHash(): string {
             "clipboard/domain/text-write.js",
             "clipboard/domain/server-lifecycle.js",
             "clipboard/application/snapshot.js",
+            "clipboard/application/change-feed.js",
             "clipboard/application/text-write.js",
             "clipboard/application/server-lifecycle.js",
             "clipboard-bind-users.js",
@@ -1347,6 +1349,15 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
     runtimeInvocation?: NativeRuntimeInvocation;
     publicationPath?: string;
 } = {}): { server: Server; start: (bindAddr: string) => Promise<number>; shutdown: () => void } {
+    const changes = createClipboardChangeFeed({
+        readMarker() {
+            return queueClipboardRead(clipboardState, async () => retiring ? null : readDarwinClipboardChangeMarker());
+        },
+        schedule(ms, action) {
+            const timer = setTimeout(action, ms);
+            return () => clearTimeout(timer);
+        },
+    });
     let noActiveSessionsSince: number | null = null;
     let idleTimer: ReturnType<typeof setInterval>;
     let retiring = false;
@@ -1356,6 +1367,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
     const relinquish = () => {
         if (!retiring) {
             retiring = true;
+            changes.close();
             options.disablePublication?.();
             clearInterval(idleTimer);
             killPersistentPS();
@@ -1487,6 +1499,19 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 return;
             }
 
+            if (method === "GET" && plat === "darwin" && url.startsWith("/clipboard/changes?")) {
+                const match = /^\/clipboard\/changes\?after=([0-9]{1,20})$/.exec(url);
+                if (!match) { res.writeHead(400).end(); return; }
+                const disconnect = changes.wait(match[1], result => {
+                    if (res.destroyed) return;
+                    const status = { changed: 200, unchanged: 204, unavailable: 503, busy: 429 }[result];
+                    res.writeHead(status, { "Cache-Control": "no-store" });
+                    res.end();
+                });
+                res.once("close", disconnect);
+                return;
+            }
+
             if (method === "GET" && url === "/clipboard/targets") {
                 const cache = await getCachedClipboard(plat);
                 if (cache.targets.length === 0) {
@@ -1518,6 +1543,9 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 if (!image) {
                     cache = await getCachedClipboard(plat, true);
                     image = url.endsWith("/bmp") ? cache.imageBmp : cache.imagePng;
+                }
+                if (plat === "darwin" && cache.marker && /^[0-9]{1,20}$/.test(cache.marker)) {
+                    res.setHeader("X-CCC-Clipboard-Marker", cache.marker);
                 }
                 if (!image) {
                     res.writeHead(204);

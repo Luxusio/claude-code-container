@@ -18,6 +18,8 @@ let env: NodeJS.ProcessEnv;
 let server: Server;
 let extraServers: Server[];
 let hostText: Buffer;
+let marker: string | undefined;
+let releaseChange: ((status: number) => void) | undefined;
 let hostImage: Buffer | null;
 let token: string;
 let failPosts: boolean;
@@ -90,8 +92,11 @@ function clipboardServer(credential: () => string = () => token, requestLog: () 
                 res.writeHead(204).end();
             });
         } else if (req.url === "/clipboard/image/png") {
+            if (marker) res.setHeader("X-CCC-Clipboard-Marker", marker);
             const image = snapshot ? snapshot.image : hostImage;
             res.writeHead(image ? 200 : 204).end(image ?? undefined);
+        } else if (marker && req.url === `/clipboard/changes?after=${marker}`) {
+            releaseChange = status => res.writeHead(status).end();
         } else if (req.url === "/clipboard/text") {
             const text = snapshot ? snapshot.text : hostText;
             const send = () => res.writeHead(text.length ? 200 : 204).end(text);
@@ -136,6 +141,7 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         stderr = "";
         hostText = Buffer.from("host baseline\n\n");
         hostImage = null;
+        marker = releaseChange = undefined;
         token = "first-token";
         failPosts = false;
         failHostReads = false;
@@ -398,6 +404,32 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         expect(posts).toEqual([]);
         expect(procs[0].exitCode).toBeNull();
     });
+
+    it("uses authenticated change waits from an empty image and polls again when waits fail", async () => {
+        marker = "7";
+        const image = createSlackSizedClipboardImageFixture().png;
+        launchBridge();
+        await waitFor(() => Boolean(releaseChange));
+        expect(await read()).toEqual(hostText);
+        hostText = Buffer.alloc(0);
+        hostImage = image;
+        marker = "8";
+        releaseChange!(200);
+        releaseChange = undefined;
+        await waitFor(() => Boolean(releaseChange));
+        expect((await read("image/png")).equals(image)).toBe(true);
+        expect(requests.filter(request => request.path.startsWith("/clipboard/changes"))).toEqual([
+            { method: "GET", path: "/clipboard/changes?after=7", auth: `Bearer ${token}` },
+            { method: "GET", path: "/clipboard/changes?after=8", auth: `Bearer ${token}` },
+        ]);
+        hostImage = null;
+        hostText = Buffer.from("new host after notification failure");
+        marker = undefined;
+        releaseChange!(503);
+        await waitFor(async () => (await read().catch(() => Buffer.alloc(0))).equals(hostText));
+        expect((await read("TARGETS")).toString()).not.toContain("image/png");
+        expect(posts).toEqual([]);
+    }, 12000);
 
     it("does not report first-sync readiness while host reads fail, then readies exact current text", async () => {
         const stale = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ioAAAAASUVORK5CYII=", "base64");

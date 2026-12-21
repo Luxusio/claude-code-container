@@ -8,6 +8,14 @@ import type { ClipboardSnapshotPorts } from "../ports/snapshot.js";
 export function createClipboardSnapshotState<Bytes>(): ClipboardSnapshotState<Bytes> {
     return { cache: null, generation: 0, readQueue: Promise.resolve() };
 }
+// MARK and READ consume one persistent helper's framed stdout.
+export function queueClipboardRead<Bytes, Result>(
+    state: ClipboardSnapshotState<Bytes>, operation: () => Promise<Result>,
+): Promise<Result> {
+    const read = state.readQueue.then(operation);
+    state.readQueue = read.catch(() => {});
+    return read;
+}
 export function invalidateClipboardCache<Bytes>(state: ClipboardSnapshotState<Bytes>): void {
     state.generation += 1;
     state.cache = null;
@@ -97,9 +105,7 @@ export function createClipboardSnapshotReader<Bytes extends ClipboardBytes>(
         }
     }
     function getCachedClipboardSnapshot(plat: ClipboardPlatform, forceRefresh = false): Promise<ClipboardSnapshot<Bytes>> {
-        const read = state.readQueue.then(() => readAndCacheClipboard(plat, forceRefresh));
-        state.readQueue = read.catch(() => {});
-        return read;
+        return queueClipboardRead(state, () => readAndCacheClipboard(plat, forceRefresh));
     }
     return getCachedClipboardSnapshot;
 }

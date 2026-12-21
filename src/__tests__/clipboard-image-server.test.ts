@@ -135,17 +135,52 @@ async function start(platform: "windows" | "darwin" = "windows") {
     port = await instance.start("127.0.0.1");
 }
 
-function get(path: string) {
-    return new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
-        const req = request({ host: "127.0.0.1", port, path: `/clipboard/${path}`, headers: { Authorization: `Bearer ${token}` } }, res => {
+function get(path: string, auth = token) {
+    return new Promise<{ status: number; body: Buffer; marker?: string | string[] }>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, path: `/clipboard/${path}`, headers: { Authorization: `Bearer ${auth}` } }, res => {
             const chunks: Buffer[] = [];
             res.on("data", chunk => chunks.push(chunk));
-            res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(chunks) }));
+            res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(chunks), marker: res.headers["x-ccc-clipboard-marker"] }));
         });
         req.on("error", reject);
         req.end();
     });
 }
+
+describe("Darwin image change notifications", () => {
+    it("authenticates, refuses malformed counters and never sends image bytes to waiting listeners", async () => {
+        await start("darwin");
+        expect((await get("changes?after=1", "wrong")).status).toBe(401);
+        expect((await get("changes?after=1&after=2")).status).toBe(400);
+        expect(children).toHaveLength(0);
+        const current = await get("image/png");
+        expect(current.marker).toBe("1");
+        const pending = [1, 2, 3].map(() => get("changes?after=1"));
+        await new Promise(resolve => setTimeout(resolve, 50));
+        state = { sequence: 2, image: null, text: "now text" };
+        for (const result of await Promise.all(pending)) {
+            expect(result.status).toBe(200);
+            expect(result.body.length).toBe(0);
+        }
+        expect(snapshotReads).toBe(1);
+        const empty = await get("image/png");
+        expect(empty.status).toBe(204);
+        expect(empty.marker).toBe("2");
+        state = { sequence: 3, image: png, text: null };
+        // The change occurred BEFORE subscribing. The old header still wakes the client.
+        expect((await get("changes?after=2")).status).toBe(200);
+        expect((await get("image/png")).body).toEqual(png);
+    });
+
+    it("releases unchanged listeners and serializes marker queries with split native frames", async () => {
+        await start("darwin");
+        splitFrames = true;
+        const [wait, image] = await Promise.all([get("changes?after=1"), get("image/png")]);
+        expect(wait.status).toBe(204);
+        expect(image.body).toEqual(png);
+        expect(children).toHaveLength(1);
+    });
+});
 
 describe.each(["windows", "darwin"] as const)("real HTTP %s native image reads", platform => {
     it("delivers a Slack-sized generated image to HTTP and Codex consumers before replacing it with text", async () => {

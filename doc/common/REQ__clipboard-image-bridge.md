@@ -84,3 +84,12 @@ HTTP-to-Codex tests cover these paths with simulated pasteboard responses and
 real temporary PNG files. Historical Slack reproduction and native macOS
 pasteboard integration still require a Mac; these tests do not establish the
 format used by a particular Slack version.
+
+## Darwin X11 delivery
+
+Use an authenticated, bounded change wait when a coherent host image counter
+is available. A signal triggers a fresh sync and never replaces the normal
+read and ownership checks. A missing signal, unavailable helper, old daemon
+or disconnected client must not disable polling or clear the selection.
+Exercise copies before and during subscription, simultaneous sessions,
+empty images, authentication failures and native errors using synthetic data.
