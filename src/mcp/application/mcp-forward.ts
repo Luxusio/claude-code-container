@@ -29,7 +29,7 @@ export function createMcpConfigRegenerator<ClaudeBinding, CodexBinding>(ports: M
             "device-lab": managed.deviceLab,
         };
         const hostServers = readCurrentHostMcpServers(ports.readHostMcpDocument());
-        const forwarded = forwardHostMcpServers(mcpServers, hostServers);
+        const forwarded = forwardHostMcpServers(mcpServers, hostServers, ports.ownServers);
         ports.withCodexProfileLock(profile, () => {
             restoreAccess?.();
             const {binding, existingText} = ports.prepareCodexProfile(profile);

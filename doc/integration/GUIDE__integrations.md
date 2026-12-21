@@ -37,6 +37,8 @@ Issue trackers and repository providers of installed extensions are further kind
 - The same issue in two connections of an extension counts twice. Only the built-in services have an address that tells it.
 - While the extension is turned off its connections stay, and their watches continue when it is back.
 
+Cancelling or pausing an automation run takes its waiting issue out of the queue, unless the user or a watch wants it too. The record stays `dismissed` with its prepared folders. Only an automation that asks again, or the user, starts it.
+
 The setting `connection` is the name or ID of a connection. It may be empty when only one fits. With several connections of one kind the repository search lists each of them.
 
 `issue.merge-requests` takes only the issue key. Repositories, branches and targets come from the start of the issue. Folders it cannot propose are listed in `skipped` with the reason.

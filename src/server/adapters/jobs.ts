@@ -9,6 +9,23 @@ const missing = "No confirmed final provider output. Check the CLI login and pro
 const pause = (ms: number) => new Promise(next => setTimeout(next,ms));
 const code = (error: unknown) => error instanceof TerminalError ? error.code : undefined;
 
+/** Learns what became of a start that nobody confirmed. Reports nothing if this server ends before that. */
+export async function settleStart(owner: Pick<OwnerClient,"call" | "leftovers">, project: string, id: string, opened: (pid?: number) => void) {
+    // A slow owner may still be busy with the start, so one look is not enough.
+    for (let absent = 0; absent < 5;) {
+        try {
+            const found = (await owner.call("list",{project})).sessions.find(s => s.id === id);
+            if (found) return opened(found.pid);
+            absent++;
+        } catch (error) {
+            if (code(error) === "closing") return;
+            if (code(error) === "owner-absent") return opened(owner.leftovers(project).find(s => s.id === id)?.pid);
+        }
+        await pause(1000);
+    }
+    opened();
+}
+
 /** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
 export function delegatedJobs(owner: OwnerClient, project: string, client: string) {
     /** Waits for the process. Undefined: this server is closing and the next one takes over. */
@@ -64,13 +81,13 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
     }
     return {
         launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
-            /** Gets the process, or nothing if none was started. Not called while that is unknown. */
+            /** Gets the process, or nothing if none was started. Called later if that is unknown at first. */
             opened?: (pid?: number) => void) {
             const started = prepare().then(request => owner.call("start",{...request,project,client,id},true));
             const job = handle(id,started);
             void started.then(({pid}) => { opened?.(pid); return follow(id,provider,finish,job); },error => {
                 const unclear = ["unconfirmed","closing"].includes(code(error) ?? "");
-                if (!unclear) opened?.();
+                if (!unclear) opened?.(); else if (opened) void settleStart(owner,project,id,opened);
                 finish(unclear ? undefined : false,(error as Error).message);
             });
             return job.cancel;

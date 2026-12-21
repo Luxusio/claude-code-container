@@ -56,7 +56,7 @@ export function createStarter(ports: StartPorts) {
         write(waiting.filter(made).map(r => { const {watch:_watch,...rest} = settled(r); return {...rest,state:"left"}; }),waiting.filter(r => !made(r)).map(r => r.id));
     }
     /** Without what only a waiting issue needs. */
-    const settled = ({reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,onlyNew:_onlyNew,...rest}: IssueRecord) => rest;
+    const settled = ({reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,onlyNew:_onlyNew,withdrawn:_withdrawn,...rest}: IssueRecord) => rest;
     /** Jira answers with the new key of an issue that was moved to another project. */
     function follow(connection: string, key: string, issue: Issue) {
         const at = trackers.connection(connection), record = one(issueId(at,key)), id = issueId(at,issue.key);
@@ -96,7 +96,7 @@ export function createStarter(ports: StartPorts) {
         async function judge({connection,issue,asked,watch,choice:chosen}: Ask, id: string): Promise<IssueRecord> {
             const old = all.get(id);
             if (old?.state === "starting") return old;
-            if (old && old.state !== "waiting" && old.state !== "left" && asked !== "manual" && !(asked === "auto" && old.state === "failed")) return old;
+            if (old && old.state !== "waiting" && old.state !== "left" && asked !== "manual" && !(asked === "auto" && (old.state === "failed" || old.withdrawn))) return old;
             if (old?.state === "started" && sessions.of(old) !== "ended") return old;
             const begun = lost(old) && sessions.begun(old!);
             if (begun) return begun;
@@ -266,6 +266,14 @@ export function createStarter(ports: StartPorts) {
             for (const record of claimed) background(launch(record));
         },
         find: (connection: string, key: string) => one(issueId(trackers.connection(connection),key)),
+        /** Takes back what only an automation queued. The automation may ask for it again, a watch does not. */
+        withdraw: (id: string) => serial(async () => {
+            const record = one(id);
+            if (!record || record.origin !== "auto" || record.watch || flights.has(id) || record.state !== "waiting" && !(record.state === "starting" && record.reason === "unconfirmed")) return;
+            const begun = record.state === "starting" ? (await mainSessions([record.plan!.project])).begun(record) : undefined;
+            if (flights.has(id)) return;
+            save(begun ?? {...settled(record),state:"dismissed",withdrawn:true});
+        }),
         /** Takes an issue out of the queue. A watch does not add it again. */
         dismiss: (id: string) => serial(async () => {
             const record = one(id);

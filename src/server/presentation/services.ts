@@ -26,7 +26,8 @@ export interface ExtensionService {
     changed(listener: () => void): () => void;
 }
 
-export interface UsageRow { provider: string; profile: string; state: string; windows: {label: string; remaining: number; reset?: number}[] }
+/** `state` is that of the latest lookup. `windows` can be older if it failed. With `account` the row is a connected account and `profile` its alias. */
+export interface UsageRow { provider: string; profile: string; state: string; account?: string; windows: {label: string; remaining: number; reset?: number}[] }
 export interface AccountAssignment { account: string; label: string; env: Record<string, string>; started(pid: number): void; failed(): void }
 /** src/account */
 export interface AccountService {
@@ -34,9 +35,9 @@ export interface AccountService {
     /** Undefined unless the account of this session is really known. Never a guess. */
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
     /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
-     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login` or `account-limit`. */
-    assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string}): Promise<AccountAssignment | undefined>;
-    /** Room for one more session, or why work has to wait. Never calls a model. */
+     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. */
+    assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
+    /** Room for one more session, or why work has to wait. Never calls a model. `login` with `retryAt`: only the renewal failed, which may pass. */
     capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
     /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */
     usageOf?(account: string): Promise<Pick<UsageRow, "state" | "windows"> | undefined>;
@@ -61,6 +62,8 @@ export interface RepositoryService {
 export interface GitService {
     /** Read-only facts for graphs, notices and automation history. */
     summary(project: string, checkout: string): Promise<{head: string; branch?: string; dirty: boolean; operation?: "merge" | "rebase" | "cherry-pick" | "revert"}>;
+    /** The unfinished operation of a checkout and whether files still conflict. Cheap enough to ask regularly. Undefined: nothing is unfinished. */
+    unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean} | undefined>;
 }
 
 export interface NewNotice {
@@ -95,7 +98,7 @@ export interface AutomationService {
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */
     start(rule: string, requestId: string, input?: unknown): Promise<{run: string}>;
-    /** Rules the user may start by hand. */
+    /** Rules with a version that can start by hand, also those that are switched off. */
     rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
     /** Newest first. */
     runs?(limit: number, project?: string): {id: string; rule: string; title: string; state: string; at: number; project?: string}[];

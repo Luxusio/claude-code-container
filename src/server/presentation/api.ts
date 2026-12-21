@@ -28,7 +28,7 @@ const schemas = {
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     sessionClaim:z.strictObject(holder),
@@ -84,7 +84,15 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => owner.call("stop",input,left(input.project,input.id)),
         sessionForget:input => owner.call("forget",input,left(input.project,input.id)),
-        sessionComplete:input => owner.call("complete",input,left(input.project,input.id)),
+        async sessionComplete(input) {
+            const {project,id:session,completed} = input;
+            const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;
+            const news = found && "completed" in found && !found.completed ? found.refs.runtime : undefined;
+            const value = await owner.call("complete",input,left(project,session));
+            // Confirming it twice is not a second completion.
+            if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
+            return value;
+        },
     };
     return async (request: unknown): Promise<{status: number; body: unknown}> => {
         try {

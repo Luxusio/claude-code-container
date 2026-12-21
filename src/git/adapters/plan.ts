@@ -1,6 +1,6 @@
 import { ServerError } from "../../server/adapters/errors.js";
-import type { Outcome, Preview, Request, Worktree } from "../domain/model.js";
-import { operation, type Item, type Repository, type Snapshot } from "./repository.js";
+import type { FileChange, Outcome, Preview, Request, Worktree } from "../domain/model.js";
+import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
 import { maybe, text, write, type WriteOptions, type Written } from "./run.js";
 
 /** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`. */
@@ -21,11 +21,17 @@ export interface Surroundings {
     disconnect(path: string): void;
 }
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;
-export interface Context { repo: Repository; now: Snapshot; around: Surroundings }
+export interface Context { repo: Repository; now: Snapshot; around: Surroundings; signal?: AbortSignal }
 
 export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, more: Partial<Preview> = {}): Plan =>
     ({preview:{ids,facts,warnings:[],...more},run});
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
+export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
+const listLimit = 5000;
+export const listed = (rows: FileChange[]) => ({files:rows.slice(0,listLimit).map(({id,seen,path,from,code}) => ({id,seen,path,code,...(from ? {from} : {})})),fileCount:rows.length});
+export const names = (all: string[]) => all.slice(0,5).join(", ") + (all.length > 5 ? ` 외 ${all.length - 5}개` : "");
+/** What to say about the files after Git failed. Only a new look can tell. */
+export const aftermath = async (repo: Repository, before: Snapshot) => (await snapshot(repo)).stamp === before.stamp ? "파일은 그대로입니다." : "그 사이 저장소 상태가 바뀌었습니다. 변경 목록을 확인하세요.";
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
 export const refused = (code: string, message: string, {output,timedOut}: Written) =>

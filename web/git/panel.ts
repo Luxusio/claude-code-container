@@ -1,4 +1,4 @@
-import type { Branch, CommitDetail, Conflict, DiffResult, FileChange, GraphRow, Outcome, Point, Preview, References, ReflogEntry, RepositorySummary, Request, Row, Stash, Status, Worktree } from "../../src/git/domain/model";
+import type { Branch, CommitDetail, Conflict, DiffResult, FileChange, GraphRow, LostCommit, Outcome, Point, Preview, References, ReflogEntry, RepositorySummary, Request, Row, Stash, Status, Worktree } from "../../src/git/domain/model";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { ConflictView, type Resolution } from "./conflict";
 import { DiffView } from "./diff";
@@ -40,6 +40,7 @@ class GitPanel implements Panel {
     private detailAt = 0;
     private whitespace = true;
     private busy = 0;
+    private fetching = 0;
     private readonly drafts = new Map<string,string>();
     private readonly edits = new Map<string,{seen: string; text: string}>();
     private readonly stopEvents: () => void;
@@ -47,7 +48,7 @@ class GitPanel implements Panel {
     private readonly select = el("select",{"aria-label":"저장소",onchange:() => this.openCheckout(this.select.value)});
     private readonly branch = button("",e => this.branchMenu(e.currentTarget as HTMLElement),{class:"g-branch",title:"브랜치"});
     private readonly remoteState = el("span",{class:"note"});
-    private readonly fetchButton = button("Fetch",() => void this.fetch());
+    private readonly fetchButton = button("Fetch",() => this.chooseFetch());
     private readonly pullButton = button("Pull",() => void this.pull());
     private readonly pushButton = button("Push",() => this.push());
     private readonly pointButton = button("시점 기록",() => this.recordPoint(),{title:"이 대화의 현재 Git 상태를 기록합니다"});
@@ -62,6 +63,7 @@ class GitPanel implements Panel {
     private readonly historyModes = el("div",{class:"g-line"});
     private readonly historyBody = el("div",{class:"g-body"});
     private readonly historyOther = el("div",{class:"g-pad",hidden:true});
+    private readonly lostBox = el("div",{class:"g-pad"});
     private mode: "graph" | "recovery" | "points" = "graph";
     private readonly graph: GraphView;
     private readonly workTitle = el("strong",{});
@@ -114,6 +116,7 @@ class GitPanel implements Panel {
             if (listed) { this.stale = false; void this.loadRepositories(); void this.loadReferences(); }
             if (touched) void this.poll();
         });
+        this.lostBox.replaceChildren(this.lostButton());
         this.tab("work"); this.setMode("graph"); this.draw();
     }
 
@@ -122,27 +125,33 @@ class GitPanel implements Panel {
         return this.app.request<T>(action,{project:this.scope.project,...(whole ? {} : {checkout:this.checkout}),...params},this.reads.signal);
     }
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
-    private async write(request: Request, seen: Record<string,string>): Promise<Outcome> {
-        this.busy++;
+    private async write(request: Request, seen: Record<string,string>, requestId: string = crypto.randomUUID()): Promise<Outcome> {
+        // Nothing in this folder waits for a remote that may never answer.
+        const waits = request.kind === "fetch" ? "fetching" : "busy";
+        this[waits]++;
         this.drawBar();
-        try { return await this.app.request<Outcome>("gitRun",{project:this.scope.project,checkout:this.checkout,requestId:crypto.randomUUID(),request,seen}); }
-        finally { this.busy--; this.drawBar(); }
+        try { return await this.app.request<Outcome>("gitRun",{project:this.scope.project,checkout:this.checkout,requestId,request,seen}); }
+        finally { this[waits]--; this.drawBar(); }
     }
-    private async direct(request: Request, seen: Record<string,string>, done?: string) {
-        try { this.report(await this.write(request,seen),done); return true; }
+    private async direct(request: Request, seen: Record<string,string>, done?: string, requestId?: string) {
+        try { this.report(await this.write(request,seen,requestId),done); return true; }
         catch (error) { this.fail(error); return false; }
         finally { await this.poll(); }
     }
     private sheet(options: SheetOptions) {
         const place = this.checkout;
         return openSheet(this.root,{preview:request => this.read<Preview>("gitPreview",{request}),
-            run:(request,seen) => { if (place !== this.checkout) throw new Error("moved"); return this.write(request,seen); },after:() => void this.poll()},
+            run:(request,seen) => { if (place !== this.checkout) throw new Error("moved"); return this.write(request,seen); },after:() => void this.poll(),
+            diff:async file => {
+                const {lines,binary} = await this.read<DiffResult>("gitDiff",{id:file.id}), from = lines.findIndex(line => line.startsWith("@@ "));
+                return binary ? ["바이너리 파일"] : lines.slice(Math.max(0,from));
+            }},
         {...options,done:outcome => { this.report(outcome); options.done?.(outcome); }});
     }
-    private say(text: string, kind: "info" | "error" = "info", output = "") {
+    private say(text: string, kind: "info" | "error" = "info", output = "", act?: [string, () => void]) {
         this.notice.className = "g-notice g-line" + (kind === "error" ? " error" : "");
         this.notice.hidden = false;
-        this.notice.replaceChildren(el("span",{},text),button("닫기",() => { this.notice.hidden = true; }),...(output ? [el("pre",{tabIndex:0},output)] : []));
+        this.notice.replaceChildren(el("span",{},text),...(act ? [button(act[0],act[1])] : []),button("닫기",() => { this.notice.hidden = true; }),...(output ? [el("pre",{tabIndex:0},output)] : []));
     }
     private fail(error: unknown) {
         if ((error as Error)?.name === "AbortError" || (error as {code?: string})?.code === "aborted") return;
@@ -150,7 +159,7 @@ class GitPanel implements Panel {
     }
     private report(outcome: Outcome, text?: string) {
         if (outcome.altered) this.say("커밋했지만 확인한 내용과 다릅니다. 훅이 바꾼 파일: " + outcome.altered.map(f => f.path).slice(0,20).join(", ") + (outcome.indexKept ? " · 그 사이 스테이징이 바뀌어 훅의 결과를 스테이징에는 반영하지 않았습니다." : ""));
-        else if (outcome.state === "conflict") { this.say("충돌이 있습니다. 파일을 하나씩 해결하세요.","error"); this.graphSelectChanges(); }
+        else if (outcome.state === "conflict") { this.say("충돌이 있습니다. 파일을 하나씩 해결하세요." + (outcome.note ? " " + outcome.note : ""),"error"); this.graphSelectChanges(); }
         else if (outcome.note === "answer-lost") this.say("연결이 끊겼지만 원격에 반영된 것을 확인했습니다. 다시 보내지 않았습니다.");
         else if (outcome.note && !/^[0-9a-f]{40,64}$/.test(outcome.note)) this.say(outcome.note);
         else if (text) this.say(text);
@@ -182,6 +191,7 @@ class GitPanel implements Panel {
         this.checkout = checkout; this.status = undefined; this.refs = undefined; this.detail = undefined; this.shown = undefined;
         this.picked.clear(); this.workAt = this.refAt = 0; this.amend.checked = false; this.notice.hidden = true;
         this.message.value = checkout ? this.drafts.get(checkout) ?? "" : "";
+        this.lostBox.replaceChildren(this.lostButton());
         this.graph.clear(); this.draw(); this.drawReferences();
     }
     /** An unfinished conflict edit waits here while another folder is shown. */
@@ -262,7 +272,7 @@ class GitPanel implements Panel {
     // Header ------------------------------------------------------------------
     private draw() { this.drawBar(); this.drawOperation(); this.drawWork(); this.drawCommit(); }
     private drawBar() {
-        const s = this.status, idle = !!s && !this.busy;
+        const s = this.status, idle = !!s && !this.busy && !s.running && !s.untrusted;
         this.select.replaceChildren(...this.repositories.map(r => {
             const state = r.problem ? problems[r.problem] ?? "읽을 수 없음" : [r.detached ? short(r.head) : r.branch,r.changes ? `변경 ${r.changes}${r.truncated ? "+" : ""}` : "",r.operation ? kinds[r.operation] + " 중" : "",r.sessions ? `세션 ${r.sessions}` : ""].filter(Boolean).join(" · ");
             return el("option",{value:r.checkout,title:r.path},r.name + " — " + state);
@@ -273,19 +283,27 @@ class GitPanel implements Panel {
         this.remoteState.textContent = s?.upstream ? s.ahead === undefined ? s.upstream + " (원격에 없음)" : `↑${s.ahead} ↓${s.behind}` : "";
         this.remoteState.title = s?.upstream ?? "";
         const remotes = !!this.refs?.remoteNames.length;
-        this.fetchButton.disabled = !idle || !remotes; this.pullButton.disabled = !idle || !s?.upstream || !!s.operation; this.pushButton.disabled = !idle || !remotes || s!.detached || !s!.head;
+        this.fetchButton.disabled = !idle || !remotes || this.fetching > 0; this.pullButton.disabled = !idle || this.fetching > 0 || !s?.upstream || !!s.operation; this.pushButton.disabled = !idle || !remotes || s!.detached || !s!.head;
         this.pointButton.hidden = !this.scope.session;
     }
     private drawOperation() {
         const s = this.status, o = s?.operation;
-        this.operation.hidden = !o && !s?.conflicts;
-        if (!s || (!o && !s.conflicts)) return;
+        this.operation.hidden = !o && !s?.conflicts && !s?.running && !s?.untrusted;
+        if (!s || this.operation.hidden) return;
+        if (s.untrusted) return this.operation.replaceChildren(el("b",{},"확인 필요"),el("span",{},"이 저장소의 설정이 이 컴퓨터에서 명령을 실행하려고 합니다. 허용하기 전에는 보기만 할 수 있고, 변경 표시가 실제와 다를 수 있습니다."),button("명령 보기…",() => void this.trust()));
+        // Going on or back while Git still works would start a second one on the same files.
+        if (s.running) return this.operation.replaceChildren(el("b",{},"Git 실행 중"),el("span",{},(o ? kinds[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다."));
         const text = !o ? "" : [o.branch,o.kind === "rebase" ? "→ " + short(o.other) + " 위로" : "← " + short(o.other),o.steps ? `${o.step}/${o.steps}` : "",o.current ? `${short(o.current.sha)} ${o.current.subject}` : ""].filter(Boolean).join(" · ");
-        const act = (kind: "continue" | "skip" | "abort", title: string, danger = false) => this.sheet({title:kinds[o!.kind] + " " + title,action:title,danger,request:() => ({kind}),shown:{ids:{index:s.index,head:s.head},files:this.trackedFiles()}});
+        const act = (kind: "continue" | "skip" | "abort", title: string, danger = false) => this.sheet({title:kinds[o!.kind] + " " + title,action:title,danger,request:() => ({kind}),shown:{ids:{index:s.index,head:s.head}}});
         this.operation.replaceChildren(el("b",{},o ? kinds[o.kind] + " 진행 중" : "충돌"),el("span",{},text + (s.conflicts ? `${text ? " · " : ""}충돌 ${s.conflicts}개` : o ? " · 충돌 없음" : "")),
             ...(o ? [button("계속",() => act("continue","계속"),{class:"primary",disabled:s.conflicts > 0}),...(o.kind === "merge" ? [] : [button("건너뛰기",() => act("skip","건너뛰기",true))]),button("중단",() => act("abort","중단",true))] : []));
     }
-    private trackedFiles() { return (this.status?.changes ?? []).filter(r => r.layer !== "untracked").map(({path,from,code}) => ({path,from,code})); }
+    private async trust() {
+        const wanted = this.status?.untrusted;
+        if (!wanted || !await this.app.confirm({title:"저장소 설정의 명령 허용",text:"컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 명령입니다. 허용하면 파일을 읽거나 커밋할 때 이 컴퓨터에서 실행됩니다. 직접 설정한 것이 맞을 때만 허용하세요.\n\n" + wanted.commands.join("\n"),action:"허용",danger:true})) return;
+        try { await this.read("gitTrust",{id:wanted.id}); } catch (error) { this.fail(error); }
+        await this.poll();
+    }
     private tab(id: string) {
         this.main.dataset.tab = id;
         for (const t of this.tabs.children) t.setAttribute("aria-selected",String((t as HTMLElement).dataset.tab === id));
@@ -305,7 +323,7 @@ class GitPanel implements Panel {
         const all = this.status?.changes ?? [];
         this.workHead.replaceChildren(this.workTitle,...(this.picked.size ? [button("선택 해제",() => { this.picked.clear(); this.drawWork(); })] : []));
         this.workTitle.textContent = !this.status ? "" : all.length ? "작업 중인 변경" : "변경된 파일이 없습니다";
-        if (this.status?.truncated) this.workHead.append(el("span",{class:"warn",title:"1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시"));
+        if (this.status?.truncated) this.workHead.append(el("span",{class:"warn",title:"종류마다 1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시"));
         this.items = layers.flatMap(([layer,title]): Item[] => {
             const rows = all.filter(r => r.layer === layer), chosen = rows.filter(r => this.picked.has(r.id)), some = chosen.length ? chosen : rows, verb = layer === "staged" ? "해제" : "스테이징";
             return rows.length ? [{group:title,key:layer,count:rows.length,...(layer === "conflict" ? {} : {act:[(chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + verb,() => void this.stage(some)]})},...rows.map(row => ({row}))] : [];
@@ -355,7 +373,7 @@ class GitPanel implements Panel {
         this.picked.clear(); this.drawWork();
     }
     private drawCommit() {
-        const s = this.status, staged = s?.changes.some(r => r.layer === "staged");
+        const s = this.status, staged = s?.truncated || s?.changes.some(r => r.layer === "staged");
         this.commitButton.disabled = !s || !this.message.value.trim() || s.conflicts > 0 || (!staged && !this.amend.checked && s.operation?.kind !== "merge");
         this.commitButton.title = !this.message.value.trim() ? "메시지를 입력하세요" : staged ? "" : "스테이징한 변경이 없습니다";
         (this.amend.parentElement as HTMLElement).hidden = !s?.head || !!s.operation;
@@ -370,7 +388,7 @@ class GitPanel implements Panel {
     private commit() {
         const s = this.status!, place = this.checkout!, message = this.message.value, amend = this.amend.checked;
         this.sheet({title:amend ? "마지막 커밋 고치기" : "커밋",action:"커밋",request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
-            shown:{ids:{index:s.index,head:s.head,branch:s.branch},files:s.changes.filter(r => r.layer === "staged").map(({path,from,code}) => ({path,from,code}))},
+            shown:{ids:{index:s.index,head:s.head,branch:s.branch},...(s.truncated ? {} : {files:s.changes.filter(r => r.layer === "staged")})},
             done:() => { if (this.drafts.get(place) === message || !this.drafts.has(place)) { this.drafts.delete(place); if (this.checkout === place) this.message.value = ""; } this.amend.checked = false; this.drawCommit(); }});
     }
     private stash() {
@@ -411,7 +429,8 @@ class GitPanel implements Panel {
         const parents = el("select",{"aria-label":"비교할 부모",onchange:() => void this.selectCommit(d.to,undefined,parents.value)},...(c?.parents ?? []).map((p,i) => el("option",{value:p},`부모 ${i + 1} · ${short(p)}`)));
         if (d.from) parents.value = d.from;
         this.detailBox.replaceChildren(...(c ? [el("strong",{},c.subject),...(c.body ? [el("pre",{},c.body)] : []),el("p",{class:"note"},`${c.author} <${c.email}> · ${time(c.at)}`),
-            ...(c.committer !== c.author ? [el("p",{class:"note"},"커밋한 사람 " + c.committer)] : []),el("code",{},c.sha),...(c.parents.length > 1 ? [el("label",{class:"g-line"},"비교 기준",parents)] : [])] : [el("p",{class:"note"},"Ctrl 또는 ⌘를 누르고 선택한 두 커밋을 비교합니다.")]));
+            ...(c.committer !== c.author ? [el("p",{class:"note"},"커밋한 사람 " + c.committer)] : []),el("code",{},c.sha),el("div",{class:"g-line"},button("여기서 새 브랜치",() => this.createBranch(c.sha)),
+                ...(c.parents.length > 1 && /^(WIP on|On) /.test(c.subject) ? [button("Stash로 적용",() => this.applyStash(c.sha))] : [])),...(c.parents.length > 1 ? [el("label",{class:"g-line"},"비교 기준",parents)] : [])] : [el("p",{class:"note"},"Ctrl 또는 ⌘를 누르고 선택한 두 커밋을 비교합니다.")]));
         this.workList.reset(d.files.length);
         this.tab("work");
     }
@@ -434,7 +453,7 @@ class GitPanel implements Panel {
         if (this.graph.scope === "head") this.graph.scope = "all";
         const page = await this.reloadGraph(sha);
         this.graph.selected = sha;
-        if (page && page.at === undefined) this.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다.");
+        if (page && page.at === undefined) this.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요.");
         await this.selectCommit(sha);
     }
 
@@ -486,9 +505,13 @@ class GitPanel implements Panel {
     }
     private async resolve(conflict: Conflict, how: Resolution): Promise<void> {
         const request: Request = {kind:"resolve",file:conflict.id,...how}, seen = {[conflict.id]:conflict.seen};
+        // What was typed is in no file yet, and a resolved conflict does not open again.
+        const typed = how.choice !== "content" && this.conflict.dirty ? this.conflict.edit.text : undefined;
+        if (typed !== undefined && !how.markers && !await this.app.confirm({title:"직접 고친 내용을 쓰지 않습니다",text:"결과 칸에서 고친 내용 대신 " + (how.choice === "file" ? "작업 폴더에 있는 파일" : "선택한 쪽의 내용") + "로 해결합니다. 계속할까요?",action:"계속",danger:true})) return;
         try {
             await this.write(request,seen);
             this.conflict.show(undefined); this.closeDiff();
+            if (typed !== undefined) this.say("결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.","info",typed);
         } catch (error) {
             if ((error as {code?: string}).code === "confirm" && await this.app.confirm({title:"충돌 표시가 남아 있습니다",text:"파일에 <<<<<<< 같은 표시가 남아 있습니다. 그대로 해결로 처리할까요?",action:"그대로 처리",danger:true})) return this.resolve(conflict,{...how,markers:true});
             if ((error as {code?: string}).code !== "confirm") this.fail(error);
@@ -549,7 +572,7 @@ class GitPanel implements Panel {
             items.push({text:"여기서 새 브랜치",run:() => this.createBranch(b.sha)});
             if (!remote && !b.current) items.push({text:"새 작업 사본에서 열기",run:() => this.addWorktree(b.sha,b.name)});
             items.push({text:"그래프에서 보기",run:() => void this.locate(b.sha)});
-            if (!remote) items.push({text:"이름 변경",run:() => this.renameBranch(b)},...(b.current ? [] : [{text:"삭제",danger:true,run:() => { this.sheet({title:"브랜치 삭제",action:"삭제",danger:true,request:() => ({kind:"branch-delete",branch:b.ref}),done:o => this.say(`${b.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${short(o.head)}입니다.`)}); }}]));
+            if (!remote) items.push({text:"이름 변경",run:() => this.renameBranch(b)},...(b.current ? [] : [{text:"삭제",danger:true,run:() => { this.sheet({title:"브랜치 삭제",action:"삭제",danger:true,request:() => ({kind:"branch-delete",branch:b.ref}),done:o => this.say(`${b.name} 브랜치를 삭제했습니다. 마지막 커밋은 ${o.head}입니다.`,"info","",["되살리기",() => this.createBranch(o.head!,b.name)])}); }}]));
         } else if ("tag" in item) items.push({text:"그래프에서 보기",run:() => void this.locate(item.tag.sha)},{text:"여기서 새 브랜치",run:() => this.createBranch(item.tag.sha)},{text:"새 작업 사본에서 열기",run:() => this.addWorktree(item.tag.sha)});
         else if ("stash" in item) items.push(...this.stashItems(item.stash));
         else {
@@ -620,9 +643,16 @@ class GitPanel implements Panel {
         const remote = [...names].sort((a,b) => b.length - a.length).find(n => up.startsWith(n + "/"));
         return {remote:remote ?? (names.includes("origin") ? "origin" : names[0]),target:remote ? up.slice(remote.length + 1) : this.status?.branch ?? ""};
     }
-    private async fetch() {
-        const {remote} = this.remoteOf();
-        return !!remote && this.direct({kind:"fetch",remote},{},"원격 브랜치를 새로 읽었습니다.");
+    private chooseFetch() {
+        const names = this.refs?.remoteNames ?? [], all = async () => { for (const name of names) if (!await this.fetch(name)) return; this.say("모든 원격의 브랜치를 새로 읽었습니다: " + names.join(", ")); };
+        if (names.length < 2) return void this.fetch();
+        openMenu(this.root,this.fetchButton,[...names.map(name => ({text:name,run:() => void this.fetch(name)})),{text:"모든 원격",run:() => void all()}]);
+    }
+    private async fetch(remote = this.remoteOf().remote) {
+        if (!remote) return false;
+        const id = crypto.randomUUID();
+        this.say(remote + "에서 가져오는 중…","info","",["취소",() => void this.read("gitCancel",{requestId:id}).catch(error => this.fail(error))]);
+        return this.direct({kind:"fetch",remote},{},`${remote}의 브랜치를 새로 읽었습니다.`,id);
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
     private async pull() {
@@ -640,9 +670,10 @@ class GitPanel implements Panel {
     }
 
     // Recovery and recorded points --------------------------------------------
+    private applyStash(sha: string) { this.sheet({title:"Stash 적용",action:"적용",request:() => ({kind:"stash-apply",stash:sha})}); }
     private stashItems(s: Stash): MenuItem[] {
-        return [{text:"내용 보기",run:() => void this.locate(s.sha)},{text:"적용 (stash는 유지)",run:() => { this.sheet({title:"Stash 적용",action:"적용",request:() => ({kind:"stash-apply",stash:s.sha})}); }},
-            {text:"삭제",danger:true,run:() => { this.sheet({title:"Stash 삭제",action:"삭제",danger:true,request:() => ({kind:"stash-drop",stash:s.sha}),done:() => this.say(`Stash를 삭제했습니다. Git이 정리하기 전까지 커밋 ${s.sha}에서 되살릴 수 있습니다.`)}); }}];
+        return [{text:"내용 보기",run:() => void this.locate(s.sha)},{text:"적용 (stash는 유지)",run:() => this.applyStash(s.sha)},
+            {text:"삭제",danger:true,run:() => { this.sheet({title:"Stash 삭제",action:"삭제",danger:true,request:() => ({kind:"stash-drop",stash:s.sha}),done:() => this.say(`Stash를 삭제했습니다. Git이 정리하기 전까지 커밋 ${s.sha}에서 되살릴 수 있습니다.`,"info","",["내용 보기",() => void this.locate(s.sha)])}); }}];
     }
     private async showRecovery() {
         const mine = this.generation;
@@ -651,10 +682,23 @@ class GitPanel implements Panel {
             if (mine !== this.generation || this.mode !== "recovery") return;
             this.historyOther.replaceChildren(el("p",{class:"note"},"HEAD가 지나온 커밋입니다. 커밋한 내용만 되살릴 수 있고, 커밋하지 않은 파일은 복구할 수 없습니다. 오래된 기록은 Git이 정리합니다."),
                 ...(this.refs?.stashes.length ? [el("strong",{},"Stash"),...this.refs.stashes.map(s => { const more = button("⋯",() => openMenu(this.root,more,this.stashItems(s)),{"aria-label":"Stash 메뉴"}); return el("div",{class:"g-line"},el("span",{class:"note"},time(s.at)),el("span",{},s.message),more); })] : []),
-                el("strong",{},"이동 기록"),...entries.map(e => el("div",{class:"g-card"},el("div",{class:"g-line"},el("code",{},short(e.sha)),el("span",{},e.action),el("span",{class:"note"},time(e.at)),...(e.lost ? [el("span",{class:"warn"},"어느 브랜치에도 없음")] : [])),
+                el("strong",{},"삭제한 브랜치와 stash"),this.lostBox,el("strong",{},"이동 기록"),...entries.map(e => el("div",{class:"g-card"},el("div",{class:"g-line"},el("code",{},short(e.sha)),el("span",{},e.action),el("span",{class:"note"},time(e.at)),...(e.lost ? [el("span",{class:"warn"},"어느 브랜치에도 없음")] : [])),
                     el("div",{class:"g-line"},el("span",{},e.subject),button("새 브랜치로 되살리기",() => this.createBranch(e.sha)),button("내용 보기",() => void this.locate(e.sha))))));
         } catch (error) { if (mine === this.generation) this.fail(error); }
     }
+    /** Deleted branches and removed working copies leave no trace in the list of moves. */
+    private async findLost() {
+        const mine = this.generation;
+        this.lostBox.replaceChildren(el("p",{class:"note"},"저장소 전체를 찾는 중… 큰 저장소에서는 시간이 걸립니다."));
+        try {
+            const {entries,truncated} = await this.read<{entries: LostCommit[]; truncated: boolean}>("gitLost");
+            if (mine !== this.generation) return;
+            this.lostBox.replaceChildren(el("p",{class:"note"},entries.length ? "아무 데서도 이어지지 않는 마지막 커밋입니다." + (truncated ? " 최근 200개만 표시합니다." : "") : "찾은 커밋이 없습니다."),
+                ...entries.map(e => el("div",{class:"g-card"},el("div",{class:"g-line"},el("code",{},short(e.sha)),el("span",{},e.subject),el("span",{class:"note"},`${e.author} · ${time(e.at)}`)),
+                    el("div",{class:"g-line"},e.stash ? button("Stash로 적용",() => this.applyStash(e.sha)) : button("새 브랜치로 되살리기",() => this.createBranch(e.sha)),button("내용 보기",() => void this.locate(e.sha))))),this.lostButton());
+        } catch (error) { if (mine === this.generation) { this.lostBox.replaceChildren(this.lostButton()); this.fail(error); } }
+    }
+    private lostButton() { return el("div",{class:"g-line"},button("찾기",() => void this.findLost())); }
     private recordPoint() {
         const {session} = this.scope;
         if (!session) return;

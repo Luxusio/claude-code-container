@@ -2,20 +2,24 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
-import { agentNotices, endKey } from "../adapters/agents.js";
+import { agentNotices } from "../adapters/agents.js";
+import { conflictNotices } from "../adapters/conflicts.js";
+import { sessionNotices } from "../adapters/sessions.js";
 import { noticeStore } from "../adapters/store.js";
 import { createInbox } from "../application/index.js";
 import { needsAnswer, needsAttention, type Notice } from "../domain/index.js";
 
 const id = {id:z.uuid()};
-const pollInterval = 1000;
+const pollInterval = 1000, conflictInterval = 20000;
 
 export const createInboxFeature: FeatureFactory = context => {
     const {events,report} = context;
     const timers = new Set<NodeJS.Timeout>();
+    let stopped = false;
     const inbox = createInbox({
         store:noticeStore(),now:Date.now,id:randomUUID,report,
         changed:({id,kind,state,project,session}) => events.publish({type:"inbox.changed",project,session,data:{id,kind,state}}),
+        marked:(project,count) => events.publish({type:"inbox.changed",project,data:{read:count}}),
         later(ms,task) {
             const timer = setTimeout(() => { timers.delete(timer); task(); },ms);
             timer.unref();
@@ -24,10 +28,12 @@ export const createInboxFeature: FeatureFactory = context => {
         refuse:(code,message,details) => new ServerError(code,message,details),
     });
     const agents = agentNotices(inbox,() => context.agents?.() ?? []);
+    const sessions = sessionNotices(inbox,context,() => !stopped), conflicts = conflictNotices(inbox,context,() => !stopped);
     context.services.inbox = {raise:inbox.raise,close:inbox.close,onAnswer:inbox.onAnswer};
 
     /** Without internal keys. The text of an open question is shown only here. */
     const shown = (n: Notice) => ({id:n.id,kind:n.kind,project:n.project,session:n.session,title:n.title,text:n.text,choices:n.choices,reply:n.reply,feature:n.source.feature,
+        checkout:n.source.feature === "git" ? n.source.id : undefined,
         at:n.at,revision:n.revision,read:n.read,state:n.state,choice:n.answer?.choice,answerable:needsAnswer(n),attention:needsAttention(n)});
     let failure = "";
     /** Runs every second, so one lasting problem is reported once. */
@@ -35,7 +41,8 @@ export const createInboxFeature: FeatureFactory = context => {
         try { agents.poll(); failure = ""; }
         catch (error) { if ((error as Error).message !== failure) { failure = (error as Error).message; report(error); } }
     }
-    let poll: NodeJS.Timeout | undefined, unwatch = () => {};
+    const look = () => { if (!stopped) void conflicts().catch(report); };
+    let poll: NodeJS.Timeout | undefined, slow: NodeJS.Timeout | undefined, unwatch = () => {};
     return {
         actions:{
             inboxList:action(z.strictObject({project:z.uuid().optional()}),({project}) => {
@@ -58,20 +65,28 @@ export const createInboxFeature: FeatureFactory = context => {
                 return {result};
             }),
         },
-        start() {
+        async start() {
             check();
             inbox.start();
-            unwatch = events.subscribe(({type,project,session,data}) => {
-                // Only a lost process is news. Closing a terminal is what the user just did.
-                if (type !== "session.ended" || data?.known !== false || !session || inbox.list().some(n => n.key === endKey(session))) return;
-                inbox.raise({key:endKey(session),kind:"failed",project,session,title:"세션의 종료 상태를 확인하지 못했습니다",source:{feature:"session",id:session}});
+            unwatch = events.subscribe(event => {
+                sessions.event(event);
+                // A new project has a coordinator whose questions must be stored from the start.
+                if (event.type === "project.changed" || event.type === "session.started") check();
+                if (["git.changed","session.ended","project.changed"].includes(event.type)) look();
             });
             poll = setInterval(check,pollInterval);
+            slow = setInterval(look,conflictInterval);
             poll.unref();
+            slow.unref();
+            look();
+            await sessions.start();
         },
         stop() {
+            stopped = true;
             clearInterval(poll);
+            clearInterval(slow);
             unwatch();
+            agents.stop();
             inbox.stop();
             for (const timer of timers) clearTimeout(timer);
         },

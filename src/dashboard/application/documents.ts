@@ -1,4 +1,4 @@
-import { checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, sameDocument, tolerate,
+import { checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, maximumDocuments, maximumText, sameDocument, tolerate,
     type Change, type Kind, type Known, type Problem } from "../domain/index.js";
 
 export interface Saved { id: string; revision: number; at: number; doc: unknown }
@@ -21,11 +21,11 @@ export interface DocumentPorts {
 export interface Entry { kind: Kind; doc: unknown }
 export interface Review extends Entry { id: string; exists: boolean; revision: number; changes: Change[]; problems: Problem[] }
 const builtins = {dashboard:defaultDashboard,layout:defaultLayout};
-const most = 50;
 const idOf = (doc: unknown) => { const id = (doc as {id?: unknown} | null)?.id; return typeof id === "string" ? id : ""; };
 
 export function createDocuments({store,now,known,changed,refuse}: DocumentPorts) {
-    const check = (kind: Kind, doc: unknown, about = known()) => kind === "dashboard" ? checkDashboard(doc,about) : checkLayout(doc,about);
+    const oversized = (doc: unknown) => JSON.stringify(doc ?? null).length > maximumText;
+    const check = (kind: Kind, doc: unknown, about = known()): Problem[] => oversized(doc) ? [{level:"error",path:"",message:"설정이 너무 큽니다. 한 화면은 " + maximumText + "자까지 저장할 수 있습니다."}] : kind === "dashboard" ? checkDashboard(doc,about) : checkLayout(doc,about);
     function items(content: Collection, kind: Kind): Item[] {
         const saved = content[kind].map(s => ({...s,builtin:false})), standard = builtins[kind];
         return saved.some(s => s.id === standard.id) ? saved : [{id:standard.id,revision:0,at:0,doc:standard,builtin:true},...saved];
@@ -39,7 +39,7 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
     }
     function write(content: Collection, kind: Kind, doc: unknown) {
         const id = idOf(doc), index = content[kind].findIndex(s => s.id === id);
-        if (index < 0 && content[kind].length >= most) throw refuse("limit",most + "개까지 저장할 수 있습니다. 쓰지 않는 것을 먼저 삭제하세요.");
+        if (index < 0 && content[kind].length >= maximumDocuments) throw refuse("limit",maximumDocuments + "개까지 저장할 수 있습니다. 쓰지 않는 것을 먼저 삭제하세요.");
         const saved = {id,revision:content.next++,at:now(),doc};
         if (index < 0) content[kind].push(saved); else content[kind][index] = saved;
         return saved.revision;
@@ -98,7 +98,7 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
             const content = store.read(), about = known();
             return entries.map(({kind,doc}) => {
                 const id = idOf(doc), current = items(content,kind).find(i => i.id === id);
-                return {kind,doc,id,exists:Boolean(current),revision:current?.revision ?? 0,changes:current ? difference(current.doc,doc) : [],problems:tolerate(check(kind,doc,about),"all")};
+                return {kind,doc,id,exists:Boolean(current),revision:current?.revision ?? 0,changes:current && !oversized(doc) ? difference(current.doc,doc) : [],problems:tolerate(check(kind,doc,about),"all")};
             });
         },
         /** All or nothing. Every entry carries the revision that was reviewed. */

@@ -8,7 +8,9 @@ export interface Entry {
     modes: string[];
     hashes: string[];
 }
-export interface ParsedStatus { head: string; branch: string; detached: boolean; upstream?: string; ahead?: number; behind?: number; entries: Entry[]; truncated: boolean }
+export interface ParsedStatus { head: string; branch: string; detached: boolean; upstream?: string; ahead?: number; behind?: number; entries: Entry[]; truncated: boolean;
+    /** Changes of tracked files whose name cannot be passed back. */
+    unlisted: number }
 
 const fields = (text: string, count: number) => {
     const parts: string[] = [];
@@ -25,7 +27,7 @@ const fields = (text: string, count: number) => {
 export function parseStatus2(raw: string, cut: boolean): ParsedStatus {
     const records = raw.split("\0");
     records.pop();
-    const status: ParsedStatus = {head:"",branch:"",detached:false,entries:[],truncated:cut};
+    const status: ParsedStatus = {head:"",branch:"",detached:false,entries:[],truncated:cut,unlisted:0};
     for (let i = 0; i < records.length; i++) {
         const record = records[i], type = record[0];
         if (type === "#") {
@@ -50,7 +52,7 @@ export function parseStatus2(raw: string, cut: boolean): ParsedStatus {
             if (f) entry = {code:f[0],path:f[9],submodule:f[1][0] === "S",modes:f.slice(2,6),hashes:f.slice(6,9)};
         }
         // Names that are not UTF-8 cannot be passed back exactly. A nested repository is not a file.
-        if (!entry || !entry.path || entry.path.includes("\ufffd") || entry.path.endsWith("/")) { status.truncated = true; continue; }
+        if (!entry || !entry.path || entry.path.includes("\ufffd") || entry.path.endsWith("/")) { status.truncated = true; if (type !== "?") status.unlisted++; continue; }
         status.entries.push(entry);
     }
     return status;
@@ -74,6 +76,15 @@ export function parseWorktrees(raw: string): WorktreeRecord[] {
         const path = map.get("worktree");
         return path ? [{path,head:map.get("HEAD") ?? "",branch:map.get("branch"),bare:map.has("bare"),locked:map.get("locked"),prunable:map.has("prunable")}] : [];
     });
+}
+/** `diff --raw -z`: mode and object ID of both sides. */
+export function parseRaw(raw: string): {path: string; from?: string; code: string; modes: string[]; hashes: string[]}[] {
+    const parts = raw.split("\0"), rows = [];
+    for (let i = 0; i + 1 < parts.length;) {
+        const [a,b,c,d,state] = parts[i++].slice(1).split(" "), first = parts[i++], code = state[0], moved = code === "R" || code === "C";
+        rows.push({code,path:moved ? parts[i++] : first,...(moved ? {from:first} : {}),modes:[a,b],hashes:[c,d]});
+    }
+    return rows;
 }
 /** `--name-status -z` followed by nothing else. */
 export function parseNames(raw: string): {path: string; from?: string; code: string}[] {

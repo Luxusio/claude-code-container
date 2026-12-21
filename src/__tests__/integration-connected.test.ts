@@ -75,7 +75,7 @@ type Session = {id: string; requestId: string; state: string; refs: {checkouts: 
 async function serve(sessions: Session[], starts: StartSession[] = []) {
     const report = vi.fn(), events = createEvents(Date.now,report), projects = nativeProjects(), project = projects.open(join(home,"app")).project.id;
     const refusal: {code?: string} = {};
-    const context = {projects,events,operations:nativeOperations(),services:{},report,origin:() => "http://127.0.0.1:1",owner:{},
+    const context = {projects,events,operations:nativeOperations(),services:{},report,origin:() => "http://127.0.0.1:1",owner:{call:async () => undefined},
         sessions:{list:async () => ({sessions}),start:async (request: StartSession) => {
             if (refusal.code) throw Object.assign(new Error(refusal.code),refusal);
             starts.push(request);
@@ -227,7 +227,8 @@ it("tells the inbox once, and waits for a profile whose login ended", {timeout:6
     logins.codex("company","B",Date.now() + 3600000);
     const step = {kind:"connect",profile:"company",runtime:"codex",source:"company",alias:"own"};
     await w.call("accountApply",{change:step,requestId:randomUUID(),stamp:(await w.call("accountPreview",{change:step})).stamp});
-    rmSync(join(home,".ccc/profiles/company/codex"),{recursive:true,force:true});
+    // CCC holds the login of a connected account itself.
+    for (const place of ["profiles/company/codex","server/account/logins/company"]) rmSync(join(home,".ccc",place),{recursive:true,force:true});
     change(s => { s.issues.push(issue(5)); });
     await map(w,{environment:"docker",runtime:"codex",profile:"company"},2);
     const asked = await w.call("integrationIssueStart",{connection,key:"team/app#5"}), room = await w.context.services.accounts!.capacity("company","codex");
