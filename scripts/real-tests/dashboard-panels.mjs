@@ -245,7 +245,7 @@ try {
     await by("편집 끝내기").click();
     tracker = await jira("tok-SECRET",[{key:"AB-1",title:"<i>첫 이슈</i>",versions:["TMF 1"],cycle:"정기"}]);
     const {id:connection} = await api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});
-    await api("integrationTokenSet",{id:connection,token:"tok-SECRET"});
+    await api("integrationTokenSet",{id:connection,token:"tok-SECRET",baseUrl:tracker.url});
     await api("dashboardSave",{kind:"dashboard",id:"mix",base:0,doc:{schemaVersion:1,id:"mix",columns:12,widgets:[{id:"l",type:"test.board/list",rect:[0,0,4,3],settings:{team:"QA"}},{id:"v",type:"test.board/view",rect:[4,0,4,3],settings:{team:"FRAME"}},
         {id:"i",type:"ccc.issues",rect:[0,3,8,3],settings:{query:"assignee = currentUser()"}}]}});
     await api("dashboardSelect",{kind:"dashboard",id:"mix"});
