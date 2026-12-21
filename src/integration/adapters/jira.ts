@@ -1,5 +1,5 @@
 import { IntegrationError, issueKey, issueUrl, type Connection, type Issue } from "../domain/index.js";
-import { httpClient, plain, type HttpOptions } from "./http.js";
+import { httpClient, maxPages, plain, readable, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { key?: unknown; fields?: Record<string,unknown> }
@@ -59,17 +59,18 @@ export function jira(connection: Connection, token: () => string, options?: Http
             const ids = await resolve(wanted,signal), fields = asked(ids);
             const issues = new Map<string,Issue>();
             let next: string | undefined, startAt = 0;
-            for (;;) {
+            for (let count = 1;; count++) {
                 const maxResults = Math.min(100,max - issues.size);
                 const {value} = await call({path:api + (cloud ? "/search/jql" : "/search"),signal,
                     body:{jql,fields,maxResults,...(cloud ? next ? {nextPageToken:next} : {} : {startAt})}});
                 const page = value as {issues?: RawIssue[]; nextPageToken?: unknown; isLast?: unknown; total?: unknown};
                 const list = Array.isArray(page?.issues) ? page.issues : [];
-                for (const raw of list) { const i = issue(raw,ids); issues.set(i.key,i); }
+                const before = issues.size;
+                for (const i of list.flatMap(raw => readable(() => issue(raw,ids)))) issues.set(i.key,i);
                 startAt += list.length;
                 next = typeof page?.nextPageToken === "string" && page.isLast !== true ? page.nextPageToken : undefined;
                 const more = list.length > 0 && (cloud ? next !== undefined : startAt < Number(page?.total ?? 0));
-                if (!more || issues.size >= max) return {issues:[...issues.values()],complete:!more};
+                if (!more || issues.size >= max || issues.size === before || count >= maxPages) return {issues:[...issues.values()],complete:!more};
             }
         },
         async get(key, wanted, signal) {

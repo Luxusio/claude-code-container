@@ -1,8 +1,10 @@
 import { button, check, field, h, input, link, select } from "./dom";
-import { describe, queryHelp, type Found, type Issue, type IssueRecord, type Linked, type MergeRequest, type State, type Watch } from "./model";
+import { describe, fieldsOf, queryHelp, type Mapping, type Found, type Issue, type IssueRecord, type Linked, type MergeRequest, type State, type Watch } from "./model";
 import type { Host, View } from "./panel";
 
 type Draft = Omit<Watch,"id" | "status"> & {id?: string};
+const shortName = (ref: string) => ref.replace(/^refs\/heads\//,"이 컴퓨터의 ").replace(/^refs\/tags\//,"태그 ");
+const openly = (m: Mapping) => (m.solutions.length ? m.solutions : [m]).some(s => (s.environment ?? m.environment) === "local");
 const minutes = (seconds: number) => String(Math.round(seconds / 6) / 10);
 
 export function issuesView(host: Host): View {
@@ -34,7 +36,7 @@ export function issuesView(host: Host): View {
         await host.act(async () => {
             if (d.enabled && d.autoStart) {
                 const {issues,complete} = await host.request<Found>("integrationIssues",{connection:d.connection,query:d.query});
-                if (!await host.confirm({title:"자동 시작",text:"지금 조건에 맞는 이슈는 " + issues.length + (complete ? "" : "개 이상") + "입니다. 이 이슈와 앞으로 할당되는 이슈를 한 번에 " + state!.limit + "개까지 자동으로 시작합니다.",action:"자동 시작 사용"})) return;
+                if (!await host.confirm({title:"자동 시작",text:"지금 조건에 맞는 이슈는 " + issues.length + (complete ? "" : "개 이상") + "입니다. 이 이슈와 앞으로 할당되는 이슈를 한 번에 " + state!.limit + "개까지 자동으로 시작합니다." + (openly(state!.mapping) ? " 이 컴퓨터에서 실행하는 이슈는 CCC가 격리하지 않습니다. 이슈를 쓴 사람의 내용으로 CLI가 내 파일과 로그인을 사용할 수 있습니다." : ""),action:"자동 시작 사용"})) return;
             }
             const next = await host.request<Watch>("integrationWatchSave",d);
             draft = {...d,id:next.id};
@@ -86,26 +88,43 @@ export function issuesView(host: Host): View {
         number.style.width = "70px";
         top.replaceChildren(h("div",{className:"row"},h("b",{},"개발 중 " + running + " / " + state!.limit),waiting > 0 && h("span",{className:"wait"},"대기 " + waiting),h("span",{},"동시에 개발할 이슈 수"),number,apply));
     }
-    const start = (connection: string, key: string, source: HTMLButtonElement) => host.act(async () => {
-        const record = await host.request<IssueRecord>("integrationIssueStart",{connection,key});
+    const start = (connection: string, key: string, source: HTMLButtonElement, copy?: "keep" | "new") => host.act(async () => {
+        const record = await host.request<IssueRecord>("integrationIssueStart",{connection,key,...(copy ? {copy} : {})});
         await host.reload();
         if (record.state === "started" && record.plan && record.session) host.select(record.plan.project,record.session);
         else if (record.text) host.say(key + ": " + record.text,record.state === "failed" ? "error" : "info");
     },source);
     function actions(connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const box = h("div",{className:"actions"});
-        const starter = (text: string) => { const b = button(text,() => void start(connection,key,b),"main"); return b; };
-        const settings = () => host.explain(issue?.fields[state!.mapping.solutionField] ?? [],issue?.fields[state!.mapping.cycleField] ?? []);
+        const starter = (text: string, copy?: "keep" | "new") => { const b = button(text,() => void start(connection,key,b,copy),"main"); return b; };
+        const fields = fieldsOf(state!.mapping,connection);
+        const settings = () => host.explain(issue?.fields[fields.solutionField] ?? [],issue?.fields[fields.cycleField] ?? []);
         if (r?.state === "started" && r.main !== "ended") box.append(button("세션 열기",() => host.select(r.plan!.project,r.session!),"main"));
         else if (r?.state === "started") box.append(starter("새 세션 시작"));
         else if (r?.state === "starting") box.append(r.reason === "unconfirmed" ? starter("다시 확인") : "");
+        else if (r?.state === "waiting" && r.reason === "copy") box.append(starter("기존 작업으로 계속","keep"),starter("새 사본 만들기","new"));
+        else if (r?.state === "waiting" && r.bases) box.append(...r.bases.choices.map(name => { const b = button(shortName(name) + " 사용",() => void decideBase(r,name,b),"main"); return b; }),button("매핑 설정",settings));
         else if (r?.state === "waiting" && r.reason === "mapping" || !r && issue?.decision.state === "waiting") box.append(button("매핑 설정",settings,"main"),starter(r ? "다시 확인" : "매핑 후 시작"));
         else if (r?.state === "waiting") box.append(starter("다시 확인"));
         else box.append(starter(r?.state === "failed" ? "다시 시작" : "시작"));
-        if (r && (r.state === "waiting" || r.reason === "unconfirmed")) box.append(button("취소",() => void host.act(async () => { await host.request("integrationIssueCancel",{id:r.id}); await host.reload(); }),"quiet"));
-        if (r?.state === "started") box.append(button("병합 요청",() => void links(r,issue)));
+        if (r && (r.state === "waiting" || r.reason === "unconfirmed")) box.append(button("취소",() => void host.act(async () => {
+            const now = await host.request<IssueRecord>("integrationIssueCancel",{id:r.id});
+            await host.reload();
+            if (now.state === "started") host.say(key + "의 세션이 이미 열려 있어 취소하지 않고 이슈에 연결했습니다.");
+        }),"quiet"));
+        if (r?.checkouts?.length && r.state !== "starting") box.append(button("병합 요청",() => void links(r,issue)));
         return box;
     }
+    /** The mapping stays the only place that names a base, so the choice is saved there. */
+    const decideBase = (r: IssueRecord, name: string, source: HTMLButtonElement) => host.act(async () => {
+        const mapping = JSON.parse(JSON.stringify(state!.mapping)) as Mapping;
+        const rules = mapping.solutions.find(s => s.id === r.plan?.solution)?.repositories.flatMap(x => x.mode === "fork" ? x.bases : []).filter(b => b.branch === r.bases!.base) ?? [];
+        if (!rules.length) return host.say("매핑이 바뀌었습니다. 매핑 설정에서 확인하세요.","error");
+        for (const rule of rules) rule.branch = name;
+        await host.request("integrationMappingSave",{mapping,revision:state!.revision});
+        await host.reload();
+        host.say("매핑의 기준 브랜치를 " + shortName(name) + "(으)로 바꿨습니다. 기다리던 이슈를 다시 확인합니다.");
+    },source);
     async function links(r: IssueRecord, issue?: Issue) {
         if (merges.has(r.id)) { merges.delete(r.id); return drawList(); }
         const box = h("div",{className:"wide"},"확인하는 중");
@@ -126,7 +145,7 @@ export function issuesView(host: Host): View {
         const text = h("textarea",{rows:3,oninput:() => { body = text.value; }});
         const make = button(l.kind === "gitlab" ? "MR 만들기" : "PR 만들기",() => void host.act(async () => {
             if (!title.trim() || !target.trim()) return host.say("제목과 대상 브랜치를 입력하세요.","error");
-            try { box.append(show(await host.request<MergeRequest>("integrationMergeCreate",{id:r.id,checkout:l.checkout,source:l.source,target:target.trim(),title,body,requestId}))); details.remove(); }
+            try { box.append(show(await host.request<MergeRequest>("integrationMergeCreate",{id:r.id,checkout:l.checkout,connection:l.connection,repository:l.repository,source:l.source,target:target.trim(),title,body,requestId}))); details.remove(); }
             catch (error) { if ((error as {code?: string}).code !== "unconfirmed") requestId = crypto.randomUUID(); throw error; }
         },make),"main");
         const details = h("details",{},h("summary",{},"새로 만들기 (" + l.source + ")"),h("p",{},"작업 브랜치를 먼저 push하세요."),
@@ -134,11 +153,17 @@ export function issuesView(host: Host): View {
         box.append(details);
         return box;
     }
+    /** Where the work of an issue is. The main session opens in the first folder. */
+    function place(r: IssueRecord, c: NonNullable<IssueRecord["checkouts"]>[number]) {
+        const path = host.projects().find(p => p.id === r.plan?.project)?.checkouts?.find(x => x.id === c.checkout)?.path;
+        const shared = r.plan?.repositories.find(x => x.repository === c.repository)?.mode === "shared";
+        return h("small",{className:"wide",title:path ?? ""},(path?.split(/[\\/]/).pop() ?? "연결이 해제된 폴더") + (shared ? " (연결된 폴더)" : "") + (c.branch ? " · " + c.branch : "") + (c.base ? " → " + c.base : ""));
+    }
     function row(connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const status = r && describe(r), decision = issue?.decision;
         const note = r?.text ?? (!r && decision ? (decision.state === "waiting" ? "시작하면 대기합니다. " : "") + decision.explanation.at(-1) : undefined);
         return h("div",{className:"item"},h("div",{className:"title"},issue ? link(key,issue.url) : h("b",{},key),issue ? " " + issue.title : "",issue && h("small",{},issue.status),status && h("small",{className:status.tone},status.text)),
-            actions(connection,key,r,issue),note && h("p",{className:"wide"},note),r && merges.get(r.id));
+            actions(connection,key,r,issue),note && h("p",{className:"wide"},note),...(r?.checkouts ?? []).map(c => place(r!,c)),r && merges.get(r.id));
     }
     function drawList() {
         if (!state) return;
