@@ -2,7 +2,7 @@
 // Run: PW=<playwright-core> BIN=<chromium> node --import tsx scripts/real-tests/account-panel.mjs [screenshot folder]
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -31,15 +31,19 @@ const ask = async (provider,profile) => {
     if (profile === "company") return {provider,profile,windows:[],state:provider === "claude" ? "limited" : "failed"};
     return {provider,profile,state:"ready",windows:[{label:"5시간",remaining:72,reset:hour},{label:"주간",remaining:0,reset:hour}]};
 };
+const projects = nativeProjects(), starts = [];
+mkdirSync(join(home,"app"));
+const project = projects.open(join(home,"app")).project.id;
+const sessions = {start:async input => { starts.push(input); return {id:crypto.randomUUID()}; }};
 const events = createEvents(Date.now,console.error), context = {events,operations:nativeOperations(),services:{}};
-const api = sessionApi({projects:nativeProjects(),events,features:[accountFeature(changed => nativeAccountPorts(changed,logins.host,ask))(context)],changed:async () => {}});
+const api = sessionApi({projects,sessions,events,features:[accountFeature(changed => nativeAccountPorts(changed,logins.host,ask))(context)],changed:async () => {}});
 const bundle = await build({entryPoints:["web/accounts/panel.ts"],bundle:true,write:false,format:"esm",target:"es2022"});
 const harness = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>body{margin:0;background:#19191a;color:#e8e8ea;font:14px system-ui}#root{height:100vh}</style><div id="root"></div><script type="module">
 import {mount} from "/panel.js";
 class RequestError extends Error{constructor(code,message,details){super(message);this.code=code;this.details=details}}
-window.calls=[];window.said=[];window.handlers=[];
+window.calls=[];window.said=[];window.selected=[];window.handlers=[];
 const app={async request(action,input={},signal){calls.push(action);const r=await fetch("/api",{method:"POST",signal,body:JSON.stringify({action,...input})});const b=await r.json();if(!r.ok)throw Object.assign(new window.RequestErrorOfPanel(b.code,b.message,b.details));return b},
- onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(){},select(){},say(t){said.push(t)},confirm:async()=>true};
+ onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(){},select(s){selected.push(s)},say(t){said.push(t)},confirm:async()=>true};
 window.panel=mount(document.querySelector("#root"),app,{});panel.setVisible(true);
 </script></html>`;
 // The page shell shares one RequestError class with the panels. The harness takes it from the same bundle.
@@ -80,7 +84,8 @@ try {
     await company.getByLabel("company에 연결할 로그인").selectOption("codex:company");
     await company.getByLabel("계정 별칭").fill("회사");
     await company.getByRole("button",{name:"계정 연결"}).click();
-    await preview.waitFor();
+    await preview.getByText("컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다").waitFor();
+    await shot("move");
     logins.codex("company","E",hour);
     await preview.getByRole("button",{name:"적용"}).click();
     await page.waitForFunction(() => calls.filter(c => c === "accountPreview").length === 3);
@@ -104,6 +109,30 @@ try {
     await company.getByText("한도에 도달해 자동 선택에서 제외").waitFor();
     await shot("accounts");
     console.log("ok order, separation, name conflict");
+
+    const office = company.locator(".account",{has:page.locator("b",{hasText:"회사"})});
+    await office.getByText("로그인 저장됨").waitFor();
+    const {readLogin,loginIdentity,takeLogin} = await from("credentials/adapters/login.ts");
+    logins.fail(true);
+    logins.codex("company","E",Date.now() - 1000);
+    takeLogin("company",loginIdentity("E","E"));
+    await readLogin("codex",loginIdentity("E","E"),["company"],logins.host);
+    createProfile("other"); logins.claudeProfile("other","O",hour);
+    process.env.CCC_CODEX_ACCOUNTS = "default,company";
+    await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
+    await office.getByText(/갱신 실패 \(/).waitFor();
+    await page.getByText("환경 변수 CCC_CODEX_ACCOUNTS가 계정을 고릅니다").waitFor();
+    await company.getByText("여기에 연결할 수 없음: Claude · Profile other의 로그인").waitFor();
+    await shot("problems");
+    await office.getByRole("button",{name:"로그인",exact:true}).click();
+    await page.waitForFunction(() => selected.length === 1);
+    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30});
+    logins.codex("company","E",hour);
+    await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
+    await office.getByRole("button",{name:"새 로그인 사용"}).click();
+    await preview.getByRole("button",{name:"적용"}).click();
+    await office.getByText("로그인 저장됨").waitFor();
+    console.log("ok failed renewal, missing login with sign-in, pool variable and a login that cannot be connected");
 
     await page.evaluate(() => { panel.setVisible(false); calls.length = 0; handlers[0]([],false); });
     await page.waitForTimeout(300);
