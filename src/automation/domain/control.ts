@@ -5,7 +5,7 @@ import type { Answer, Wait } from "./run.js";
 
 export type Result = {output: Json; stop?: string} | {wait: Omit<Wait,"id">};
 const text: Schema = {type:"string",minLength:1,maxLength:4000};
-const choice: Schema = {type:"object",properties:{id:{type:"string",minLength:1,maxLength:60},label:{type:"string",minLength:1,maxLength:200}},required:["id","label"],additionalProperties:false};
+const choice: Schema = {type:"object",properties:{id:{type:"string",title:"구분값",minLength:1,maxLength:60},label:{type:"string",title:"표시할 글",minLength:1,maxLength:200}},required:["id","label"],additionalProperties:false};
 
 /** Steps of the engine itself. They touch nothing outside the run. */
 export const controls: OperationInfo[] = [

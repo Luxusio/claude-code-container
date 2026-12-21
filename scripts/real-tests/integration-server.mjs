@@ -278,6 +278,43 @@ async function page({connection,project,close}) {
         await panel.getByRole("link",{name:"MR !1"}).waitFor();
         assert((await panel.getByRole("link",{name:"MR !1"}).getAttribute("href")).startsWith(lab.url + "/group/sub/app/-/merge_requests/1"));
         await shot("merge");
+        // A creation whose answer is lost. The same button only looks again and finds the late result.
+        const sent = () => lab.requests.filter(r => r.method === "POST").length, before = sent();
+        await item("AB-31").getByRole("button",{name:"병합 요청"}).click();
+        const fresh = panel.locator("details").filter({hasText:"새로 만들기 (feature/AB-31-2)"}).first(), make = fresh.getByRole("button",{name:"MR 만들기"});
+        await fresh.locator("summary").click();
+        lab.faults.push({match:"POST",status:502});
+        await make.click();
+        await said(/만들기 결과를 확인하지 못했습니다/);
+        await make.click();
+        await said(/만들어졌는지 아직 알 수 없습니다/);
+        await shot("merge-unclear");
+        // The service is away for the next look. The button goes on with the same creation afterwards.
+        lab.faults.push({match:"GET /api/v4/projects/group%2Fsub%2Fapp/merge_requests",status:503});
+        const looked = lab.requests.length;
+        await make.click();
+        await until(() => lab.requests.length > looked && !lab.faults.length,"look at the silent service");
+        await make.and(panel.locator(":enabled")).waitFor();
+        await make.click();
+        await said(/만들어졌는지 아직 알 수 없습니다. 원격 저장소에 없으면/);
+        assert.equal(sent(),before + 1);
+        // The page loses the server for the next click, which is not carried out.
+        await p.route("**/api",route => route.request().postData()?.includes("integrationMergeCreate") ? route.fulfill({status:404,body:""}) : route.continue());
+        const dropped = p.waitForResponse(r => r.status() === 404);
+        await make.click();
+        await dropped;
+        await p.unroute("**/api");
+        await make.and(panel.locator(":enabled")).waitFor();
+        await delay(1500);
+        const answer = p.waitForResponse(r => r.request().postData()?.includes("integrationMergeCreate") ?? false);
+        await make.click();
+        assert.equal((await (await answer).json()).code,"unconfirmed");
+        errors.splice(0,errors.length,...errors.filter(e => !/404/.test(e)));
+        assert.equal(sent(),before + 1);
+        lab.merges.push({iid:7,state:"opened",source:"feature/AB-31-2",target:"hotfix",title:"t"});
+        await make.click();
+        await panel.getByRole("link",{name:"MR !7"}).waitFor();
+        assert.equal(sent(),before + 1);
         await panel.getByLabel("동시에 개발할 이슈 수").fill("4");
         await press("적용");
         await panel.getByText(/개발 중 \d+ \/ 4/).waitFor();
@@ -306,6 +343,10 @@ async function page({connection,project,close}) {
         await item("Forge").getByText("준비됨").waitFor();
         await item("Forge").getByRole("button",{name:"연결 확인"}).click();
         await said("Forge: 연결했습니다.");
+        // The entry of the extension itself knows no address and token, so only its connection can be searched.
+        const {providers} = await server.api("repositoryProviders"), forges = providers.filter(x => x.id.startsWith("test.forge/"));
+        assert.equal(forges.length,1);
+        assert.deepEqual((await server.api("repositorySearch",{provider:forges[0].id,query:""})).repositories.map(r => r.name),["team/forge-app"]);
         await tab("이슈");
         await panel.getByLabel(/^조건/).first().selectOption({label:"새 조건"});
         await panel.getByLabel(/^연결/).selectOption({label:"Forge"});
@@ -315,6 +356,7 @@ async function page({connection,project,close}) {
         await item("team/app#7").getByRole("button",{name:"시작",exact:true}).click();
         await session();
         await item("team/app#7").getByText(/feature\/team\/app-7 → main/).waitFor();
+        await p.locator(".tree").getByText(/^team\/app#7 Forge 이슈 B · Claude \d+$/).waitFor();
 
         // Removed and added again, for example to repair it: the running issue is known.
         const running = async () => (await server.api("integrationState")).records.filter(r => r.key === "team/app#7").map(r => [r.state,r.main]);

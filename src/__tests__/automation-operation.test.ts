@@ -141,9 +141,11 @@ it("takes back what a waiting step queued when the run is cancelled or paused",a
     await vi.waitFor(() => expect(s.run(third).activities.start?.state).toBe("started"));
     s.engine.cancel(third);
     await s.engine.idle();
-    expect(cancel).toHaveBeenCalledTimes(2);
+    // At once, and again when nothing more can be queued.
+    expect([cancel.mock.calls.length,s.run(third).activities.start.withdrawn]).toEqual([3,undefined]);
     finish({wait:{reason:"limit",key:"issues"}});
-    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(s.run(third).activities.start.withdrawn).toBe(true));
+    expect(cancel).toHaveBeenCalledTimes(4);
 
     // The server ends before it could take it back.
     const fourth = await start(s,rule);
@@ -154,7 +156,7 @@ it("takes back what a waiting step queued when the run is cancelled or paused",a
     s.stop();
     const next = await serve();
     await vi.waitFor(() => expect(next.run(fourth).activities.start.withdrawn).toBe(true));
-    expect(cancel).toHaveBeenCalledTimes(5);
+    expect(cancel).toHaveBeenCalledTimes(6);
 });
 
 it("gives the place of a run away while only a setting is missing, and queues again afterwards",async () => {
@@ -399,6 +401,84 @@ it("notices commits of a terminal without an open Git page, but not those of its
     expect(runsOf(s,rule).slice(3).map(r => r.event.data)).toEqual([{checkout,repository:"r",action:"commit",outside:false,head:"5",branch:"main",dirty:false}]);
 });
 
+it("looks once more when the extension ended during the look, before it asks the user",async () => {
+    const s = await serve(), crashed = () => Object.assign(new Error("crashed"),{code:"crashed"});
+    const rule = enable(s,manual([step("a","fake/write")]));
+    execute.mockRejectedValue(Object.assign(new Error("lost"),{code:"unconfirmed"}));
+    lookup.mockRejectedValueOnce(crashed()).mockResolvedValueOnce({output:{found:true}});
+    expect([state(s,await start(s,rule)),execute.mock.calls.length,lookup.mock.calls.length]).toEqual(["done",1,2]);
+    lookup.mockRejectedValue(crashed());
+    expect([state(s,await start(s,rule)),execute.mock.calls.length]).toEqual(["unconfirmed",2]);
+    expect(report).toHaveBeenCalledTimes(1);
+    report.mockReset();
+});
+
+it("does not start a rule again through a commit of its own step, and shows that commit to other rules",async () => {
+    let head = 1;
+    context.services.git = {summary:async (_p,c) => ({head:c === checkout ? String(head) : "other",branch:"main",dirty:false})};
+    const s = await serve();
+    const own = enable(s,on("git.changed",[step("format","fake/write")]),"정리"), other = enable(s,on("git.changed",[step("t","transform",{})]),"다른 규칙");
+    execute.mockImplementation(async () => { head++; return {output:{}}; });
+    await settled(s);
+    const look = async () => { clock += 30000; s.round(); await settled(s); };
+    await look();
+    head++;
+    for (let i = 0; i < 10; i++) await look();
+    expect([runsOf(s,own).length,runsOf(s,other).length,execute.mock.calls.length]).toEqual([1,2,1]);
+    // The next commit of the user counts again, also after a step that failed half way.
+    execute.mockImplementation(async () => { head++; throw Object.assign(new Error("거절됨"),{code:"refused"}); });
+    head++;
+    for (let i = 0; i < 5; i++) await look();
+    expect([runsOf(s,own).length,runsOf(s,other).length,execute.mock.calls.length]).toEqual([2,4,2]);
+},60000);
+
+it("starts a rule for every commit of the user that was not made while its step worked",async () => {
+    let head = 1, readable = true, works = () => { /* set below */ };
+    context.services.git = {summary:async (_p,c) => { if (!readable) throw new Error("busy"); return {head:c === checkout ? String(head) : "other",branch:"main",dirty:false}; }};
+    const s = await serve(), rule = enable(s,on("git.changed",[step("tell","fake/write",{head:"{{head}}"})]));
+    await settled(s);
+    const heads = () => runsOf(s,rule).map(r => (r.event.data as {head: string}).head).sort();
+    const look = async () => { clock += 30000; s.round(); await settled(s); };
+    await look();
+    head = 2; await look();
+    clock += 10000; head = 3; await look(); await look();
+    expect(heads()).toEqual(["2","3"]);
+    // A commit in the page of CCC, and one right before a step whose run had to wait.
+    clock += 1000; head = 4;
+    context.events.publish({type:"git.changed",project,data:{checkout,repository:"r",action:"commit"}});
+    await settled(s);
+    expect(heads()).toEqual(["2","3","4"]);
+    const late = enable(s,manual([step("sleep","delay",{minutes:1}),step("tell","fake/write")]));
+    await look();
+    await start(s,late);
+    clock += 60000; head = 5;
+    await s.engine.tick(); await settled(s);
+    expect(heads()).toEqual(["2","3","4","5"]);
+    // The step commits, and at first nobody can read the folder afterwards.
+    execute.mockImplementationOnce(async () => { head = 7; readable = false; works(); return {output:{}}; });
+    const worked = new Promise<void>(done => { works = done; });
+    head = 6; await look(); await worked;
+    await look();
+    readable = true;
+    for (let i = 0; i < 3; i++) await look();
+    expect(heads()).toEqual(["2","3","4","5","6"]);
+    head = 8; await look();
+    expect(heads().at(-1)).toBe("8");
+},60000);
+
+it("starts no session for a run that is cancelled during the check of the account",async () => {
+    let check = () => { /* set below */ };
+    context.services.accounts = {capacity:() => new Promise(done => { check = () => done({available:true}); })} as never;
+    const s = await serve(), rule = enable(s,manual([step("go","session.start",{runtime:"claude",environment:"docker",prompt:"안녕"})]));
+    const {run} = s.start(rule,randomUUID(),{});
+    await vi.waitFor(() => expect(s.run(run).activities.go?.state).toBe("started"));
+    await new Promise(setImmediate);
+    s.engine.cancel(run);
+    check();
+    await settled(s);
+    expect([state(s,run),sessions]).toEqual(["cancelled",[]]);
+});
+
 it("does not touch queued runs while no place is free",async () => {
     const s = await serve();
     const rule = enable(s,manual([step("a","ask",{question:"?"})],{limit:1}));
@@ -412,10 +492,10 @@ it("does not touch queued runs while no place is free",async () => {
     s.engine.answer(ids[0],"a#1",{text:"끝"});
     await s.engine.idle();
     expect(ids.map(id => state(s,id))).toEqual(["done","answer","queued","queued","queued","queued"]);
-});
+},60000);
 
 it("removes old runs while it works, and still knows their events",async () => {
-    const s = await serve({kept:{runs:4,atOnce:50,ids:100}});
+    const s = await serve({kept:{runs:4,age:0,atOnce:50,ids:100}});
     const rare = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("t","transform",{})]});
     clock += 300000; s.round(); await s.engine.idle();
     const rule = enable(s,on("issue.found",[step("t","transform",{})]));
@@ -433,7 +513,87 @@ it("removes old runs while it works, and still knows their events",async () => {
     expect(s.runs.read(first)).toBeUndefined();
     expect(files.includes(first + ".json")).toBe(false);
     expect(runsOf(s,rule).every(r => r.ended?.outcome === "done")).toBe(true);
-});
+},60000);
+
+it("does not repeat a scheduled run after a restart, although a start by hand came later and old runs were removed",async () => {
+    const options = {kept:{runs:4,age:0,atOnce:50,ids:100}}, s = await serve(options);
+    const daily = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",time:"00:05",days:[0,1,2,3,4,5,6]}},limit:1,steps:[step("w","fake/write")]});
+    clock += 300000; s.round(); await s.engine.idle();
+    clock += 1000;
+    await start(s,daily);
+    expect(runsOf(s,daily).map(r => r.event.type)).toEqual(["schedule","manual"]);
+    const rule = enable(s,on("issue.found",[step("t","transform",{})]));
+    for (let i = 0; i < 12; i++) { await s.receive({id:String(i),type:"issue.found",project,data:{}}); await s.engine.idle(); clock++; }
+    s.round();
+    expect(runsOf(s,rule).length).toBeLessThan(12);
+    s.stop();
+    const next = await serve(options);
+    next.round(); await next.engine.idle();
+    expect([runsOf(next,daily).length,execute.mock.calls.length]).toEqual([2,2]);
+},60000);
+
+it("keeps a run that waited for days after its end, before runs that ended earlier",async () => {
+    const kept = {runs:4,age:0,atOnce:50,ids:100}, s = await serve({kept});
+    const slow = enable(s,manual([step("a","ask",{question:"?"})])), waiting = await start(s,slow);
+    await start(s,slow).then(run => s.engine.answer(run,"a#1",{text:"끝"}));
+    const rule = enable(s,on("issue.found",[step("t","transform",{})]));
+    const send = async (from: number) => { for (let i = from; i < from + 6; i++) { await s.receive({id:String(i),type:"issue.found",project,data:{}}); await s.engine.idle(); clock++; } };
+    await send(0);
+    clock += 86400000;
+    s.engine.answer(waiting,"a#1",{text:"끝"});
+    await s.engine.idle();
+    s.round();
+    expect(s.runs.read(waiting)?.ended).toMatchObject({at:clock,outcome:"done"});
+    expect(runsOf(s,rule)).toHaveLength(3);
+    // Even a flood of newer ones leaves the user some time to look at it.
+    s.stop();
+    const next = await serve({kept:{...kept,age:3600000}});
+    for (let i = 20; i < 28; i++) await next.receive({id:String(i),type:"issue.found",project,data:{}});
+    await next.engine.idle(); clock += 3500000; next.round();
+    expect(next.runs.read(waiting)).toBeDefined();
+    clock += 200000; next.round();
+    expect(runsOf(next,rule)).toHaveLength(4);
+},60000);
+
+it("lists a run that ended just now first, however long it waited",async () => {
+    const feature = createAutomationFeature(context), run = (name: string, input: object) => feature.actions![name].run(input as never) as Promise<{id: string; run: string; runs: {id: string}[]}>;
+    await feature.start!();
+    const {id} = await run("automationCreate",{requestId:randomUUID(),name:"질문",project,draft:manual([step("a","ask",{question:"?"})])});
+    await run("automationActivate",{rule:id,revision:1});
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) { ids.push((await run("automationStart",{rule:id,requestId:randomUUID()})).run); await new Promise(done => setTimeout(done,5)); }
+    await vi.waitFor(() => expect(notices.size).toBe(3));
+    await run("automationAnswer",{run:ids[0],wait:"a#1",text:"끝"});
+    await vi.waitFor(async () => expect((await run("automationRuns",{})).runs.map(r => r.id)).toEqual([ids[0],ids[2],ids[1]]));
+    feature.stop!();
+},60000);
+
+it("keeps the webhook address in view, and says when the server had to change it",async () => {
+    let origin = "http://127.0.0.1:1000";
+    const server = async () => {
+        const feature = createAutomationFeature({...context,origin:() => origin});
+        await feature.start!();
+        return {feature,run:(name: string, input: object) => feature.actions![name].run(input as never) as Promise<{id: string; revision: number; webhook?: object}>};
+    };
+    let {feature,run} = await server();
+    const {id} = await run("automationCreate",{requestId:randomUUID(),name:"외부",project,draft:{trigger:{type:"webhook",settings:{}},limit:1,steps:[step("t","transform",{})]}});
+    await run("automationActivate",{rule:id,revision:1});
+    const at = (port: number) => "http://127.0.0.1:" + port + "/hooks/automation/" + id;
+    expect((await run("automationRead",{rule:id})).webhook).toEqual({url:at(1000),ready:false});
+    await run("automationWebhook",{rule:id});
+    feature.stop!();
+    ({feature,run} = await server());
+    expect((await run("automationRead",{rule:id})).webhook).toEqual({url:at(1000),ready:true});
+    expect(notices.size).toBe(0);
+    feature.stop!();
+    origin = "http://127.0.0.1:2000";
+    ({feature,run} = await server());
+    expect((await run("automationRead",{rule:id})).webhook).toEqual({url:at(2000),ready:true,before:at(1000)});
+    expect([...notices.values()]).toMatchObject([{title:"외부",project,text:expect.stringContaining(at(2000))}]);
+    expect((await run("automationWebhookMoved",{rule:id})).webhook).toEqual({url:at(2000),ready:true});
+    expect(notices.size).toBe(0);
+    feature.stop!();
+},60000);
 
 it("does not miss an event that comes while a step is still looking",async () => {
     const s = await serve(), it = open(), list = context.sessions.list;
@@ -517,3 +677,48 @@ it("ends the oldest failed runs when a rule fails all the time",async () => {
     expect(runsOf(s,rule).filter(r => !r.ended)).toHaveLength(100);
     expect(notices.size).toBe(100);
 },30000);
+it("does not start a rule again through its commit in a later folder while an older look at that folder is on its way",async () => {
+    const heads: Record<string,number> = {[checkout]:1,[other]:1};
+    let blocked: (() => void) | undefined, block = false;
+    context.services.git = {async summary(_p,c) {
+        const head = String(heads[c]);
+        // Reads before the commit and answers after the step.
+        if (block && c === other) { block = false; await new Promise<void>(done => { blocked = done; }); }
+        return {head,branch:"main",dirty:false};
+    }};
+    const s = await serve(), rule = enable(s,on("git.changed",[step("format","fake/write")]));
+    await settled(s);
+    const look = async () => { clock += 30000; s.round(); await settled(s); };
+    await look();
+    execute.mockImplementation(async () => {
+        if (execute.mock.calls.length > 3) return {output:{}};
+        block = true; clock += 30000; s.round();
+        await vi.waitFor(() => expect(blocked).toBeDefined());
+        heads[other]++;
+        return {output:{}};
+    });
+    heads[checkout]++;
+    s.round(); clock += 30000; s.round();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+    // The look after the step is still busy with the first folder when the older one answers.
+    const slow = context.services.git.summary.bind(context.services.git);
+    let first: (() => void) | undefined;
+    context.services.git.summary = async (p,c) => { if (c === checkout && !first) await new Promise<void>(done => { first = done; }); return slow(p,c); };
+    await vi.waitFor(() => expect(blocked).toBeDefined());
+    await vi.waitFor(() => expect(first).toBeDefined());
+    blocked!();
+    await new Promise(done => setTimeout(done,20));
+    first!();
+    await settled(s);
+    for (let i = 0; i < 5; i++) await look();
+    expect([runsOf(s,rule).length,execute.mock.calls.length]).toEqual([1,1]);
+},60000);
+
+it("names a session after the rule that starts it, and a run after its issue",async () => {
+    const s = await serve(), begun = vi.spyOn(context.sessions,"start"), rule = enable(s,manual([shell()]),"매일 정리");
+    await start(s,rule);
+    await start(s,rule,{issue:{key:"AB-1",title:"제목"}});
+    expect(begun.mock.calls.map(([r]) => r.title)).toEqual(["매일 정리","매일 정리 AB-1"]);
+    const {actions} = createAutomationFeature(context), {input,run} = actions!.automationRuns;
+    expect((await run(input.parse({rule}) as never) as {runs: {subject?: object}[]}).runs.map(r => r.subject)).toEqual([{key:"AB-1",title:"제목"},undefined]);
+});

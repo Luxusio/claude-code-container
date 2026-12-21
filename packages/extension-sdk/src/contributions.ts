@@ -31,7 +31,7 @@ export interface AutomationStep {
     /** After a lost response: what really happened. Undefined means nobody can tell, so the run waits for the user. */
     reconcile?(input: unknown, context: StepContext): Promise<StepResult | "not-done" | undefined>;
     /** The user cancelled or paused the run. Take back what this step queued elsewhere, so that it does not start later.
-     *  Leave alone what has already started. May be called again, and after a pause the step runs again. */
+     *  Leave alone what has already started. May be called while `execute` still works, and again. After a pause the step runs again. */
     cancel?(input: unknown, context: StepContext): Promise<void>;
 }
 export interface AutomationTrigger {
@@ -53,7 +53,8 @@ export interface Widget {
 export interface PanelView { id: string; title: string; place: "center" | "right" | "below"; page: string }
 export interface Issue { key: string; title: string; url: string; status: string; fields: Record<string, unknown> }
 /** The user connects it under 연동, once or several times. `settings` are asked for each connection, saved values of the extension fill the rest.
- *  Throw an error with the code `not-found`, `login`, `limited` or `unreachable` to say what is wrong. */
+ *  Throw an error with the code `not-found`, `login`, `limited` or `unreachable` to say what is wrong.
+ *  After an error without a code CCC knows nothing. It asks again later and starts no issue that could be a moved one. */
 export interface IssueTracker {
     id: string;
     title: string;

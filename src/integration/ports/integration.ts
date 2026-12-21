@@ -8,8 +8,8 @@ export interface Trackers {
     get(connection: string, key: string): Promise<Issue>;
 }
 export interface RecordStore { read(): IssueRecord[]; update<T>(change: (records: IssueRecord[]) => T): T }
-/** Without `after` the record was removed. */
-export interface RecordChange { before?: IssueRecord; after?: IssueRecord }
+/** Without `after` the record was removed. `asked`: an automation asked for the issue and gets the answer itself. */
+export interface RecordChange { before?: IssueRecord; after?: IssueRecord; asked?: boolean }
 export interface StartPorts {
     trackers: Trackers;
     records: RecordStore;
@@ -22,8 +22,8 @@ export interface StartPorts {
     continued(plan: StartPlan, branch: string): Promise<{checkouts: PreparedCheckout[]; existing: string[]}>;
     /** Both calls are safe to repeat with the same ID. `existing`: repositories that continue their branch without a base. */
     prepare(id: string, plan: StartPlan, branch: string, existing: string[]): Promise<PreparedCheckout[]>;
-    /** The session starts in the first folder and may use the others. */
-    open(id: string, plan: StartPlan, checkouts: string[], prompt?: string): Promise<string>;
+    /** The session starts in the first folder and may use the others. `title` tells the user which issue it is about. */
+    open(id: string, plan: StartPlan, checkouts: string[], prompt: string | undefined, title: string): Promise<string>;
     capacity(plan: StartPlan): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
     /** Code and details of an expected refusal and a message for the user. */
     describe(error: unknown): {code?: string; message: string; details?: unknown};

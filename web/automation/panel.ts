@@ -52,7 +52,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function drawList() {
         side.replaceChildren();
         const bar = add(side,"div","auto-bar");
-        button(bar,"새 자동화",() => leave(() => openWork({name:"새 자동화",project,draft:empty()})),"primary");
+        button(bar,"새 자동화",() => leave(() => openWork({name:"새 자동화",project,draft:empty()})),"auto-primary");
         button(bar,"가져오기",() => leave(importing));
         button(bar,"전체 기록",() => leave(() => { close(); view = "runs"; run = undefined; void draw(); }));
         if (!rules.length) add(side,"p","auto-muted","자동화가 없습니다.");
@@ -109,7 +109,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         input(bar,"자동화 이름",w.name,v => { w.name = v; });
         select(bar,"프로젝트",[{id:"",label:"모든 프로젝트"},...projects.map(p => ({id:p.id,label:p.name}))],w.project ?? "",v => { w.project = v || undefined; void loadChoices().then(draw); });
         button(bar,"저장",() => once(save));
-        button(bar,"적용하고 켜기",() => once(apply),"primary");
+        button(bar,"적용하고 켜기",() => once(apply),"auto-primary");
         const {rule} = w;
         if (rule?.active) button(bar,rule.enabled ? "끄기" : "켜기",() => once(async () => {
             const next = await app.request<RuleDetail>("automationEnable",{rule:rule.id,enabled:!rule.enabled});
@@ -130,11 +130,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             if (!await app.confirm({title:"자동화 삭제",text:"새 이벤트를 받지 않습니다. 이미 시작한 실행과 기록은 남습니다.",action:"삭제",danger:true})) return;
             await app.request("automationDelete",{rule:rule.id});
             close(); await list(); void draw();
-        }),"danger");
+        }),"auto-danger");
         const tabs = add(main,"div","auto-bar");
         tabs.setAttribute("role","tablist");
         for (const [id,label] of [["edit","화면 편집"],["code","전체 코드"],["preview","미리보기"],["runs","실행 기록"]] as [View,string][]) {
-            const tab = button(tabs,label,() => { view = id; run = undefined; void draw(); },view === id ? "primary" : "");
+            const tab = button(tabs,label,() => { view = id; run = undefined; void draw(); },view === id ? "auto-primary" : "");
             tab.setAttribute("role","tab"); tab.setAttribute("aria-selected",String(view === id));
         }
         if (rule) add(tabs,"span","auto-muted",rule.active ? `적용한 버전 ${rule.active}${rule.draft ? " · 적용 전 변경 있음" : ""}` : "아직 적용하지 않았습니다.");
@@ -145,13 +145,20 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const box = add(main,"section","auto-card");
         add(box,"b","","Webhook 주소");
         if (!rule?.webhook) { add(box,"p","auto-muted","저장하면 이 컴퓨터에서만 쓸 수 있는 주소가 만들어집니다."); return; }
+        const moved: HTMLElement[] = [];
+        if (rule.webhook.before) moved.push(
+            add(box,"p","auto-problem","서버가 이전 포트를 쓸 수 없어 주소가 바뀌었습니다. 보통 다른 프로그램이 그 포트를 사용 중일 때 생깁니다. 보내는 쪽에 아래의 새 주소를 넣으세요."),
+            add(box,"p","auto-muted","이전 주소: " + rule.webhook.before));
         add(box,"pre","",rule.webhook.url);
-        add(box,"p","auto-muted","POST로 보내고 X-CCC-Delivery에 전달 ID를 넣으세요. 같은 ID는 한 번만 실행합니다. 서버를 다시 켜면 포트가 바뀔 수 있습니다.");
+        if (rule.webhook.before) moved.push(button(box,"새 주소로 바꿨음",() => once(async () => { rule.webhook = (await app.request<RuleDetail>("automationWebhookMoved",{rule:rule.id})).webhook; void draw(); }),"auto-primary"));
+        add(box,"p","auto-muted","POST로 보내고 X-CCC-Delivery에 전달 ID를 넣으세요. 같은 ID는 한 번만 실행합니다. 서버를 다시 켜도 주소는 보통 그대로입니다. 바뀌면 여기와 Inbox에 표시합니다.");
         const shown = add(box,"pre"); shown.hidden = true;
         button(box,rule.webhook.ready ? "비밀 값 다시 만들기" : "비밀 값 만들기",() => once(async () => {
             if (rule.webhook!.ready && !await app.confirm({title:"비밀 값 다시 만들기",text:"지금 쓰는 비밀 값은 바로 무효가 됩니다.",action:"다시 만들기",danger:true})) return;
             const {secret} = await app.request<{secret: string}>("automationWebhook",{rule:rule.id});
-            rule.webhook!.ready = true;
+            // Whoever gets the new secret gets the new address with it. The server sees it the same way.
+            rule.webhook = {url:rule.webhook!.url,ready:true};
+            for (const e of moved) e.remove();
             shown.hidden = false; shown.textContent = "Authorization: Bearer " + secret + "\n(지금만 표시합니다)";
         }));
     }
@@ -179,7 +186,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         add(main,"p","auto-muted","전체 코드에서 복사한 내용을 붙여 넣으세요. 저장하고 코드를 검토해 켜기 전에는 실행하지 않습니다.");
         let source = "";
         area(main,"가져올 내용","",v => { source = v; },16);
-        button(main,"열기",() => { try { openWork({name:"가져온 자동화",project,draft:parsed(source)}); } catch (error) { failed(error); } },"primary");
+        button(main,"열기",() => { try { openWork({name:"가져온 자동화",project,draft:parsed(source)}); } catch (error) { failed(error); } },"auto-primary");
     }
     function preview(w: Work) {
         add(main,"p","auto-muted","예시 이벤트로 실행할 내용을 보여줍니다. 세션 시작이나 외부 쓰기는 하지 않습니다.");
@@ -195,7 +202,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             result.replaceChildren();
             if (!matches) add(result,"p","auto-problem","이 이벤트는 조건에 맞지 않아 실행하지 않습니다.");
             for (const s of steps) {
-                const box = add(result,"section","auto-card"), head = add(box,"header");
+                const box = add(result,"section","auto-card"), head = add(box,"div","auto-head");
                 add(head,"strong","",title(s.operation) + " · " + s.step);
                 add(head,"span","auto-state",names[s.state] + (s.effect === "write" ? " · 쓰기 권한" : "")).dataset.state = s.state === "invalid" ? "failed" : "";
                 if (s.text) add(box,"p",s.state === "invalid" ? "auto-error" : "auto-muted",s.text);
@@ -203,10 +210,12 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 if (s.shows !== undefined) json(box,"예상 내용",s.shows);
                 for (const c of s.calls ?? []) json(box,"코드가 요청할 작업: " + title(c.operation) + (c.effect === "write" ? " · 쓰기 권한" : ""),c.shows === undefined ? c.input : {입력:c.input,예상:c.shows});
             }
-        }),"primary");
+        }),"auto-primary");
         main.append(result);
     }
     const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
+    const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
+    const about = ({subject}: Pick<RunSummary,"subject">) => subject ? [subject.key,subject.title].filter(Boolean).join(" ") : "";
     function json(parent: Node, label: string, value: unknown) { add(parent,"small","auto-muted",label); add(parent,"pre","",typeof value === "string" ? value : JSON.stringify(value,null,2)); }
 
     async function runs(host: HTMLElement, rule?: string) {
@@ -217,7 +226,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         for (const r of rows) {
             const row = button(host,"",() => { run = r.id; void draw(); });
             add(row,"span","auto-state",stateText(r.status,r.wait)).dataset.state = r.status;
-            add(row,"span","",(rule ? "" : r.name + " · ") + r.event.type + " · " + r.event.id);
+            // The ID of the event is in the detail. Here it would only hide what the run is about.
+            add(row,"span","",[rule ? "" : r.name,about(r) || startedBy(r.event.type)].filter(Boolean).join(" · "));
             add(row,"small","auto-muted",time(r.createdAt));
         }
     }
@@ -227,17 +237,17 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const act = (action: string, params: object = {}) => once(async () => { await app.request(action,{run:id,...params}); void draw(); });
         const bar = add(host,"div","auto-bar");
         button(bar,"← 목록",() => { run = undefined; void draw(); });
-        add(bar,"b","",r.name);
+        add(bar,"b","",[r.name,about(r)].filter(Boolean).join(" · "));
         add(bar,"span","auto-state",stateText(r.status,r.wait)).dataset.state = r.status;
         if (!r.endedAt) {
-            if (r.status === "paused") button(bar,"계속",() => act("automationResume"),"primary"); else button(bar,"일시정지",() => act("automationPause"));
-            button(bar,"실행 취소",async () => { if (await app.confirm({title:"실행 취소",text:"다음 단계를 실행하지 않습니다. 이미 시작한 세션과 외부 작업은 그대로 남습니다.",action:"실행 취소",danger:true})) void act("automationCancel"); },"danger");
+            if (r.status === "paused") button(bar,"계속",() => act("automationResume"),"auto-primary"); else button(bar,"일시정지",() => act("automationPause"));
+            button(bar,"실행 취소",async () => { if (await app.confirm({title:"실행 취소",text:"다음 단계를 실행하지 않습니다. 이미 시작한 세션과 외부 작업은 그대로 남습니다.",action:"실행 취소",danger:true})) void act("automationCancel"); },"auto-danger");
         }
-        add(host,"p","auto-muted",`규칙 버전 ${r.version} · ${r.event.type} · ${r.event.id} · 실행 ${r.id} · ${time(r.createdAt)}${r.endedAt ? " – " + time(r.endedAt) : ""}`);
+        add(host,"p","auto-muted",`규칙 버전 ${r.version} · ${startedBy(r.event.type)} · 이벤트 ${r.event.id} · 실행 ${r.id} · ${time(r.createdAt)}${r.endedAt ? " – " + time(r.endedAt) : ""}`);
         if (r.message) add(host,"p","auto-muted",r.message);
         json(host,"이벤트 내용",r.event.data);
         for (const s of r.steps) {
-            const a = s.activity, box = add(host,"section","auto-card" + (s.id.includes("/") ? " auto-nested" : "")), head = add(box,"header");
+            const a = s.activity, box = add(host,"section","auto-card" + (s.id.includes("/") ? " auto-nested" : "")), head = add(box,"div","auto-head");
             add(head,"strong","",(s.title || title(s.type)) + " · " + s.id);
             const state = !a ? "실행 전" : a.state === "waiting" ? stateText(a.wait!.reason,a.wait) : {started:r.endedAt ? "결과 확인 안 됨" : "실행 중",ready:"실행 대기",done:a.how === "reconciled" ? "완료 · 이전 결과 확인" : a.how === "confirmed" ? "완료 · 사용자가 확인" : "완료",failed:"실패",skipped:"건너뜀"}[a.state];
             add(head,"span","auto-state",state).dataset.state = a?.wait?.reason ?? a?.state ?? "";
@@ -251,10 +261,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 if (["answer","approval","unconfirmed"].includes(a.wait.reason)) {
                     const answers = add(box,"div","auto-bar");
                     for (const c of a.wait.choices ?? []) button(answers,c.label,() => act("automationAnswer",{wait,choice:c.id}));
-                    if (a.wait.reason === "answer") { let reply = ""; input(answers,"답변","",v => { reply = v; }); button(answers,"답변 보내기",() => act("automationAnswer",{wait,text:reply}),"primary"); }
+                    if (a.wait.reason === "answer") { let reply = ""; input(answers,"답변","",v => { reply = v; }); button(answers,"답변 보내기",() => act("automationAnswer",{wait,text:reply}),"auto-primary"); }
                 }
             }
-            if (a.state === "failed" && !r.endedAt) button(box,"이 단계부터 다시 실행",() => act("automationRetry",{step:s.id,group:a.group}),"primary");
+            if (a.state === "failed" && !r.endedAt) button(box,"이 단계부터 다시 실행",() => act("automationRetry",{step:s.id,group:a.group}),"auto-primary");
             // A step such as the start of an issue may choose the project itself.
             const {session,project:place = r.project} = (a.output ?? {}) as {session?: unknown; project?: unknown};
             if (typeof session === "string" && session && typeof place === "string") button(box,"세션 열기",() => app.select({project:place,session}));

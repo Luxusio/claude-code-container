@@ -366,3 +366,32 @@ it("offers one repository search per connection and says why one is not possible
     expect(all().map(p => p.id)).toEqual(["gitlab"]);
     expect(await all()[0].search({},"",signal)).toHaveLength(1);
 });
+it("starts no second session under the new key of an issue while Jira answers with a server error", async () => {
+    const s = await tracker([tmf(1)]), w = world();
+    const connection = await connected(w,s.url);
+    expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"started"});
+    expect(w.starts[0].title).toBe("AB-1 t1");
+    const [moved] = s.issues;
+    s.issues.push({...moved,key:"XY-9"});
+    s.faults.push({match:"/issue/AB-1",status:500});
+    await expect(w.call("IssueStart",{connection,key:"XY-9"})).rejects.toMatchObject({code:"failed",message:expect.stringContaining("AB-1")});
+    expect([w.list.length,(await w.call("State")).records.length]).toEqual([1,1]);
+});
+it.each([400,403,404,500])("opens no second session for a moved GitLab issue whose new place cannot be searched for: %s", async status => {
+    const w = world(), lab = await gitlab(token), raw = (id: number, full: string) => ({id,iid:Number(full.split("#")[1]),title:"제목 " + id,state:"opened",references:{full},labels:["TMF 1"]}) as {id: number; moved_to_id?: number};
+    cleanup.push(lab.close);
+    lab.issues.push(raw(100,"group/app#1"));
+    const {id:connection} = await w.call("ConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:lab.url});
+    await w.call("TokenSet",{id:connection,token,baseUrl:lab.url});
+    const all = mapping();
+    await w.call("MappingSave",{revision:0,mapping:{...all,solutionField:"labels",solutions:[{...all.solutions[0],repositories:[{repository:checkout,mode:"shared",bases:[{branch:"develop"}]}]}]}});
+    const first = await w.call("IssueStart",{connection,key:"group/app#1"});
+    expect(first).toMatchObject({state:"started"});
+    lab.issues[0].moved_to_id = 101;
+    lab.issues.push(raw(101,"group/other#5"));
+    lab.faults.push({match:"GET /api/v4/issues",status});
+    const second = w.call("IssueStart",{connection,key:"group/other#5"});
+    if (status === 500) await expect(second).rejects.toMatchObject({code:"failed"});
+    else expect(await second).toMatchObject({state:"started",key:"group/other#5",session:first.session,earlier:["group/app#1"]});
+    expect(w.starts).toHaveLength(1);
+});

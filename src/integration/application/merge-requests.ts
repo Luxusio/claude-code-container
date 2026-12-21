@@ -23,10 +23,10 @@ export async function ensureMergeRequest(service: MergeRequests, request: NewMer
         throw new IntegrationError("unconfirmed","만들기 결과를 확인하지 못했습니다. 원격 저장소를 확인한 뒤 다시 시도하세요.");
     }
 }
-/** After a restart: what became of an unfinished creation. */
-export async function findCreated(service: MergeRequests, request: NewMergeRequest): Promise<{result: MergeRequest} | "not-done" | undefined> {
+/** What became of a creation without an answer. `repeatable`: sending it again can never add a second one. */
+export async function findCreated(service: MergeRequests, request: NewMergeRequest, repeatable: boolean): Promise<{result: MergeRequest} | "not-done" | undefined> {
     const all = await service.list(request.repository,request.source,request.target);
     const open = all.find(m => m.state === "open" && m.target === request.target);
-    // A closed one may be older or may be ours, and one for another target may hide ours. Only the user can tell.
-    return open ? {result:open} : all.length ? undefined : "not-done";
+    // A closed one may be older or may be ours, and one for another target may hide ours. The service may also still be working on it. Only the user can tell.
+    return open ? {result:open} : all.length || !repeatable ? undefined : "not-done";
 }
