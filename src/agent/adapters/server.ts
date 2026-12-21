@@ -36,13 +36,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const signals = new Map<string, () => void>();
     let previous = "";
     let detached = false;
-    function save() {
+    function save(again = false) {
         const address = server.address();
         if (!continuity || detached || !address || typeof address === "string") return;
         const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
             sessions:registry.saved() as SavedSession[], external:Object.fromEntries(external)};
         const text = JSON.stringify(state);
-        if (text === previous) return;
+        if (text === previous && !again) return;
         previous = text;
         continuity.save(state);
     }

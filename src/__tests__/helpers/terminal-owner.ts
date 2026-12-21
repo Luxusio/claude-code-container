@@ -26,5 +26,5 @@ export async function stopOwner(home: string) {
     const pid = ownerPid(home);
     if (!pid || !alive(pid)) return;
     process.kill(pid,"SIGTERM");
-    if (!await gone(pid)) process.kill(pid,"SIGKILL");
+    if (!await gone(pid,9000)) process.kill(pid,"SIGKILL");
 }

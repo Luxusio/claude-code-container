@@ -31,7 +31,7 @@ export interface SessionRecord {
     completed: boolean;
     /** Lets a repeated start find its session, even after the session was lost. */
     requestId?: string;
-    cleanup?: { file: string; args: string[] };
+    cleanup?: { file: string; args: string[]; remains?: string[] };
 }
 
 export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "input-order" | "exited"

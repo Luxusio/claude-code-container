@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { inspectDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { endpoint } from "../../agent/adapters/endpoint.js";
 import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { endLife, showLife, showsLife } from "../../terminal/adapters/state.js";
 import { cccHome, runDir } from "../../home-layout.js";
 import { ServerError } from "./errors.js";
 
@@ -40,16 +41,18 @@ async function control(target: Pick<ServerDescriptor,"port" | "key">, action: st
     return value;
 }
 
+function readServer() {
+    try { return descriptor.safeParse(readPrivate(file())).data; }
+    catch (error) { if (error instanceof SyntaxError) return undefined; throw error; }
+}
 /** The server of this user, if one runs. A silent but living server is never replaced. */
 export async function runningServer(): Promise<ServerDescriptor | undefined> {
-    let value: ServerDescriptor;
-    try {
-        const content = readPrivate(file());
-        if (content === undefined) return undefined;
-        value = descriptor.parse(content);
-    } catch (error) {
-        if (error instanceof z.ZodError || error instanceof SyntaxError) return undefined; // written by an interrupted or different version
-        throw error;
+    let value: ServerDescriptor | undefined;
+    // A living server repairs a missing or damaged address within seconds.
+    for (const patience = Date.now() + 10000; !(value = readServer());) {
+        if (!showsLife("server")) return undefined;
+        if (Date.now() > patience) throw new ServerError("not-responding","A CCC server runs, but its address cannot be read. Stop it and try again. Its terminals keep running.");
+        await new Promise(next => setTimeout(next,250));
     }
     try { if ((await control(value,"hello",{})).id === value.id) return value; }
     catch { /* Decide from the process below. */ }
@@ -63,10 +66,21 @@ export function publishServer(value: Omit<ServerDescriptor,"version" | "identity
     const identity = readDeviceRuntimeProcessIdentity(process.pid);
     if (!identity) throw new Error("Unable to identify the server process.");
     writeJsonFileAtomically(file(),descriptor.parse({version:1,identity,...value}));
+    showLife("server",identity);
+}
+/** Only fills a gap. Another server's address is never replaced. */
+export function republishServer(value: Omit<ServerDescriptor,"version" | "identity">) {
+    const current = readServer();
+    if (current && current.id !== value.id) return;
+    if (!current) {
+        mkdirSync(serverDirectory(),{recursive:true,mode:0o700});
+        publishServer(value);
+    } else showLife("server",current.identity);
 }
 export function withdrawServer(id: string) {
     try { if ((readPrivate(file()) as {id?: string} | undefined)?.id === id) rmSync(file()); }
     catch { /* Not ours, or already gone. */ }
+    endLife("server",process.pid);
 }
 
 /** Relations and key hashes of a project. A damaged file only costs messaging, never a process. */
@@ -79,6 +93,7 @@ export function readCoordinator(project: string): SavedCoordinator | undefined {
         return undefined;
     }
 }
+export const coordinatorIsSaved = (project: string) => existsSync(savedFile(project));
 export const saveCoordinator = (project: string, value: SavedCoordinator) => writeJsonFileAtomically(savedFile(project),value);
 
 type Published = ReturnType<typeof endpoint>;

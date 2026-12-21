@@ -2,6 +2,7 @@ import type { ProcessStartObservation, SessionLockLiveness } from "../domain/ses
 
 export interface SessionLockLivenessPorts {
     getPlatform(): string;
-    observeProcessStart(pid: number): ProcessStartObservation;
+    /** `fixed`: worded in a fixed locale and time zone, for tokens that start with `utc:`. */
+    observeProcessStart(pid: number, fixed?: true): ProcessStartObservation;
     observeLegacyProcess(pid: number): SessionLockLiveness;
 }

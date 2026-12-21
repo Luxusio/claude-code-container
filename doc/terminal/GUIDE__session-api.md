@@ -9,10 +9,11 @@ Post JSON to `<private address>/api` from the page's own origin. Errors are 409 
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
 | `sessionList` | `project` | Sessions with `parent`, `refs`, `state`, `pid`, `agent?` |
-| `sessionStart` | `project, checkout?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. |
+| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |
 | `sessionClaim` | `project, id, client` | `lease` |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
 | `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | - |
+| `sessionForget` | `project, id` | Drops an `unknown` session that cannot be reached. Ends nothing. |
 | `sessionComplete` | `project, id, completed` | Marks the work, not the process |
 | `eventList` | `after, wait?` | `events, sequence, gap` |

@@ -10,17 +10,18 @@ import { survivor } from "../../terminal/adapters/node-pty.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
+import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, coordinatorIsSaved, publishCoordinator, publishServer, republishServer, readCoordinator, runningServer, saveCoordinator,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
+import { ServerError } from "../adapters/errors.js";
 import { sessionApi } from "../presentation/api.js";
 import type { FeatureContext } from "../presentation/feature.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { agentCommand, createSessions, type HostedProject } from "./sessions.js";
 
-interface Host extends HostedProject { root: string }
+interface Host extends HostedProject { root: string; project: string }
 
 async function body(req: IncomingMessage) {
     let text = "";
@@ -70,7 +71,7 @@ async function become(entry: string, folder: string) {
         else await listen(0);
         port = (agents.server.address() as {port: number}).port;
         const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session); });
-        hosts.set(project,{coordinator:agents,port,root,watch});
+        hosts.set(project,{coordinator:agents,port,root,watch,project});
         agents.save();
         // Terminals that ended while no server ran are closed now.
         const external = new Map(agents.external());
@@ -111,7 +112,14 @@ async function become(entry: string, folder: string) {
         }).catch(report);
     }
     const services: FeatureContext["services"] = {};
-    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),extended:request => extendedCommand(services.extensions,request),started(session) {
+    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),async host(project) {
+        if (!hosts.has(project)) await refresh();
+        const found = hosts.get(project);
+        if (found) return found;
+        const root = projects.resolve(project).checkout.path;
+        if (await folderIsServed(root)) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
+        throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
+    },extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime}});
         observe(session.project,session.id,runtime);
@@ -134,7 +142,8 @@ async function become(entry: string, folder: string) {
             try {
                 const {action,path} = await body(req) as {action?: string; path?: unknown};
                 if (action === "open" && typeof path === "string") { projects.open(path); await refresh(); }
-                else if (action !== "hello") throw new Error("Unknown request");
+                else if (action === "hello") repair();
+                else throw new Error("Unknown request");
                 return reply(res,200,{id});
             } catch (error) { return reply(res,409,{message:(error as Error).message}); }
         }
@@ -152,8 +161,18 @@ async function become(entry: string, folder: string) {
         else for (const listener of existing) listener.call(server,req,res);
     });
 
+    const descriptor = {id,port:Number(page.port),key,url:dashboard.url,release:CLI_VERSION};
+    /** The server's own address and saved links, wherever they were deleted. */
+    function repair() {
+        try {
+            republishServer(descriptor);
+            for (const {coordinator:agents,project} of hosts.values()) if (!coordinatorIsSaved(project)) agents.save(true);
+        } catch (error) { report(error); }
+    }
     // Clients of every version find coordinators in run/, which may be deleted at any time.
     const republish = setInterval(() => {
+        if (closing) return;
+        repair();
         for (const {root,port,coordinator:agents} of hosts.values()) if (!closing && !coordinatorIsPublished(root,agents.admin)) {
             void folderIsServed(root).then(taken => {
                 if (closing || taken) return;
@@ -178,12 +197,14 @@ async function become(entry: string, folder: string) {
     }
     try {
         await refresh();
+        // The page and other folders must stay usable even if one list cannot be read now.
         // Sessions that an earlier server started are watched again. Nothing is started for this.
-        for (const project of projects.list(true)) for (const s of (await sessions.list(project.id)).sessions)
-            if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+        for (const project of projects.list(true)) try {
+            for (const s of (await sessions.list(project.id)).sessions) if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+        } catch (error) { report(error); }
         // A feature that cannot recover its own state must not keep the terminals unreachable.
         for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }
-        publishServer({id,port:Number(page.port),key,url:dashboard.url,release:CLI_VERSION});
+        publishServer(descriptor);
     } catch (error) { stop(); throw error; }
     return {url:dashboard.url,stop,agents:hosts.has(first.project.id)};
 }
