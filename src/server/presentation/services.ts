@@ -31,6 +31,8 @@ export interface Work {
     account?: string;
     /** Reaches the CLI unchanged, as one argument. Neither stored nor logged. */
     prompt: string;
+    /** What it is about, shown in the session list before the name of its runtime. Not part of what a repeated request has to match. */
+    title?: string;
 }
 /** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
  *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked. */

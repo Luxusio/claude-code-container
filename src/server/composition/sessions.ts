@@ -67,11 +67,11 @@ export interface SessionPorts {
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
 }
-const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
-/** One short line, as the terminal owner accepts it. The owner adds a number. */
-function named(title: string | undefined, runtime: string) {
+export const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+/** One short line, as the terminal owner accepts it. The owner adds a number. `otherwise`: the name without a title. */
+export function named(title: string | undefined, runtime: string, otherwise = runtime) {
     const about = [...(title ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim()];
-    return about.length ? (about.length > 50 ? about.slice(0,49).join("").trimEnd() + "…" : about.join("")) + " · " + runtime : runtime;
+    return about.length ? (about.length > 50 ? about.slice(0,49).join("").trimEnd() + "…" : about.join("")) + " · " + runtime : otherwise;
 }
 
 export function profileId(value = process.env.CCC_PROFILE || "default") {

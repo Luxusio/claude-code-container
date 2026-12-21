@@ -10,7 +10,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
 import type { AccountAssignment, AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
-import { agentCommand, agentContainer, agentProfile, checkAgentFolder, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
+import { agentCommand, agentContainer, agentProfile, checkAgentFolder, labels, named, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
 
 export interface DelegationPorts {
     projects: Projects;
@@ -76,7 +76,7 @@ export function delegation(ports: DelegationPorts) {
                 checkouts = [checkout.id,...others.map(o => o.checkout.id)];
                 const refs = {checkouts,cwdRef:checkout.id,...(folder ? {folder} : {}),environment,profile,runtime:provider,...(parent ? {parent} : {})};
                 agents.registry.placed(session,placeOf(refs));
-                return {size:{cols:80,rows:24},label:"Task",...(request?.id ? {requestId:request.id} : {}),refs,
+                return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),refs,
                     command:agentCommand({environment,provider,cwd,profile,port:port(),key,...(work ? {prompt:{text:task,mode:"job"}} : {task}),folders:others.map(o => o.cwd),entry,account,container})};
             },(pid,error) => {
                 try { if (pid === undefined) account?.failed(); else account?.started(pid); } catch (failure) { report(failure); }
@@ -130,9 +130,9 @@ export function delegation(ports: DelegationPorts) {
         const outcome = async (project: string, session: string): Promise<WorkOutcome> => { const agents = await registry(project); return plain(() => agents.outcome(session)); };
         return {
             registry:project => hosted(project)?.coordinator.registry,
-            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account}) {
+            async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title}) {
                 const agents = await registry(project);
-                const session = plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work:{checkout,checkouts,folder,profile,account}}));
+                const session = plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work:{checkout,checkouts,folder,profile,account,title}}));
                 await beginnings.get(session)?.task;
                 return {session};
             },

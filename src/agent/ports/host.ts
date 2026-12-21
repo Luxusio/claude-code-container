@@ -10,7 +10,7 @@ export interface TerminalRequest { parent?: string; provider: Provider; environm
 export type AgentFact = {kind: "message"} & Pick<SavedMessage, "id" | "from" | "to" | "state"> | {kind: "session"; id: string};
 
 /** Where work without a parent runs. */
-export interface WorkPlace extends Place { account?: string }
+export interface WorkPlace extends Place { account?: string; /** Only a name for the user. */ title?: string }
 export interface LaunchRequest { id?: string; work?: WorkPlace }
 
 export interface AgentHost {
