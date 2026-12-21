@@ -48,6 +48,12 @@ export async function createSession(app: App, projectId: string, like?: Session)
     const folders = h("fieldset",{class:"field"},h("legend",{},"함께 사용할 폴더"),...[...others.values()].map(o => o.row),h("small",{},"위 작업 사본에서 시작하고, 선택한 폴더도 읽고 바꿀 수 있습니다."));
     runtime.name = "runtime"; environment.name = "environment"; profile.name = "profile"; checkout.name = "checkout";
     const note = h("p",{class:"hint"});
+    // Whether the chosen container runs, asked once per choice. Without an answer the start itself tells.
+    const containers = new Map<string,string | undefined>(), place = () => JSON.stringify([checkout.value,profile.value]);
+    const prepare = h("div",{class:"line prepare",hidden:true},h("span",{}),h("button",{type:"button",class:"plain",data:{action:"environments"},onclick:() => {
+        prepare.closest("dialog")!.close();
+        app.open("environments",{project:projectId,checkout:checkout.value});
+    }},"실행 환경 열기"));
     // Looking at logins takes a moment, so only for a choice that needs it. Without an answer the profile chooses.
     let connected: Accounts | undefined, looking = false;
     const agent = () => ["claude","codex","antigravity"].includes(runtime.value);
@@ -67,6 +73,17 @@ export async function createSession(app: App, projectId: string, like?: Session)
         account.value = usable.some(a => a.id === before && a.state === "ready") ? before : "";
         folders.hidden = !local || !agent() || others.size < 2;
         for (const [id,{box,row}] of others) { row.hidden = id === checkout.value; if (row.hidden || folders.hidden) box.checked = false; }
+        const key = place();
+        if (docker && !containers.has(key)) {
+            containers.set(key,undefined);
+            app.request<{container: {state: string}}>("environmentState",{project:projectId,checkout:checkout.value,profile:profile.value}).then(({container}) => {
+                containers.set(key,container.state);
+                draw();
+            },() => undefined);
+        }
+        const state = containers.get(key);
+        prepare.hidden = !docker || !state || state === "running";
+        prepare.firstElementChild!.textContent = state === "unavailable" ? "Docker를 사용할 수 없습니다." : "이 작업 사본의 " + profile.value + " 프로필 컨테이너가 실행 중이 아닙니다.";
         note.textContent = local ? "이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 파일, 네트워크, 프로세스 접근을 제한할 수 없습니다. 도구는 이 컴퓨터의 로그인을 사용합니다."
             : docker ? "이 작업 사본과 프로필의 컨테이너가 이미 실행 중이어야 합니다. 여기서는 컨테이너를 새로 만들거나 교체하지 않습니다. 설정의 실행 환경에서 준비할 수 있습니다."
             : "Extension이 이 컴퓨터의 사용자 권한으로 실행 명령을 만듭니다. 격리 범위는 그 환경에 따릅니다.";
@@ -74,11 +91,15 @@ export async function createSession(app: App, projectId: string, like?: Session)
     let start: (() => Promise<Session>) | undefined, session: Session | undefined, asked: Promise<Session> | undefined;
     for (const input of [runtime,environment,profile,account,checkout,...[...others.values()].map(o => o.box)]) input.onchange = () => { start = undefined; draw(); };
     draw();
-    const accepted = await form({title:"새 세션 · " + project.name,action:"시작",body:[field("도구",runtime),field("실행 위치",environment),field("프로필",profile),accountRow,field("작업 사본",checkout),folders,note],async submit() {
+    const accepted = await form({title:"새 세션 · " + project.name,action:"시작",body:[field("도구",runtime),field("실행 위치",environment),field("프로필",profile),accountRow,field("작업 사본",checkout),folders,note,prepare],async submit() {
         const further = [...others.values()].filter(o => o.box.checked).map(o => o.box.value);
         start ??= startSession({project:project.id,checkout:checkout.value,...(further.length ? {checkouts:further} : {}),environment:environment.value,runtime:runtime.value,profile:profile.value,...(account.value ? {account:account.value} : {})});
         try { session = await (asked = start()); }
-        catch (error) { if (!undecided(error)) start = undefined; throw error; }
+        catch (error) {
+            if (!undecided(error)) start = undefined;
+            if ((error as {code?: string}).code === "environment-not-ready") { containers.set(place(),"none"); draw(); }
+            throw error;
+        }
     }});
     if (accepted && session) return app.select({project:project.id,session:session.id});
     // Closing the dialog does not take back a request that is on its way.

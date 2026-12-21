@@ -6,7 +6,7 @@ button,input,textarea,select{font:inherit;color:inherit;border:0;background:none
 button{padding:6px 9px;cursor:pointer;border-radius:6px;display:flex;align-items:center;gap:8px;text-align:left}
 button:hover{background:#ffffff0e}button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:1px solid #999;outline-offset:-1px}
-svg{width:16px;height:16px;flex:none}
+.glyph{width:16px;height:16px;flex:none}
 h1,h2,h3,p{margin:0}h2{font-size:15px}h3{font-size:13px;font-weight:550}
 code{font:12px ui-monospace,monospace;color:#bcbcc1}
 small,.quiet{font-size:12px;color:var(--muted)}
@@ -17,11 +17,11 @@ small,.quiet{font-size:12px;color:var(--muted)}
 .icon{padding:6px}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :is(input:not([type=checkbox]),select){border:1px solid #ffffff24;background:#262627;border-radius:6px;padding:6px 8px}
-aside{display:flex;flex-direction:column;min-height:0;background:#262627;border-right:1px solid #343436;padding:0 10px}
-aside>*{flex:none}
-aside button{height:32px;color:#ceced1;width:100%}
-aside .icon{width:28px;height:28px;flex:none;color:var(--muted)}
-aside [aria-current]{background:#ffffff17;color:#fff}
+body>aside{display:flex;flex-direction:column;min-height:0;background:#262627;border-right:1px solid #343436;padding:0 10px}
+body>aside>*{flex:none}
+body>aside button{height:32px;color:#ceced1;width:100%}
+body>aside .icon{width:28px;height:28px;flex:none;color:var(--muted)}
+body>aside [aria-current]{background:#ffffff17;color:#fff}
 .brand{height:49px;display:flex;align-items:center;gap:9px;font-weight:650;font-size:15px;padding:0 9px}.brand svg{width:21px;height:21px}
 .filter{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #3c3c3e;background:#303032;border-radius:6px;color:var(--muted);margin-bottom:10px}
 .filter:focus-within{border-color:#aaa}.filter input{flex:1;outline:none;border:0;background:none;padding:0;color:#eee}
@@ -32,7 +32,7 @@ kbd{font:11px system-ui;color:#aaa;white-space:nowrap}
 .tree .session,.tree .archive,.gone{height:28px;font-size:12px;gap:7px}
 .gone{display:flex;align-items:center;color:var(--muted);font-style:italic}
 .tree .archive{color:var(--muted);padding-left:24px}
-.session small{margin-left:auto;font-size:11px;white-space:nowrap}
+.session small{margin-left:auto;font-size:11px;white-space:nowrap}.session small+.count{margin-left:0}
 .count{margin-left:auto;font-size:11px;background:#e6be6126;color:var(--yellow);padding:0 6px;border-radius:5px}
 .account-nav{border-top:1px solid #ffffff12;padding:8px 0}#settings{height:38px;font-weight:500}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#77777c;flex:none}
@@ -41,15 +41,15 @@ kbd{font:11px system-ui;color:#aaa;white-space:nowrap}
 .logo.claude:after{content:"✳";color:#e19577;font:20px/1 system-ui}.logo.codex:after{content:"⬡";color:#c6dce9;font:18px/1 system-ui}
 .logo.antigravity:after{content:"✦";color:#a6affb;font-size:18px}.logo.shell:after{content:">_";color:#b9b9c0;font:600 11px/1 ui-monospace,monospace}
 main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-columns:minmax(0,1fr);min-height:0}
-header{display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);min-width:0}
-header strong{font-weight:550}header .icon{color:#c6c6cc}header [title="사이드바"]{display:none}
+main>header{display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);min-width:0}
+main>header strong{font-weight:550}main>header .icon{color:#c6c6cc}main>header [title="사이드바"]{display:none}
 .tools{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}.tools [aria-pressed=true]{color:#fff;background:#ffffff17}
 .alerts{grid-row:2}.alerts>div{padding:7px 14px;background:#3a2624;color:#ffc9c2;border-bottom:1px solid #573a36}
 .content{grid-row:3;min-height:0;min-width:0;position:relative}
 .pages,.page,.panel-body,.dock-panel{height:100%;min-width:0;overflow:auto}
 .empty{padding:26px 18px;color:var(--muted)}.empty button{margin-top:10px}.empty h2{color:#e4e4e8;margin-bottom:6px}
-footer{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 12px;border-top:1px solid var(--border);font-size:11px;background:#202021;color:var(--muted);min-width:0}
-footer .line{flex-wrap:nowrap;flex:none}footer button{height:22px;padding:0 7px;font-size:11px}#status{flex:1}
+body>footer{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 12px;border-top:1px solid var(--border);font-size:11px;background:#202021;color:var(--muted);min-width:0}
+body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:22px;padding:0 7px;font-size:11px}#status{flex:1}
 #extra{position:fixed;inset:44px 10px auto auto;margin:0;padding:6px;color:inherit;background:#242426;border:1px solid #424246;border-radius:9px;min-width:170px}#extra button{width:100%}
 #usage{flex:none;max-width:60%;color:#d7d7dc;gap:6px;font-variant-numeric:tabular-nums}#usage svg{width:14px;height:14px}
 #quota{position:fixed;inset:auto 8px 34px auto;margin:0;width:min(560px,100vw - 16px);max-height:calc(100dvh - 45px);padding:18px;overflow:auto;color:#e7e7e8;background:#242426;border:1px solid #424246;border-radius:12px;box-shadow:0 10px 34px #0006}
@@ -61,8 +61,8 @@ meter::-webkit-meter-bar{background:#353538;border:none;height:7px}meter::-webki
 .dialog::backdrop{background:#0008}.dialog h2{margin-bottom:12px}.dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .field{display:grid;gap:4px;margin:10px 0}.field>span{font-weight:500}.field select,.field input{width:100%}
 fieldset.field{border:0;padding:0;margin:10px 0}.field legend{font-weight:500;padding:0}.choice{display:flex;gap:8px;align-items:center;overflow-wrap:anywhere}
-.hint{color:var(--yellow);font-size:12px;margin-top:10px}.problem{color:var(--red);margin-top:10px}
-@media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact aside{display:none}}
-@media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}header [title="사이드바"]{display:flex}header [title="사이드바 접기"]{display:none}
-aside{display:none;position:fixed;inset:0 auto 28px 0;z-index:30;width:min(290px,86vw);box-shadow:20px 0 80px #0009}body.menu aside{display:flex}}
-@media(max-width:560px){header{gap:3px;padding:0 6px}header small{display:none}.tools .icon{padding:5px}footer .line span{display:none}}
+.hint{color:var(--yellow);font-size:12px;margin-top:10px}.problem{color:var(--red);margin-top:10px}.prepare{margin-top:10px}
+@media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}}
+@media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}main>header [title="사이드바"]{display:flex}main>header [title="사이드바 접기"]{display:none}
+body>aside{display:none;position:fixed;inset:0 auto 28px 0;z-index:30;width:min(290px,86vw);box-shadow:20px 0 80px #0009}body.menu>aside{display:flex}}
+@media(max-width:560px){main>header{gap:3px;padding:0 6px}main>header small{display:none}.tools .icon{padding:5px}body>footer .line span{display:none}}

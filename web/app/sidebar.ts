@@ -32,7 +32,8 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
         const {tone,label} = sessionState(s);
         const button = h("button",{type:"button",class:"session",title:s.title + " · " + label,data:{key:"s:" + s.id,project},onclick:() => go({project,session:s.id})},
             h("i",{class:"dot " + tone}),h("i",{class:"logo " + s.refs.runtime}),h("span",{class:"clip"},s.source === "external" ? runtimes[s.refs.runtime] + " · 외부 터미널" : s.title),
-            tone === "running" ? undefined : h("small",{},label));
+            tone === "running" ? undefined : h("small",{},label),
+            s.agent?.queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + s.agent.queued + "개"},String(s.agent.queued)) : undefined);
         button.style.cssText = indent;
         button.setAttribute("aria-level",String(row.depth + 2));
         return button;

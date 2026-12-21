@@ -151,7 +151,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         arrangement.changed();
     });
     return {
-        open, reset, restore:arrangement.load,
+        open(id: string, at?: Scope) { if (at) parts.get(id)?.host.setScope(at,true); open(id,at); },
+        reset, restore:arrangement.load,
         /** Extensions come and go while the page is open. */
         setEntries(next: PanelEntry[]) {
             known = list(next);
