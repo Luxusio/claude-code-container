@@ -83,7 +83,13 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
 
     async function current() {
         // Skip the handshake while the published owner is the one already verified.
-        const published = readDescriptor(directory);
+        let published: OwnerDescriptor | undefined;
+        try { published = readDescriptor(directory); }
+        catch (error) {
+            if ((error as Error).message.startsWith("Expected a private")) throw error;
+            // A living owner repairs this within a second. Starting another one could strand its shells.
+            throw new TerminalError("owner-unresponsive","The terminal owner's address is damaged. Try again in a few seconds.");
+        }
         if (known && published?.id === known.id) return known;
         const status = await ownerStatus(directory);
         if (status.kind === "unresponsive") throw new TerminalError("owner-unresponsive","The terminal owner is not responding. Its shells may still be running.");
@@ -109,6 +115,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
         throw new TerminalError("owner-absent","The terminal owner did not start. See " + join(directory,"owner.log"));
     }
     async function call<K extends keyof OwnerReplies & keyof OwnerRequests>(method: K, params: OwnerRequests[K], start = false): Promise<OwnerReplies[K]> {
+        const patience = Date.now() + 12000;
         for (let attempt = 0;; attempt++) {
             if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
             let owner = await current();
@@ -119,8 +126,14 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             catch (error) {
                 if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
                 // Never connected, so nothing ran. Look for the owner again once.
-                if (!(error instanceof TerminalError) || error.code !== "undelivered") throw error;
+                const refused = error instanceof TerminalError && error.code;
                 known = undefined;
+                // An owner that is ending carried nothing out. Its successor can.
+                if (refused === "closing" && Date.now() < patience) {
+                    await new Promise(next => setTimeout(next,100));
+                    continue;
+                }
+                if (refused !== "undelivered") throw error;
                 if (attempt > 0) throw error;
             }
         }

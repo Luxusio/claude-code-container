@@ -87,13 +87,19 @@ export function createSessions(ports: SessionPorts) {
                 agent:links.get(a.id)})),
         ]};
     }
+    /** Keeps other ccc commands from stopping the container under a web shell. */
+    async function protect(session: OwnerReplies["start"]) {
+        if (session.refs.environment !== "docker" || session.refs.runtime !== "shell" || session.state !== "running") return;
+        const {profile} = session.refs;
+        await (ports.claim ?? claimContainer)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id);
+    }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
         const profile = profileId(request.profile);
         const {environment,runtime,parent,client,requestId} = request;
         if (parent && !(await list(project.id)).sessions.some(s => s.id === parent)) throw new ServerError("invalid","The parent session is not in this project.");
-        const refs = {checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime,...(parent ? {parent} : {})};
+        const refs = {checkouts:[checkout.id],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),environment,profile,runtime,...(parent ? {parent} : {})};
         const start = (id: string, command: Command) => owner.call("start",{project:project.id,client,id,requestId,
             size:{cols:request.cols,rows:request.rows},label:labels[runtime],refs,command},true);
 
@@ -102,7 +108,7 @@ export function createSessions(ports: SessionPorts) {
             const id = randomUUID(), named = profile === "default" ? undefined : profile;
             const env = terminalEnvironment(checkout.path);
             const session = await start(id,{...dockerTerminal((ports.container ?? preparedContainer)(checkout.path,cwd,named),id,env),cwd:checkout.path,mode:"pty"} as Command);
-            await (ports.claim ?? claimContainer)(checkout.path,named,session.pid);
+            await protect(session);
             return session;
         }
         const host = ports.hosted(project.id);
@@ -130,8 +136,9 @@ export function createSessions(ports: SessionPorts) {
                 const earlier = (await terminals(request.project)).find(s => s.requestId === request.requestId);
                 if (!earlier) { const session = await open(request); ports.started?.(session); return session; }
                 const r = earlier.refs;
-                if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent
+                if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== profileId(request.profile) || r.folder !== request.folder
                     || (request.checkout !== undefined && r.cwdRef !== request.checkout)) throw new TerminalError("conflict","This request ID already started a different session.");
+                await protect(earlier);
                 return earlier;
             })().finally(() => pending.delete(JSON.stringify(choice)));
             pending.set(JSON.stringify(choice),task);

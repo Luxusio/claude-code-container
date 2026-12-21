@@ -8,6 +8,7 @@ import type { Finish } from "../agent/ports/host.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { createRegistry } from "../agent/application/registry.js";
 import { createEvents } from "../server/application/events.js";
 import { agentCommand, createSessions, type HostedProject } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
@@ -82,6 +83,22 @@ it("the next coordinator continues keys, relations and jobs without storing any 
     expect((await post(port,"inbox",a.key)).status).toBe(403);
 });
 
+it("makes room for new agent sessions and does not call finished work lost", () => {
+    const registry = createRegistry({id:randomUUID,now:() => 1,notify:vi.fn(),launch:() => vi.fn()});
+    const parent = registry.open("claude");
+    const child = registry.spawn(parent,"codex","work");
+    registry.close(parent);
+    for (let i=0;i<300;i++) registry.close(registry.open("claude"));
+    // The finished parent of running work is kept, so the tree stays whole.
+    expect(registry.list().map(s => s.id)).toEqual(expect.arrayContaining([parent,child]));
+    expect(registry.list()).toHaveLength(256);
+
+    const saved = {id:randomUUID(),provider:"codex" as const,phase:"completed" as const,retrieved:0,peers:[],job:true};
+    const next = createRegistry({id:randomUUID,now:() => 1,notify:vi.fn(),launch:() => vi.fn(),
+        resume:(_id,_provider,finish) => { finish(undefined,"CCC lost track"); return vi.fn(); }},[saved]);
+    expect(next.result(undefined,saved.id)).toMatchObject({phase:"completed",result:"The result text is no longer available."});
+});
+
 it("builds commands from existing adapters and refuses unclear accounts and containers", () => {
     mkdirSync(join(home,"bin"));
     writeFileSync(join(home,"bin/codex"),"",{mode:0o755});
@@ -119,6 +136,8 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect(parent).toMatchObject({status:200,project:a.id,refs:{checkouts:[a.checkouts[0].id],environment:"local",profile:"default",runtime:"shell"}});
     expect((await call("sessionStart",{...base,project:a.id,requestId})).id).toBe(parent.id);
     expect(await call("sessionStart",{...base,project:a.id,requestId,runtime:"codex"})).toMatchObject({status:409,code:"conflict"});
+    expect(await call("sessionStart",{...base,project:a.id,requestId,profile:"work"})).toMatchObject({code:"conflict"});
+    expect(await call("sessionStart",{...base,project:a.id,requestId,folder:"."})).toMatchObject({code:"conflict"});
     const child = await call("sessionStart",{...base,project:a.id,parent:parent.id,requestId:randomUUID()});
     expect(await call("sessionStart",{...base,project:b.id,parent:parent.id,requestId:randomUUID()})).toMatchObject({status:409,code:"invalid"});
     expect(await call("sessionStart",{...base,project:a.id,runtime:"claude",requestId:randomUUID()})).toMatchObject({code:"older-server"});

@@ -1,24 +1,25 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { inspectDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
-import { cccHome, runDir } from "../../home-layout.js";
+import { cccHome } from "../../home-layout.js";
 import type { SessionRecord } from "../domain/session.js";
 
 export const protocol = 1;
-export const ownerDirectory = () => join(runDir(),"pty");
+// Not in run/: that folder may be deleted, and a second owner would then be started.
+export const ownerDirectory = () => join(cccHome(),"server","pty");
 export const descriptorFile = (directory: string) => join(directory,"owner.json");
 export const journalFile = (directory: string) => join(directory,"sessions.json");
 export const lockFile = (directory: string) => join(directory,"owner.lock");
 
-const identity = z.object({pid:z.int().positive(), startToken:z.string().min(1), commandHash:z.string().min(1)});
+const identity = z.object({pid:z.int().positive(), startToken:z.string().min(1), commandHash:z.string().min(1), stable:z.string().optional()});
 const descriptor = z.object({version:z.int(), id:z.uuid(), socket:z.string().min(1), key:z.string().regex(/^[a-f0-9]{64}$/), identity});
 export type OwnerDescriptor = z.infer<typeof descriptor>;
 
 const record = z.object({
     id:z.uuid(), project:z.string().min(1), title:z.string(), mode:z.enum(["pty","pipe"]),
-    refs:z.object({checkouts:z.array(z.string()), cwdRef:z.string(), environment:z.string(), profile:z.string(), runtime:z.string(), parent:z.string().optional()}),
+    refs:z.object({checkouts:z.array(z.string()), cwdRef:z.string(), folder:z.string().optional(), environment:z.string(), profile:z.string(), runtime:z.string(), parent:z.string().optional()}),
     cwd:z.string(), cols:z.int(), rows:z.int(), pid:z.int().positive(), started:z.string().optional(), createdAt:z.number(),
     state:z.enum(["running","exited","lost","unknown"]), exitCode:z.int().optional(), completed:z.boolean(), requestId:z.uuid().optional(),
     cleanup:z.object({file:z.string(), args:z.array(z.string())}).optional(),
@@ -36,7 +37,7 @@ export function assertPrivateDirectory(directory: string) {
 export function preparePrivateDirectory(directory: string) {
     if (!existsSync(directory)) {
         mkdirSync(cccHome(),{recursive:true});
-        mkdirSync(runDir(),{recursive:true,mode:0o700});
+        mkdirSync(dirname(directory),{recursive:true,mode:0o700});
         mkdirSync(directory,{recursive:true,mode:0o700});
         if (process.platform !== "win32" && !lstatSync(directory).isSymbolicLink()) chmodSync(directory,0o700);
     }
@@ -71,6 +72,11 @@ export function removeStaleSockets(directory: string) {
     for (const name of readdirSync(directory)) if (/^[a-f0-9]{6}\.s$/.test(name)) rmSync(join(directory,name),{force:true});
 }
 
+/** The owner that wrote the journal last. */
+export function journalOwner(directory: string): string | undefined {
+    const value = readPrivate(journalFile(directory),8 * 1024 * 1024) as {owner?: string} | undefined;
+    return value?.owner;
+}
 export function readJournal(directory: string): SessionRecord[] {
     if (!existsSync(directory)) return [];
     assertPrivateDirectory(directory);

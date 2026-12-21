@@ -9,7 +9,7 @@ import { survivor } from "../../terminal/adapters/node-pty.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { agentsDirectory, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
+import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
@@ -147,9 +147,20 @@ async function become(entry: string, folder: string) {
         else for (const listener of existing) listener.call(server,req,res);
     });
 
+    // Clients of every version find coordinators in run/, which may be deleted at any time.
+    const republish = setInterval(() => {
+        for (const {root,port,coordinator:agents} of hosts.values()) if (!closing && !coordinatorIsPublished(root,agents.admin)) {
+            void folderIsServed(root).then(taken => {
+                if (closing || taken) return;
+                preparePrivateDirectory(agentsDirectory());
+                publishCoordinator(root,{port,admin:agents.admin});
+            }).catch(report);
+        }
+    },3000);
     function stop() {
         if (closing) return;
         closing = true;
+        clearInterval(republish);
         withdrawServer(id);
         for (const feature of features) void Promise.resolve().then(() => feature.stop?.()).catch(report);
         for (const {root,coordinator:agents} of hosts.values()) {

@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { z } from "zod";
+import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient, type OwnerLauncher } from "../adapters/owner-client.js";
 import { size } from "../adapters/protocol.js";
@@ -24,7 +25,14 @@ export function createTerminalService(root: string, options: {launcher?: OwnerLa
     const projects = nativeProjects();
     const owner = ownerClient(options);
     let disposed = false;
-    const folder = () => realpathSync(root);
+    const canonical = realpathSync(root);
+    /** The page belongs to this folder. If the path leads elsewhere now, it must not follow. */
+    function folder() {
+        let now: string | undefined;
+        try { now = realpathSync(canonical); } catch { /* reported below */ }
+        if (now !== canonical) throw new ProjectError("folder-missing","The folder was moved or deleted. Connect its new location.");
+        return canonical;
+    }
     /** Existing project of this folder. Listing must not register one. */
     function project() {
         const known = projects.find(folder());
@@ -50,7 +58,9 @@ export function createTerminalService(root: string, options: {launcher?: OwnerLa
             }
             if (action === "terminalStart") {
                 const {client,cols,rows,requestId} = start.parse(params);
-                const {project,checkout} = projects.open(folder());
+                const known = projects.find(folder());
+                // Only a new folder is registered here. A replaced one needs the user's decision.
+                const {project,checkout} = known ? projects.resolve(known.project.id,known.checkout.id) : projects.open(canonical);
                 return owner.call("start",{project:project.id,client,requestId,size:{cols,rows},label:"Shell",command:localShell(checkout.path),
                     refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment:"local",profile:process.env.CCC_PROFILE || "default",runtime:"shell"}},true);
             }
