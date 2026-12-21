@@ -1,5 +1,5 @@
 import type { AgentHost, Finish } from "../ports/host.js";
-import { visible, isProvider, type Notice, type SavedSession, type Session } from "../domain/session.js";
+import { visible, isProvider, type Notice, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 
 export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
     const sessions: Session[] = saved.map(s => ({...s,inbox:[],peers:s.peers.slice()}));
@@ -11,6 +11,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
         notices.unshift(item);
         return item.id;
     }
+    /** Called before an answer of the user leaves the queue, so its delivery can be recorded first. */
+    const taken = new Map<string, () => void>();
     const jobs: {id: string; cancel: () => void}[] = [];
     function lookup(caller: string | undefined, id: string) {
         const target = sessions.find(s => s.id === id);
@@ -23,12 +25,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
         sessions.push(session);
         return session;
     }
-    function send(caller: string | undefined, id: string, text: string) {
+    function send(caller: string | undefined, id: string, text: string, messageId = host.id()) {
         const target = lookup(caller, id);
         if (target.provider === "antigravity") throw new Error("Antigravity has no inbox adapter");
         if (target.phase !== "open" && target.phase !== "running") throw new Error("Session closed");
         if (!text.trim() || text.length > 8192 || target.inbox.length >= 32) throw new Error("Invalid text or inbox full");
-        const message = {id: host.id(), from: caller ?? "operator", text};
+        const message = {id: messageId, from: caller ?? "operator", text};
         target.inbox.push(message);
         host.notify(id);
         return message.id;
@@ -56,7 +58,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
     }
     return {
         saved: (): SavedSession[] => sessions.map(({id,parent,provider,phase,retrieved,peers,job,lost,inbox}) =>
-            ({id,parent,provider,phase,retrieved,peers:peers.slice(),job,lost:(lost ?? 0) + inbox.length || undefined})),
+            ({id,parent,provider,phase,retrieved,peers:peers.slice(),job,lost:(lost ?? 0) + inbox.filter(m => !taken.has(m.id)).length || undefined})),
         attention(caller: string, kind: "input" | "conflict" | "limit", text: string) {
             const s = lookup(caller, caller);
             if (s.phase !== "open" || !text.trim() || text.length > 1000) throw new Error("Use an open terminal and a short question");
@@ -69,12 +71,21 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
         notifications() {
             return notices.map(n => ({ ...n }));
         },
-        respond(id: string, reply?: string) {
+        /** Open questions that an earlier server knew. Sessions that ended meanwhile are left out. */
+        restore(earlier: Pick<Notice, "id" | "session" | "kind" | "text" | "at">[]) {
+            for (const {id,session,kind,text,at} of earlier) {
+                const s = sessions.find(item => item.id === session);
+                if (s?.phase === "open" && !notices.some(n => n.id === id)) notices.push({id,session,provider:s.provider,kind,text,at,status:"new"});
+            }
+        },
+        /** `picked` runs when the agent fetches the reply. If it throws, the reply stays queued. */
+        respond(id: string, reply?: string, picked?: () => void) {
             const notice = notices.find(n => n.id === id);
             if (!notice || notice.status !== "new") throw new Error("Notification already handled or missing");
             if (reply !== undefined) {
                 if (!["input", "conflict", "limit"].includes(notice.kind)) throw new Error("No open question");
-                send(undefined, notice.session, reply);
+                send(undefined, notice.session, reply, notice.id);
+                if (picked) taken.set(notice.id, picked);
                 notice.status = "queued";
             } else notice.status = "read";
             return { status: notice.status };
@@ -86,6 +97,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
             if (session.phase === "open") {
                 session.phase = "completed";
                 for (const item of notices) if (item.session === id && item.status === "new") item.status = "closed";
+                for (const helper of session.subagents ?? []) helper.state = "ended";
             }
             for (const other of sessions) other.peers = other.peers.filter(peer => peer !== id);
             session.peers = [];
@@ -103,6 +115,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
                 id: s.id, parent: s.parent, provider: s.provider, phase: s.phase,
                 peers: !caller || caller === s.id ? s.peers.slice() : undefined, queued: s.inbox.length, retrieved: s.retrieved,
                 ...(s.lost ? {lost: s.lost} : {}),
+                ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
             }));
         },
         spawn(caller: string | undefined, provider: string, text: string) {
@@ -122,14 +135,29 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
             } catch { finish(false, "Launch failed"); }
             return child.id;
         },
-        send,
+        /** Reported by the CLI's own hooks. An end without a known start is still a fact. */
+        subagent(caller: string, id: string, type: string, state: Subagent["state"]) {
+            const s = lookup(caller, caller), list = s.subagents ??= [];
+            const known = list.find(helper => helper.id === id);
+            if (known) known.state = state; else list.push({id, type, state});
+            const ended = list.filter(helper => helper.state === "ended");
+            const surplus = new Set(ended.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
+            s.subagents = list.filter(helper => !surplus.has(helper));
+        },
+        send: (caller: string | undefined, id: string, text: string) => send(caller, id, text),
         preview(id: string) {
             return lookup(undefined, id).inbox.slice();
         },
         inbox(id: string) {
             const target = lookup(undefined, id);
-            target.retrieved += target.inbox.length;
-            return target.inbox.splice(0);
+            const messages = target.inbox.filter(m => {
+                try { taken.get(m.id)?.(); } catch { return false; }
+                taken.delete(m.id);
+                return true;
+            });
+            target.inbox = target.inbox.filter(m => !messages.includes(m));
+            target.retrieved += messages.length;
+            return messages;
         },
         result(caller: string | undefined, id: string) {
             const s = lookup(caller, id);

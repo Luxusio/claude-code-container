@@ -1,0 +1,85 @@
+import type { AgentReports } from "../../server/presentation/feature.js";
+import { ServerError } from "../../server/adapters/errors.js";
+import type { Inbox } from "../application/index.js";
+import type { Incoming } from "../domain/index.js";
+
+type Reported = ReturnType<AgentReports["registry"]["notifications"]>[number];
+const labels = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+const kinds = {input:"question",conflict:"conflict",limit:"limit",failed:"failed",completed:"completed",cancelled:"completed"} as const;
+const titles = {input:"에서 답변을 기다립니다",conflict:"에서 충돌을 알렸습니다",limit:"에서 한도에 도달했습니다",
+    failed:" 작업이 실패했습니다",completed:" 작업이 끝났습니다",cancelled:" 작업이 취소되었습니다"};
+const asks = (kind: Reported["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
+const feature = "agent";
+/** A session ends once, whoever reports it first. */
+export const endKey = (session: string) => "ended:" + session;
+
+/** Connects the questions of running agents, which their coordinator only keeps in memory, with the stored inbox. */
+export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
+    /** Notices of the coordinators that were handled. They live as long as this server. */
+    const seen = new Set<string>();
+    const restored = new Set<string>();
+    const waiting = new Map<string,{project: string; session: string; fail(error: Error): void}>();
+    const at = (project?: string) => agents().find(a => a.project === project)?.registry;
+    const working = (project: string, session?: string) => at(project)?.list().some(s => s.id === session && (s.phase === "open" || s.phase === "running"));
+    const mine = () => inbox.list().filter(n => n.source.feature === feature);
+    const kindOf = (kind: string) => kind === "question" ? "input" as const : kind as "conflict" | "limit";
+
+    function restore({project,registry}: AgentReports) {
+        const unfinished = mine().filter(n => n.project === project && n.session && (n.state === "open" && asks(kindOf(n.kind)) || ["answered","delivering","unconfirmed"].includes(n.state)));
+        for (const n of unfinished) seen.add(n.source.id);
+        registry.restore(unfinished.filter(n => n.state === "open").map(n => ({id:n.source.id,session:n.session!,kind:kindOf(n.kind),text:n.text ?? "",at:n.at})));
+        restored.add(project);
+    }
+    function add(project: string, n: Reported) {
+        const ended = !asks(n.kind);
+        if (n.status !== "new" || ended && inbox.list().some(old => old.key === endKey(n.session))) return;
+        const incoming: Incoming = {key:ended ? endKey(n.session) : "agent:" + n.id,kind:kinds[n.kind],project,session:n.session,title:labels[n.provider] + titles[n.kind],
+            ...(n.text ? {text:n.text} : {}),...(asks(n.kind) && n.provider !== "antigravity" ? {reply:true} : {}),source:{feature,id:n.id}};
+        inbox.raise(incoming);
+    }
+    function poll() {
+        const hosted = agents();
+        if (hosted.some(host => !restored.has(host.project) || host.registry.notifications().length)) for (const host of hosted) {
+            if (!restored.has(host.project)) restore(host);
+            const reported = host.registry.notifications(), stored = new Map(mine().filter(n => n.state === "open").map(n => [n.source.id,n]));
+            for (const n of reported.reverse()) {
+                if (!seen.has(n.id)) { add(host.project,n); seen.add(n.id); }
+                // Answered through another view of the same coordinator, or the session ended.
+                else if (n.status !== "new" && asks(n.kind) && stored.has(n.id)) inbox.close(stored.get(n.id)!.key);
+            }
+            // The session ended while no server ran, so nobody closed its question.
+            for (const n of stored.values()) if (n.project === host.project && asks(kindOf(n.kind)) && !reported.some(r => r.id === n.source.id)) inbox.close(n.key);
+        }
+        for (const [id,{project,session,fail}] of waiting) if (at(project) && !working(project,session)) {
+            waiting.delete(id);
+            fail(new ServerError("gone","The session ended before it read the answer."));
+        }
+    }
+    inbox.onAnswer(feature,(answer,confirm) => new Promise<void>((done,fail) => {
+        const notice = inbox.list().find(n => n.id === answer.notice);
+        const project = notice?.project, session = notice?.session;
+        if (!notice || !project || !session) return fail(new ServerError("gone","The question no longer exists."));
+        const registry = at(project);
+        if (!registry) return fail(new Error("The coordinator of this project is not available yet."));
+        if (!working(project,session)) return fail(new ServerError("gone","The session ended before it read the answer."));
+        try {
+            // Known again after a restart. An open question is left as it is.
+            registry.restore([{id:answer.id,session,kind:kindOf(notice.kind),text:"",at:notice.at}]);
+            registry.respond(answer.id,answer.text ?? "",() => { confirm(); waiting.delete(answer.notice); done(); });
+            waiting.set(answer.notice,{project,session,fail});
+        } catch (error) { fail(error as Error); }
+    // The queue of a coordinator is lost with its server, and a pickup is stored before it happens.
+    }),() => "not-done");
+    return {
+        poll,
+        /** Keeps the coordinator from waiting for a question the user has put aside. */
+        acknowledge(project: string | undefined, id: string) {
+            try { at(project)?.respond(id); } catch { /* Already handled there. */ }
+        },
+        result: (project: string | undefined, session: string | undefined) => {
+            const registry = at(project);
+            if (!registry || !session || !registry.list().some(s => s.id === session)) return undefined;
+            return registry.result(undefined,session).result;
+        },
+    };
+}

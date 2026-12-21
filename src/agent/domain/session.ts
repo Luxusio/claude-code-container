@@ -10,6 +10,8 @@ export interface Notice {
     text: string;
     status: "new" | "read" | "queued" | "closed";
 }
+/** A helper that the CLI started inside its own process and announced itself. Never derived from output. */
+export interface Subagent { id: string; type: string; state: "running" | "ended" }
 export interface Session {
     id: string;
     parent?: string;
@@ -19,6 +21,8 @@ export interface Session {
     retrieved: number;
     peers: string[];
     result?: string;
+    /** In memory only. */
+    subagents?: Subagent[];
     /** Started by delegation. Its process belongs to the terminal owner. */
     job?: boolean;
     /** Messages that were still queued when a server ended. They are not stored. */

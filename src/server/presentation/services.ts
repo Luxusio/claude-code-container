@@ -61,12 +61,17 @@ export interface NewNotice {
     reply?: boolean;
     source: {feature: string; id: string};
 }
+export interface InboxAnswer { notice: string; id: string; choice?: string; text?: string }
 /** src/inbox */
 export interface InboxService {
     raise(notice: NewNotice): string;
     close(key: string): void;
-    /** Each answer is delivered to the named feature once, also after a restart. Throw to try again later. */
-    onAnswer(feature: string, handle: (answer: {notice: string; id: string; choice?: string; text?: string}) => Promise<void> | void): void;
+    /** Each answer is delivered to the named feature once, also after a restart. Throw to try again later.
+     *  Throw code `gone` if nobody can receive it any more, `unconfirmed` if its fate is unknown.
+     *  If the server ended while `handle` was running, `reconcile` tells whether it took effect. Without a clear
+     *  reply the user decides whether to send the answer again. `confirm` records the delivery before `handle` ends. */
+    onAnswer(feature: string, handle: (answer: InboxAnswer, confirm: () => void) => Promise<void> | void,
+        reconcile?: (answer: InboxAnswer) => Promise<"done" | "not-done" | undefined> | "done" | "not-done" | undefined): void;
 }
 
 /** src/automation */

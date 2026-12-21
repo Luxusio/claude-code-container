@@ -10,6 +10,7 @@ const secret = () => randomBytes(32).toString("hex");
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 export type Launch = (key: string, provider: Provider, prompt: string, finish: Finish, id: string, parent?: string) => () => void;
 
+const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),id:z.string().regex(/^[\w.-]{1,128}$/),type:z.string().max(200).transform(t => t.slice(0,60))});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
     port:z.int().min(1).max(65535),
@@ -100,6 +101,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return save();
             }
             if (caller && req.url === "/inbox") return reply(registry.inbox(caller));
+            if (caller && req.url === "/subagent") {
+                const {event, id, type} = subagentEvent.parse(data);
+                registry.subagent(caller, id, type, event === "SubagentStart" ? "running" : "ended");
+                return reply({});
+            }
             if (caller && req.url === "/notify") {
                 if (signals.has(caller)) throw new Error("Already subscribed");
                 res.writeHead(200, {"Content-Type": "text/event-stream"});
