@@ -1,0 +1,61 @@
+// The environments panel inside the merged page of a built server, together with the styles of every other panel.
+// Project, defaults and page are real. Container states are stand-in answers, because this check starts no Docker;
+// environment-container.mjs covers the real ones, also in this page.
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/environment-page.cjs [picture folder]
+const assert = require("node:assert/strict");
+const { join } = require("node:path");
+const { sandbox } = require("./web-support.cjs");
+const { contrast, foreign } = require("./environment-look.cjs");
+const pictures = process.argv[2];
+
+sandbox(async t => {
+    const server = await t.serve(t.folder("app"));
+    const {browser} = await t.browser();
+    const context = await browser.newContext({viewport:{width:1280,height:1000}});
+    const page = await t.page(context,server.url);
+    const id = "a".repeat(64), kept = {state:"running",id,kept:true,socket:false,outdated:false};
+    const sessions = [{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
+    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [];
+    await page.route(server.url + "/api",async route => {
+        const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
+        if (action === "environmentState") return answer(state);
+        if (action === "environmentOperation") return answer({operation:state.operation});
+        if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files:{total:3,groups:[{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]}});
+        if (action === "environmentLeft") return answer({containers:left});
+        return route.continue();
+    });
+    const section = name => page.locator(`.sections [data-section="${name}"]`), panel = page.locator(".section-panel:not([hidden])");
+    const button = name => panel.getByRole("button",{name,exact:true});
+    const refresh = async (next, more = []) => { state = {...state,sessions:[],operation:null,...next}; left = more; await button("새로 고침").click(); await page.waitForTimeout(150); };
+    async function look(name) {
+        if (pictures) await page.screenshot({path:join(pictures,name + ".png")});
+        assert.deepEqual(await contrast(page,".section-panel:not([hidden])"),[],name + " is hard to read");
+    }
+
+    // Styles of the other panels stay in the page after they were opened once.
+    await page.locator("#settings").click();
+    const names = await page.locator(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section));
+    for (const name of names) if (name !== "environments") { await section(name).click(); await page.waitForTimeout(120); }
+    for (const title of ["대시보드","Inbox","자동화","Graph"]) { await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
+    await page.locator("#settings").click();
+    await section("environments").click();
+    await panel.getByText("컨테이너 없음").waitFor();
+    await look("none");
+    await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
+    await panel.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+    await look("running");
+    await button("교체").click();
+    await panel.getByText("컨테이너를 교체할까요?").waitFor();
+    await look("replace");
+    const confirm = button("세션을 끝내고 교체");
+    await confirm.hover();
+    await look("replace-hover");
+    await button("취소").click();
+    await refresh({container:{state:"stopped",id,outdated:false},operation:{id:"x",action:"stop",state:"failed",phase:"stopping",at:1,code:"unconfirmed",message:"details"}});
+    await look("stopped");
+    assert.deepEqual(await foreign(page,".environments","env"),[],"another panel styles the class names of this one");
+    await page.setViewportSize({width:400,height:900});
+    await look("narrow");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= 400),"fits a narrow page");
+    console.log("PASS the panel is readable in the merged page, after every other panel was opened, also when hovering and in a narrow window");
+});

@@ -1,6 +1,6 @@
 # Execution environments
 
-Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/environment-container.mjs` (Docker) and `environment-panel.cjs` (Chromium).
+Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/environment-container.mjs` (Docker), `environment-page.cjs` (the panel in the merged page) and `environment-panel.cjs` (the panel alone, all its states).
 
 ## What exists
 
@@ -16,6 +16,7 @@ Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/en
 | Request | Effect |
 | --- | --- |
 | `environmentList`, `environmentChoose` | Read and save defaults. `choice: null` returns a project to the global default. |
+| `environmentReady` | Whether a session could start now, for the saved default or a given choice. Other features use `services.environments`. |
 | `environmentState` | Container, sessions, last operation, name of a mise file. About one second. |
 | `environmentOperation` | Saved progress only. Use this for polling, it does not ask Docker. |
 | `environmentReview` | What stopping or replacing ends: sessions of the page and of terminals, and files that a replacement loses. |
@@ -33,7 +34,7 @@ The writes answer at once with an operation ID. `environment.changed` reports th
 - After preparing, the process stays and holds an ordinary CCC session claim named `environment`. Other `ccc` commands therefore do not stop the container when their session ends. The process ends with the container, whoever stops it. If Docker does not answer, it keeps asking and does not leave. It uses about 100 MB, its guardian 55 MB.
 - While it holds the claim, `ccc stop` in a terminal needs `--force`.
 - Stop and replace compare the claims again under the container lock that every new session needs. Replacing stops and removes under one lock, so `changed` always means that nothing was ended.
-- A folder cannot be disconnected while its kept container runs. A deleted folder has only the CCC labels of the container left as proof. They are enough to stop it, not to replace it.
+- A folder cannot be disconnected while its kept container runs. This also holds when a working copy is cleaned up or a worktree is removed in the Git panel. A deleted folder has only the CCC labels of the container left as proof. They are enough to stop it, not to replace it.
 - If the process dies during an operation, the result is `unconfirmed`. Nothing is repeated. The container itself shows what happened.
 
 ## mise files of a project
@@ -45,6 +46,20 @@ A `mise.toml` can run code. Trust is therefore a decision of the user, made per 
 - Agents of the page ignore the files until all of them are trusted. This is necessary because `mise exec`, which starts Codex, trusts files by itself.
 - `ccc` in a terminal is different, as before: it trusts the project's files and installs the tools when it starts the container, and passes trust to its command. A container that was started that way stays trusted until it is replaced.
 - If the page started the container, a later `ccc` in a terminal does not install the tools. Run `mise install`.
+
+## Several folders in one session
+
+A Docker session sees one connected folder. A request with further folders is refused, and so is an agent that starts in a subfolder. This was a decision, for three reasons:
+
+- `ccc` in a terminal uses the same container. It accepts exactly the mounts it expects and treats any other as unsafe. It would replace a container with more folders or refuse to use it. Allowing unknown mounts there would weaken a protection.
+- Locks, session claims, disconnecting and cleaning up all find a container by its one folder. For the further folders they would not see that sessions still work there.
+- Mounts are fixed when a container is created. Connecting another folder later would need a replacement, which loses files.
+
+Two ways exist today. A Local agent can use several folders. For Docker, connect the folder that directly contains the repositories and prepare it. Git then works in all of them. The Docker check covers a folder with ordinary repositories and one with linked worktrees.
+
+A folder with both kinds side by side is refused by every `ccc` command. CCC puts a separate working copy beside its source, so that folder is mixed after a fork. Several forks for one issue therefore still need Local or one Docker session per folder.
+
+A container of a subfolder would be a separate one that the page does not list. To start an agent there, connect the subfolder itself. A shell can open in a subfolder, because it joins the container of the connected folder.
 
 ## Limits
 

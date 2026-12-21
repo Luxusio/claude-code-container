@@ -1,5 +1,6 @@
 // Real CCC server, real container launch and real Docker, in a temporary HOME.
-//   node scripts/real-tests/environment-container.mjs          (after a build)
+//   node scripts/real-tests/environment-container.mjs [picture folder]         (after a build)
+// With PW (playwright-core) and BIN (Chromium) it also looks at the panel in the real page.
 // A thin docker front in PATH isolates resource names only: the two shared CCC volumes become
 // volumes of this run, the SSH agent of this computer becomes an empty file, everything created
 // carries the label of this run, and pull, build, tag and image removal are refused. Every decision, status and
@@ -8,9 +9,11 @@ import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+const {contrast} = createRequire(import.meta.url)("./environment-look.cjs");
 const {encodeSessionClaim} = await import("../../dist/session/domain/session-claims.js");
 const {readStableProcessStart} = await import("@ccc/device-lab/device-lab-process-identity.js");
 const dist = join(process.cwd(),"dist"), run = "ccc-env-test-" + randomUUID().slice(0,8);
@@ -133,6 +136,26 @@ async function ended(child) {
     return {code:child.exitCode,text};
 }
 const inside = (...args) => docker("exec",container,...args);
+const git = (cwd, ...args) => {
+    const result = spawnSync("git",["-c","user.name=t","-c","user.email=t@example.org",...args],{cwd,env:{...env,GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"});
+    assert.equal(result.status,0,result.stderr);
+    return result.stdout.trim();
+};
+let browser;
+/** The panel as the user sees it, with the real state. */
+async function look(name, text) {
+    if (!process.env.PW) return;
+    const {chromium} = createRequire(import.meta.url)(process.env.PW);
+    browser ??= await chromium.launch({executablePath:process.env.BIN,headless:true});
+    const page = await browser.newPage({viewport:{width:1280,height:1100}});
+    await page.goto(server.url);
+    await page.locator("#settings").click();
+    await page.locator('.sections [data-section="environments"]').click();
+    await page.locator(".section-panel:not([hidden])").getByText(text).first().waitFor({timeout:20000});
+    if (process.argv[2]) await page.screenshot({path:join(process.argv[2],"docker-" + name + ".png")});
+    assert.deepEqual(await contrast(page,".section-panel:not([hidden])"),[]);
+    await page.close();
+}
 const jobs = () => spawnSync("ps",["-axo","pid=,rss=,command="],{encoding:"utf8"}).stdout.split("\n").filter(l => l.includes(dist) && !l.includes("agent serve") && !l.includes("owner-process"));
 
 try {
@@ -143,6 +166,7 @@ try {
     assert.equal(state.container.state,"none");
     assert.equal(state.mise,"mise.toml");
     assert.equal(state.newSocket,false);
+    assert.deepEqual(await server.post("environmentReady",target),{environment:"docker",profile:"default",ready:false,reason:"none"});
     const asked = Date.now();
     await server.post("environmentState",target);
     pass("no container; one state read takes " + seconds(asked));
@@ -153,6 +177,7 @@ try {
     assert.equal(operation,requestId);
     assert.equal((await server.post("environmentPrepare",{...target,requestId})).operation,requestId);
     assert.equal(await code(server.post("environmentPrepare",{...target,requestId:randomUUID()})),"busy");
+    assert.equal((await server.post("environmentReady",target)).reason,"busy");
     let done = await finish(requestId);
     state = await server.post("environmentState",target);
     assert.equal(state.container.state,"running");
@@ -161,6 +186,7 @@ try {
     assert.equal(state.container.outdated,false);
     assert.deepEqual(state.sessions,[]);
     container = state.container.id;
+    assert.equal((await server.post("environmentReady",target)).ready,true);
     const fresh = (await server.post("environmentReview",{...target,purpose:"replace"})).files;
     assert.equal(fresh.total,0,"a fresh container has nothing to lose: " + JSON.stringify(fresh));
     pass("prepared in " + seconds(since) + ", steps " + done.phases.join(" > ") + ", slowest answer meanwhile " + done.slowest + " ms");
@@ -356,6 +382,71 @@ try {
     assert.equal((await server.post("environmentState",target)).container.state,"running");
     pass("a kept container of a deleted folder blocks the disconnect, is listed and can be stopped");
 
+    // Several repositories in one session: the folder around them, with either ordinary repositories or linked worktrees.
+    const work2 = join(home,"work"), copies = join(home,"copies");
+    mkdirSync(copies);
+    for (const name of ["one","two"]) {
+        const at = join(work2,name);
+        mkdirSync(at,{recursive:true});
+        git(at,"init","-q","-b","main");
+        writeFileSync(join(at,"a.txt"),name);
+        git(at,"add",".");
+        git(at,"commit","-qm","first");
+        git(at,"worktree","add","-q","-b","side-" + name,join(copies,name));
+    }
+    const connect = async path => (await server.post("checkoutConnect",{project,path})).checkouts.find(c => c.path === path).id;
+    const source = await connect(join(work2,"one"));
+    assert.equal(await code(server.post("sessionStart",{project,checkouts:[source],environment:"docker",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24})),"unsupported");
+    for (const [path,branch] of [[work2,() => "main"],[copies,name => "side-" + name]]) {
+        target = {project,checkout:await connect(path)};
+        requestId = randomUUID();
+        await server.post("environmentPrepare",{...target,requestId});
+        await finish(requestId);
+        container = (await server.post("environmentState",target)).container.id;
+        const there = JSON.parse(docker("inspect",container))[0].Mounts.map(m => m.Destination).find(d => new RegExp("^/project/" + path.split("/").at(-1) + "-[^/]+$").test(d));
+        for (const name of ["one","two"]) {
+            assert.equal(inside("git","-C",there + "/" + name,"status","--porcelain"),"");
+            inside("sh","-c",`cd "$1" && echo in > b.txt && git add b.txt && git -c user.name=t -c user.email=t@example.org commit -qm inside`,"sh",there + "/" + name);
+            assert.equal(git(join(path,name),"log","-1","--format=%s %D"),"inside HEAD -> " + branch(name));
+            assert.equal(git(join(path,name),"status","--porcelain"),"");
+        }
+        if (path === copies) await look("running","세션이 모두 끝나도 계속 실행됩니다");
+        requestId = randomUUID();
+        await server.post("environmentStop",{...target,container,accepted:[],requestId});
+        await finish(requestId);
+    }
+    pass("the container of a folder around several repositories works in all of them, for ordinary repositories and for linked worktrees");
+    // CCC puts a working copy beside its source. Such a mixed folder is refused, as by every ccc command.
+    const {folders} = await server.post("repositoryList",{project});
+    const copy = await server.post("repositoryFork",{project,requestId:randomUUID(),repository:folders.find(f => f.checkout === source).repository,branch:"side",offline:true});
+    assert.equal(copy.path.startsWith(work2 + "/"),true,copy.path);
+    target = {project,checkout:await connect(work2)};
+    requestId = randomUUID();
+    await server.post("environmentPrepare",{...target,requestId});
+    assert.match((await finish(requestId,"failed")).message,/mixture of worktrees/);
+    assert.equal((await server.post("environmentState",target)).container.state,"stopped");
+    pass("a folder with a repository and a working copy side by side is refused and its container left alone");
+
+    // The working copy itself is prepared, then its folder is deleted by hand. Cleaning it up must not hide its container.
+    target = {project,checkout:copy.checkout};
+    requestId = randomUUID();
+    await server.post("environmentPrepare",{...target,requestId});
+    await finish(requestId);
+    rmSync(copy.path,{recursive:true});
+    const listed = (await server.post("repositoryList",{project})).folders.find(f => f.checkout === copy.checkout).copy;
+    assert.equal(await code(server.post("repositoryClean",{project,copy:listed,requestId:randomUUID()})),"environment-running");
+    const {containers:[lost]} = await server.post("environmentLeft");
+    assert.equal(lost.path,copy.path);
+    await look("left","연결이 끊긴 폴더의 컨테이너");
+    await server.post("environmentStopLeft",{name:lost.name,container:lost.container.id,accepted:[],requestId:randomUUID()});
+    await until(() => docker("inspect",lost.container.id,"--format","{{.State.Running}}") === "false","end of the lost container",60000);
+    await until(async () => !(await server.post("environmentLeft")).containers.length,"empty list");
+    await server.post("repositoryClean",{project,copy:listed,requestId:randomUUID()});
+    assert(!(await server.post("projectList")).projects[0].checkouts.some(c => c.id === copy.checkout));
+    target = shared;
+    container = (await server.post("environmentState",target)).container.id;
+    pass("cleaning up a working copy waits until its container was stopped");
+
     // Somebody else ends the container. Nothing of CCC may hold it any longer.
     docker("stop",container);
     await until(() => !jobs().length,"keeper end after an outside stop");
@@ -366,6 +457,7 @@ try {
     console.error(server?.text());
     throw error;
 } finally {
+    await browser?.close();
     for (const child of helpers) if (child.exitCode === null) child.kill("SIGTERM");
     if (server) { server.child.kill("SIGTERM"); }
     const mine = spawnSync(realDocker,["ps","-aq","--filter","label=ccc.environment.test=" + run],{encoding:"utf8"}).stdout.trim().split("\n").filter(Boolean);
