@@ -36,31 +36,35 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
                 const last = args.at(-1) as AbortSignal | StepContext | undefined;
                 const signal = last instanceof AbortSignal ? last : last && typeof last === "object" && (last as StepContext).signal instanceof AbortSignal ? (last as StepContext).signal : undefined;
                 // A step sees the settings of its extension. Values of the step itself win.
-                const sent = kind === "steps" ? args.map(a => a === last && signal ? {...last,settings:{...lifecycle.settings(extension),...(last as StepContext).settings}} : a) : args;
-                return host.invoke({kind,id,method,args:sent,signal,timeout:timeouts[method],write:writes({kind,data},method)});
+                const sent = kind === "steps" ? args.map(a => a === last && signal ? {...last,settings:{...lifecycle.settings(extension,version.revision),...(last as StepContext).settings}} : a) : args;
+                const write = writes({kind,data},method), answer = host.invoke({kind,id,method,args:sent,signal,timeout:timeouts[method],write});
+                // A write that finished without an answer is done. Whoever reads its result must not take it for a failure.
+                // A merge request has no such default: its address is the result.
+                return write && kind !== "repositoryProviders" ? answer.then(value => value && typeof value === "object" ? value : {}) : answer;
             }]));
         return {kind,id:extension + "/" + id,value:{...data,...functions,id:extension + "/" + id,extension:{id:extension,version:version.manifest.version,revision:version.revision}}};
     });
+    const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
+        // Reading it says what is wrong, for example that the folder is gone.
+        id => void renew(id,true).catch(() => undefined));
     const lifecycle: Lifecycle = createLifecycle({
         store:stateStore(),secrets,copies,parse,bind,report,now:Date.now,
         open(id,version,settings,hostEvents) {
             const {revision,manifest} = version;
             let files: string[] = [];
-            return extensionHost({id,version:manifest.version,directory:copies.directory(id,revision),main:manifest.main,settings,limits,launcher:options.launcher,events:hostEvents,
+            return extensionHost({id,data:copies.data(id),version:manifest.version,directory:copies.directory(id,revision),main:manifest.main,settings,limits,launcher:options.launcher,events:hostEvents,
                 secrets:() => Object.values(secrets.read(id)),
-                async verify() { files = (await copies.verify(id,revision)).map(f => f.path); },
+                async prepare() { files = (await copies.verify(id,revision)).map(f => f.path); await copies.prepareData(id); },
                 admit:items => admit(manifest,files,items),
                 call:(operation,input) => carryOut(manifest,operation,input)});
         },
-        follow:folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
-            // Reading it says what is wrong, for example that the folder is gone.
-            id => void renew(id,true).catch(() => undefined)),
+        follow:folders.follow,unfollow:folders.end,
         changed:id => events.publish({type:"extension.changed",data:{extension:id,running:registry.has(id)}}),
     },registry);
 
-    async function read({source}: Installed) {
+    async function read({source}: Installed, signal: AbortSignal) {
         if (source.type === "folder") { const {files} = await readFolder(source.path); return {source,files}; }
-        if (source.type === "git") { const {files,commit} = await readRepository(source.url,source.ref); return {source:{...source,commit},files}; }
+        if (source.type === "git") { const {files,commit} = await readRepository(source.url,source.ref,signal); return {source:{...source,commit},files}; }
         throw new ExtensionError("unsupported","패키지 파일로 설치했습니다. 새 파일을 선택하세요.");
     }
     const renew = (id: string, automatic = false) => lifecycle.renew(id,read,automatic ? {revision:revisionOf} : undefined);
@@ -73,22 +77,22 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
             return lifecycle.pinned(id.split("/")[0],revision).find(r => r.kind === kind && r.id === id)?.value as typeof current;
         },
         registerBuiltin(id,version,contributions) {
-            if (registry.has(id)) throw new ExtensionError("duplicate","Already registered: " + id);
-            registry.replace(id,Object.entries(contributions).flatMap(([kind,items]) => (items as {id?: string; key?: string}[]).map(item => {
+            return registry.builtin(id,Object.entries(contributions).flatMap(([kind,items]) => (items as {id?: string; key?: string}[]).map(item => {
                 const own = item.id ?? item.key!;
                 return {kind,id:own,value:{...item,id:own,extension:{id,version}}};
             })));
-            return () => registry.remove(id);
         },
         changed:registry.changed,
-        hold:lifecycle.hold,release:lifecycle.release,settings:lifecycle.settings,
+        hold:lifecycle.hold,release:lifecycle.release,settings:id => lifecycle.settings(id),
     };
+    const ended = new AbortController();
     const unsubscribe = events.subscribe(event => {
-        lifecycle.dispatch(event);
+        // The built-in listeners below hear it also while the state cannot be read.
+        try { lifecycle.dispatch(event); } catch (error) { report(error); }
         for (const listener of service.list("sessionListeners")) if (!listener.extension.revision && listener.events.includes(event.type))
-            void Promise.resolve().then(() => listener.handle(event)).catch(report);
+            void Promise.resolve().then(() => listener.handle(event,ended.signal)).catch(report);
     });
     return {service,registry,lifecycle,renew,carryOut,
-        async stop() { unsubscribe(); await lifecycle.stop(); }};
+        async stop() { unsubscribe(); ended.abort(); await lifecycle.stop(); }};
 }
 export type Extensions = ReturnType<typeof createExtensions>;

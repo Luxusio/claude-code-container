@@ -41,15 +41,14 @@ export function selectHostMcpServers(parsed: unknown): Record<string, McpServerC
     return {};
 }
 
-export function forwardHostMcpServers(mcpServers: Record<string, McpServerConfig>, hostServers: Record<string, McpServerConfig>): string[] {
+export function forwardHostMcpServers(mcpServers: Record<string, McpServerConfig>, hostServers: Record<string, McpServerConfig>, own = false): string[] {
     const forwarded: string[] = [];
     for (const [name, server] of Object.entries(hostServers)) {
         if (name === "chrome-devtools") continue;
-        if (name === "x11-display") continue;
         if (name === "device-lab") continue;
-        if (name === "lab") continue;
         if (usesRetiredX11Server(server)) continue;
-        if (name === "playwright") continue;
+        // These names of the home folder belong to the host or to earlier versions. The user of a profile may choose them freely.
+        if (!own && ["x11-display", "lab", "playwright"].includes(name)) continue;
         mcpServers[name] = processServerForContainer(name, server);
         forwarded.push(name);
     }

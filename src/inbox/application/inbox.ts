@@ -6,6 +6,8 @@ export interface InboxPorts {
     id(): string;
     /** Facts only. Never the text of a notice or an answer. */
     changed(notice: Pick<Notice, "id" | "kind" | "state" | "project" | "session">): void;
+    /** Several notices of one project were marked at once. */
+    marked(project: string | undefined, count: number): void;
     later(ms: number, task: () => void): void;
     refuse(code: string, message: string, details?: unknown): Error;
     report(error: unknown): void;
@@ -22,6 +24,8 @@ export function createInbox(ports: InboxPorts) {
     const handlers = new Map<string,{handle: Handle; reconcile?: Reconcile}>();
     const active = new Set<string>();
     const attempts = new Map<string,number>();
+    /** Answers that their receiver took, but whose delivery could not be stored yet. */
+    const taken = new Set<string>();
     let started = false;
 
     const facts = ({id,kind,state,project,session}: Notice) => ({id,kind,state,...(project ? {project} : {}),...(session ? {session} : {})});
@@ -52,6 +56,7 @@ export function createInbox(ports: InboxPorts) {
             const notice = store.read().find(n => n.id === id);
             const receiver = notice && handlers.get(notice.source.feature);
             if (!notice || !receiver || notice.state !== "answered" && notice.state !== "delivering") return;
+            if (taken.has(id)) { settle(id,"delivered"); taken.delete(id); attempts.delete(id); return; }
             const answer: Answer = {notice:id,id:notice.source.id,choice:notice.answer?.choice,text:notice.answer?.text};
             if (notice.state === "delivering") {
                 // An earlier server ended while the feature was working on this answer.
@@ -59,12 +64,14 @@ export function createInbox(ports: InboxPorts) {
                 if (known === "done") { settle(id,"delivered"); return; }
                 if (known !== "not-done") { move(id,"delivering","unconfirmed"); return; }
             } else if (!move(id,"answered","delivering")) return;
-            let confirmed = false;
+            let confirmed = false, handled = false;
             const confirm = () => { if (!confirmed) { settle(id,"delivered"); confirmed = true; attempts.delete(id); } };
-            try { await receiver.handle(answer,confirm); confirm(); }
+            try { await receiver.handle(answer,confirm); handled = true; confirm(); }
             catch (error) {
                 const code = (error as {code?: string}).code;
-                if (confirmed) throw error;
+                // Only storing it failed. Handing it over again would be a second answer.
+                if (handled && !confirmed) taken.add(id);
+                if (confirmed || handled) throw error;
                 if (code === "gone") settle(id,"undelivered");
                 else if (code === "unconfirmed") move(id,"delivering","unconfirmed");
                 else { move(id,"delivering","answered"); throw error; }
@@ -90,11 +97,11 @@ export function createInbox(ports: InboxPorts) {
                 if (same) {
                     const {id,at,revision,read,state,...before} = same;
                     if (JSON.stringify(normalized(before)) === JSON.stringify(next)) return {notice:same,news:false};
-                    for (const name of ["text","choices","reply","project","session"] as const) delete same[name];
+                    for (const name of ["text","choices","reply","project","session","origin"] as const) delete same[name];
                     Object.assign(same,next,{at:ports.now(),revision:revision + 1,read:false});
                     return {notice:same,news:true};
                 }
-                if (notices.filter(needsAnswer).length >= maximumOpen) throw refuse("limit","답변을 기다리는 알림이 너무 많습니다.");
+                if ((next.choices?.length || next.reply) && notices.filter(needsAnswer).length >= maximumOpen) throw refuse("limit","답변을 기다리는 알림이 너무 많습니다.");
                 const notice: Notice = {...next,id:ports.id(),at:ports.now(),revision:1,read:false,state:"open"};
                 notices.push(notice);
                 prune(notices);
@@ -114,7 +121,15 @@ export function createInbox(ports: InboxPorts) {
             if (state === "answered" || state === "delivering") throw refuse("changed","답변을 전달하는 중입니다.");
             return change(id,n => { if (n.state === "closed") return false; n.read = true; if (n.state === "open" || n.state === "unconfirmed") finish(n,"closed"); });
         },
-        markRead(ids: string[], read = true) { for (const id of ids) change(id,n => { if (n.read === read) return false; n.read = read; }); },
+        /** One write for all of them, so that a long list does not hold the server up. */
+        markRead(ids: string[], read = true) {
+            const wanted = new Set(ids), counts = new Map<string | undefined,number>();
+            store.update(notices => {
+                for (const n of notices) if (wanted.has(n.id) && n.read !== read) { n.read = read; counts.set(n.project,(counts.get(n.project) ?? 0) + 1); }
+                prune(notices);
+            });
+            for (const [project,count] of counts) ports.marked(project,count);
+        },
         /** The answer is stored before anything is told to the feature. Repeating the same request is safe. */
         answer(request: {id: string; request: string; revision: number; choice?: string; text?: string}) {
             const {id,choice} = request, text = request.text?.trim() || undefined;

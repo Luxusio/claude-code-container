@@ -5,6 +5,7 @@ import { copies, decodePackage, encodePackage, packageLimit, readCopy, readFolde
 import { checkRepository, readRepository } from "../adapters/git-source.js";
 import { createExtensions, type ExtensionOptions } from "../composition/extensions.js";
 import { ExtensionError, kinds, operations, pagesOf, versionOf, type Installed, type Version } from "../domain/index.js";
+import type { Registration } from "../ports/index.js";
 
 const id = z.string().min(1).max(64), revision = z.string().regex(/^[a-f0-9]{64}$/), requestId = z.uuid(), page = z.string().min(1).max(400);
 const one = {extension:id}, exact = {...one,revision};
@@ -34,17 +35,17 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
     }
     function list() {
         const {extensions:installed,holds} = lifecycle.view();
-        const contributed = (owner: string) => registry.of(owner).map(({kind,id,value}) => ({kind,id,title:(value as {title?: string}).title ?? id.slice(id.indexOf("/") + 1)}));
+        const contributed = (items: Registration[]) => items.map(({kind,id,value}) => ({kind,id,title:(value as {title?: string}).title ?? id.slice(id.indexOf("/") + 1)}));
         const owners = new Map(kinds.flatMap(kind => service.list(kind)).filter(c => !c.extension.revision).map(c => [c.extension.id,c.extension.version]));
         return {
-            builtin:[...owners].map(([id,version]) => ({id,version,contributions:contributed(id),settings:settings(id)})),
+            builtin:[...owners].map(([id,version]) => ({id,version,contributions:contributed(registry.ofBuiltin(id)),settings:settings(id)})),
             extensions:installed.map(e => {
                 const current = versionOf(e,e.active) ?? e.versions.at(-1)!, waiting = versionOf(e,e.waiting), host = e.active && lifecycle.hostFor(e.id,e.active);
                 const {name,description} = current.manifest;
-                return {id:e.id,name,description,source:e.source,follow:e.follow,active:e.active,
+                return {id:e.id,name,description,source:current.source ?? e.source,follow:e.follow,active:e.active,
                     state:!e.enabled ? "disabled" : lifecycle.isRunning(e.id) ? "running" : e.waiting ? "review" : "failed",
                     waiting:waiting && version(e,waiting),versions:[...e.versions].sort((a,b) => b.at - a.at).map(v => version(e,v)),
-                    problem:e.problem,settings:settings(e.id),contributions:contributed(e.id),output:host ? host.output() : "",
+                    problem:e.problem,settings:registry.reserved(e.id) ? [] : settings(e.id),contributions:contributed(registry.of(e.id)),output:host ? host.output() : "",
                     inUse:[...new Set(holds.filter(h => h.extension === e.id).map(h => h.holder))].length};
             }),
         };
@@ -132,8 +133,9 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                     if (found.target === "commit" && !commits.length) throw new ExtensionError("invalid","커밋을 먼저 선택하세요.");
                     const {cwd:path} = context.projects.resolve(project,checkout);
                     return context.operations.run(requestId,JSON.stringify(["extensionGitAction",project,checkout,name,commits]),async () => {
-                        const {text} = await found.run({project,checkout,path,commits,requestId},AbortSignal.timeout(5 * 60000));
-                        return {text:String(text).slice(0,20000)};
+                        // The work is done, also if the code forgot its answer. A failure here would invite a repetition.
+                        const result = await found.run({project,checkout,path,commits,requestId},AbortSignal.timeout(5 * 60000)) as {text?: unknown} | null | undefined;
+                        return {text:typeof result?.text === "string" && result.text ? result.text.slice(0,20000) : "완료했습니다."};
                     });
                 }),
         },

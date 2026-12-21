@@ -3,7 +3,7 @@ import type { EdgeKind, Graph, GraphCheckout } from "./graph.js";
 type Session = Graph["sessions"][number];
 export interface GraphView { kinds: ReadonlySet<EdgeKind>; hideEnded: boolean; search: string; projects: ReadonlyMap<string,string> }
 export interface Placed { id: string; x: number; y: number; session?: Session; checkout?: GraphCheckout; /** Shown only because a visible session came from it. */ faint: boolean }
-export interface Drawing { nodes: Placed[]; edges: {kind: EdgeKind; from: Placed; to: Placed}[]; headers: {text: string; x: number; y: number}[]; width: number; height: number; hidden: number }
+export interface Drawing { nodes: Placed[]; edges: {kind: EdgeKind; from: Placed; to: Placed; silent?: true}[]; headers: {text: string; x: number; y: number}[]; width: number; height: number; hidden: number }
 export const node = {width:176,height:48};
 const gap = {x:40,y:12,tree:22,project:46,edge:16};
 
@@ -76,7 +76,7 @@ export function layoutGraph(graph: Graph, view: GraphView): Drawing {
     }
     const edges = graph.edges.flatMap(e => {
         const from = nodes.get(e.from), to = nodes.get(e.to);
-        return view.kinds.has(e.kind) && from && to ? [{kind:e.kind,from,to}] : [];
+        return view.kinds.has(e.kind) && from && to ? [{...e,from,to}] : [];
     });
     return {nodes:[...nodes.values()],edges,headers,width:width + gap.edge,height:Math.max(0,top - gap.project + gap.edge),hidden:graph.sessions.length - [...shown.values()].filter(Boolean).length};
 }

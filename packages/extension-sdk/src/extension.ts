@@ -12,7 +12,7 @@ export type Permission =
     | "session.read"
     /** Session listeners for `session.*` */
     | "session.events"
-    /** `sessions.start` */
+    /** `sessions.start`, also with a first input for Claude or Codex in `prompt`, and further folders in `checkouts` */
     | "session.start"
     /** Runtimes and environments */
     | "session.provide"
@@ -45,7 +45,7 @@ export interface ExtensionManifest {
 
 export interface ExtensionContext {
     readonly extension: {id: string; version: string};
-    /** Current values with defaults and secrets. Read them when needed: they can change. */
+    /** Current values with defaults and secrets, of settings that are registered. Read them when needed: they can change. */
     readonly settings: Readonly<Record<string, unknown>>;
     onSettings(listener: (settings: Readonly<Record<string, unknown>>) => void): () => void;
     /** Returns the removal. Everything is removed when the extension is disabled. */

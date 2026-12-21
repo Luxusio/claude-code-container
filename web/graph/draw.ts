@@ -13,11 +13,15 @@ export const runtimes: Record<string,string> = {shell:"Shell",claude:"Claude",co
 
 type Session = Graph["sessions"][number];
 const phases: Record<string,string> = {completed:"완료",failed:"실패",cancelling:"취소하는 중",cancelled:"취소됨"};
-export function stateOf(v: Pick<Session,"state" | "phase" | "completed">): {tone: string; label: string} {
+/** The end of a terminal is not the end of a task. Only delegated work has an outcome, and only the user marks a session as done. */
+export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime">): {tone: string; label: string} {
     if (v.state === "lost") return {tone:"lost",label:"연결 유실"};
     if (v.state === "unknown" || v.phase === "unknown") return {tone:"unknown",label:"상태 미확인"};
-    if (v.phase === "cancelling" || v.state !== "running" && v.phase && phases[v.phase]) return {tone:v.phase === "failed" ? "failed" : "ended",label:phases[v.phase!]};
-    return v.state === "running" ? {tone:"running",label:"실행 중"} : {tone:"ended",label:v.completed ? "완료로 표시함" : "종료됨"};
+    if (v.phase === "cancelling" || v.job && v.state !== "running" && v.phase && phases[v.phase]) return {tone:v.phase === "failed" ? "failed" : "ended",label:phases[v.phase!]};
+    if (v.state === "running") return {tone:"running",label:"실행 중"};
+    if (v.completed) return {tone:"ended",label:"완료로 표시함"};
+    // A shell passes on the result of its last command, and Ctrl+C ends a CLI on purpose.
+    return v.exitCode && v.exitCode !== 130 && v.runtime !== "shell" ? {tone:"failed",label:"오류로 종료됨"} : {tone:"ended",label:"종료됨"};
 }
 const colors: Record<string,string> = {running:"#7acda2",failed:"#ff9185",lost:"#ff9185",unknown:"#e6be61",ended:"#87878c"};
 export const helpersOf = (v: Session) => {
@@ -25,7 +29,7 @@ export const helpersOf = (v: Session) => {
     return v.subagents?.length ? "보조 " + (running ? running + "개 실행 중" : v.subagents.length + "개 종료") : "";
 };
 
-function edge({kind,from,to}: Drawing["edges"][number]) {
+function edge({kind,from,to,silent}: Drawing["edges"][number]) {
     const w = node.width, y1 = from.y + node.height / 2, y2 = to.y + node.height / 2;
     const beside = to.x > from.x + w;
     const x1 = beside ? from.x + w : from.x, x2 = beside || to.x + w > from.x ? to.x : to.x + w;
@@ -36,7 +40,7 @@ function edge({kind,from,to}: Drawing["edges"][number]) {
         const bend = beside ? (x2 - x1) / 2 : -46, bow = beside && Math.abs(y1 - y2) < w / 4 ? 46 : 0;
         d = `M${x1} ${y1}C${x1 + bend} ${y1 + bow} ${x2 + (beside ? -bend : -46)} ${y2 + bow} ${x2} ${y2}`;
     }
-    return s("path",{class:"edge " + kind,d,"data-from":from.id,"data-to":to.id});
+    return s("path",{class:"edge " + kind + (silent ? " silent" : ""),d,"data-from":from.id,"data-to":to.id});
 }
 function box(item: Placed) {
     const {session,checkout} = item, state = session && stateOf(session);

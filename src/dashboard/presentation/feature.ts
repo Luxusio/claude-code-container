@@ -19,7 +19,9 @@ export const createDashboardFeature: FeatureFactory = context => {
     services.extensions?.registerBuiltin("ccc.dashboard",CLI_VERSION,{widgets:builtinWidgets.flatMap(({source,...w}) => "automation" in source ? [] : [{...w,source}])});
 
     function widgets(): (WidgetInfo & {extension?: string; revision?: string; available: boolean})[] {
-        const own = builtinWidgets.map(w => ({...w,available:w.id === "ccc.issues" ? Boolean(services.extensions?.list("issueTrackers").length) : w.id === "ccc.action" || w.id === "ccc.automationRuns" ? Boolean(services.automations) : true}));
+        // Offered only if the feature behind it can answer.
+        const needs: Record<string,unknown> = {"ccc.issues":services.extensions?.list("issueTrackers").length,"ccc.action":services.automations?.rules,"ccc.automationRuns":services.automations?.runs};
+        const own = builtinWidgets.map(w => ({...w,available:!(w.id in needs) || Boolean(needs[w.id])}));
         const added = (services.extensions?.list("widgets") ?? []).filter(w => w.extension.id !== "ccc.dashboard" && !own.some(o => o.id === w.id))
             // A query of an extension widget belongs to that extension. It never names a request of this server.
             .map(({id,title,minimum,settings,source,extension}) => ({id,title,minimum,settings,source,extension:extension.id,revision:(extension as {revision?: string}).revision,available:true}));

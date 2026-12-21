@@ -1,9 +1,15 @@
+const informs = (args: readonly string[]) => args.some(arg => ["--version", "-v", "--help", "-h"].includes(arg));
+/** These commands change the profile itself. They need its own folder, not one of a session. */
+export const administers = (args: readonly string[]) => args.some(arg => ["auth", "login", "logout", "setup-token", "update", "mcp", "plugin", "doctor", "help"].includes(arg));
+
+export const needsLogin = (args: readonly string[]) => !informs(args) && !administers(args);
+
 export function sessionPool(tool: string, args: readonly string[], env: Readonly<Record<string, string | undefined>>) {
     if (env.CCC_PROFILE || (tool !== "claude" && tool !== "codex" && tool !== "agy")) return;
     const pool = tool === "agy" ? env.CCC_AGY_ACCOUNTS : tool === "claude" ? env.CCC_CLAUDE_ACCOUNTS : env.CCC_CODEX_ACCOUNTS;
-    if (!pool || args.some(arg => ["--version", "-v", "--help", "-h"].includes(arg))) return;
+    if (!pool || informs(args)) return;
     if (tool === "agy" && args[0] === "login" && args.includes("--status")) return { tool, pool } as const;
-    if (args.some(arg => ["auth", "login", "logout", "setup-token", "update", "mcp", "plugin", "doctor", "help"].includes(arg))) return;
+    if (administers(args)) return;
     return { tool, pool } as const;
 }
 
@@ -23,6 +29,8 @@ export function sessionClaudeState(profile: unknown): Record<string, unknown> {
 /** Internal hand-over from the server to the `ccc` process of one session. Carries no credential. */
 export interface SessionAccount { tool: "claude" | "codex" | "agy"; identity: string; sources: string[] }
 export const sessionAccountVariable = "CCC_SESSION_ACCOUNT";
+/** Value for a session in which the user signs in to the profile itself. No pool and no connected account applies. */
+export const ownLogin = "own";
 export const formatSessionAccount = ({tool,identity,sources}: SessionAccount) => [tool,identity,sources.join(",")].join(":");
 export function parseSessionAccount(value: string | undefined): SessionAccount | undefined {
     if (value === undefined) return;

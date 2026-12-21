@@ -1,8 +1,9 @@
 import { join } from "node:path";
-import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
+import { profileClaudeDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
 import type { Quota, Provider } from "../domain/quota.js";
 import { profileLogin } from "./account-routing.js";
+import { keptLogin, mountedCodexFile, mountedLogin } from "./kept-login.js";
 import { nativeLoginHost, readAntigravityUsage, readLogin, type LoginHost } from "./login.js";
 import { readProfileJson } from "./private-file.js";
 import { windowsFrom } from "./quota-response.js";
@@ -16,18 +17,19 @@ export async function quota(provider: Provider, profile: string, host: LoginHost
         let data: unknown;
         if (provider === "agy" && profile !== "mac") return { ...row, state: "unsupported" };
         let payload;
-        if (profile === "mac") {
+        const kept = provider === "codex" && profile !== "mac" ? keptLogin(profile) : undefined;
+        if (profile === "mac" || (kept && (expected === undefined ? !mountedLogin(profile) : kept.identity === expected))) {
             // An expired token is not a missing login. Renew it like a session would.
-            const mac = await readLogin(provider, expected, ["mac"], host);
-            if (mac.state !== "ready") return { ...row, state: mac.state === "expired" ? "failed" : "login" };
-            payload = JSON.parse(mac.login.payload);
+            const held = await readLogin(provider, expected, [profile], host);
+            if (held.state !== "ready") return { ...row, state: held.state === "expired" ? "failed" : "login" };
+            payload = JSON.parse(held.login.payload);
         }
         // The CLI in the container renews this login when it is used next. Until then its usage is unknown.
         else if ((profileLogin(provider, profile)?.expiresAt ?? Infinity) <= Date.now()) return row;
         if (provider === "agy") data = await readAntigravityUsage(host);
         else {
             const claude = provider === "claude";
-            const auth = payload ?? readProfileJson(claude ? join(profileClaudeDir(profile), ".credentials.json") : join(profileCodexDir(profile), "auth.json"));
+            const auth = payload ?? (claude ? readProfileJson(join(profileClaudeDir(profile), ".credentials.json")) : mountedCodexFile(profile));
             const token = claude ? auth?.claudeAiOauth?.accessToken : auth?.tokens?.access_token;
             if (typeof token !== "string" || !token) return { ...row, state: "login" };
             const headers: Record<string,string> = { Authorization: "Bearer " + token, Accept: "application/json" };

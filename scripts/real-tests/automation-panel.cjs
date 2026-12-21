@@ -96,6 +96,33 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         // The end of the session reaches the open page without a click.
         await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
         await shot("done");
+        // A rule for every project asks for one at the start. Its end reaches the Inbox only because the rule says so.
+        await click("새 자동화");
+        await page.waitForFunction(() => document.querySelector("[aria-label='자동화 이름']")?.value === "새 자동화");
+        await page.getByLabel("자동화 이름").fill("모든 프로젝트용");
+        await page.getByLabel("프로젝트",{exact:true}).selectOption("");
+        await page.getByLabel("시작 조건").selectOption("webhook");
+        await addStep("session.start");
+        await page.getByLabel("도구 *",{exact:true}).selectOption("shell");
+        await page.getByLabel("실행 환경 *",{exact:true}).selectOption("local");
+        await click("적용하고 켜기");
+        await page.getByText("이 단계에는 프로젝트가 필요합니다.",{exact:false}).first().waitFor();
+        await page.getByLabel("시작 조건").selectOption("event");
+        await page.getByLabel("이벤트",{exact:true}).selectOption("git.changed");
+        await page.getByText("30초마다 확인합니다",{exact:false}).waitFor();
+        await page.getByLabel("시작 조건").selectOption("manual");
+        await page.getByLabel("완료 알림").check();
+        await click("적용하고 켜기");
+        const place = page.getByLabel("시작할 프로젝트");
+        await place.waitFor();
+        await click("직접 시작");
+        await page.waitForFunction(() => window.said.at(-1) === "시작할 프로젝트를 선택하세요.");
+        await place.selectOption({index:1});
+        await click("직접 시작");
+        await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+        await page.getByText("작업 폴더",{exact:false}).first().waitFor();
+        assert.deepEqual((await api("inboxList",{})).notices.filter(n => n.kind === "completed").map(n => n.title),["모든 프로젝트용"]);
+        await shot("project");
         await page.setViewportSize({width:380,height:760});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector(".auto-main").scrollWidth <= document.querySelector(".auto-main").clientWidth + 1),"fits a narrow window");
         await shot("narrow");

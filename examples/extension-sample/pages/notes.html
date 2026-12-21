@@ -14,7 +14,7 @@
         try {
             const [notes,projects] = await Promise.all([ccc.query("summary"),ccc.query("projects.list")]);
             const names = new Map(projects.map(p => [p.id,p.name]));
-            summary.textContent = notes.prefix + " " + notes.version + " · 끝난 세션 " + notes.ended.length + "개";
+            summary.textContent = notes.prefix + " " + notes.version + " · 끝난 세션 " + notes.count + "개";
             sessions.replaceChildren(...notes.ended.map(e => {
                 const item = document.createElement("li");
                 item.textContent = (names.get(e.project) ?? "프로젝트") + " · " + new Date(e.at).toLocaleTimeString("ko-KR");
@@ -23,7 +23,8 @@
         } catch (error) { summary.textContent = error.message; }
     }
     // Also called when the page becomes visible or a session starts or ends.
-    ccc.onRefresh(draw);
+    // The extension hears of it at the same moment, so look once more after it had time to note it.
+    ccc.onRefresh(() => { draw(); setTimeout(draw,1000); });
     draw();
 </script>
 </html>

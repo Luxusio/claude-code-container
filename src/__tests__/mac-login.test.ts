@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -63,6 +63,52 @@ it("runs two accounts in one profile at the same time", async () => {
     second.dispose();
 });
 
+it("applies every setting of the profile, and none of its logins or caches", async () => {
+    logins.codex("mac","A",Date.now() + hour);
+    logins.claude("A",Date.now() + hour);
+    const fill = (folder: string, names: string[]) => { mkdirSync(folder,{recursive:true}); for (const name of names) writeFileSync(join(folder,name),name); };
+    fill(box.path("/home/ccc/.codex"),["auth.json","config.toml","hooks.json","AGENTS.override.md","state_5.sqlite","models_cache.json","installation_id"]);
+    fill(box.path("/home/ccc/.codex/rules"),["default.rules"]);
+    const first = await stageLogin({...codex("A"),shared:true},"container",box.runner,logins.host), session = folder(first);
+    for (const name of ["hooks.json","AGENTS.override.md","rules/default.rules"]) expect(existsSync(join(session,name)),name).toBe(true);
+    for (const name of ["state_5.sqlite","models_cache.json","installation_id"]) expect(existsSync(join(session,name)),name).toBe(false);
+    expect(readFileSync(join(session,"auth.json"),"utf8")).toContain("access_token");
+    fill(box.path("/home/ccc/.claude"),[".credentials.json","settings.json","statusline.sh","policy-limits.json"]);
+    fill(box.path("/home/ccc/.claude/output-styles"),["short.md"]);
+    logins.claudeProfile("work","own",Date.now() + hour);
+    const second = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
+    expect(readdirSync(folder(second)).sort()).toEqual([".claude.json",".credentials.json","CLAUDE.md","agents","commands","output-styles","plugins","projects","rules","settings.json","skills","statusline.sh"].sort());
+    expect(readFileSync(join(folder(second),".credentials.json"),"utf8")).toContain("access-of-A");
+    first.dispose(); second.dispose();
+});
+
+it("gives Antigravity the settings of the profile and its own login", async () => {
+    const security = join(home,"bin/agy-login");
+    writeFileSync(security,"#!/bin/sh\necho '" + JSON.stringify({token:{access_token:"access-agy",refresh_token:"refresh-agy",token_type:"Bearer",expiry:new Date(Date.now() + hour).toISOString()},id_token_email:"a@example.invalid"}) + "'",{mode:0o700});
+    const gemini = box.path("/home/ccc/.gemini");
+    mkdirSync(join(gemini,"antigravity-cli"),{recursive:true}); mkdirSync(box.path("/home/ccc/.agents"),{recursive:true});
+    for (const name of ["settings.json","GEMINI.md","oauth_creds.json","google_accounts.json","antigravity-cli/settings.json","antigravity-cli/antigravity-oauth-token"]) writeFileSync(join(gemini,name),name);
+    const staged = await stageLogin({tool:"agy",identity:loginIdentity("a@example.invalid","agy"),shared:true},"container",box.runner,{...logins.host,security}), session = folder(staged);
+    for (const name of [".gemini/settings.json",".gemini/GEMINI.md",".gemini/antigravity-cli/settings.json",".agents"]) expect(existsSync(join(session,name)),name).toBe(true);
+    for (const name of [".gemini/oauth_creds.json",".gemini/google_accounts.json"]) expect(existsSync(join(session,name)),name).toBe(false);
+    expect(readFileSync(join(session,".gemini/antigravity-cli/antigravity-oauth-token"),"utf8")).toContain("access-agy");
+    expect(readFileSync(join(session,".gemini/antigravity-cli/antigravity-oauth-token"),"utf8")).not.toContain("refresh-agy");
+    staged.dispose();
+    expect(existsSync(session)).toBe(false);
+});
+
+it("keeps only the login in shared memory and removes what a stopped container left behind", async () => {
+    logins.codex("mac","A",Date.now() + hour);
+    const left = box.path("/home/ccc/.ccc-session-00000000-0000-4000-8000-000000000000");
+    mkdirSync(left);
+    const staged = await stageLogin({...codex("A"),shared:true},"container",box.runner,logins.host), memory = join(home,"box/dev/shm");
+    expect(existsSync(left)).toBe(false);
+    writeFileSync(join(folder(staged),"logs_1.sqlite"),"much");
+    expect(readdirSync(memory).flatMap(name => readdirSync(join(memory,name)))).toEqual(["credential"]);
+    staged.dispose();
+    expect(readdirSync(memory)).toEqual([]);
+});
+
 it("delivers a renewed login to the running session and never switches its account", async () => {
     vi.useFakeTimers({toFake:["setInterval","clearInterval"]});
     const warn = vi.spyOn(console,"error").mockImplementation(() => {});
@@ -70,9 +116,13 @@ it("delivers a renewed login to the running session and never switches its accou
     const staged = await stageLogin(claude("A"),"container",box.runner,logins.host);
     const token = () => JSON.parse(readFileSync(join(folder(staged),".credentials.json"),"utf8")).claudeAiOauth.accessToken;
     expect(token()).toBe("access-of-A");
+    // Some programs replace a file instead of writing to it.
+    rmSync(join(folder(staged),".credentials.json"));
+    writeFileSync(join(folder(staged),".credentials.json"),readFileSync(join(home,"keychain.json")));
     logins.claude("A",Date.now() + 60_000);
     vi.advanceTimersByTime(60_000);
     await vi.waitFor(() => expect(token()).toMatch(/^access-\d/));
+    expect(lstatSync(join(folder(staged),".credentials.json")).isSymbolicLink()).toBe(true);
     expect(logins.refreshes).toHaveLength(1);
     const kept = token();
     logins.claude("B",Date.now() + hour);

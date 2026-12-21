@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkFiles, ExtensionError, limits, type SourceFile } from "../domain/index.js";
@@ -27,7 +27,7 @@ function git(directory: string, args: string[], input: string | undefined, most:
         const chunks: Buffer[] = [];
         let size = 0, errors = "", failure: Error | undefined;
         const kill = (error: Error) => { failure ??= error; try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid!,"SIGKILL"); } catch { /* already gone */ } };
-        const cancel = () => kill(new ExtensionError("timeout","저장소에서 제시간에 응답이 오지 않았습니다."));
+        const cancel = () => kill(signal.reason instanceof ExtensionError ? signal.reason : new ExtensionError("timeout","저장소에서 제시간에 응답이 오지 않았습니다."));
         signal.addEventListener("abort",cancel,{once:true});
         if (signal.aborted) cancel();
         child.stdout.on("data",(chunk: Buffer) => { size += chunk.length; if (size > most) kill(new ExtensionError("package-too-large","저장소의 파일이 너무 큽니다.")); else chunks.push(chunk); });
@@ -45,16 +45,26 @@ function git(directory: string, args: string[], input: string | undefined, most:
     });
 }
 
+async function packed(directory: string) {
+    const folder = join(directory,"objects","pack");
+    const sizes = await Promise.all((await readdir(folder)).map(async name => (await stat(join(folder,name)).catch(() => undefined))?.size ?? 0));
+    return sizes.reduce((sum,size) => sum + size,0);
+}
 /** Fetches one commit into a temporary bare repository and reads its files straight from there.
  *  Nothing is checked out, so no hook, filter, submodule or LFS command of the repository can run. */
-export async function readRepository(url: string, ref?: string, timeout = 120000): Promise<{files: SourceFile[]; commit: string}> {
+export async function readRepository(url: string, ref?: string, cancelled?: AbortSignal, timeout = 120000): Promise<{files: SourceFile[]; commit: string}> {
     checkRepository(url,ref);
     const directory = await mkdtemp(join(tmpdir(),"ccc-extension-"));
-    const signal = AbortSignal.timeout(timeout);
+    const large = new AbortController(), signal = AbortSignal.any([AbortSignal.timeout(timeout),large.signal,...(cancelled ? [cancelled] : [])]);
+    // Git itself has no limit for a fetch. The files are compressed in there, so this much cannot fit anyway.
+    const size = setInterval(() => void packed(directory).then(bytes => {
+        if (bytes > limits.bytes + 5 * 1024 * 1024) large.abort(new ExtensionError("package-too-large","저장소의 파일이 너무 큽니다. 20MB까지 설치할 수 있습니다."));
+    }).catch(() => undefined /* not there yet */),50);
     const run = (args: string[], input?: string, most = 4 * 1024 * 1024) => git(directory,args,input,most,signal);
     try {
         await run(["init","--quiet","--bare","--template=","."]);
-        await run(["fetch","--quiet","--depth=1","--no-tags","--end-of-options",url,ref ?? "HEAD"]);
+        await run(["-c","fetch.unpackLimit=1","fetch","--quiet","--depth=1","--no-tags","--end-of-options",url,ref ?? "HEAD"]);
+        clearInterval(size);
         const commit = (await run(["rev-parse","--verify","FETCH_HEAD^{commit}"])).toString("utf8").trim();
         const entries = (await run(["ls-tree","-r","-z","-l","--full-tree",commit])).toString("utf8").split("\0").filter(Boolean).map(line => {
             const found = /^(\d{6}) (\w+) ([a-f0-9]+) +(\d+|-)\t([\s\S]+)$/.exec(line);
@@ -71,5 +81,5 @@ export async function readRepository(url: string, ref?: string, timeout = 120000
             return {path,bytes:data.subarray(start,start + size)};
         });
         return {files,commit};
-    } finally { await rm(directory,{recursive:true,force:true}); }
+    } finally { clearInterval(size); await rm(directory,{recursive:true,force:true}); }
 }

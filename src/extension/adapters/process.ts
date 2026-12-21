@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ExtensionError, type Described } from "../domain/index.js";
-import { fromExtension, lines, readContributions, type ToExtension } from "./protocol.js";
+import type { Stored } from "../ports/index.js";
+import { fromExtension, lineLimit, lines, readContributions, type ToExtension } from "./protocol.js";
 
 /** The code of the extension threw it, so the outcome is known. */
 export class AnsweredError extends ExtensionError {}
@@ -17,16 +18,22 @@ export const defaultLimits = {
     /** Messages and printed bytes per second. */
     messages:1000, bytes:8 * 1024 * 1024,
     calls:64,
+    /** Changed registrations and reported problems per minute. The server stores and shows each one. All 200 possible contributions may arrive one by one. */
+    changes:220,
+    /** Time a session listener has for one event. */
+    event:10000,
     /** Waits before the restarts that are tried within ten minutes. */
     restart:[500,3000,15000],
 };
 export type Limits = typeof defaultLimits;
 export interface ProcessOptions {
     directory: string;
+    /** Private folder for the data of the extension. Relative paths of its code lead there. */
+    data: string;
     main: string;
     id: string;
     version: string;
-    settings: Record<string,unknown>;
+    settings: Stored;
     launcher?: Launcher;
     limits: Limits;
     admit(items: Described[]): Described[];
@@ -46,7 +53,7 @@ function environment() {
 /** One process. It is ended for a wrong protocol, too many messages, or no sign of life. */
 export function extensionProcess(options: ProcessOptions) {
     const {limits} = options, {command,args} = options.launcher ?? defaultLauncher();
-    const child = spawn(command,args,{cwd:options.directory,env:environment(),stdio:["ignore","pipe","pipe","pipe"],detached:process.platform !== "win32",windowsHide:true});
+    const child = spawn(command,args,{cwd:options.data,env:environment(),stdio:["ignore","pipe","pipe","pipe"],detached:process.platform !== "win32",windowsHide:true});
     const pipe = child.stdio[3] as Socket;
     const pending = new Map<number,{resolve(value: unknown): void; reject(error: Error): void; late?: NodeJS.Timeout; given?: boolean}>();
     const emitters = new Map<number,(event: {id: string; data: unknown}) => void>();
@@ -67,14 +74,27 @@ export function extensionProcess(options: ProcessOptions) {
         mute();
         signal();
     }
-    const send = (message: ToExtension) => { if (!closed && !pipe.destroyed) pipe.write(JSON.stringify(message) + "\n"); };
+    /** The other side ends itself at a line that is too long, so such a line is never sent. */
+    const send = (message: ToExtension) => {
+        const line = JSON.stringify(message);
+        if (Buffer.byteLength(line) > lineLimit) throw new ExtensionError("too-large","보낼 값이 너무 큽니다. 1MB까지 보낼 수 있습니다.");
+        if (!closed && !pipe.destroyed) pipe.write(line + "\n");
+    };
 
     // Counted for everything that comes in, before it is looked at.
-    let messages = 0, bytes = 0;
-    const second = setInterval(() => { messages = 0; bytes = 0; },1000);
+    let messages = 0, bytes = 0, second = 0, changes = 0, minute = 0;
     const count = (size: number, message = 0) => {
+        const now = Date.now();
+        if (Math.abs(now - second) >= 1000) { second = now; messages = bytes = 0; }
         messages += message; bytes += size;
         if (messages > limits.messages || bytes > limits.bytes) kill("flood","메시지를 너무 많이 보내 종료했습니다.");
+    };
+    const tooManyChanges = () => {
+        const now = Date.now();
+        if (Math.abs(now - minute) >= 60000) { minute = now; changes = 0; }
+        if (++changes <= limits.changes) return false;
+        kill("flood","등록 정보나 오류를 너무 자주 바꿔 종료했습니다.");
+        return true;
     };
     const activation = setTimeout(() => kill("activation-timeout",limits.activate / 1000 + "초 안에 시작을 마치지 못했습니다."),limits.activate);
     const life = setInterval(() => {
@@ -83,7 +103,7 @@ export function extensionProcess(options: ProcessOptions) {
         waiting = true;
         send({t:"ping"});
     },limits.ping);
-    for (const timer of [second,life]) timer.unref();
+    life.unref();
 
     const mute = lines(pipe,value => {
         count(0,1);
@@ -96,8 +116,9 @@ export function extensionProcess(options: ProcessOptions) {
             case "failed": reason = {code:"activation-failed",message:message.message}; signal(); break;
             // It ends itself now. Remember why.
             case "fatal": reason = {code:"crashed",message:"처리하지 않은 오류로 끝났습니다: " + message.message + "."}; break;
-            case "problem": options.problem(message.message); break;
+            case "problem": if (!tooManyChanges()) options.problem(message.message); break;
             case "ready": case "contributions": {
+                if (message.t === "contributions" && tooManyChanges()) return;
                 let items;
                 try { items = options.admit(readContributions(message.contributions)); }
                 catch (error) { return kill((error as ExtensionError).code ?? "contribution-refused",(error as Error).message); }
@@ -112,16 +133,15 @@ export function extensionProcess(options: ProcessOptions) {
                 pending.delete(message.n);
                 clearTimeout(call.late);
                 if (message.ok) call.resolve(message.value);
-                else call.reject(new AnsweredError(message.error?.code ?? "extension-error",message.error?.message ?? "알 수 없는 오류"));
+                else call.reject(new (message.finished ? ExtensionError : AnsweredError)(message.error?.code ?? "extension-error",message.error?.message ?? "알 수 없는 오류"));
                 break;
             }
             case "call": {
                 const {n,operation,input} = message;
-                const answer = (result: {ok: true; value: unknown} | {ok: false; error: {code?: string; message: string}}) => send({t:"result",n,...result});
-                if (answering >= limits.calls) return answer({ok:false,error:{code:"busy",message:"동시에 처리할 수 있는 요청 수를 넘었습니다."}});
+                const refuse = ({code,message}: {code?: string; message: string}) => send({t:"result",n,ok:false,error:{code,message}});
+                if (answering >= limits.calls) return refuse({code:"busy",message:"동시에 처리할 수 있는 요청 수를 넘었습니다."});
                 answering++;
-                options.call(operation,input).then(value => answer({ok:true,value}),
-                    (error: Error & {code?: string}) => answer({ok:false,error:{code:error.code,message:error.message}})).finally(() => { answering--; });
+                options.call(operation,input).then(value => send({t:"result",n,ok:true,value})).catch(refuse).finally(() => { answering--; });
                 break;
             }
             case "emit": emitters.get(message.n)?.({id:message.event.id,data:message.event.data});
@@ -134,7 +154,7 @@ export function extensionProcess(options: ProcessOptions) {
     function finish(exit: string) {
         if (closed) return;
         closed = true;
-        clearInterval(second); clearInterval(life); clearTimeout(activation);
+        clearInterval(life); clearTimeout(activation);
         // Programs it started belong to it.
         signal();
         const why = reason ?? {code:"crashed",message:"프로세스가 예기치 않게 끝났습니다" + exit + "."};
@@ -153,31 +173,32 @@ export function extensionProcess(options: ProcessOptions) {
 
     return {
         started,exited,pid:child.pid,
-        /** Rejects as soon as it is cancelled. Code that ignores the cancellation is ended. */
-        invoke(kind: string, id: string, method: string, args: unknown[], cancelled: AbortSignal) {
+        /** Rejects as soon as it is cancelled. Code that ignores the cancellation is ended, or with `lenient` only its late answer is dropped. */
+        invoke(kind: string, id: string, method: string, args: unknown[], cancelled: AbortSignal, lenient = false) {
             return new Promise<unknown>((resolve,reject) => {
                 if (closed || reason) return reject(new ExtensionError("extension-stopped","Extension이 실행 중이 아닙니다."));
                 if (pending.size >= limits.calls) return reject(new ExtensionError("busy","Extension이 처리 중인 요청이 너무 많습니다."));
                 const n = ++next;
+                send({t:"invoke",n,kind,id,method,args}); // Nothing is pending yet if this refuses the size.
                 const cancel = () => {
                     const call = pending.get(n);
                     if (!call) return;
                     reject(cancelled.reason as Error);
                     send({t:"cancel",n});
-                    call.late = setTimeout(() => kill("cancel-ignored","취소 요청을 따르지 않아 종료했습니다."),limits.grace);
+                    call.late = setTimeout(() => { if (lenient) pending.delete(n); else kill("cancel-ignored","취소 요청을 따르지 않아 종료했습니다."); },limits.grace);
                 };
                 pending.set(n,{resolve(value) { cancelled.removeEventListener("abort",cancel); resolve(value); },reject(error) { cancelled.removeEventListener("abort",cancel); reject(error); }});
                 cancelled.addEventListener("abort",cancel,{once:true});
-                send({t:"invoke",n,kind,id,method,args});
             });
         },
         watch(id: string, settings: unknown, emit: (event: {id: string; data: unknown}) => void) {
             const n = ++next;
+            try { send({t:"watch",n,id,settings}); }
+            catch (error) { options.problem("시작 조건 " + id + ": " + (error as Error).message); return () => undefined; }
             emitters.set(n,emit);
-            send({t:"watch",n,id,settings});
             return () => { if (emitters.delete(n)) send({t:"cancel",n}); };
         },
-        configure(settings: object) { send({t:"settings",settings}); },
+        configure(settings: Stored) { send({t:"settings",settings}); },
         busy:() => pending.size > 0 || answering > 0,
         async stop() {
             stopping = true;

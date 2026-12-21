@@ -3,7 +3,9 @@
 import { createHash } from "node:crypto";
 import { reserveAccount } from "./credentials/adapters/account-routing.js";
 import { readLogin } from "./credentials/adapters/login.js";
-import { parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
+import { forgetProfile } from "./account/adapters/forget.js";
+import { hostLoginOf } from "./credentials/adapters/kept-login.js";
+import { ownLogin, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { preparedContainerPorts } from "./environment/composition/prepared-container.js";
 import { preparedContainerVariable } from "./environment/domain/environment.js";
@@ -378,14 +380,15 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
     const prepared = process.env[preparedContainerVariable];
     delete process.env[preparedContainerVariable];
     // The CCC server already chose and counts the account of this session.
-    const chosen = parseSessionAccount(process.env[sessionAccountVariable]);
+    const given = process.env[sessionAccountVariable];
     delete process.env[sessionAccountVariable];
+    const chosen = given === ownLogin ? undefined : parseSessionAccount(given);
     if (chosen) {
         if (options.tool?.name !== chosen.tool) throw new Error("The chosen account belongs to another CLI. Start the session again.");
         options.macLogin = { ...chosen, shared: true, profile };
         options.routed = true;
     }
-    const selection = !chosen && options.tool && cmd !== options.tool.updateCommand
+    const selection = given === undefined && options.tool && cmd !== options.tool.updateCommand
         ? sessionPool(options.tool.name, cmd.slice(1), process.env) : undefined;
     const lease = selection && await reserveAccount(selection.tool, selection.pool, async () => {
         const mac = await readLogin(selection.tool);
@@ -403,6 +406,13 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
             }
             options.routed = true;
             console.error(`[ccc] ${selection.tool} account: ${lease.name}`);
+        }
+        // The host renews the login of this profile, so its container does not have one.
+        const held = given === undefined && !options.macLogin && cmd !== options.tool?.updateCommand
+            ? hostLoginOf(profile ?? DEFAULT_PROFILE_NAME, options.tool?.name, cmd.slice(1)) : undefined;
+        if (held) {
+            options.macLogin = { ...held, shared: true, profile };
+            options.routed = true;
         }
         const command = prepared ? createContainerExec(preparedContainerPorts(containerExecPorts, lease ? undefined : prepared)) : containerExec;
         status = await runWithNativeRuntimeInvocation(invocation, () => command.exec(projectPath, cmd, options, profile));
@@ -1257,6 +1267,8 @@ export async function main(): Promise<void> {
                         console.error(`Error: Profile "${name}" already exists.`);
                         process.exit(1);
                     }
+                    // The folder of an earlier profile of this name may have been deleted by hand.
+                    forgetProfile(name);
                     createProfile(name, BUILTIN_PROFILES[name]?.settings);
                     console.log(`Profile "${name}" created.`);
                     console.log(`Use with: CCC_PROFILE=${name} ccc`);
@@ -1280,6 +1292,7 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     }
                     removeProfile(name);
+                    forgetProfile(name);
                     console.log(`Profile "${name}" removed.`);
                     break;
                 }

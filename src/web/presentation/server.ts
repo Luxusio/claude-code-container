@@ -27,8 +27,8 @@ const json = async (req: IncomingMessage, limit: number) => JSON.parse((await re
 export function reply(res: ServerResponse, status: number, value: unknown) {
     res.writeHead(status,{"Content-Type":"application/json"}).end(JSON.stringify(value));
 }
-// A 2 MB file, escaped as JSON.
-const maxRequest = 13 * 1024 * 1024;
+/** Bytes. A 2 MB file escaped as JSON needs 13 MB, a settings file with every screen that can be saved up to 20 MB. */
+export const maxRequest = 20 * 1024 * 1024;
 
 /** One loopback address with a private path. Serves the page, its files and its requests, nothing else. */
 export async function startPage(options: {address?: PageAddress; assets?: Assets} = {}) {
@@ -53,12 +53,9 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             const name = url.startsWith(path + "/") ? url.slice(path.length + 1) : "";
             if (!assets.has(name)) return void res.writeHead(404).end();
             const gzip = req.headers["accept-encoding"]?.split(",").some(e => e.trim() === "gzip") ?? false;
-            let bytes: Buffer;
-            try { bytes = await assets.read(name,gzip); }
-            catch { return void res.writeHead(404).end(); } // CCC was updated while this server runs
             if (gzip) res.setHeader("Content-Encoding","gzip");
             if (assets.fixed(name)) res.setHeader("Cache-Control","private, max-age=31536000, immutable");
-            return void res.writeHead(200,{"Content-Type":assets.type(name)}).end(bytes);
+            return void res.writeHead(200,{"Content-Type":assets.type(name)}).end(assets.read(name,gzip));
         }
         if (method !== "POST" || !routes) return void res.writeHead(404).end();
         if (url === "/control" || url.startsWith("/hooks/")) return req.headers.origin || !routes.outside ? void res.writeHead(403).end() : routes.outside(req,res);

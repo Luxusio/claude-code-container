@@ -1,4 +1,5 @@
 import { spawn, type StdioOptions } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +21,13 @@ function environment(extra: NodeJS.ProcessEnv) {
 }
 const reading = ["--no-optional-locks","--no-pager","--literal-pathspecs","-c","core.quotePath=false","-c","core.fsmonitor=false","-c","core.untrackedCache=false"];
 
+/** Settings that reading a folder must go without. Passed by environment, because names of filters may contain "=". */
+const disarmed = new Map<string,NodeJS.ProcessEnv>();
+export function disarm(cwd: string, settings: [string,string][]) {
+    if (!settings.length) return void disarmed.delete(cwd);
+    disarmed.set(cwd,Object.assign({GIT_CONFIG_COUNT:String(settings.length)},...settings.map(([key,value],i) => ({["GIT_CONFIG_KEY_" + i]:key,["GIT_CONFIG_VALUE_" + i]:value}))) as NodeJS.ProcessEnv);
+}
+
 /** Kills the whole group: hooks and helpers of Git must not outlive it. */
 function kill(pid: number | undefined, signal: NodeJS.Signals) {
     if (!pid) return;
@@ -31,7 +39,7 @@ export function read(cwd: string, args: string[], options: ReadOptions = {}): Pr
     const {limit = 4 * 1024 * 1024,timeout = 20000,input,env = {},codes = [0],onData} = options;
     return new Promise((ok,fail) => {
         const child = spawn("git",[...reading,...args],{cwd,shell:false,windowsHide:true,detached:process.platform !== "win32",stdio:["pipe","pipe","ignore"],
-            env:environment({GIT_CEILING_DIRECTORIES:dirname(cwd),LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env})});
+            env:environment({GIT_CEILING_DIRECTORIES:dirname(cwd),LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...disarmed.get(cwd),...env})});
         const chunks: Buffer[] = [];
         let size = 0, truncated = false, timedOut = false;
         const timer = setTimeout(() => { timedOut = true; kill(child.pid,"SIGKILL"); },timeout);
@@ -60,8 +68,12 @@ export async function maybe(cwd: string, args: string[], options?: ReadOptions) 
     return code === 0 ? out.toString("utf8").trimEnd() : undefined;
 }
 
-export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; config?: string[] }
-export interface Written { code: number | null; output: string; timedOut: boolean }
+export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; config?: string[];
+    /** Ends a command that prints nothing for this long. Only for commands that report progress. */
+    idle?: number; signal?: AbortSignal }
+export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean }
+/** Set while the lock of a repository is held. Git outlives this server, so a later one must be able to find it. */
+export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number): void; end(): void}>();
 const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;
 /** Addresses may carry credentials. */
 export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,"$1");
@@ -71,7 +83,7 @@ export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)
  * has no name, so the change is not broken off when this server ends. Never throws for a failed change.
  */
 export function write(cwd: string, args: string[], options: WriteOptions = {}): Promise<Written> {
-    const {input,env = {},timeout = 15 * 60000,config = []} = options;
+    const {input,env = {},timeout = 15 * 60000,config = [],idle = Infinity,signal} = options, record = recorder.getStore();
     const file = join(tmpdir(),"ccc-git-" + randomUUID()), output = openSync(file,"wx+",0o600);
     const unnamed = process.platform !== "win32";
     if (unnamed) rmSync(file);
@@ -81,10 +93,17 @@ export function write(cwd: string, args: string[], options: WriteOptions = {}): 
         // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
         const child = spawn("git",["--no-pager","-c","gc.worktreePruneExpire=never",...config.flatMap(c => ["-c",c]),...args],{cwd,shell:false,windowsHide:true,detached:unnamed,stdio,env:environment(env)});
-        let timedOut = false;
-        const end = () => { timedOut = true; kill(child.pid,"SIGTERM"); setTimeout(() => kill(child.pid,"SIGKILL"),3000).unref(); };
-        const timer = setTimeout(end,timeout), watch = setInterval(() => { if (fstatSync(output).size > diskLimit) end(); },2000);
-        const done = () => { clearTimeout(timer); clearInterval(watch); };
+        if (child.pid) record?.begin(cwd,child.pid);
+        let timedOut = false, cancelled = false, size = 0, last = performance.now();
+        const stop = () => { kill(child.pid,"SIGTERM"); setTimeout(() => kill(child.pid,"SIGKILL"),3000).unref(); };
+        const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
+        const timer = setTimeout(end,timeout), watch = setInterval(() => {
+            const now = fstatSync(output).size;
+            if (now !== size) { size = now; last = performance.now(); }
+            if (size > diskLimit || performance.now() - last > idle) end();
+        },Math.min(2000,idle));
+        if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});
+        const done = () => { clearTimeout(timer); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
         child.stdin!.on("error",() => { /* a hook may refuse before the input was read */ });
         child.stdin!.end(input);
         child.once("error",error => { done(); release(); fail(error); });
@@ -93,7 +112,8 @@ export function write(cwd: string, args: string[], options: WriteOptions = {}): 
             const {size} = fstatSync(output), buffer = Buffer.alloc(Math.min(size,outputLimit));
             readSync(output,buffer,0,buffer.length,Math.max(0,size - buffer.length));
             release();
-            ok({code,timedOut,output:redact(buffer.toString("utf8")).trim()});
+            // Of a progress line only its last state is worth reading.
+            ok({code,timedOut,cancelled,output:redact(buffer.toString("utf8")).replace(/[^\n]*\r(?!\n)/g,"").trim()});
         });
     });
 }

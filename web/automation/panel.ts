@@ -1,18 +1,18 @@
 import { RequestError, type App, type PanelModule } from "../app/contract";
 import { add, area, button, css, input, select, time } from "./dom";
 import { visualEditor } from "./editor";
-import { states, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary } from "./model";
+import { stateText, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary } from "./model";
 
 const empty = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
 const noChoices: Choices = {checkouts:[],repositories:[],profiles:[]};
 type View = "edit" | "code" | "preview" | "runs";
 /** What is being edited. `rule` is missing until it was saved once. */
-interface Work { rule?: RuleDetail; requestId: string; name: string; project?: string; draft: Definition; saved: string; problems: Problem[]; sample?: string }
+interface Work { rule?: RuleDetail; requestId: string; name: string; project?: string; draft: Definition; saved: string; problems: Problem[]; sample?: string; startIn?: string }
 
 /** Until the user writes an example, it follows the chosen event. */
 function example({sample,draft:{trigger}}: Work) {
     const {event} = trigger.settings;
-    return sample ?? JSON.stringify(trigger.type === "schedule" ? {scheduled:Date.now(),late:false} : trigger.type === "issue.assigned" ? {issue:{key:"ABC-123",title:"예시 이슈",url:"",status:"Open",fields:{}},connection:""} : trigger.type !== "event" ? {} : String(event).startsWith("session.")
+    return sample ?? JSON.stringify(trigger.type === "schedule" ? {scheduled:Date.now(),late:false} : trigger.type === "issue.assigned" ? {issue:{key:"ABC-123",title:"예시 이슈",url:"",status:"Open",fields:{}},connection:""} : trigger.type !== "event" ? {} : event === "git.changed" ? {checkout:"00000000-0000-4000-8000-000000000000",outside:true,head:"0000000",branch:"main",dirty:false} : String(event).startsWith("session.")
         ? {session:"00000000-0000-4000-8000-000000000000",runtime:"claude",known:true,exitCode:0} : {},null,2);
 }
 
@@ -91,7 +91,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     async function apply() {
         let rule = dirty() || !work!.rule ? await save() : work!.rule!;
-        if (rule.problems.length) { app.say("표시된 문제를 먼저 고치세요.","error"); return; }
+        if (rule.problems.some(p => !p.warning)) { app.say("표시된 문제를 먼저 고치세요.","error"); return; }
         if (rule.unread.length) {
             for (const {step,hash} of rule.unread) {
                 const s = rule.definition!.steps.find(s => s.id === step)!;
@@ -116,11 +116,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             Object.assign(rule,{enabled:next.enabled,revision:next.revision});
             await list(); void draw();
         }));
+        // Neither the rule nor a start by hand names a project, and a step needs one.
+        if (rule?.enabled && rule.needsProject) select(bar,"시작할 프로젝트",[{id:"",label:"시작할 프로젝트 선택"},...projects.map(p => ({id:p.id,label:p.name}))],w.startIn ?? "",v => { w.startIn = v; });
         if (rule?.enabled) button(bar,"직접 시작",() => once(async () => {
+            if (rule.needsProject && !w.startIn) throw new Error("시작할 프로젝트를 선택하세요.");
             let input: Json;
             try { input = JSON.parse(example(w)) as Json; } catch { throw new Error("미리보기의 예시 내용이 올바른 JSON이 아닙니다."); }
             if (!await app.confirm({title:"직접 시작",text:"적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + example(w).slice(0,2000),action:"실행"})) return;
-            ({run} = await app.request<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input}));
+            ({run} = await app.request<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...(rule.needsProject ? {project:w.startIn} : {})}));
             view = "runs"; void draw();
         }));
         if (rule) button(bar,"삭제",() => once(async () => {
@@ -213,7 +216,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (!rows.length) add(host,"p","auto-muted","실행 기록이 없습니다.");
         for (const r of rows) {
             const row = button(host,"",() => { run = r.id; void draw(); });
-            add(row,"span","auto-state",states[r.status]).dataset.state = r.status;
+            add(row,"span","auto-state",stateText(r.status,r.wait)).dataset.state = r.status;
             add(row,"span","",(rule ? "" : r.name + " · ") + r.event.type + " · " + r.event.id);
             add(row,"small","auto-muted",time(r.createdAt));
         }
@@ -225,7 +228,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const bar = add(host,"div","auto-bar");
         button(bar,"← 목록",() => { run = undefined; void draw(); });
         add(bar,"b","",r.name);
-        add(bar,"span","auto-state",states[r.status]).dataset.state = r.status;
+        add(bar,"span","auto-state",stateText(r.status,r.wait)).dataset.state = r.status;
         if (!r.endedAt) {
             if (r.status === "paused") button(bar,"계속",() => act("automationResume"),"primary"); else button(bar,"일시정지",() => act("automationPause"));
             button(bar,"실행 취소",async () => { if (await app.confirm({title:"실행 취소",text:"다음 단계를 실행하지 않습니다. 이미 시작한 세션과 외부 작업은 그대로 남습니다.",action:"실행 취소",danger:true})) void act("automationCancel"); },"danger");
@@ -236,10 +239,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         for (const s of r.steps) {
             const a = s.activity, box = add(host,"section","auto-card" + (s.id.includes("/") ? " auto-nested" : "")), head = add(box,"header");
             add(head,"strong","",(s.title || title(s.type)) + " · " + s.id);
-            const state = !a ? "실행 전" : a.state === "waiting" ? states[a.wait!.reason] : {started:r.endedAt ? "결과 확인 안 됨" : "실행 중",ready:"실행 대기",done:a.how === "reconciled" ? "완료 · 이전 결과 확인" : a.how === "confirmed" ? "완료 · 사용자가 확인" : "완료",failed:"실패",skipped:"건너뜀"}[a.state];
+            const state = !a ? "실행 전" : a.state === "waiting" ? stateText(a.wait!.reason,a.wait) : {started:r.endedAt ? "결과 확인 안 됨" : "실행 중",ready:"실행 대기",done:a.how === "reconciled" ? "완료 · 이전 결과 확인" : a.how === "confirmed" ? "완료 · 사용자가 확인" : "완료",failed:"실패",skipped:"건너뜀"}[a.state];
             add(head,"span","auto-state",state).dataset.state = a?.wait?.reason ?? a?.state ?? "";
             if (!a || a.state === "skipped") continue;
             if (a.error) { add(box,"p","auto-error",a.error.message); if (a.error.details !== undefined) json(box,"자세한 내용",a.error.details); }
+            if (a.note) add(box,"p","auto-muted",a.note);
             if (a.wait) {
                 if (a.wait.question) add(box,"p","",a.wait.question);
                 if (a.wait.until) add(box,"p","auto-muted","다시 확인: " + time(a.wait.until));
@@ -254,7 +258,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             // A step such as the start of an issue may choose the project itself.
             const {session,project:place = r.project} = (a.output ?? {}) as {session?: unknown; project?: unknown};
             if (typeof session === "string" && session && typeof place === "string") button(box,"세션 열기",() => app.select({project:place,session}));
-            if (a.target) add(box,"p","auto-muted",`대상 ${a.target.branch ?? ""} ${a.target.head ?? "SHA 확인 안 됨"} · 작업 폴더 ${a.target.checkout}`);
+            for (const t of a.target ? [a.target] : a.targets ?? []) add(box,"p","auto-muted",`대상 ${t.branch ?? ""} ${t.head ?? "SHA 확인 안 됨"} · 작업 폴더 ${t.checkout}`);
             const more = add(box,"details"); add(more,"summary","",`기록 · 시도 ${a.attempts.length}회`);
             json(more,"입력",a.input);
             if (a.output !== undefined) json(more,"결과",a.output);

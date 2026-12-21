@@ -1,7 +1,10 @@
-import type { Json, JsonObject } from "./json.js";
+import { canonical, type Json, type JsonObject } from "./json.js";
 import type { Definition, StepDefinition } from "./rule.js";
 
 export type Reason = "answer" | "approval" | "limit" | "time" | "event" | "unconfirmed";
+/** What is missing. `setup`: a setting that the user has to change for this run alone. */
+export const causes = ["account","login","places","setup"] as const;
+export type Cause = typeof causes[number];
 export interface Wait {
     /** One attempt to wait. An answer for an earlier one is refused. */
     id: string;
@@ -10,7 +13,12 @@ export interface Wait {
     question?: string;
     choices?: {id: string; label: string}[];
     until?: number;
+    cause?: Cause;
+    /** Nothing was changed yet and only this run is held up, so another one may take its place. */
+    yields?: boolean;
 }
+/** Waits that only the user can end. */
+export const asks = (wait: Wait | undefined) => wait?.reason === "answer" || wait?.reason === "approval" || wait?.reason === "unconfirmed";
 export interface Answer { choice?: string; text?: string }
 export interface Target { checkout: string; head?: string; branch?: string }
 export interface RunEvent { id: string; type: string; at: number; data: Json }
@@ -22,11 +30,16 @@ export type Fact = {at: number} & (
     /** Stored before the step does anything. */
     | {type: "started"; path: string; operation: string; operationVersion?: string; requestId: string; input: JsonObject; target?: Target}
     | {type: "again"; path: string}
-    | {type: "finished"; path: string; output: Json; how: "executed" | "reconciled" | "confirmed"; stop?: string}
+    | {type: "finished"; path: string; output: Json; how: "executed" | "reconciled" | "confirmed"; stop?: string; note?: string}
+    /** Folders that only the result names, with their commits after the step. */
+    | {type: "targets"; path: string; targets: Target[]}
     | {type: "skipped"; path: string}
     | {type: "failed"; path: string; code: string; message: string; details?: Json; operation: string; requestId: string}
     | {type: "waiting"; path: string; wait: Wait}
+    /** The Inbox has it. `failed` instead of a wait: the notice about a failed step. */
     | {type: "raised"; wait: string}
+    /** The step took back what it had queued outside. */
+    | {type: "withdrawn"; path: string}
     | {type: "answered"; path: string; wait: string; choice?: string; text?: string}
     | {type: "woken"; path: string}
     | {type: "retry"; path: string; requestId: string}
@@ -50,6 +63,7 @@ export interface Activity {
     earlier?: string;
     input: JsonObject;
     target?: Target;
+    targets?: Target[];
     /** started: the outcome is not known yet. ready: may run now. */
     state: "started" | "ready" | "waiting" | "done" | "failed" | "skipped";
     startedAt: number;
@@ -59,11 +73,15 @@ export interface Activity {
     waits: number;
     wait?: Wait;
     raised?: boolean;
+    withdrawn?: boolean;
+    /** Question of the limit it waits for, also while it looks again. */
+    limited?: string;
     /** It failed while its input was prepared, so it never started. */
     unprepared?: boolean;
     answer?: Answer;
     output?: Json;
     how?: "executed" | "reconciled" | "confirmed";
+    note?: string;
     error?: {code: string; message: string; details?: Json};
 }
 export interface Run {
@@ -106,7 +124,7 @@ function apply(run: Run, fact: Fact) {
         case "paused": run.paused = true; return;
         case "resumed": run.paused = false; return;
         case "ended": run.ended ??= {at:fact.at,outcome:fact.outcome,...(fact.message ? {message:fact.message} : {})}; return;
-        case "raised": for (const item of Object.values(run.activities)) if (item.wait?.id === fact.wait) item.raised = true; return;
+        case "raised": for (const item of Object.values(run.activities)) if (fact.wait === "failed" ? item.state === "failed" : item.wait?.id === fact.wait) item.raised = true; return;
         case "started": {
             const {path,operation,operationVersion,requestId,input,target} = fact;
             run.activities[path] = {path,operation,operationVersion,requestId,input,target,group:1,state:"started",startedAt:fact.at,attempts:[{at:fact.at}],tries:1,waits:0};
@@ -121,15 +139,18 @@ function apply(run: Run, fact: Fact) {
             // A step whose input could not be prepared fails without ever having started.
             if (!a) run.activities[fact.path] = {path:fact.path,operation:fact.operation,requestId:fact.requestId,group:1,input:{},unprepared:true,state:"failed",startedAt:fact.at,
                 attempts:[{at:fact.at,endedAt:fact.at,result:"failed",message:fact.message}],tries:1,waits:0,error};
-            else { a.state = "failed"; a.error = error; close("failed",fact.message); }
+            else { Object.assign(a,{state:"failed",error,raised:false,limited:undefined}); close("failed",fact.message); }
             return;
         }
     }
     if (!a) return;
     switch (fact.type) {
         case "again": a.state = "started"; a.tries++; a.attempts.push({at:fact.at}); return;
-        case "finished": a.state = "done"; a.output = fact.output; a.how = fact.how; a.wait = undefined; close("finished"); return;
-        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.waits++; a.raised = false; a.answer = undefined; close("waiting"); return;
+        case "finished": a.state = "done"; a.output = fact.output; a.how = fact.how; a.note = fact.note; a.wait = undefined; a.limited = undefined; close("finished"); return;
+        case "targets": a.targets = fact.targets; return;
+        case "withdrawn": a.withdrawn = true; return;
+        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.waits++; a.raised = false; a.withdrawn = false; a.answer = undefined;
+            a.limited = fact.wait.reason === "limit" ? fact.wait.question ?? "" : undefined; close("waiting"); return;
         case "answered":
             if (a.wait?.id !== fact.wait) return;
             // Looking again is the only answer to an unclear outcome that changes nothing by itself.
@@ -138,12 +159,15 @@ function apply(run: Run, fact: Fact) {
             if (a.wait.reason === "unconfirmed") a.tries = 1;
             a.wait = undefined;
             return;
-        case "woken": a.state = "ready"; a.wait = undefined; return;
+        case "woken":
+            // Somebody else may have its place now.
+            if (a.wait?.yields) run.admitted = false;
+            a.state = "ready"; a.wait = undefined; a.withdrawn = false; return;
         case "retry":
             run.retried = true;
             // It gave its place up when it failed.
             if (a.state === "failed") run.admitted = false;
-            Object.assign(a,{state:"ready",group:a.group + 1,earlier:a.requestId,requestId:fact.requestId,tries:0,error:undefined,wait:undefined,answer:undefined});
+            Object.assign(a,{state:"ready",group:a.group + 1,earlier:a.requestId,requestId:fact.requestId,tries:0,error:undefined,wait:undefined,answer:undefined,raised:false});
             return;
     }
 }
@@ -184,11 +208,20 @@ export function status(run: Run): {status: Status; step?: string; wait?: Wait} {
     return {status:run.retried ? "resumed" : "running",step:all.find(a => a.state === "started" || a.state === "ready")?.path};
 }
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
-export const occupies = (run: Run) => !run.ended && run.admitted && !Object.values(run.activities).some(a => a.state === "failed");
-/** Oldest first. The caller holds the lock of the rule. */
-export function admissible(run: Run, others: Run[]): boolean {
-    const taken = others.filter(r => r.id !== run.id && occupies(r)).length;
-    const earlier = others.filter(r => r.id !== run.id && !r.ended && !r.admitted && !r.paused
-        && (r.createdAt < run.createdAt || r.createdAt === run.createdAt && r.id < run.id)).length;
-    return taken + earlier < run.definition.limit;
+export const occupies = (run: Run) => !run.ended && run.admitted && !Object.values(run.activities).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);
+/** Open runs of one rule that may start now, oldest first. The caller holds the lock of the rule. */
+export function admissible(runs: Run[], limit: number): Run[] {
+    const free = limit - runs.filter(occupies).length;
+    return free <= 0 ? [] : runs.filter(r => !r.ended && !r.admitted && !r.paused)
+        .sort((a,b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)).slice(0,free);
+}
+/** A step that looked again and still waits for the same thing adds nothing to the history. Without this, a run that waits overnight grows with every look. */
+export function shortened(facts: Fact[]): Fact[] {
+    const last = facts.at(-1);
+    if (last?.type !== "waiting" || asks(last.wait)) return facts;
+    let at = facts.length - 2;
+    while (at >= 0 && ["woken","again","admitted"].includes(facts[at].type)) at--;
+    const before = facts[at], meaning = ({reason,key,question,cause}: Wait) => canonical([reason,key,question ?? null,cause ?? null]);
+    if (before?.type !== "waiting" || before.path !== last.path || meaning(before.wait) !== meaning(last.wait)) return facts;
+    return [...facts.slice(0,at),{...last,at:before.at,wait:{...last.wait,id:before.wait.id}}];
 }
