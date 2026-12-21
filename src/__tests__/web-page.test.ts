@@ -86,7 +86,7 @@ it("keeps serving its own page after an update replaced the files", async () => 
     try {
         rmSync(join(home,"assets"),{recursive:true});
         for (const encoding of ["gzip","identity"]) for (const name of ["app.js","app.css","panel-ABC.js"])
-            expect(await (await fetch(page.url + "/" + name,{headers:{"Accept-Encoding":encoding}})).text()).toBe("/*" + name + "*/");
+            expect(await (await fetch(page.origin + "/assets/" + name,{headers:{"Accept-Encoding":encoding}})).text()).toBe("/*" + name + "*/");
     } finally { page.server.close(); page.server.closeAllConnections(); }
     expect(() => builtAssets(join(home,"assets"))).toThrow();
 });

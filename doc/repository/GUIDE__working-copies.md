@@ -14,7 +14,7 @@ Records are in `~/.ccc/server/repositories/records.json`: repository IDs, and fo
 
 `context.services.repositories.prepare` takes a request ID and a list of repositories.
 
-- `shared` uses the connected folder as it is. It takes no base or branch, because CCC never switches the branch of a shared folder. It is never the fork of another task: if the shared copy of a managed repository is gone, a new one is made, and if the folder of a user is not connected, the answer is `no-shared`.
+- `shared` uses the connected folder as it is. It takes no base or branch, because CCC never switches the branch of a shared folder. For a managed repository it is only the copy made for sharing, never the fork of another task or a worktree that the user connected. If the shared copy of a managed repository is gone, a new one is made, and if the folder of a user is not connected, the answer is `no-shared`.
 - `fork` adds one worktree for the listed repository. The base can be a branch, a tag, a full ref or a commit. Without one, a folder starts at its current commit and a managed repository at the default branch of the remote.
 - A managed original is fetched before a new fork, and its default branch is read again. If the remote does not answer, the refusal names the last known commit in `details.known`. The panel offers to start from it (`offline`). A caller that nobody watches gets the refusal.
 - The base of a managed repository is the remote branch. If this project has local commits on that branch that the remote lacks, for example after a local merge, the answer is `base-ambiguous` with both. A branch that exists only locally is used under its full name, `refs/heads/<name>`.
@@ -22,7 +22,7 @@ Records are in `~/.ccc/server/repositories/records.json`: repository IDs, and fo
 - An existing branch that no worktree uses is continued if it contains the base.
 - Uncommitted changes are not copied.
 
-The plan with the pinned SHA is stored before Git runs. Repeating a request looks at the real Git state and continues from there, also in another process. The project shows the copies when all of them are complete. If one repository fails, copies that the same call made are taken back, unless they hold anything new. Those stay, are named in `details.left` and are listed as interrupted. An outcome nobody can tell is `unconfirmed` and stays as it is.
+The plan with the pinned SHA is stored before Git runs. Repeating a request looks at the real Git state and continues from there, also in another process. The project shows the copies when all of them are complete. If one repository fails, copies that the same call made are taken back, unless they hold new or edited files. Those stay, are named in `details.left` and are listed as interrupted. An outcome nobody can tell is `unconfirmed` and stays as it is. Continuing an interrupted copy never overwrites an edited file: the refusal `files-changed` names it.
 
 The first clone runs under one lock per address, into a partial folder that is renamed when complete. The SSH and HTTPS addresses of a repository on github.com, gitlab.com and bitbucket.org count as the same one. On every other host each protocol, port, SSH account and path form is a repository of its own, because nothing proves that they lead to the same place. Use one address form for a self-hosted server to keep one original. A second project gets its own copy of the same original. Git allows a branch in one worktree only, so that copy uses `<default>-2` and follows the same remote branch.
 
@@ -33,6 +33,8 @@ The first clone runs under one lock per address, into a partial folder that is r
 | `base-missing`, `base-ambiguous` | Nothing, or several different commits, under this name. `details.candidates` lists what can be chosen. |
 | `default-missing` | The remote names no default branch |
 | `folder-missing` | The connected folder is gone. Connect its new place or remove the copy. |
+| `files-changed` | An interrupted copy has files that are not as in its start commit. Move or delete them, then continue. |
+| `last-folder` | The copy is the only folder of the project. Connect another folder first. |
 | `filter-local` | Files need a Git filter that only the settings of the repository define |
 | `branch-in-use` | Checked out in the folder of `details.path` |
 | `branch-exists`, `branch-invalid`, `folder-in-way` | Choose another branch name or move the folder |
@@ -41,7 +43,9 @@ The first clone runs under one lock per address, into a partial folder that is r
 
 ## Removing a copy
 
-Only copies in the records can be removed, and only if the folder is still the one CCC made. Refused while a session, a `ccc` command or a running container uses it, while it has changes, an unfinished Git operation or a lock, and while it has commits that no other branch contains. Commits on a branch that stays are not lost, so a folder made only for a merge can always be removed. Submodules are checked the same way, also after `git submodule deinit`, because their commits disappear with the worktree. Edits of files marked `skip-worktree` or `assume-unchanged` count as changes. Worktrees, folders of any CCC project and repositories with work of their own below the copy refuse it as `nested`, and their sessions count as well. Files that Git ignores are listed before the user confirms.
+Only copies in the records can be removed, and only if the folder is still the one CCC made. Refused while a session, a `ccc` command or a running container uses it, while it has changes, an unfinished Git operation or a lock, and while it has commits that no other branch contains. Commits on a branch that stays are not lost, so a folder made only for a merge can always be removed. Submodules are checked the same way, also after `git submodule deinit`, because their commits disappear with the worktree, and files in the folder of a submodule that was never filled count as changes, although Git does not report them. Edits of files marked `skip-worktree` or `assume-unchanged` count as changes. Worktrees, folders of any CCC project and repositories with work of their own below the copy refuse it as `nested`, and their sessions count as well. Files that Git ignores are listed before the user confirms.
+
+An interrupted copy can be removed without completing it. Its files are compared one by one with its commit, so nothing new, edited or staged in it is lost. While CCC or Git still prepares it, the answer is `unfinished`.
 
 A moved copy that is connected again stays a copy if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it still points at the checked commit.
 
@@ -55,7 +59,27 @@ A program that is not a CCC session but has its working directory in the copy is
 
 ## Safety of Git calls
 
-Hooks, prompts and remote helpers are off. Addresses must be https, http, ssh or file, without a login in them. Logins stay with the user's own Git and SSH setup. A session in a container can write the settings of a repository. So Git gets a private copy of its harmless settings whenever it could run a filter, contact a remote or remove a folder, and nothing named in the repository runs on this computer. Filters, SSH commands and login helpers come from the user's own Git settings. A managed original is always fetched from the address that CCC recorded. Git files are read without waiting, so a pipe in their place cannot stop the server. New worktrees do not run `post-checkout` hooks and do not fill submodules; the panel says when they are empty.
+Hooks, prompts and remote helpers are off. Addresses must be https, http, ssh or file, without a login in them. Logins stay with the user's own Git and SSH setup. A managed original is always fetched from the address that CCC recorded. Git files are read without waiting, so a pipe in their place cannot stop the server. New worktrees do not run `post-checkout` hooks and do not fill submodules; the panel says when they are empty. As with `git worktree add`, they take over the sparse checkout of the main folder and the settings made there with `git config --worktree`, and `worktree.useRelativePaths` counts.
+
+A session in a container can write the settings of a repository, and Git runs hooks, filters and other programs that they name. So Git gets a private copy of the harmless settings whenever it reads files, contacts a remote or changes branches and worktrees. The lists behind `core.excludesFile` and `core.attributesFile` are copied too. The real settings are only used for questions that run nothing, and for the entries of a branch in them. Filters, SSH commands and login helpers come from the user's own Git settings.
+
+`src/repository/adapters/safe-git.ts` is the one place for this. Another module that reads a folder uses it with its own way of running Git:
+
+```ts
+const link = linked(cwd); // {directory, common}
+await withPrivateSettings(link, cwd, async ({env}) => {
+    // `env` holds GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE. Add it last, after other GIT_ variables are removed.
+    await Promise.all([read(cwd, ["status", "--porcelain=v2"], {env}), read(cwd, ["diff"], {env})]);
+});
+```
+
+- One call can cover all questions of a request. It costs one short Git process.
+- Git takes the place of the settings for the main folder. So `rev-parse --git-common-dir`, the first path of `worktree list`, `%(worktreepath)` in `for-each-ref` and `branch`, and refusals such as "already used by worktree at" name a temporary folder inside. Take the shared directory from `linked`, and ask for the paths in a call of its own outside. `worktree list --porcelain` and `for-each-ref --format='%(refname) %(worktreepath)'` run no program.
+- Git follows these variables into no other folder. A submodule needs a call of its own, and `--ignore-submodules=dirty` keeps Git from looking inside with the settings found there.
+- Settings changed meanwhile count from the next call. `git config` has to run outside.
+- Failures are `RepositoryError` with a code.
+
+On Windows without the right to make file links, a branch that Git has packed stays when its copy is removed.
 
 ## Check
 
