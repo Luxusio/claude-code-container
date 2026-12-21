@@ -15,7 +15,9 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
     catch (error) { throw error instanceof RepositoryError ? new ServerError(error.code,error.message,error.details) : error; }
 }
 export function nativeRepositories({projects,sessions,events,operations}: Pick<FeatureContext,"projects" | "sessions" | "events" | "operations">, users = outsideUsers) {
-    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,operations,outsideUsers:users,clock:{id:randomUUID,now:Date.now},
+    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,clock:{id:randomUUID,now:Date.now},
+        // The outcome is stored inside, so a repeated request needs the known kind of error there.
+        operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
         async busy(project) {
             return (await sessions.list(project)).sessions.flatMap(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs ? s.refs.checkouts : []);
         },
@@ -33,9 +35,9 @@ export const createRepositoryFeature: FeatureFactory = context => {
     return {actions:{
         repositoryList:action(z.strictObject(project),({project}) => answer(() => repositories.overview(project))),
         repositoryAdd:action(z.strictObject({...project,...requestId,url:z.string().min(1).max(2048)}),input => answer(() => repositories.add(input))),
-        repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:name.optional(),branch:name.optional()}),({project,requestId,...item}) =>
-            answer(async () => (await repositories.prepare({requestId,project,repositories:[{...item,mode:"fork"}]})).checkouts[0])),
-        repositoryTarget:action(z.strictObject({...checkout,...requestId}),input => answer(() => repositories.target(input))),
+        repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:name.optional(),branch:name.optional(),offline:z.boolean().optional()}),({project,requestId,offline,...item}) =>
+            answer(async () => (await repositories.prepare({requestId,project,offline,repositories:[{...item,mode:"fork"}]})).checkouts[0])),
+        repositoryTarget:action(z.strictObject({...checkout,...requestId,create:z.boolean().optional()}),input => answer(() => repositories.target(input))),
         repositoryInspect:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.inspect(project,copy))),
         repositoryResume:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.resume(project,copy))),
         repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional()}),input => answer(() => repositories.clean(input))),

@@ -23,8 +23,12 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
     async function rows(project?: string) {
         const reported = new Map((context.agents?.() ?? []).flatMap(a => a.registry.list().map(s => [s.id,s.subagents] as const)));
         return (await all(project)).map(({project:p,session:s}) => {
-            const refs = s.refs, helpers = reported.get(s.id);
-            return {id:s.id,project:p.id,projectName:p.name,title:s.title,runtime:refs.runtime,state:s.state,phase:s.agent?.phase,external:s.source === "external",
+            const refs = s.refs, phase = s.agent?.phase;
+            // A CLI that ended or broke down reports no end of its helpers. They were part of its process.
+            const helpers = s.state === "unknown" ? undefined : s.state === "running" ? reported.get(s.id) : reported.get(s.id)?.map(helper => ({...helper,state:"ended" as const}));
+            // Without a kept terminal only an outcome tells a job from a terminal the user opened elsewhere.
+            const job = "mode" in s ? s.mode === "pipe" : phase === "running" || phase === "failed" || phase === "cancelling" || phase === "cancelled";
+            return {id:s.id,project:p.id,projectName:p.name,title:s.title,runtime:refs.runtime,state:s.state,phase,job,exitCode:"exitCode" in s ? s.exitCode : undefined,external:s.source === "external",
                 completed:"completed" in s ? s.completed : false,createdAt:"createdAt" in s ? s.createdAt : undefined,parent:s.parent,peers:s.agent?.peers ?? [],
                 checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {})};
         });
@@ -35,7 +39,7 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             return p.checkouts.map(c => ({id:c.id,project:p.id,name:basename(c.path),path:c.path,repository:repositories.find(r => r.checkouts.includes(c.id))?.name}));
         });
         const found: GraphSession[] = (await rows(project)).map(({projectName:_name,createdAt:_at,...s}) => s);
-        return buildGraph(found,checkouts);
+        return buildGraph(found,checkouts,(context.agents?.() ?? []).flatMap(a => a.registry.exchanges()));
     }
     /** Several widgets may ask at once. Git is started once per checkout. */
     function summary(project: string, checkout: string) {
@@ -53,21 +57,21 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             return p.checkouts.map(c => ({project:p.id,projectName:p.name,checkout:c.id,state:c.state,name:repositories.find(r => r.checkouts.includes(c.id))?.name ?? basename(c.path),folder:basename(c.path)}));
         });
         const found: object[] = [];
-        let failed = 0;
+        let failed = 0, checked = 0;
         const queue = targets.values();
         await Promise.all(Array.from({length:together},async () => {
             for (const {state,...t} of queue) {
                 if (state !== "ready") { failed++; continue; }
-                try { const s = await summary(t.project,t.checkout); if (s.dirty || s.operation) found.push({...t,branch:s.branch,head:s.head,operation:s.operation}); }
-                catch (error) { if ((error as {code?: string}).code !== "not-repository") failed++; }
+                try { const s = await summary(t.project,t.checkout); checked++; if (s.dirty || s.operation) found.push({...t,branch:s.branch,head:s.head,operation:s.operation}); }
+                catch (error) { if ((error as {code?: string}).code !== "not-a-repository") failed++; }
             }
         }));
-        return {rows:found.slice(0,limit),checked:targets.length,failed};
+        return {rows:found.slice(0,limit),checked,failed};
     }
     return async ({query,project,limit}: QueryRequest): Promise<object> => {
         switch (query) {
             case "recentSessions": return {rows:(await rows(project)).sort((a,b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0,limit)
-                .map(({id,project,projectName,title,runtime,state,completed,createdAt}) => ({id,project,projectName,title,runtime,state,completed,createdAt}))};
+                .map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}) => ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}))};
             case "graph": return graph(project);
             case "usage": {
                 if (!usage || usage.until <= Date.now()) {

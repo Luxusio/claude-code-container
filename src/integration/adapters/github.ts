@@ -1,5 +1,5 @@
 import { IntegrationError, issueKey, issueUrl, validRepository, type Connection, type Issue, type MergeRequest } from "../domain/index.js";
-import { httpClient, plain, type HttpOptions } from "./http.js";
+import { httpClient, plain, readable, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {login?: unknown}[]; pull_request?: unknown }
@@ -40,7 +40,7 @@ export function github(connection: Connection, token: () => string, options?: Ht
             for (let page = 1;; page++) {
                 const {value} = await call({path:"/search/issues",query:{q,per_page:"100",page:String(page)},signal});
                 const answer = value as {items?: unknown; total_count?: unknown; incomplete_results?: unknown}, items = list<RawIssue>(answer?.items);
-                for (const raw of items) if (!raw?.pull_request) { const i = issue(raw); issues.set(i.key,i); }
+                for (const i of items.flatMap(raw => raw?.pull_request ? [] : readable(() => issue(raw)))) issues.set(i.key,i);
                 const more = items.length > 0 && page * 100 < Number(answer?.total_count ?? 0);
                 if (!more || issues.size >= max || page >= 10) return {issues:[...issues.values()].slice(0,max),
                     complete:!more && issues.size <= max && answer?.incomplete_results !== true};

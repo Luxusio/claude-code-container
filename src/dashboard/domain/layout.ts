@@ -5,6 +5,8 @@ export type LayoutNode = {split: "row" | "column"; children: LayoutNode[]; sizes
     | {tabs: string[]; active?: string; [setting: string]: unknown};
 export interface LayoutDocument { schemaVersion: 1; id: string; title?: string; sidebar?: boolean; root: LayoutNode; [setting: string]: unknown }
 
+const maximumPanels = 100;
+
 export function checkLayout(value: unknown, known: Known): Problem[] {
     const problems: Problem[] = [], seen = new Set<string>();
     const add = (path: string, message: string, level: Problem["level"] = "error", missing?: string) => problems.push({level,path,message,...(missing === undefined ? {} : {missing})});
@@ -17,6 +19,7 @@ export function checkLayout(value: unknown, known: Known): Problem[] {
         if ("tabs" in node) {
             const {tabs,active} = node;
             if (!Array.isArray(tabs) || !tabs.length || !tabs.every(t => typeof t === "string" && /^[\w.:/-]{1,200}$/.test(t))) return add(path + ".tabs","패널 ID가 하나 이상 필요합니다.");
+            if (seen.size + tabs.length > maximumPanels) return add(path + ".tabs","패널은 " + maximumPanels + "개까지 둘 수 있습니다.");
             for (const id of tabs as string[]) {
                 if (seen.has(id)) add(path + ".tabs","같은 패널이 두 곳에 있습니다: " + id);
                 seen.add(id);

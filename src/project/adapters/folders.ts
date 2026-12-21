@@ -3,6 +3,8 @@ import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { ProjectError, type FolderIdentity } from "../domain/registry.js";
 import type { Folders } from "../ports/store.js";
 
+/** One spelling per folder. macOS opens a name in other letter case or Unicode form too, and Git answers with its own form. */
+export const realPath = (path: string) => process.platform === "darwin" ? realpathSync.native(path) : realpathSync(path);
 function observe(path: string): FolderIdentity | undefined {
     try {
         // A path that has become a link no longer names the registered directory.
@@ -16,7 +18,7 @@ export const nativeFolders: Folders = {
     canonical(path) {
         if (!isAbsolute(path) || path.includes("\0")) throw new ProjectError("folder-invalid","Enter the full path of a folder.");
         let real: string;
-        try { real = realpathSync(path); }
+        try { real = realPath(path); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }
         const identity = observe(real);
         if (!identity) throw new ProjectError("folder-invalid","Select a folder.");

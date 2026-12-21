@@ -33,6 +33,7 @@ try {
     const post = body => fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify(body)});
     const api = async (action,params = {}) => { const r = await post({action,...params}), value = await r.json(); if (!r.ok) throw Object.assign(new Error(JSON.stringify(value)),value); return value; };
     const project = (await api("projectList")).projects[0].id;
+    const original = name => at(".ccc/repositories",readdirSync(at(".ccc/repositories")).find(n => existsSync(at(".ccc/repositories",n,name))),name);
 
     execFileSync(process.execPath,["node_modules/esbuild-wasm/bin/esbuild","web/repositories/panel.ts","--bundle","--format=esm","--target=es2022","--outfile=" + at("panel.js")],{stdio:"pipe"});
     const html = `<!doctype html><meta charset=utf-8><style>:root{color-scheme:dark}body{margin:0;height:100vh;background:#19191a;color:#d9d9dd;font-family:system-ui}#p{height:100vh}</style><div id=p></div><script type=module>
@@ -78,6 +79,28 @@ window.panel=mount(document.getElementById("p"),app,{project:${JSON.stringify(pr
     assert.equal(git(at("work"),"worktree","list").split("\n").length,1,"the user's repository got no worktree");
     assert.equal(readFileSync(at("work/a.txt"),"utf8"),"mine\n");
 
+    // Something outside CCC is in the way for a moment. The same button works once it is gone.
+    const lock = join(git(original("service"),"rev-parse","--path-format=absolute","--git-common-dir"),"refs/heads/retry.lock");
+    const fork = async (name,base = "") => {
+        await section("service").getByRole("button",{name:"따로 작업"}).click();
+        await page.getByLabel("기준 브랜치 또는 커밋").fill(base);
+        await page.getByLabel("새 브랜치 이름").fill(name);
+        await page.getByRole("button",{name:"작업 사본 만들기"}).click();
+    };
+    writeFileSync(lock,"");
+    await fork("retry");
+    await status(/Git이 작업을 끝내지 못했습니다.*retry/);
+    rmSync(lock);
+    await page.getByRole("button",{name:"작업 사본 만들기"}).click();
+    await status(/retry 브랜치로 만들었습니다/);
+    // Without the remote the last known commit is offered, not taken.
+    renameSync(at("service.git"),at("away.git"));
+    await fork("offline","develop");
+    await status(/원격 저장소를 읽을 수 없습니다/);
+    await page.getByRole("button",{name:/마지막으로 받은 origin\/develop/}).click();
+    await status(/offline 브랜치로 만들었습니다/);
+    renameSync(at("away.git"),at("service.git"));
+
     // A real shell in the copy, chosen by checkout ID.
     const {folders} = await api("repositoryList",{project}), copy = folders.find(f => f.branch === "feature/login");
     const client = randomUUID(), session = await api("sessionStart",{project,checkout:copy.checkout,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
@@ -98,10 +121,18 @@ window.panel=mount(document.getElementById("p"),app,{project:${JSON.stringify(pr
     await status(/다른 곳에 없는 커밋.*<b>feature<\/b>/);
     await row.getByRole("button",{name:"로컬에서 합치기"}).click();
     await status(/develop 폴더를 Git에 열었습니다/);
+    assert.match((await page.evaluate(() => window.asked)).at(-1).text,/develop 브랜치를 쓰는 폴더가 없습니다.*service--develop/);
     const [[panel,{checkout}]] = await page.evaluate(() => window.opened);
     const target = (await api("repositoryList",{project})).folders.find(f => f.checkout === checkout);
     assert.deepEqual([panel,target.branch],["git","develop"]);
     git(target.path,"merge","-q","feature/login");
+    // The merge is not in the remote yet, so the next fork from the same base asks which one is meant.
+    await fork("next","develop");
+    await status(/서로 다른 커밋을 가리킵니다/);
+    await page.getByRole("button",{name:/^develop .*로컬$/}).click();
+    await page.getByRole("button",{name:"작업 사본 만들기"}).click();
+    await status(/next 브랜치로 만들었습니다/);
+    assert.equal(existsSync(join((await api("repositoryList",{project})).folders.find(f => f.branch === "next").path,"b.txt")),true);
     // The server is replaced meanwhile. Records and IDs stay.
     const ended = once(server,"exit");server.kill("SIGKILL");await ended;
     url = await serve(at("work"));
@@ -122,10 +153,26 @@ window.panel=mount(document.getElementById("p"),app,{project:${JSON.stringify(pr
     await section("옮긴 폴더 다시 연결").getByRole("button",{name:"연결",exact:true}).click();
     await status(/새 위치로 연결했습니다/);
     await section("Git 없는 폴더").getByText(at("moved")).waitFor();
+    // A folder inside a repository says so and offers the repository.
+    mkdirSync(at("mono"));git(at("mono"),"init","-q");mkdirSync(at("mono/packages"));
+    await page.getByLabel("폴더 경로").fill(at("mono/packages"));
+    await section("내 폴더 연결").getByRole("button",{name:"연결",exact:true}).click();
+    await section("저장소의 하위 폴더").getByRole("button",{name:"저장소 폴더 연결"}).click();
+    await section("mono").getByText("내 저장소").waitFor();
+    // The shared folder of the managed repository was deleted. Adding it again must not claim success.
+    const gone = (await api("repositoryList",{project})).folders.find(f => f.branch === "main" && f.copy);
+    rmSync(gone.path,{recursive:true});
+    await page.getByLabel("저장소 주소").fill("file://" + at("service.git"));
+    await page.getByRole("button",{name:"추가",exact:true}).click();
+    await status(/폴더를 찾을 수 없습니다.*정리한 뒤/);
+    await section("service").locator(".folder").filter({hasText:"폴더를 찾을 수 없음"}).getByRole("button",{name:"정리"}).click();
+    await status(/작업 사본을 정리했습니다/);
+    await page.getByRole("button",{name:"추가",exact:true}).click();
+    await status(/service 저장소를 추가했습니다/);
     assert.equal(await page.evaluate(() => document.querySelector(".repos").scrollWidth <= document.querySelector(".repos").clientWidth),true,"no sideways scrolling");
     assert.deepEqual(errors,[]);
     assert.equal(readdirSync(at(".ccc/repositories")).length,1);
-    console.log("PASS repositories: connect, add, fork, session, refusals, local merge, server replacement, cleanup, relink");
+    console.log("PASS repositories: connect, add, fork, retry, offline, subfolder, session, refusals, local merge, server replacement, cleanup, relink");
 } finally {
     await browser?.close();
     web?.close();

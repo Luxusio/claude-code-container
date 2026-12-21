@@ -1,0 +1,406 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { extensionHost } from "../extension/adapters/host.js";
+import { defaultLimits } from "../extension/adapters/process.js";
+import { extendedCommand } from "../extension/composition/session-command.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { createSessions } from "../server/composition/sessions.js";
+import { requests } from "../terminal/adapters/protocol.js";
+import { serverWith, until, writeExtension } from "./helpers/extensions.js";
+import { gitServer } from "./helpers/git-http.js";
+import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";
+
+let home: string;
+const cleanup: (() => unknown)[] = [];
+type Server = ReturnType<typeof serverWith>;
+const server = (...args: Parameters<typeof serverWith>) => { const s = serverWith(...args); cleanup.push(() => s.feature.stop?.()); return s; };
+beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("GIT_CONFIG_NOSYSTEM","1"); vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null"); });
+afterEach(async () => {
+    for (const end of cleanup.splice(0).reverse()) await end();
+    vi.unstubAllEnvs();
+    rmSync(home,{recursive:true,force:true});
+});
+const pause = (milliseconds: number) => new Promise(next => setTimeout(next,milliseconds));
+const context = (more: object = {}) => ({run:"r",step:"s",requestId:"q",settings:{},signal:new AbortController().signal,call:async () => undefined,...more});
+const code = (body: string, version = "a") => `import * as fs from "node:fs";
+export function activate(context) {
+    context.register("queries",{id:"who",run:async () => ({pid:process.pid,version:${JSON.stringify(version)},settings:{...context.settings}})});
+    ${body}
+}`;
+const query = async (s: Server, name: string, extension = "test.one") => (await s.call("extensionQuery",{extension,query:name})).value;
+const who = async (s: Server, extension?: string) => await query(s,"who",extension) as {pid: number; version: string; settings: Record<string,unknown>};
+const step = (id: string, effect: string, execute: string) => `context.register("steps",{id:"${id}",title:"${id}",effect:"${effect}",input:{},output:{},execute:${execute}});`;
+const run = (s: Server, id: string, input: unknown = {}) => s.service.get("steps","test.one/" + id)!.execute(input,context()).then(value => value as object,(error: {code: string; message: string}) => error);
+const logged = (file: string) => existsSync(file) ? readFileSync(file,"utf8").split("\n").filter(Boolean) : [];
+
+it("a stored value is used only for the kind of setting it was saved for", async () => {
+    const s = server(), folder = join(home,"one"), change = {capabilities:["queries","settings"]};
+    const declare = (token: string, mode: object, version: string) => code(`context.register("settings",{key:"token",title:"Token",type:"${token}"}); context.register("settings",${JSON.stringify({key:"mode",title:"Mode",...mode})});`,version);
+    await s.connect(writeExtension(folder,declare("secret",{type:"choice",choices:["fast","slow"],default:"fast"},"a"),change));
+    const save = (values: object, secrets: object = {}) => s.call("extensionSettings",{extension:"test.one",values,secrets});
+    await save({mode:"slow"},{token:"stored-secret"});
+    expect((await who(s)).settings).toEqual({mode:"slow",token:"stored-secret"});
+
+    writeExtension(folder,declare("text",{type:"choice",choices:["fast","safe"],default:"safe"},"b"),{...change,version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b","reload");
+    expect(JSON.stringify(await s.list())).not.toContain("stored-secret");
+    expect((await who(s)).settings).toEqual({mode:"safe"});
+    expect((await s.find("test.one")).settings).toMatchObject([{key:"token",type:"text"},{key:"mode",value:"safe"}]);
+
+    // The other way round: text that became a secret is not reported as saved, and saving or clearing removes the readable copy.
+    await save({token:"typed-as-text"});
+    writeExtension(folder,declare("secret",{type:"number"},"c"),{...change,version:"3.0.0"});
+    await until(async () => (await who(s)).version === "c","second reload");
+    expect((await who(s)).settings).toEqual({token:"stored-secret"});
+    await save({},{token:null});
+    expect((await s.find("test.one")).settings).toMatchObject([{key:"token",saved:false},{key:"mode"}]);
+    expect(readFileSync(join(home,".ccc/server/extensions/state.json"),"utf8")).not.toContain("typed-as-text");
+});
+
+it("hides a secret in the output also after it was replaced", async () => {
+    const s = server(), folder = writeExtension(join(home,"one"),code(`context.register("settings",{key:"token",title:"Token",type:"secret"});
+        context.onSettings(() => console.log("connecting with " + context.settings.token));`),{capabilities:["queries","settings"]});
+    await s.connect(folder);
+    const lines = async () => (await s.find("test.one")).output.split("\n").filter(Boolean);
+    for (const [token,count] of [["first-token-aaaa",1],["second-token-bbbb",2],[null,3]] as const) {
+        const before = (await lines()).length;
+        await s.call("extensionSettings",{extension:"test.one",values:{},secrets:{token}});
+        await until(async () => (await lines()).length > before,"output " + count);
+        expect((await lines()).join()).not.toMatch(/token-/);
+    }
+});
+
+it("a slow listener hears its cancellation and ends neither the process nor a running step", async () => {
+    const s = server({event:200,grace:200}), log = join(home,"log"), note = (text: string) => `fs.appendFileSync(${JSON.stringify(log)},${text} + "\\n")`;
+    const folder = writeExtension(join(home,"one"),code(`
+        context.register("sessionListeners",{id:"polite",events:["session.started"],handle:(event,signal) => new Promise((ok,no) => signal.addEventListener("abort",() => { ${note('"aborted " + event.session')}; no(new Error("stopped")); }))});
+        context.register("sessionListeners",{id:"deaf",events:["session.ended"],handle:event => { ${note('"heard " + event.session')}; return new Promise(() => {}); }});
+        ${step("long","write",`() => new Promise(ok => setTimeout(() => ok({output:"finished"}),1500))`)}
+        context.register("runtimes",{id:"r",title:"R",command:async (place,signal) => ({argv:[String(signal instanceof AbortSignal)]})});
+        context.register("environments",{id:"e",title:"E",command:async (place,inner,signal) => ({argv:[String(signal instanceof AbortSignal)]})});`),
+        {capabilities:["queries","steps","sessionListeners","runtimes","environments"],permissions:["session.events","session.provide"]});
+    await s.connect(folder);
+    const {pid} = await who(s), long = run(s,"long");
+    for (const session of ["one","two"]) s.events.publish({type:"session.ended",session});
+    s.events.publish({type:"session.started",session:"three"});
+    await until(() => logged(log).includes("aborted three"),"cancellation");
+    expect(logged(log)).toEqual(["heard one","heard two","aborted three"]);
+    expect((await s.find("test.one")).problem).toMatchObject({code:"timeout"});
+    expect(await long).toEqual({output:"finished"});
+    expect((await who(s)).pid).toBe(pid);
+    const place = {project:"p",checkout:"c",path:home}, {signal} = new AbortController();
+    expect(await s.service.get("runtimes","test.one/r")!.command(place,signal)).toEqual({argv:["true"]});
+    expect(await s.service.get("environments","test.one/e")!.command(place,{argv:["x"]},signal)).toEqual({argv:["true"]});
+});
+
+it("survives an error with an unusable code, and hears the next event", async () => {
+    const s = server(), log = join(home,"log");
+    const folder = writeExtension(join(home,"one"),code(`
+        context.register("sessionListeners",{id:"l",events:["session.ended"],handle(event) { fs.appendFileSync(${JSON.stringify(log)},event.session + "\\n"); throw Object.assign(new Error("boom " + event.session),{code:event.session === "one" ? "" : 7}); }});`),
+        {capabilities:["queries","sessionListeners"],permissions:["session.events"]});
+    await s.connect(folder);
+    for (const session of ["one","two"]) s.events.publish({type:"session.ended",session});
+    await until(async () => (await s.find("test.one")).problem?.message.includes("boom two"),"both failures");
+    expect(logged(log)).toEqual(["one","two"]);
+    expect(await s.find("test.one")).toMatchObject({state:"running",problem:{code:"extension-error"}});
+});
+
+it("a full failure to store a problem is reported and does not end the server", async () => {
+    const s = server(), state = join(home,".ccc/server/extensions/state.json");
+    const folder = writeExtension(join(home,"one"),code(`context.register("sessionListeners",{id:"l",events:["session.ended"],async handle() { await new Promise(ok => setTimeout(ok,300)); throw new Error("late"); }});`),
+        {capabilities:["queries","sessionListeners"],permissions:["session.events"]});
+    await s.connect(folder);
+    s.events.publish({type:"session.ended",session:"one"});
+    const saved = readFileSync(state);
+    writeFileSync(state,"{");
+    await until(() => s.report.mock.calls.length > 0,"report");
+    writeFileSync(state,saved);
+    expect((await who(s)).version).toBe("a");
+});
+
+it("returning, then approving the newest version follows the folder again", async () => {
+    const s = server(), folder = join(home,"one");
+    await s.connect(writeExtension(folder,code("","a")));
+    const first = (await s.find("test.one")).active!;
+    writeExtension(folder,code("","b"),{version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b","second");
+    writeExtension(folder,code("","c"),{version:"3.0.0",permissions:["session.read"]});
+    const waiting = await until(async () => (await s.find("test.one")).waiting,"review");
+    await s.call("extensionRestore",{extension:"test.one",revision:first});
+    expect(await s.find("test.one")).toMatchObject({follow:false,active:first});
+    await s.call("extensionApprove",{extension:"test.one",revision:waiting.revision,permissions:["session.read"]});
+    expect(await s.find("test.one")).toMatchObject({follow:true,active:waiting.revision});
+    writeExtension(folder,code("","d"),{version:"4.0.0",permissions:["session.read"]});
+    await until(async () => (await who(s)).version === "d","followed again");
+});
+
+it("a declined version is not offered again after a restart, only when asked for", async () => {
+    let s = server();
+    const folder = join(home,"one");
+    await s.connect(writeExtension(folder,code("","a")));
+    writeExtension(folder,code("","b"),{version:"2.0.0",permissions:["session.read"]});
+    const {revision} = await until(async () => (await s.find("test.one")).waiting,"review");
+    await s.call("extensionDecline",{extension:"test.one",revision});
+    await s.feature.stop?.();
+    s = server();
+    await s.feature.start?.();
+    await until(async () => (await who(s))?.version === "a","start");
+    await pause(1000);
+    expect((await s.find("test.one")).waiting).toBeUndefined();
+    await s.call("extensionReload",{extension:"test.one"});
+    expect((await s.find("test.one")).waiting).toMatchObject({revision});
+});
+
+it("the error of a missing folder ends when the same folder is back", async () => {
+    const s = server(), folder = join(home,"one"), text = join(folder,"ccc-extension.json");
+    await s.connect(writeExtension(folder,code("")));
+    const {pid} = await who(s), content = readFileSync(text);
+    for (const [away,back] of [[() => rmSync(text),() => writeFileSync(text,content)],[() => renameSync(folder,folder + "-away"),() => renameSync(folder + "-away",folder)]]) {
+        away();
+        await until(async () => (await s.find("test.one")).problem?.code === "folder-invalid","missing");
+        back();
+        await until(async () => !(await s.find("test.one")).problem,"back");
+    }
+    expect((await who(s)).pid).toBe(pid);
+    // Content that failed keeps its own reason.
+    writeExtension(folder,"broken(",{version:"2.0.0"});
+    await until(async () => (await s.find("test.one")).problem?.code === "activation-failed","broken");
+    renameSync(folder,folder + "-away");
+    await until(async () => (await s.find("test.one")).problem?.code === "folder-invalid","missing again");
+    renameSync(folder + "-away",folder);
+    await until(async () => (await s.find("test.one")).problem?.code === "activation-failed","still broken");
+});
+
+it("files written by relative path stay apart from the copy, across a crash, a restart and versions", async () => {
+    let s = server();
+    const folder = join(home,"one"), write = `fs.appendFileSync("starts.txt","${"x"}\\n"); context.register("queries",{id:"starts",run:async () => fs.readFileSync("starts.txt","utf8").length / 2});`;
+    await s.connect(writeExtension(folder,code(write)));
+    const {pid} = await who(s);
+    process.kill(pid,"SIGKILL");
+    await until(async () => await query(s,"starts") === 2,"restart after a crash");
+    await s.call("extensionEnable",{extension:"test.one",enabled:false});
+    expect(await s.call("extensionEnable",{extension:"test.one",enabled:true})).toMatchObject({status:200});
+    writeExtension(folder,code(write,"b"),{version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b","reload");
+    await s.feature.stop?.();
+    s = server();
+    await s.feature.start?.();
+    await until(async () => await query(s,"starts") === 5,"restart of the server");
+    expect(await s.find("test.one")).toMatchObject({state:"running"});
+    const data = join(home,".ccc/server/extensions/data/test.one");
+    expect(statSync(data).mode & 0o077).toBe(0);
+    await s.call("extensionRemove",{extension:"test.one"});
+    expect(existsSync(data)).toBe(false);
+});
+
+/** A process that speaks the protocol itself, so that the order of its messages is exact. */
+function rawHost(script: string, events: Partial<Parameters<typeof extensionHost>[0]["events"]> = {}) {
+    const quiet = {contributions:vi.fn(),problem:vi.fn(),gaveUp:vi.fn(),idle:vi.fn(),...events};
+    const host = extensionHost({directory:home,data:home,main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{},secrets:() => [],prepare:async () => undefined,admit:items => items,
+        call:async () => null,events:quiet,limits:{...defaultLimits,grace:200},
+        launcher:{command:process.execPath,args:["-e",`const pipe = new (require("node:net").Socket)({fd:3}); pipe.on("error",() => {}); pipe.on("close",() => process.exit()); pipe.resume();
+            const line = (t,ids) => JSON.stringify({t,contributions:ids.map(id => ({kind:"queries",id,data:{},methods:["run"]}))}) + "\\n"; ${script}`]}});
+    cleanup.push(() => host.stop());
+    return {host,events:quiet};
+}
+it("keeps what was registered between the end of the start and the next step of the server", async () => {
+    const {host} = rawHost(`pipe.write(line("ready",["first"]) + line("contributions",["first","second"]));`);
+    expect((await host.start()).map(i => i.id)).toEqual(["first","second"]);
+});
+it("ends a process that announces changes without pause", async () => {
+    const {host,events} = rawHost(`pipe.write(line("ready",[])); setInterval(() => { for (let i = 0; i < 20; i++) pipe.write(line("contributions",["q" + i])); },20);`);
+    host.resident(false);
+    await host.start();
+    await until(() => events.problem.mock.calls.some(([code]) => code === "flood"),"flood");
+    expect(events.contributions.mock.calls.length).toBeLessThanOrEqual(defaultLimits.changes);
+});
+
+it("an extension that keeps registering and removing something does not slow the server down", async () => {
+    const s = server(), change = {capabilities:["queries"]};
+    await s.connect(writeExtension(join(home,"one"),code(`let off; const flip = () => { if (off) { off(); off = undefined; } else off = context.register("queries",{id:"flip",run:async () => 1}); setTimeout(flip,1); }; flip();`),change));
+    await s.connect(writeExtension(join(home,"two"),code(""),{...change,id:"test.two"}));
+    const from = s.events.since(0).sequence, end = Date.now() + 3000;
+    let answers = 0, worst = 0, last = Date.now();
+    const timer = setInterval(() => { worst = Math.max(worst,Date.now() - last); last = Date.now(); },10);
+    while (Date.now() < end) { expect(await s.call("extensionQuery",{extension:"test.two",query:"who"})).toMatchObject({status:200,value:{version:"a"}}); answers++; await pause(5); }
+    clearInterval(timer);
+    expect(s.events.since(0).sequence - from).toBeLessThanOrEqual(20);
+    expect(worst).toBeLessThan(1000);
+    expect(answers).toBeGreaterThan(100);
+});
+
+it("does not start again for waiting events after it gave up", async () => {
+    const s = server({restart:[50,50,50]}), log = join(home,"log");
+    const folder = writeExtension(join(home,"one"),code(`fs.appendFileSync(${JSON.stringify(log)},"start " + process.pid + "\\n");
+        context.register("sessionListeners",{id:"l",events:["session.ended"],handle(event) { if (Number(event.session) < 12) process.exit(9); }});`),{capabilities:["queries","sessionListeners"],permissions:["session.events"]});
+    await s.connect(folder);
+    for (let i = 0; i < 15; i++) s.events.publish({type:"session.ended",session:String(i)});
+    await until(async () => (await s.find("test.one")).state === "failed","given up");
+    await pause(1500);
+    const starts = logged(log);
+    expect(starts).toHaveLength(4);
+    for (const line of starts) expect(alive(Number(line.split(" ")[1]))).toBe(false);
+    expect(await s.call("extensionEnable",{extension:"test.one",enabled:true})).toMatchObject({status:200});
+    expect(await who(s)).toMatchObject({version:"a"});
+},30000);
+
+it("a source that does not answer never blocks turning off, and its late answer changes nothing", async () => {
+    const root = join(home,"repos"), work = join(home,"work");
+    writeExtension(work,code(""));
+    const git = (...args: string[]) => execFileSync("git",["-C",work,"-c","user.name=T","-c","user.email=t@t.test",...args],{stdio:"pipe"});
+    git("init","-q","-b","main"); git("add","."); git("commit","-qm","one");
+    mkdirSync(root);
+    execFileSync("git",["clone","-q","--bare",work,join(root,"ext.git")],{stdio:"pipe"});
+    const upstream = await gitServer(root);
+    cleanup.push(upstream.close);
+    // The company server in front of it can stop answering while it still accepts connections.
+    let silent = false;
+    const sockets = new Set<Socket>();
+    const { connect } = await import("node:net");
+    const front = createServer(socket => {
+        sockets.add(socket);
+        socket.on("error",() => undefined);
+        if (silent) return;
+        const back = connect(Number(new URL(upstream.url).port),"127.0.0.1");
+        back.on("error",() => socket.destroy());
+        socket.pipe(back).pipe(socket);
+    }).listen(0,"127.0.0.1");
+    await new Promise(next => front.once("listening",next));
+    cleanup.push(() => { for (const socket of sockets) socket.destroy(); front.close(); });
+    const s = server(), url = "http://127.0.0.1:" + (front.address() as {port: number}).port + "/ext.git";
+    const added = (await s.call("extensionInstallGit",{url,requestId:randomUUID()})).extensions[0];
+    await s.call("extensionApprove",{extension:"test.one",revision:added.waiting!.revision,permissions:[]});
+    silent = true;
+    const connections = sockets.size, reload = s.call("extensionReload",{extension:"test.one"});
+    await until(() => sockets.size > connections,"request");
+    const asked = Date.now();
+    expect(await s.call("extensionEnable",{extension:"test.one",enabled:false})).toMatchObject({status:200});
+    expect(Date.now() - asked).toBeLessThan(5000);
+    expect(await reload).toMatchObject({status:409,code:"cancelled"});
+    const now = await s.find("test.one");
+    expect(now.state).toBe("disabled");
+    expect(now.problem).toBeUndefined();
+    silent = false;
+    await s.call("extensionEnable",{extension:"test.one",enabled:true});
+    expect(await s.call("extensionReload",{extension:"test.one"})).toMatchObject({status:200});
+},30000);
+
+it("stops a download that is larger than any extension may be", async () => {
+    const root = join(home,"repos"), work = join(home,"work");
+    writeExtension(work,code(""));
+    writeFileSync(join(work,"big.bin"),randomBytes(150 * 1024 * 1024));
+    const git = (...args: string[]) => execFileSync("git",["-C",work,"-c","user.name=T","-c","user.email=t@t.test","-c","core.compression=0",...args],{stdio:"pipe"});
+    git("init","-q","-b","main"); git("add","."); git("commit","-qm","big");
+    mkdirSync(root);
+    execFileSync("git",["clone","-q","--bare","--no-local",work,join(root,"ext.git")],{stdio:"pipe"});
+    const upstream = await gitServer(root);
+    cleanup.push(upstream.close);
+    const own = join(home,"tmp");
+    mkdirSync(own);
+    vi.stubEnv("TMPDIR",own);
+    expect(tmpdir()).toBe(own);
+    const total = (folder: string): number => { try { return readdirSync(folder,{withFileTypes:true}).reduce((sum,e) => sum + (e.isDirectory() ? total(join(folder,e.name)) : statSync(join(folder,e.name),{throwIfNoEntry:false})?.size ?? 0),0); } catch { return 0; } };
+    let most = 0;
+    const timer = setInterval(() => { most = Math.max(most,total(own)); },10);
+    const answer = await server().call("extensionInstallGit",{url:upstream.url + "/ext.git",requestId:randomUUID()});
+    clearInterval(timer);
+    expect(answer).toMatchObject({status:409,code:"package-too-large"});
+    expect(most).toBeLessThan(120 * 1024 * 1024);
+    expect(readdirSync(own)).toEqual([]);
+},60000);
+
+it("refuses one input that is too large and nothing else", async () => {
+    const s = server(), folder = writeExtension(join(home,"one"),code(step("long","write",`() => new Promise(ok => setTimeout(() => ok({output:"finished"}),800))`) + step("size","write","async input => ({output:input.text.length})")
+        + step("ask","read",`() => context.call("projects.list").then(v => ({output:v.length}),e => ({output:e.code}))`)),{permissions:["project.read"]});
+    await s.connect(folder);
+    const {pid} = await who(s), long = run(s,"long");
+    // Three bytes each, so the number of characters alone looks harmless.
+    expect(await run(s,"size",{text:"가".repeat(400000)})).toMatchObject({code:"too-large"});
+    expect(await run(s,"size",{text:"가".repeat(300000)})).toEqual({output:300000});
+    expect(await long).toEqual({output:"finished"});
+    const list = vi.spyOn(s.projects,"list").mockReturnValue([{id:"p",name:"x".repeat(2000000),checkouts:[]}] as never);
+    expect(await run(s,"ask")).toEqual({output:"too-large"});
+    list.mockRestore();
+    expect((await who(s)).pid).toBe(pid);
+    expect((await s.find("test.one")).problem).toBeUndefined();
+});
+
+it("skips an event with an unusable ID and names the limit", async () => {
+    const s = server(), folder = writeExtension(join(home,"one"),code(`context.register("triggers",{id:"t",title:"T",settings:[],output:{},watch(settings,emit) {
+        for (const id of ["https://a.test/" + "가".repeat(400),"","good"]) emit({id,data:1}); }});
+        context.register("queries",{id:"call",run:() => context.call("x".repeat(500)).catch(e => e.message)});`),{capabilities:["queries","triggers"]});
+    await s.connect(folder);
+    const {pid} = await who(s), seen: string[] = [], stop = new AbortController();
+    s.service.get("triggers","test.one/t")!.watch({},event => { seen.push(event.id); throw new Error("consumer"); },stop.signal);
+    await until(() => seen.length > 0,"usable event");
+    stop.abort();
+    expect(seen).toEqual(["good"]);
+    expect(s.report).toHaveBeenCalledWith(expect.objectContaining({message:"consumer"}));
+    expect(await query(s,"call")).toContain("100자");
+    expect(await s.find("test.one")).toMatchObject({state:"running",problem:{message:expect.stringContaining("300자")}});
+    expect((await who(s)).pid).toBe(pid);
+});
+
+it("nothing starts an extension that is being removed", async () => {
+    const s = server(), log = join(home,"log");
+    const folder = writeExtension(join(home,"one"),code(`fs.appendFileSync(${JSON.stringify(log)},process.pid + "\\n"); ${step("s","read","async () => ({output:1})")}`) + "\nexport const deactivate = () => new Promise(ok => setTimeout(ok,800));");
+    await s.connect(folder);
+    const {revision} = s.service.get("steps","test.one/s")!.extension;
+    const removal = s.call("extensionRemove",{extension:"test.one"});
+    await pause(200);
+    await s.service.get("steps","test.one/s",revision)?.execute({},context()).catch(() => undefined);
+    await removal;
+    expect(await s.list()).toEqual([]);
+    for (const pid of logged(log)) expect(await gone(Number(pid))).toBe(true);
+    expect(logged(log)).toHaveLength(1);
+});
+
+it("a built-in module keeps its ID when an installed extension already uses it", async () => {
+    let s = server();
+    const change = {id:"jira",capabilities:["queries","settings"]};
+    await s.connect(writeExtension(join(home,"one"),code(`context.register("settings",{key:"mine",title:"Mine",type:"text",default:"external"});`),change));
+    await s.feature.stop?.();
+    s = server();
+    const tracker = {id:"jira",title:"Jira",settings:[],search:async () => [],get:async () => { throw new Error("none"); }};
+    s.service.registerBuiltin("jira","1.0.0",{issueTrackers:[tracker],settings:[{id:"limit",key:"limit",title:"Limit",type:"number",default:3}]});
+    await s.feature.start?.();
+    await pause(500);
+    const same = async () => {
+        expect(s.service.list("issueTrackers").map(t => t.id)).toEqual(["jira"]);
+        expect(s.service.settings("jira")).toEqual({limit:3});
+    };
+    await same();
+    expect(await s.find("jira")).toMatchObject({state:"failed",contributions:[],settings:[],problem:{code:"duplicate"}});
+    await s.call("extensionEnable",{extension:"jira",enabled:false});
+    expect(await s.call("extensionEnable",{extension:"jira",enabled:true})).toMatchObject({status:409,code:"duplicate"});
+    await same();
+    await s.call("extensionRemove",{extension:"jira"});
+    await same();
+    expect(await s.list()).toEqual([]);
+});
+
+it("starts sessions with a first input, several folders and its own runtime", async () => {
+    const s = server(), project = s.projects.open(home).project, more = randomUUID();
+    const folder = writeExtension(join(home,"one"),code(`context.register("steps",{id:"start",title:"S",effect:"write",input:{},output:{},execute:async input => { try { return {output:await context.call("sessions.start",input)}; } catch (e) { return {output:e.code}; } }});`),{permissions:["session.start"]});
+    await s.connect(folder);
+    const base = {project:project.id,environment:"local",requestId:randomUUID()};
+    const claude = {...base,runtime:"claude",prompt:"/talos:develop A-1",checkouts:[more]}, own = {...base,runtime:"test.one/repl",environment:"test.one/box"};
+    for (const request of [claude,own]) {
+        expect(await run(s,"start",request)).toEqual({output:{id:"new"}});
+        expect(s.sessions.start).toHaveBeenLastCalledWith(expect.objectContaining(request));
+    }
+    for (const wrong of [{...claude,prompt:" "},{...claude,checkouts:["/etc"]},{...own,runtime:"../x"},{...claude,folder:"/"}]) expect(await run(s,"start",wrong)).toEqual({output:"invalid"});
+});
+
+it("names a session after the runtime of the extension", async () => {
+    const s = server(), projects = nativeProjects(), {project} = projects.open(home);
+    await s.connect(writeExtension(join(home,"one"),code(`context.register("runtimes",{id:"psql",title:"DB 콘솔",command:async () => ({argv:["/bin/sh"]})});`),{capabilities:["queries","runtimes"],permissions:["session.provide"]}));
+    const call = vi.fn(async (_name: string, input: unknown) => _name === "list" ? {sessions:[]} : requests.start.parse(input));
+    const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,extended:request => extendedCommand(s.service,request)});
+    expect(await sessions.start({project:project.id,environment:"local",runtime:"test.one/psql",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()})).toMatchObject({label:"DB 콘솔"});
+});

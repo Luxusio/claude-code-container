@@ -132,6 +132,7 @@ try {
     assert(alive(before[0]) && processes().length === 2,"the session keeps its version");
     await server.call("sessionStop",{project:project.id,id:shell.id,client,lease:(await server.call("sessionClaim",{project:project.id,id:shell.id,client})).lease});
     await until(() => !alive(before[0]),"the earlier version ends with the session");
+    await frame.getByText("메모 1.1.0 · 끝난 세션 1개").waitFor();
     writeFileSync(join(sample,"main.mjs"),"broken(");
     await one.getByText("새 버전을 불러오지 못해 이전 버전을 계속 사용합니다").waitFor();
     await frame.getByText("메모 1.1.0").waitFor();
@@ -197,6 +198,7 @@ try {
     const start = (environment,runtime) => server.call("sessionStart",{project:project.id,environment,runtime,client,requestId:randomUUID(),...size});
     const hello = await start("test.tools/wrap","test.tools/hello");
     assert.equal(hello.status,200,JSON.stringify(hello));
+    assert.match(hello.title,/^Hello \d+$/);
     await until(async () => (await server.call("sessionRead",{project:project.id,id:hello.id,client,after:0})).data.includes("hello:말:" + root),"output");
     const shellInside = await start("test.tools/wrap","shell");
     const {lease} = await server.call("sessionClaim",{project:project.id,id:shellInside.id,client});
@@ -207,6 +209,36 @@ try {
     assert.equal((await start("local","test.tools/none")).code,"extension-missing");
     assert.equal((await server.call("extensionGitAction",{project:project.id,checkout,name:"test.tools/path",commits:[],requestId:randomUUID()})).text,root);
     console.log("PASS runtime, environment and Git action of an extension");
+
+    // The next version declares the same keys differently, and the user returns and then takes the newest one.
+    const changing = join(home,"changing"), declare = (version,token,choices,permissions = []) => {
+        mkdirSync(changing,{recursive:true});
+        writeFileSync(join(changing,"main.mjs"),`export function activate(c) { c.register("settings",{key:"token",title:"Token",type:"${token}"}); c.register("settings",{key:"mode",title:"Mode",type:"choice",choices:${JSON.stringify(choices)}}); }`);
+        writeFileSync(join(changing,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.changing",name:"Changing",version,sdk:"1.0",main:"main.mjs",capabilities:["settings"],permissions}));
+    };
+    declare("1.0.0","secret",["fast","slow"]);
+    await connect(changing);
+    const changed = card("Changing");
+    await changed.getByRole("button",{name:"확인하고 실행"}).click();
+    await changed.locator('[name="test.changing/token"]').fill("panel-secret");
+    await changed.locator('[name="test.changing/mode"]').selectOption("slow");
+    await changed.getByRole("button",{name:"설정 저장"}).click();
+    await changed.getByPlaceholder("저장됨. 바꾸려면 새 값을 입력하세요").waitFor();
+    declare("2.0.0","text",["fast","safe"]);
+    await changed.locator("header").getByText("2.0.0").waitFor();
+    assert.equal(await changed.locator('[name="test.changing/token"]').inputValue(),"");
+    assert.equal(await changed.locator('[name="test.changing/mode"]').inputValue(),"","no choice is shown that is not in effect");
+    declare("3.0.0","text",["fast","safe"],["session.read"]);
+    await changed.getByRole("button",{name:"확인하고 실행"}).waitFor();
+    await changed.getByText(/^버전 \d+개$/).click();
+    await changed.getByRole("button",{name:"되돌리기"}).last().click();
+    await changed.getByText("되돌린 버전을 사용 중입니다").waitFor();
+    await changed.getByRole("button",{name:"확인하고 실행"}).click();
+    await changed.locator("header").getByText("3.0.0").waitFor();
+    assert.equal(await changed.getByText("되돌린 버전을 사용 중입니다").count(),0);
+    await server.call("extensionRemove",{extension:"test.changing"});
+    await changed.waitFor({state:"detached"});
+    console.log("PASS changed settings, return and newest version through the panel");
 
     // Server crash: no process stays behind, everything comes back.
     const old = processes();

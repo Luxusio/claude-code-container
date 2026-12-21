@@ -5,6 +5,10 @@ export interface GraphSession {
     runtime: string;
     state: "running" | "exited" | "lost" | "unknown";
     phase?: string;
+    /** Delegated work. Only its phase says how it went. */
+    job?: boolean;
+    exitCode?: number;
+    /** Marked by the user. */
     completed: boolean;
     external: boolean;
     parent?: string;
@@ -15,21 +19,25 @@ export interface GraphSession {
 }
 export interface GraphCheckout { id: string; project: string; name: string; path: string; repository?: string }
 export type EdgeKind = "created" | "talks" | "uses";
-export interface Edge { kind: EdgeKind; from: string; to: string }
+/** `silent`: the two may send each other messages, but no message is known. */
+export interface Edge { kind: EdgeKind; from: string; to: string; silent?: true }
 export interface Graph { sessions: Omit<GraphSession, "parent" | "peers" | "checkouts">[]; checkouts: GraphCheckout[]; edges: Edge[] }
 
 /** One node per session and per checkout ID. Names and paths never decide what belongs together. */
-export function buildGraph(sessions: GraphSession[], checkouts: GraphCheckout[]): Graph {
+export function buildGraph(sessions: GraphSession[], checkouts: GraphCheckout[], exchanges: {from: string; to: string}[] = []): Graph {
     const unique = [...new Map(sessions.map(s => [s.id,s])).values()], ids = new Set(unique.map(s => s.id));
     const folders = new Map(checkouts.map(c => [c.id,c])), used = new Set<string>(), talks = new Set<string>(), edges: Edge[] = [];
+    function talk(a: string, b: string, silent: boolean) {
+        const [from,to] = [a,b].sort();
+        if (from === to || !ids.has(from) || !ids.has(to) || talks.has(from + to)) return;
+        talks.add(from + to);
+        edges.push({kind:"talks",from,to,...(silent ? {silent} : {})});
+    }
+    // Also between a parent and its child, who need no link of the user.
+    for (const {from,to} of exchanges) talk(from,to,false);
     for (const s of unique) {
         if (s.parent && s.parent !== s.id && ids.has(s.parent)) edges.push({kind:"created",from:s.parent,to:s.id});
-        for (const peer of s.peers) {
-            const [from,to] = [s.id,peer].sort();
-            if (from === to || !ids.has(peer) || talks.has(from + to)) continue;
-            talks.add(from + to);
-            edges.push({kind:"talks",from,to});
-        }
+        for (const peer of s.peers) talk(s.id,peer,true);
         for (const checkout of new Set(s.checkouts)) {
             // A disconnected folder is still what this session uses.
             if (!folders.has(checkout)) folders.set(checkout,{id:checkout,project:s.project,name:"연결을 끊은 폴더",path:""});

@@ -13,16 +13,21 @@ export interface Version {
     /** It was active at least once. */
     ran: boolean;
     contributions: Described[];
+    /** Where exactly these files came from, for example the commit. */
+    source?: Source;
 }
 export interface Problem { code: string; message: string; at: number; revision?: string }
 export interface Installed {
     id: string;
+    /** Where to look for a new version. */
     source: Source;
     enabled: boolean;
     /** Load changes of the connected folder. Off after the user returned to an earlier version. */
     follow: boolean;
     active?: string;
     waiting?: string;
+    /** The user did not want this one. Only an explicit reload offers it again. */
+    declined?: string;
     versions: Version[];
     problem?: Problem;
 }
@@ -35,6 +40,9 @@ export interface State {
     settings: Record<string,Record<string,SettingValue>>;
 }
 export const versionOf = (extension: Installed, revision: string | undefined) => extension.versions.find(v => v.revision === revision);
+
+/** The content that was read from the source last, not one the user returned to. */
+export const isLatest = (extension: Installed, version: Version) => extension.versions.every(v => v.at <= version.at);
 
 /** The version whose permissions count as confirmed: the active one, or the last one confirmed before a failure. */
 export const confirmed = (extension: Installed) => versionOf(extension,extension.active) ?? extension.versions.filter(v => v.approved).at(-1);
@@ -58,6 +66,14 @@ export function restartDelay(crashes: readonly number[], now: number, delays: re
 }
 
 export interface SettingDefinition { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: SettingValue; description?: string }
+/** Values of one version. A value saved for another meaning of the same key is not used, and a secret never becomes a plain value. */
+export function settingValues(definitions: readonly SettingDefinition[], saved: Readonly<Record<string,unknown>>, secrets: Readonly<Record<string,string>>) {
+    const fits = (definition: SettingDefinition, value: unknown) => { try { return value !== undefined && checkSetting(definition,value) === value; } catch { return false; } };
+    return Object.fromEntries(definitions.flatMap(d => {
+        const value = (d.type === "secret" ? [secrets[d.key]] : [saved[d.key],d.default]).find(v => fits(d,v));
+        return value === undefined ? [] : [[d.key,value]];
+    }));
+}
 export function checkSetting(definition: SettingDefinition, value: unknown): SettingValue {
     const {type,title,choices} = definition;
     const expected = type === "number" || type === "boolean" ? type : "string";

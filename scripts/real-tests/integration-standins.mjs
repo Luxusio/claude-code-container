@@ -1,4 +1,5 @@
 // Loopback stand-ins of Jira (Cloud and Data Center), GitHub and GitLab. Only the requests CCC uses.
+// `endless`: the service always announces another page. With `fresh` each page brings a new issue.
 // `faults` holds one-time misbehaviour: {match, status, headers, body, delay, lose}. `lose` carries out the request and drops the answer.
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -19,6 +20,7 @@ async function serve(handle, accepts) {
         if (fault?.lose) { handle({method:req.method,path:url.pathname,query:url.searchParams,body,origin:state.url},() => undefined); return req.socket.destroy(); }
         handle({method:req.method,path:url.pathname,query:url.searchParams,body,origin:state.url},send);
     });
+    state.server = server;
     server.listen(0,"127.0.0.1");
     await once(server,"listening");
     state.url = "http://127.0.0.1:" + server.address().port;
@@ -26,9 +28,8 @@ async function serve(handle, accepts) {
     return state;
 }
 
-/** Issues: {key, title, versions, cycle, assignee}. JQL is only checked for the word `broken`. Pages hold two issues. */
+/** Issues: {key, title, versions, cycle, assignee}. JQL is only checked for the word `broken`. Pages hold two issues, or `page`. */
 export async function jira(token, issues, cloud = false) {
-    const page = 2;
     const raw = i => ({key:i.key,fields:{summary:i.title ?? i.key,status:{name:"Open"},labels:i.labels ?? [],fixVersions:(i.versions ?? []).map(name => ({name})),
         customfield_10050:i.cycle ? {value:i.cycle} : null,assignee:i.assignee === null ? null : cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",displayName:"Me"}}});
     const expected = cloud ? "Basic " + Buffer.from("me@example.com:" + token).toString("base64") : "Bearer " + token;
@@ -38,7 +39,8 @@ export async function jira(token, issues, cloud = false) {
         if (path === api + "/field") return send(200,[{id:"fixVersions",name:"수정 버전"},{id:"customfield_10050",name:"Release Cycle"}]);
         if (method === "POST" && path === api + (cloud ? "/search/jql" : "/search")) {
             if (body.jql.includes("broken")) return send(400,{errorMessages:["Field 'broken' does not exist."]});
-            const start = cloud ? Number(body.nextPageToken ?? 0) : body.startAt, part = state.issues.slice(start,start + Math.min(page,body.maxResults)), next = start + part.length;
+            if (state.endless) return send(200,{issues:state.issues.slice(0,1).map(raw),nextPageToken:"again",total:1e6});
+            const start = cloud ? Number(body.nextPageToken ?? 0) : body.startAt, part = state.issues.slice(start,start + Math.min(state.page ?? 2,body.maxResults)), next = start + part.length;
             return send(200,cloud ? {issues:part.map(raw),...(next < state.issues.length ? {nextPageToken:String(next)} : {isLast:true})} : {issues:part.map(raw),startAt:start,total:state.issues.length});
         }
         const found = path.startsWith(api + "/issue/") && state.issues.find(i => i.key === decodeURIComponent(path.slice(api.length + 7)));
@@ -79,7 +81,9 @@ export async function gitlab(token) {
         const p = path.replace(/^\/api\/v4/,"");
         if (p === "/user") return send(200,{username:"me",name:"Me"});
         if (p === "/issues") {
-            const page = Number(query.get("page")), next = state.issues.length > page * 2 ? String(page + 1) : "";
+            const page = Number(query.get("page"));
+            if (state.endless) return send(200,state.fresh ? [{iid:page,title:"t",state:"opened",references:{full:"a/b#" + page}}] : [],{"X-Next-Page":String(page + 1)});
+            const next = state.issues.length > page * 2 ? String(page + 1) : "";
             return send(200,state.issues.slice((page - 1) * 2,page * 2),{"X-Next-Page":next});
         }
         if (p === "/projects") return send(200,[{id:7,path_with_namespace:"group/sub/app",default_branch:"main"}]);

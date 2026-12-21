@@ -11,7 +11,7 @@ export const requests = {
     hello:z.strictObject({}),
     list:z.strictObject({project:text}),
     start:z.strictObject({
-        project:text, client:z.uuid(), size:z.strictObject(size), label:z.string().regex(/^[A-Za-z]{1,32}$/),
+        project:text, client:z.uuid(), size:z.strictObject(size), label:z.string().regex(/^[^\u0000-\u001f\u007f]{1,120}$/),
         id:z.uuid().optional(), requestId:z.uuid().optional(),
         refs:z.strictObject({checkouts:z.array(text).max(64), cwdRef:text, folder:text.optional(), environment:text, profile:text, runtime:text, parent:z.uuid().optional()}),
         command:z.strictObject({file:text, args:z.array(z.string()).max(4096), cwd:text, env:z.record(z.string(),z.string()), mode:z.enum(["pty","pipe"]),

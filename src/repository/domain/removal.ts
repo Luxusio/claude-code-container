@@ -8,6 +8,7 @@ export interface RemovalFacts {
     changes: number;
     unpushed: number;
     submoduleWork: string[];
+    nested: string[];
     sessions: number;
     lastFolder: boolean;
 }
@@ -21,6 +22,7 @@ const checks: [code: string, message: string, applies: (f: RemovalFacts) => bool
     ["dirty","This folder has changes that are not committed.",f => f.changes > 0],
     ["unpushed","This branch has commits that exist nowhere else. Push or merge them first.",f => f.unpushed > 0],
     ["submodule-work","A submodule has changes or commits that exist nowhere else.",f => f.submoduleWork.length > 0],
+    ["nested","Other working folders are inside this one. Remove or move them first.",f => f.nested.length > 0],
     ["last-folder","This is the last folder of the project. Archive the project instead.",f => f.lastFolder],
 ];
 /** Everything that speaks against removing the copy. Empty means that nothing would be lost. */
