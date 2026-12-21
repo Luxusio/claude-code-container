@@ -4,6 +4,21 @@
 
 이 문서는 구현 순서와 검증 계획이다. 기준은 `codex/ccc-hex-stability`의 d3587b7c 위에 있는 로컬 변경을 포함한다. 계정 라우팅, 위임, 사용량 등 일부 파일은 해당 커밋만으로 재현할 수 없다. 아래의 단계별 완료 조건은 향후 수행할 테스트다.
 
+## 구현 상태 (2026-12-22)
+
+각 단계의 "첫 구현", "현재는"으로 시작하는 설명은 그 단계를 시작할 때의 기록이다. 지금 동작은 아래 안내서를 기준으로 한다.
+
+| 단계 | 상태 | 남은 것 |
+| --- | --- | --- |
+| 1 SDK와 실행 경로 | 구현. [Extension](../extension/GUIDE__extensions.md) | 외부 패키지 서명, Marketplace |
+| 2 서버와 터미널 | 구현. [세션 서버](../terminal/REQ__session-server.md), [서버 수명](../system/GUIDE__server-lifecycle.md) | 실제 macOS 입력기와 실제 로그인 시 자동 시작 확인, Windows |
+| 3 인증과 계정 | 일부 미충족. [프로필과 계정](../account/GUIDE__profiles-and-accounts.md) | CCC에 저장한 Claude 계정 두 개를 한 Profile에서 함께 쓰기, 같은 Profile 세션 사이의 단기 인증 분리, 실계정 확인 |
+| 4 Project와 Git | 구현. [Git 화면](../git/GUIDE__git-panel.md), [작업 사본](../repository/GUIDE__working-copies.md) | 대화형 rebase, 태그 만들기와 삭제, reset, 파일 변경 버리기, worktree 이동, 실제 SSH·HTTPS 로그인 확인 |
+| 5 대시보드와 Automation | 구현. [화면과 Inbox](../dashboard/GUIDE__screens-and-inbox.md), [자동화](../automation/GUIDE__automation-engine.md) | 자동화의 독립 보안 검토, 실제 Jira·GitHub·GitLab 확인 |
+| 6 외부 배포와 정리 | 로컬 폴더, Git 저장소, 패키지 파일 설치 구현 | SSH·Podman 환경, 기존 경로 정리 |
+
+검증 방법과 결과는 `scripts/acceptance`의 시나리오 7개와 각 안내서의 근거 절에 있다. 외부 CLI, 계정과 서비스는 대역으로 확인했다.
+
 ## 출발점과 이동 경계
 
 | 현재 코드 | 유지할 동작 | 이동할 위치 |

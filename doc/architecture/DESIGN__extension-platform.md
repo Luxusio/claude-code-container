@@ -1,6 +1,6 @@
 # CCC Extension 기반 개발 환경
 
-상태는 설계 제안이다. 아래의 목표 기능과 예시 API는 구현 계약을 정하기 위한 초안이다. 현재 코드는 [전환 계획](ROADMAP__extension-platform.md)의 출발점 표에서 확인한다.
+설계 결정과 그 이유를 적는다. 무엇이 구현됐는지는 [구현 상태](ROADMAP__extension-platform.md#구현-상태-2026-12-22)에 있다. 아래의 목표 기능과 예시 API는 구현 계약을 정하기 위한 초안이다. 현재 코드는 [전환 계획](ROADMAP__extension-platform.md)의 출발점 표에서 확인한다.
 
 ## 사용자가 보는 구조
 
