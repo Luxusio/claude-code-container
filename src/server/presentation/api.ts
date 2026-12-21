@@ -55,6 +55,7 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         if (wait && !current.gap && !current.events.length) await new Promise<void>(done => {
             const finish = () => { clearTimeout(timer); stop(); done(); };
             const timer = setTimeout(finish,wait), stop = events.subscribe(finish);
+            timer.unref(); // a waiting page must not keep an ended server alive
         });
         return events.since(after);
     }

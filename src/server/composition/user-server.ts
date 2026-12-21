@@ -1,7 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { startInbox } from "../../agent/presentation/inbox.js";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { coordinator } from "../../agent/adapters/server.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
@@ -18,37 +17,16 @@ import { ServerError } from "../adapters/errors.js";
 import { sessionApi } from "../presentation/api.js";
 import type { FeatureContext } from "../presentation/feature.js";
 import type { AccountAssignment } from "../presentation/services.js";
+import { createFileFeature } from "../../files/presentation/feature.js";
+import { savedAddress, saveAddress } from "../../web/adapters/address.js";
+import { createPageFeature } from "../../web/presentation/feature.js";
+import { pastedImage } from "../../web/presentation/images.js";
+import { received, reply, startPage } from "../../web/presentation/server.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { agentCommand, createSessions, type HostedProject } from "./sessions.js";
 
 interface Host extends HostedProject { root: string; project: string }
-
-/** Characters. The largest request of the page applies a file with every saved screen. */
-const pageLimit = 8 * 1024 * 1024;
-async function body(req: IncomingMessage, limit = 131072) {
-    let text = "";
-    req.setEncoding("utf8");
-    for await (const chunk of req) {
-        text += chunk;
-        if (text.length > limit) throw new Error("Request too large");
-    }
-    return JSON.parse(text) as unknown;
-}
-async function raw(req: IncomingMessage, limit: number) {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of req as AsyncIterable<Buffer>) {
-        if ((size += chunk.length) > limit) return undefined;
-        chunks.push(chunk);
-    }
-    return Buffer.concat(chunks);
-}
-function reply(res: ServerResponse, status: number, value: unknown) {
-    res.setHeader("Cache-Control","no-store");
-    res.setHeader("X-Content-Type-Options","nosniff");
-    res.writeHead(status,{"Content-Type":"application/json"}).end(JSON.stringify(value));
-}
 
 async function become(entry: string, folder: string) {
     const id = randomUUID(), client = randomUUID(), key = randomBytes(32).toString("hex");
@@ -141,55 +119,40 @@ async function become(entry: string, folder: string) {
         observe(session.project,session.id,runtime);
     }});
 
-    const dashboard = await startInbox(undefined,undefined,first.checkout.path);
-    const page = new URL(dashboard.url);
+    const page = await startPage({address:savedAddress()});
     const context: FeatureContext = {projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
         events,operations:nativeOperations(),services,origin:() => page.origin,report};
-    const features = factories.map(create => create(context));
+    const features = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
-    /** Requests this server adds. Everything else stays with the existing page handler. */
-    async function extra(req: IncomingMessage, res: ServerResponse) {
-        if (req.method !== "POST" || req.headers.host !== page.host || req.headers["content-type"] !== "application/json") return res.writeHead(403).end();
-        if (req.url === "/control") {
-            // Another `ccc agent serve` of this user. A browser always sends an Origin.
-            const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);
-            if (req.headers.origin || given.length !== expected.length || !timingSafeEqual(given,expected)) return res.writeHead(403).end();
-            try {
-                const {action,path} = await body(req) as {action?: string; path?: unknown};
-                if (action === "open" && typeof path === "string") { projects.open(path); await refresh(); }
-                else if (action === "hello") repair();
-                else throw new Error("Unknown request");
-                return reply(res,200,{id});
-            } catch (error) { return reply(res,409,{message:(error as Error).message}); }
-        }
-        if (req.headers.origin !== page.origin) return res.writeHead(403).end();
+    /** Another `ccc agent serve` of this user. */
+    async function control(req: IncomingMessage, res: ServerResponse) {
+        const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);
+        if (req.headers["content-type"] !== "application/json" || given.length !== expected.length || !timingSafeEqual(given,expected)) return void res.writeHead(403).end();
         try {
-            const {status,body:value} = await api(await body(req,pageLimit));
-            return reply(res,status,value);
-        } catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
+            const {action,path} = JSON.parse((await received(req,131072)).toString("utf8")) as {action?: string; path?: unknown};
+            if (action === "open" && typeof path === "string") { projects.open(path); await refresh(); events.publish({type:"project.changed"}); }
+            else if (action === "hello") repair();
+            else throw new Error("Unknown request");
+            reply(res,200,{id});
+        } catch (error) { reply(res,409,{message:(error as Error).message}); }
     }
     const hooks = new Map(features.flatMap(f => Object.entries(f.hooks ?? {})));
     async function hook(req: IncomingMessage, res: ServerResponse) {
         const [,name,path] = /^\/hooks\/([a-z-]{1,40})\/([A-Za-z0-9-]{1,100})$/.exec(req.url ?? "") ?? [];
         const handle = hooks.get(name);
-        if (!handle || req.method !== "POST" || req.headers.host !== page.host || req.headers.origin) return res.writeHead(403).end();
-        const content = Number(req.headers["content-length"] ?? 0) > 262144 ? undefined : await raw(req,262144);
+        if (!handle) return void res.writeHead(403).end();
+        const content = Number(req.headers["content-length"] ?? 0) > 262144 ? undefined : await received(req,262144).catch(() => undefined);
         if (!content) { res.setHeader("Connection","close"); return reply(res,413,{code:"too-large"}); }
-        const {status,body:value} = await handle({path,headers:req.headers,body:content});
-        return reply(res,status,value);
+        const {status,body} = await handle({path,headers:req.headers,body:content});
+        reply(res,status,body);
     }
-    const server: Server = dashboard.server;
-    const existing = server.listeners("request") as ((req: IncomingMessage, res: ServerResponse) => void)[];
-    server.removeAllListeners("request");
-    server.on("request",(req: IncomingMessage,res: ServerResponse) => {
-        if (req.url?.startsWith("/hooks/")) void hook(req,res).catch(error => { report(error); res.destroy(); });
-        else if (req.url === "/control" || req.url === page.pathname + "/api") void extra(req,res).catch(() => res.destroy());
-        else for (const listener of existing) listener.call(server,req,res);
-    });
+    page.serve({api,image:pastedImage(projects,sessions),
+        outside:(req,res) => req.url === "/control" ? control(req,res) : hook(req,res).catch(error => { report(error); res.destroy(); })});
+    const {server} = page;
 
-    const descriptor = {id,port:Number(page.port),key,url:dashboard.url,release:CLI_VERSION};
+    const descriptor = {id,port:page.address.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
     function repair() {
         try {
@@ -232,9 +195,10 @@ async function become(entry: string, folder: string) {
         } catch (error) { report(error); }
         // A feature that cannot recover its own state must not keep the terminals unreachable.
         for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }
+        saveAddress(page.address);
         publishServer(descriptor);
     } catch (error) { stop(); throw error; }
-    return {url:dashboard.url,stop,agents:hosts.has(first.project.id)};
+    return {url:page.url,stop,agents:hosts.has(first.project.id)};
 }
 
 /** `ccc agent serve`: adds this folder to the user's server, or becomes that server. */

@@ -191,6 +191,10 @@ export function createAccounts(ports: AccountPorts) {
         if ("candidate" in choice) return {available:true};
         return {available:false,reason:choice.wait,...(choice.until === undefined ? {} : {retryAt:choice.until})};
     }
-    return {profiles:profiles.list,list,refresh,preview,apply,assign,binding,capacity};
+    async function usageById(id: string) {
+        const account = connections.read().accounts.find(a => a.id === id);
+        return account && usageOf(account);
+    }
+    return {profiles:profiles.list,list,refresh,usageById,preview,apply,assign,binding,capacity};
 }
 export type Accounts = ReturnType<typeof createAccounts>;

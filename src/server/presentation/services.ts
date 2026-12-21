@@ -38,6 +38,8 @@ export interface AccountService {
     assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string}): Promise<AccountAssignment | undefined>;
     /** Room for one more session, or why work has to wait. Never calls a model. */
     capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
+    /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */
+    usageOf?(account: string): Promise<Pick<UsageRow, "state" | "windows"> | undefined>;
     /** Remaining limits for the usage widget. Never calls a model. Without it the widget reads the default profiles. */
     usage?(): Promise<UsageRow[]>;
 }

@@ -11,6 +11,7 @@ import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
+import { maxRequest } from "../web/presentation/server.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 let home: string;
@@ -200,6 +201,7 @@ it("the largest possible export fits into what an import accepts", () => {
     const general = {defaultTool:"opencode",inbox:{showRead:true,refreshSeconds:300},usage:{warningPercent:100}};
     const entries = Array.from({length:2 * maximumDocuments},() => ({kind:"dashboard",doc:"x".repeat(maximumText - 2),revision:Number.MAX_SAFE_INTEGER}));
     expect(JSON.stringify({action:"settingsApply",documents:entries,general:{change:general,expected:general}}).length).toBeLessThan(maximumFile);
+    expect(maximumFile * 3).toBeLessThan(maxRequest); // a Korean character has three bytes
 });
 
 it("secret names are found in every spelling, also in lists of variables and addresses", () => {

@@ -1,6 +1,6 @@
 # Session API for the page
 
-Post JSON to `<private address>/api` from the page's own origin. Errors are 409 with `{code, message, details?}`. See the [feature contract](../architecture/GUIDE__feature-contract.md) and [ownership](REQ__session-server.md). The requests on the private address itself (`terminalStart` and others) stay compatible and use the same sessions.
+Post JSON to `<private address>/api` from the page's own origin. Errors are 409 with `{code, message, details?}`. See the [feature contract](../architecture/GUIDE__feature-contract.md) and [ownership](REQ__session-server.md). The older terminal, Git, usage and settings requests and coordinator notices on the private address itself are gone. Notices come from `inboxList`.
 
 | Action | Input | Answer |
 | --- | --- | --- |

@@ -31,6 +31,10 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
             // A shell needs no account.
             return isRuntime(kind) ? accounts.capacity(name,kind) : {available:true};
         },
+        async usageOf(id) {
+            const found = await accounts.usageById(id);
+            return found && {state:found.state,windows:found.windows};
+        },
         assign:request => accounts.assign(request),
     };
     return {actions:{

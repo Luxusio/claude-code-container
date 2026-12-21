@@ -1,0 +1,165 @@
+import { createConnection } from "./connection";
+import type { App, PanelEntry, Scope } from "./contract";
+import { confirm } from "./dialogs";
+import type { Dock } from "./dock";
+import { h, iconButton, setText } from "./dom";
+import { createEvents } from "./events";
+import { createHost, type Host } from "./host";
+import { runtimes, sessionState } from "./labels";
+import { setPage } from "./page";
+import { panels } from "./panels";
+import { createSidebar } from "./sidebar";
+import { createStore } from "./store";
+import { createUsage } from "./usage";
+import { workspacePanels } from "./workspace";
+
+// Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
+const connection = createConnection(location.pathname,document.documentElement.dataset.build ?? "");
+const events = createEvents(connection);
+const store = createStore(connection,events,error => { if (connection.online()) app.say((error as Error).message,"error"); });
+
+const message = h("span",{id:"status",class:"clip"}), alert = h("div",{id:"alert",hidden:true});
+message.setAttribute("role","status");
+alert.setAttribute("role","alert");
+let quiet = 0;
+const app: App = {
+    request:connection.request,
+    onEvents:events.on,
+    open(panel,scope) {
+        if (panel === "settings" || isPage(panel) || isSetting(panel)) {
+            if (scope) pageScopes.set(panel,scope);
+            return store.show({page:panel});
+        }
+        const view = store.view(), here = "project" in view ? view : undefined;
+        // A panel of the project the user already works in does not close the session.
+        if (scope?.project && (scope.project !== here?.project || (scope.session && scope.session !== here.session)))
+            store.show({project:scope.project,...(scope.session ? {session:scope.session} : {})});
+        openTool(panel,scope);
+    },
+    select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
+    // Never moves the focus: the user may be typing or composing somewhere else.
+    say(text,kind = "info") {
+        clearTimeout(quiet);
+        const target = kind === "error" ? alert : message;
+        setText(target,text);
+        if (kind === "error") alert.hidden = false;
+        quiet = window.setTimeout(() => { setText(target,""); alert.hidden = true; },kind === "error" ? 12000 : 6000);
+    },
+    confirm,
+};
+const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
+const creating = () => import("../sessions/create");
+const failed = (error: unknown) => app.say(error instanceof Error ? error.message : "화면을 불러오지 못했습니다.","error");
+const newSession = (project: string, like?: Parameters<Awaited<ReturnType<typeof creating>>["createSession"]>[2]) => void creating().then(m => m.createSession(app,project,like)).catch(failed);
+setPage({store,connection,terminal:{request:connection.request,image:connection.image,client:crypto.randomUUID(),ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
+
+const sidebar = createSidebar(store,{newProject:() => void creating().then(m => m.createProject(app)).catch(failed),newSession});
+const usage = createUsage(app);
+const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
+const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
+const buttons = new Map(tools.map(t => [t.id,iconButton(t.id,t.title,() => openTool(t.id))]));
+for (const [id,button] of buttons) button.dataset.tool = id;
+// Panels of extensions share one button, so installing some does not crowd the bar.
+const extra = h("div",{id:"extra",popover:"auto",ariaLabel:"Extension 화면"}), more = iconButton("more","Extension 화면");
+more.popoverTargetElement = extra;
+more.hidden = true;
+let external: PanelEntry[] = [];
+async function loadExternal() {
+    external = await import("./extensions").then(m => m.extensionPanels(app));
+    more.hidden = !external.length;
+    extra.replaceChildren(...external.map(p => h("button",{type:"button",data:{extension:p.id},onclick:() => { extra.hidePopover(); openTool(p.id); }},p.title)));
+    dock?.setEntries([...tools,...external]);
+}
+const toolbar = h("nav",{class:"tools",ariaLabel:"세션 도구",hidden:true},...buttons.values(),more,extra,iconButton("layout","배치 초기화",() => dock?.reset()));
+const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true}), welcome = h("div",{class:"empty",hidden:true});
+const state = h("i",{class:"dot unknown"}), link = h("span",{class:"clip"},"연결하는 중");
+const reload = h("button",{type:"button",class:"plain",hidden:true,onclick:() => location.reload()},"새 버전으로 새로고침");
+document.body.append(sidebar.root,h("main",{},
+    h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place,toolbar),
+    alert,h("div",{class:"content"},welcome,pageRoot,dockRoot)),
+    h("footer",{},h("span",{class:"line clip"},state,link),reload,message,...usage.nodes));
+
+/** Pages stay loaded after the first visit, hidden and silent. */
+const pageScopes = new Map<string,Scope>();
+const pages = new Map<string,{root: HTMLElement; host: Host}>();
+const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
+let dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+function openTool(id: string, scope?: Scope) {
+    if ("page" in store.view()) return;
+    if (dock) dock.open(id,scope && {...store.scope(),...scope}); else pending.push([id,scope]);
+}
+function loadDock() {
+    // Known before the saved arrangement is read. Without them the page works as usual.
+    loadingDock ??= Promise.all([import("./dock"),loadExternal().catch(() => undefined)]).then(async ([module]) => {
+        const made = module.mountDock(dockRoot,app,[...tools,...external],id => { for (const [tool,button] of buttons) button.setAttribute("aria-pressed",String(tool === id)); });
+        // The saved arrangement comes before the first drawing. Without it the default is used.
+        await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
+        dock = made;
+        draw();
+    }).catch(error => { loadingDock = undefined; failed(error); });
+}
+function draw() {
+    const view = store.view(), page = "page" in view ? view.page : undefined;
+    const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
+    // All settings sections are one page.
+    const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
+    const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && p.entry === "page");
+    const heading = page !== undefined ? entry?.title ?? "" : session ? session.source === "external" ? runtimes[session.refs.runtime] : session.title : project?.name ?? "";
+    setText(title,heading);
+    setText(place,session && project ? project.name : "");
+    document.title = "CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : "");
+    if (page !== undefined && !entry) return store.show({page:"inbox"});
+    const missing = page === undefined && store.ready() && !project;
+    welcome.hidden = !missing;
+    if (missing) welcome.textContent = "이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.";
+    const usable = !!project;
+    toolbar.hidden = dockRoot.hidden = !usable;
+    buttons.get("terminal")!.hidden = !session;
+    pageRoot.hidden = page === undefined;
+    if (shownPage !== undefined && !pages.has(shownPage)) {
+        const root = h("div",{class:"page",data:{page:shownPage}});
+        pageRoot.append(root);
+        pages.set(shownPage,{root,host:createHost(shownPage === "settings" ? settings : panels.find(p => p.id === shownPage)!,root,app,pageScopes.get(shownPage) ?? {})});
+    }
+    for (const [id,{root,host}] of pages) {
+        const shown = id === shownPage;
+        root.hidden = !shown;
+        host.setScope(pageScopes.get(id) ?? {});
+        host.setVisible(shown && !document.hidden);
+    }
+    if (!usable) dock?.hide();
+    else if (!dock) loadDock();
+    else {
+        const front = visits !== store.visits();
+        visits = store.visits();
+        dock.show(store.scope(),front);
+        for (const [id,scope] of pending.splice(0)) dock.open(id,scope && {...store.scope(),...scope});
+    }
+    usage.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
+}
+store.on(draw);
+/** Notices that wait for the user. The list itself belongs to the Inbox. */
+const readAttention = () => void app.request<{attention: number}>("inboxList").then(({attention}) => sidebar.attention(attention)).catch(() => undefined);
+events.on(["inbox.changed"],readAttention);
+events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
+document.addEventListener("visibilitychange",draw);
+connection.onChange(({online,replaced,outdated}) => {
+    state.className = "dot " + (online ? "running" : "failed");
+    setText(link,online ? "연결됨" : "서버 연결 끊김 · 다시 연결하는 중");
+    reload.hidden = !outdated;
+    if (!online) return;
+    if (!store.ready() || replaced) { void store.load(); readAttention(); }
+    if (replaced) app.say("CCC 서버에 다시 연결했습니다.");
+});
+document.addEventListener("keydown",event => {
+    if (event.isComposing || (event.target as Element).closest?.(".term-screen,.cm-editor,dialog")) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); sidebar.find(); }
+    if (event.key === "Escape") document.body.classList.remove("menu");
+});
+document.querySelector(".content")!.addEventListener("pointerdown",() => document.body.classList.remove("menu"));
+window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
+
+draw();
+await connection.start();
+events.start();
+await store.loadOptions().catch(() => undefined);
