@@ -12,7 +12,11 @@ import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-s
 import { agentsDirectory, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
 import { delegatedJobs } from "../adapters/jobs.js";
+import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
+import type { FeatureContext } from "../presentation/feature.js";
+import { features as factories } from "./features.js";
+import { nativeOperations } from "./operations.js";
 import { agentCommand, createSessions, type HostedProject } from "./sessions.js";
 
 interface Host extends HostedProject { root: string }
@@ -93,11 +97,28 @@ async function become(entry: string, folder: string) {
             }
         }
     });
-    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project)});
-    const api = sessionApi({projects,owner,sessions,changed:refresh});
+    const report = (error: unknown) => console.error("Background work: " + ((error as Error)?.message ?? String(error)).split("\n")[0]);
+    const events = createEvents(Date.now,report);
+    const watched = new Set<string>();
+    function observe(project: string, session: string, runtime: string) {
+        if (watched.has(session)) return;
+        watched.add(session);
+        void delegatedJobs(owner,project,client).ended(session).then(end => {
+            watched.delete(session);
+            if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
+        }).catch(report);
+    }
+    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),started(session) {
+        const {runtime} = session.refs;
+        events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime}});
+        observe(session.project,session.id,runtime);
+    }});
 
     const dashboard = await startInbox(undefined,undefined,first.checkout.path);
     const page = new URL(dashboard.url);
+    const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services:{},origin:() => page.origin,report};
+    const features = factories.map(create => create(context));
+    const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
     /** Requests this server adds. Everything else stays with the existing page handler. */
     async function extra(req: IncomingMessage, res: ServerResponse) {
         if (req.method !== "POST" || req.headers.host !== page.host || req.headers["content-type"] !== "application/json") return res.writeHead(403).end();
@@ -130,6 +151,7 @@ async function become(entry: string, folder: string) {
         if (closing) return;
         closing = true;
         withdrawServer(id);
+        for (const feature of features) void Promise.resolve().then(() => feature.stop?.()).catch(report);
         for (const {root,coordinator:agents} of hosts.values()) {
             withdrawCoordinator(root,agents.admin);
             agents.detach();
@@ -140,6 +162,11 @@ async function become(entry: string, folder: string) {
     }
     try {
         await refresh();
+        // Sessions that an earlier server started are watched again. Nothing is started for this.
+        for (const project of projects.list(true)) for (const s of (await sessions.list(project.id)).sessions)
+            if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+        // A feature that cannot recover its own state must not keep the terminals unreachable.
+        for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }
         publishServer({id,port:Number(page.port),key,url:dashboard.url,release:CLI_VERSION});
     } catch (error) { stop(); throw error; }
     return {url:dashboard.url,stop,agents:hosts.has(first.project.id)};

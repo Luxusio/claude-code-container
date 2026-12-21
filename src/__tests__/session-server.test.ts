@@ -8,6 +8,7 @@ import type { Finish } from "../agent/ports/host.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { createEvents } from "../server/application/events.js";
 import { agentCommand, createSessions, type HostedProject } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
@@ -108,7 +109,7 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     const a = projects.open(join(home,"a")).project, b = projects.open(join(home,"b")).project;
     const container = vi.fn(() => { throw Error("not prepared"); });
     const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:(): HostedProject | undefined => undefined,container});
-    const handle = sessionApi({projects,owner,sessions,changed:async () => undefined});
+    const handle = sessionApi({projects,owner,sessions,events:createEvents(Date.now,vi.fn()),changed:async () => undefined});
     const call = async (action: string, params: object) => { const {status,body} = await handle({action,...params}); return {status,...body as Record<string,unknown> & {id: string; code?: string; sessions: {id: string}[]}}; };
     const client = randomUUID();
     const base = {environment:"local",runtime:"shell",client,cols:80,rows:24};

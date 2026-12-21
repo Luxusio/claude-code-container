@@ -6,7 +6,9 @@ import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { size } from "../../terminal/adapters/protocol.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import { ServerError } from "../adapters/errors.js";
+import type { Events } from "../application/events.js";
 import type { Sessions } from "../composition/sessions.js";
+import type { Feature } from "./feature.js";
 
 const project = {project:z.uuid()};
 const checkout = {...project,checkout:z.uuid()};
@@ -22,6 +24,7 @@ const schemas = {
     checkoutConnect:z.strictObject({...project,...path}),
     checkoutRelink:z.strictObject({...checkout,...path}),
     checkoutDisconnect:z.strictObject(checkout),
+    eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     gitStatus:z.strictObject({...project,checkout:z.uuid().optional()}),
     gitDiff:z.strictObject({...project,checkout:z.uuid().optional(),id:z.string()}),
     sessionList:z.strictObject(project),
@@ -38,8 +41,8 @@ const schemas = {
 type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 
 /** Requests of the web page. Paths are accepted only to connect a folder, never to run something in it. */
-export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessions: Sessions; changed(): Promise<void>}) {
-    const {projects,owner,sessions} = ports;
+export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessions: Sessions; events: Events; features?: Feature[]; changed(): Promise<void>}) {
+    const {projects,owner,sessions,events,features = []} = ports;
     const panels = new Map<string,ReturnType<typeof createGitPanel>>();
     function git(project: string, checkout?: string) {
         const {cwd} = projects.resolve(project,checkout);
@@ -54,7 +57,19 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
     const left = (project: string, id: string) => owner.leftovers(project).some(s => s.id === id);
     async function published<T>(value: T) { await ports.changed(); return value; }
 
+    async function eventList({after,wait = 0}: Input["eventList"]) {
+        const current = events.since(after);
+        if (wait && !current.gap && !current.events.length) await new Promise<void>(done => {
+            const finish = () => { clearTimeout(timer); stop(); done(); };
+            const timer = setTimeout(finish,wait), stop = events.subscribe(finish);
+        });
+        return events.since(after);
+    }
+    const added = new Map(features.flatMap(f => Object.entries(f.actions ?? {})));
+    for (const name of added.keys()) if (Object.hasOwn(schemas,name)) throw new Error("Duplicate request: " + name);
+
     const actions: { [K in keyof Input]: (input: Input[K]) => unknown } = {
+        eventList,
         projectList:({archived}) => ({projects:projects.list(archived)}),
         projectOpen:({path}) => { const {project} = projects.open(path); return published(projects.list(true).find(p => p.id === project.id)); },
         projectRename:({project,name}) => projects.rename(project,name),
@@ -81,6 +96,12 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
     return async (request: unknown): Promise<{status: number; body: unknown}> => {
         try {
             const {action,...params} = z.looseObject({action:z.string()}).parse(request);
+            const feature = added.get(action);
+            if (feature) {
+                const input = feature.input.parse(params);
+                if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
+                return {status:200,body:await feature.run(input as never) ?? {}};
+            }
             if (!Object.hasOwn(schemas,action)) throw new ServerError("invalid","Unknown request.");
             const name = action as keyof Input;
             const input = schemas[name].parse(params);
@@ -88,7 +109,7 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
             return {status:200,body:await (actions[name] as (value: unknown) => unknown)(input) ?? {}};
         } catch (error) {
             const expected = error instanceof TerminalError || error instanceof ProjectError || error instanceof ServerError;
-            const body = expected ? {code:error.code,message:error.message} : {code:"invalid",message:"The request could not be completed."};
+            const body = expected ? {code:error.code,message:error.message,...(error instanceof ServerError && error.details !== undefined ? {details:error.details} : {})} : {code:"invalid",message:"The request could not be completed."};
             return {status:409,body};
         }
     };

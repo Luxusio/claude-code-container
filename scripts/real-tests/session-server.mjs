@@ -234,6 +234,7 @@ const timer=setInterval(async()=>{try{const r=await ask();const m=await r.json()
     writeFileSync(runner,`import {agentCli} from ${JSON.stringify(pathToFileURL(join(dist,"agent/presentation/cli.js")).href)};await agentCli(process.argv.slice(2),${JSON.stringify(entry)});`);
     const cli = args => spawn(process.execPath,[runner,...args],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
     const open = cli(["open","claude"]);
+    const closed = once(open,"close");
     let text = "";
     open.stdout.on("data",c => { text += c; }); open.stderr.on("data",c => { text += c; });
     const id = await until(() => /CCC session ([a-f0-9-]{36})/.exec(text)?.[1],"agent terminal");
@@ -246,7 +247,7 @@ const timer=setInterval(async()=>{try{const r=await ask();const m=await r.json()
     assert.equal((await once(sent,"close"))[0],0,answer);
     await until(() => text.includes("got:다시 연결됨"),"message after the server change");
     await until(() => text.includes("\x07"),"bell after the server change");
-    assert.equal((await once(open,"close"))[0],0);
+    assert.equal((await closed)[0],0);
     const {projects} = await server.api("projectList");
     await until(async () => (await server.api("sessionList",{project:projects[0].id})).sessions[0].state === "exited","closed session");
 

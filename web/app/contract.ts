@@ -1,0 +1,42 @@
+/** What the page offers to every panel. Panels never talk to the server any other way. */
+export interface Scope {
+    project?: string;
+    checkout?: string;
+    session?: string;
+}
+export class RequestError extends Error {
+    constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); }
+}
+export interface ServerEvent { sequence: number; at: number; type: string; project?: string; session?: string; data?: Record<string, unknown> }
+
+export interface App {
+    /** Rejects with RequestError. Never repeated automatically: a lost answer may hide a finished write. */
+    request<T = unknown>(action: string, params?: object, signal?: AbortSignal): Promise<T>;
+    /** `gap` is true when events were missed. Read your state again. Returns the removal. */
+    onEvents(types: string[], handle: (events: ServerEvent[], gap: boolean) => void): () => void;
+    /** Shows a panel, by default for the current project. */
+    open(panel: string, scope?: Scope): void;
+    /** Selects a session in the sidebar and shows its terminal. */
+    select(scope: Scope): void;
+    say(text: string, kind?: "info" | "error"): void;
+    confirm(question: {title: string; text: string; action: string; danger?: boolean}): Promise<boolean>;
+}
+export interface Panel {
+    /** While hidden a panel must not draw, poll or keep a request open. */
+    setVisible(visible: boolean): void;
+    /** The user moved to another project or session. Drop answers for the earlier one. */
+    setScope?(scope: Scope): void;
+    /** Unsaved input. The page asks before it closes the panel. */
+    dirty?(): boolean;
+    /** Remove listeners, timers and frames. */
+    dispose(): void;
+}
+export interface PanelModule { mount(root: HTMLElement, app: App, scope: Scope): Panel }
+export interface PanelEntry {
+    id: string;
+    title: string;
+    place: "center" | "right" | "below" | "settings";
+    /** `session`: listed in the session toolbar. `page`: listed in the sidebar. `settings`: a settings section. */
+    entry: "session" | "page" | "settings";
+    load(): Promise<PanelModule>;
+}

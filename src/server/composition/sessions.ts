@@ -36,6 +36,8 @@ export interface SessionPorts {
     hosted(project: string): HostedProject | undefined;
     container?: (root: string, cwd: string, profile?: string) => PreparedDocker;
     claim?: typeof claimContainer;
+    /** A terminal was started here. Reports its end later. */
+    started?(session: OwnerReplies["start"]): void;
 }
 const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 
@@ -126,7 +128,7 @@ export function createSessions(ports: SessionPorts) {
             if (same) return same;
             const task = (async () => {
                 const earlier = (await terminals(request.project)).find(s => s.requestId === request.requestId);
-                if (!earlier) return open(request);
+                if (!earlier) { const session = await open(request); ports.started?.(session); return session; }
                 const r = earlier.refs;
                 if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent
                     || (request.checkout !== undefined && r.cwdRef !== request.checkout)) throw new TerminalError("conflict","This request ID already started a different session.");

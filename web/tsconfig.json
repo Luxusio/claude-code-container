@@ -4,5 +4,5 @@
     "noEmit": true, "strict": true, "skipLibCheck": true, "types": [],
     "lib": ["ES2022", "DOM", "DOM.Iterable", "DOM.AsyncIterable"]
   },
-  "include": ["*.ts"]
+  "include": ["**/*.ts"]
 }
