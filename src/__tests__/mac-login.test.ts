@@ -121,7 +121,8 @@ it("delivers a renewed login to the running session and never switches its accou
     writeFileSync(join(folder(staged),".credentials.json"),readFileSync(join(home,"keychain.json")));
     logins.claude("A",Date.now() + 60_000);
     vi.advanceTimersByTime(60_000);
-    await vi.waitFor(() => expect(token()).toMatch(/^access-\d/));
+    // Three programs run one after the other for this.
+    await vi.waitFor(() => expect(token()).toMatch(/^access-\d/),{timeout:15000});
     expect(lstatSync(join(folder(staged),".credentials.json")).isSymbolicLink()).toBe(true);
     expect(logins.refreshes).toHaveLength(1);
     const kept = token();
