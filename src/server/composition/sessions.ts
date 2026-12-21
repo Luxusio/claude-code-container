@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments } from "../../agent/adapters/native.js";
-import { accountEnvironment } from "../../credentials/domain/session-account.js";
+import { accountEnvironment, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { isProvider, type Provider } from "../../agent/domain/session.js";
+import { preparedContainerVariable } from "../../environment/domain/environment.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -67,9 +68,16 @@ function withProfile(env: Record<string,string>, profile: string) {
     return profile === "default" ? rest : {...rest,CCC_PROFILE:profile};
 }
 
+/** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
+export function agentContainer(request: {provider: Provider; cwd: string; profile: string; account?: AccountAssignment}, find: SessionPorts["container"] = preparedContainer) {
+    const {provider,cwd,profile,account} = request, named = profile === "default" ? undefined : profile;
+    if (!account && !named && sessionPool(provider === "antigravity" ? "agy" : provider,[],{...process.env,CCC_PROFILE:undefined})) return "routed";
+    return find(cwd,cwd,named).containerId;
+}
+
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
-export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; folders?: string[]; entry: string; account?: AccountAssignment}): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,folders = [],entry,account} = request;
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; folders?: string[]; entry: string; account?: AccountAssignment; container?: string}): Command {
+    const {environment,provider,cwd,profile,port,key,task,prompt,folders = [],entry,account,container} = request;
     if (prompt !== undefined && (provider === "antigravity" || !prompt.trim() || prompt.startsWith("-"))) throw new ServerError("unsupported","This CLI cannot start with this input.");
     const first = prompt === undefined ? [] : [prompt];
     // A container sees only the folder it was created with.
@@ -86,7 +94,7 @@ export function agentCommand(request: {environment: string; provider: Provider; 
     const command = containerAgent(entry,provider,port,key,task);
     const own = withProfile(env,profile);
     // A key of the host environment would silently replace the chosen account.
-    return {...command,args:[...command.args,...first],cwd,mode,env:{...(account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own),...command.env}};
+    return {...command,args:[...command.args,...first],cwd,mode,env:{...(account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own),...command.env,...(container === undefined ? {} : {[preparedContainerVariable]:container})}};
 }
 
 export function createSessions(ports: SessionPorts) {
@@ -158,7 +166,8 @@ export function createSessions(ports: SessionPorts) {
         let account: AccountAssignment | undefined;
         try {
             if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account});
-            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,folders:others.map(o => o.cwd),...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
+            const container = environment === "docker" ? agentContainer({provider:runtime,cwd,profile,account},ports.container) : undefined;
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,container,folders:others.map(o => o.cwd),...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             account?.started(session.pid);
             host.watch(id);
             return session;

@@ -7,10 +7,12 @@
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+const {encodeSessionClaim} = await import("../../dist/session/domain/session-claims.js");
+const {readStableProcessStart} = await import("@ccc/device-lab/device-lab-process-identity.js");
 const dist = join(process.cwd(),"dist"), run = "ccc-env-test-" + randomUUID().slice(0,8);
 const realDocker = spawnSync("which",["docker"],{encoding:"utf8"}).stdout.trim();
 const docker = (...args) => {
@@ -39,6 +41,7 @@ const original=process.argv.slice(2);
 let at=0; while(original[at]?.startsWith("-")) at+=original[at].includes("=")||original[at]==="--version"?1:2;
 const verb=original[at];
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(original.slice(at,at+3))+"\\n");
+if(verb==="container"&&fs.existsSync(${JSON.stringify(join(home,"silent"))})){console.error("Cannot connect to the Docker daemon");process.exit(1);}
 if(["pull","build","tag","push"].includes(verb)||verb==="image"&&original[at+1]!=="inspect"||verb==="volume"&&original[at+1]==="rm"){console.error("refused in this test: "+verb);process.exit(95);}
 const args=original.map(a=>{
  if(a==="ccc"&&["inspect","image"].includes(verb)) return fs.readFileSync(${JSON.stringify(current)},"utf8");
@@ -65,9 +68,9 @@ else{
  process.stdout.write(out);process.exitCode=r.status??1;
 }
 `,{mode:0o755});
-// Running this file would leave a trace. Only its existence may be reported.
-writeFileSync(join(root,"mise.toml"),'[hooks]\nenter = "touch /project/*/mise-ran"\n[env]\n_.source = "./leak.sh"\n');
-writeFileSync(join(root,"leak.sh"),'touch "$(dirname "$0")/mise-ran"\n');
+// Every way to run code from this file leaves a trace at a fixed place in the container.
+writeFileSync(join(root,"mise.toml"),`[hooks]\nenter = "touch /tmp/mise-ran-hook"\n[env]\n_.source = "./leak.sh"\nX = "{{exec(command='touch /tmp/mise-ran-exec; echo x')}}"\n`);
+writeFileSync(join(root,"leak.sh"),"touch /tmp/mise-ran-source\n");
 
 const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",DOCKER_HOST:"unix://" + realpathSync("/var/run/docker.sock"),
     CCC_DEVICE_BROKER_AUTO_START:"0",CCC_DISABLE_PROXY:"1",CCC_RUNTIME:"docker"};
@@ -113,6 +116,22 @@ async function finish(operation, wanted = "done") {
     assert.equal(result.state,wanted,JSON.stringify(result) + server.text());
     return {...result,phases,slowest:Math.round(slowest)};
 }
+/** An ordinary terminal session of ccc, without the clipboard server of this computer. `agent`: the ccc process of a page agent. */
+const session = (command, agent) => spawn(process.execPath,["--input-type=module","-e",`
+    import {createNativeContainerExecPorts} from ${JSON.stringify(join(dist,"container/composition/container-exec.js"))};
+    import {createContainerExec} from ${JSON.stringify(join(dist,"container/application/container-exec.js"))};
+    import {preparedContainerPorts} from ${JSON.stringify(join(dist,"environment/composition/prepared-container.js"))};
+    import {ensureDirs} from ${JSON.stringify(join(dist,"index.js"))};
+    const native={...createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async()=>{},assetDirectory:${JSON.stringify(dist)},trustedCliPath:${JSON.stringify(join(dist,"index.js"))}}),ensureClipboard:async()=>null};
+    const [agent,...command]=process.argv.slice(1);
+    process.exit(await createContainerExec(agent?preparedContainerPorts(native,agent):native).exec(${JSON.stringify(root)},command,{interactive:false}));`,agent ?? "",...command],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
+async function ended(child) {
+    helpers.add(child);
+    let text = "";
+    for (const stream of [child.stdout,child.stderr]) stream.on("data",c => { text += c; });
+    await until(() => child.exitCode !== null,"session end",90000);
+    return {code:child.exitCode,text};
+}
 const inside = (...args) => docker("exec",container,...args);
 const jobs = () => spawnSync("ps",["-axo","pid=,rss=,command="],{encoding:"utf8"}).stdout.split("\n").filter(l => l.includes(dist) && !l.includes("agent serve") && !l.includes("owner-process"));
 
@@ -141,13 +160,18 @@ try {
     assert.equal(state.container.socket,false);
     assert.equal(state.container.outdated,false);
     assert.deepEqual(state.sessions,[]);
-    assert.equal((await server.post("environmentReview",{...target,purpose:"replace"})).files.total,0,"a fresh container has nothing to lose");
     container = state.container.id;
+    const fresh = (await server.post("environmentReview",{...target,purpose:"replace"})).files;
+    assert.equal(fresh.total,0,"a fresh container has nothing to lose: " + JSON.stringify(fresh));
     pass("prepared in " + seconds(since) + ", steps " + done.phases.join(" > ") + ", slowest answer meanwhile " + done.slowest + " ms");
     const mounts = JSON.parse(docker("inspect",container))[0].Mounts.map(m => m.Source);
     assert(mounts.every(m => m.startsWith(home) || m.startsWith("/host_mnt" + home) || m.includes(run)),"unexpected mounts " + mounts);
-    assert(!existsSync(join(root,"mise-ran")));
-    assert.equal(inside("sh","-c","ls /home/ccc/.local/state/mise/trusted-configs 2>/dev/null | wc -l"),"0");
+    const mise = "/home/ccc/.local/bin/mise";
+    const untouched = when => {
+        assert.equal(inside("sh","-c","ls /tmp | grep mise-ran || true"),"",when);
+        assert.match(inside(mise,"trust","--show"),/: untrusted$/,when);
+    };
+    untouched("after preparing");
     pass("mise.toml was neither trusted nor run; no socket, agent or shared volume is mounted");
 
     const client = randomUUID();
@@ -155,13 +179,8 @@ try {
     await server.post("sessionInput",{project,id:shell.id,client,data:"echo keep > /tmp/note; echo work > /home/ccc/scratch.txt; echo written\n",
         lease:(await server.post("sessionClaim",{project,id:shell.id,client})).lease});
     await until(() => spawnSync(realDocker,["exec",container,"cat","/home/ccc/scratch.txt"]).status === 0,"file in the container");
-    // An ordinary terminal session of ccc, without the clipboard server of this computer.
-    const terminal = spawn(process.execPath,["--input-type=module","-e",`
-        import {createNativeContainerExecPorts} from ${JSON.stringify(join(dist,"container/composition/container-exec.js"))};
-        import {createContainerExec} from ${JSON.stringify(join(dist,"container/application/container-exec.js"))};
-        import {ensureDirs} from ${JSON.stringify(join(dist,"index.js"))};
-        const ports={...createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async()=>{},assetDirectory:${JSON.stringify(dist)},trustedCliPath:${JSON.stringify(join(dist,"index.js"))}}),ensureClipboard:async()=>null};
-        process.exit(await createContainerExec(ports).exec(${JSON.stringify(root)},["sleep",process.argv[1]],{interactive:false}));`,"20"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
+    untouched("after opening a shell");
+    const terminal = session(["sleep","20"]);
     helpers.add(terminal);
     let terminalText = "";
     for (const stream of [terminal.stdout,terminal.stderr]) stream.on("data",c => { terminalText += c; });
@@ -173,6 +192,31 @@ try {
     state = await server.post("environmentState",target);
     assert.equal(state.container.state,"running");
     pass("the container stays when a terminal session ends");
+
+    // `mise exec` starts CLIs such as Codex and trusts by itself. An agent of the page must not get there.
+    const agent = await ended(session(["sh","-c","pwd; " + mise + " exec node@22 -- node --version; bash -lc 'uv --version'"],container));
+    assert.equal(agent.code,0,agent.text);
+    assert.match(agent.text,/v22\./);
+    assert.match(agent.text,/not trusted, so this session ignores them/);
+    untouched("after an agent session");
+    inside(mise,"trust","-y");
+    assert.doesNotMatch((await ended(session(["true"],container))).text,/ignores them/);
+    inside(mise,"trust","--untrust");
+    inside("sh","-c","rm -f /tmp/mise-ran*");
+    assert.equal(await code(server.post("sessionStart",{project,environment:"docker",runtime:"codex",profile:"none",client,requestId:randomUUID(),cols:80,rows:24})),"environment-not-ready");
+    pass("an agent of the page ignores mise.toml until it is trusted, and needs a prepared container");
+
+    // The connection of the waiting client breaks and Docker does not answer for a while.
+    writeFileSync(join(home,"silent"),"");
+    const waiters = spawnSync("ps",["-axo","pid=,command="],{encoding:"utf8"}).stdout.split("\n").filter(l => l.includes("wait " + container));
+    assert(waiters.length,"no waiting client");
+    for (const line of waiters) try { process.kill(Number(line.trim().split(/\s+/)[0]),"SIGKILL"); } catch { /* ended with the other one */ }
+    await delay(5000);
+    rmSync(join(home,"silent"));
+    await delay(20000);
+    state = await server.post("environmentState",target);
+    assert.deepEqual([state.container.state,state.container.kept,state.container.id],["running",true,container]);
+    pass("a lost connection and a silent Docker do not end the environment");
 
     server.child.kill("SIGKILL");
     await until(() => server.child.signalCode,"server end");
@@ -219,7 +263,12 @@ try {
         await server.post("environmentPrepare",{...target,requestId});
         assert.equal((await finish(requestId,"failed")).code,"replace-needed");
         assert.equal(docker("inspect",container,"--format","{{.State.Running}}"),"false");
-        pass("an outdated container is reported and never replaced by starting it");
+        const late = await ended(session(["true"],container));
+        assert.notEqual(late.code,0);
+        assert.match(late.text,/no longer runs/);
+        assert.equal(await code(server.post("sessionStart",{project,environment:"docker",runtime:"claude",client,requestId:randomUUID(),cols:80,rows:24})),"environment-not-ready");
+        assert.equal(docker("inspect",container,"--format","{{.State.Running}}"),"false");
+        pass("an outdated container is reported and never replaced by starting it or an agent");
         writeFileSync(current,image);
         // Replacement of a running container, now with the other image as the update.
         requestId = randomUUID();
@@ -232,8 +281,29 @@ try {
     assert.equal(review.sessions[0].session,second.id);
     assert(review.files.total >= 2);
     console.log("INFO files that a replacement would lose: " + JSON.stringify(review.files));
+    // The computer has no ~/.gitconfig, so CCC would not bring this one back.
+    inside("git","config","--global","user.name","me");
+    assert.equal((await server.post("environmentReview",{...target,purpose:"replace"})).files.total,review.files.total + 1);
+    // A session of a terminal starts after the user agreed. Then nothing at all may end.
+    // Its claim appears between the check of the server and the process that replaces.
+    requestId = randomUUID();
+    const claims = join(home,".ccc/run/locks"), own = readdirSync(claims).find(n => n.includes(second.id)), stranger = own.replace(second.id,randomUUID());
+    await server.post("environmentReplace",{...target,container,accepted:review.sessions.map(s => s.key),requestId});
+    writeFileSync(join(claims,stranger),readFileSync(join(claims,own)));
+    assert.equal((await finish(requestId,"failed")).code,"changed");
+    assert.equal(docker("inspect",container,"--format","{{.State.Running}}"),"true");
+    assert.equal((await server.post("sessionList",{project})).sessions.find(s => s.id === second.id).state,"running");
+    rmSync(join(claims,stranger));
+    pass("a refused replacement really ended nothing");
     requestId = randomUUID(); since = Date.now();
     await server.post("environmentReplace",{...target,container,accepted:review.sessions.map(s => s.key),requestId});
+    // The user starts ccc in a terminal while the old container is stopping. It has to wait for the replacement.
+    const stops = calls("stop");
+    await until(() => calls("stop") > stops,"docker stop",60000);
+    const lateClaim = join(claims,own.replace(second.id,randomUUID()));
+    void until(() => spawnSync(realDocker,["inspect",container,"--format","{{.State.Running}}"],{encoding:"utf8"}).stdout.trim() !== "true","stopped container",60000)
+        .then(() => writeFileSync(lateClaim,encodeSessionClaim(process.pid,readStableProcessStart(process.pid)),{mode:0o600}));
+    const hasty = ended(session(["sleep","30"]));
     done = await finish(requestId);
     state = await server.post("environmentState",target);
     assert.equal(state.container.state,"running");
@@ -242,6 +312,9 @@ try {
     assert.notEqual(spawnSync(realDocker,["inspect",container],{stdio:"ignore"}).status,0);
     container = state.container.id;
     assert.notEqual(spawnSync(realDocker,["exec",container,"cat","/home/ccc/scratch.txt"],{stdio:"ignore"}).status,0);
+    assert(existsSync(lateClaim));
+    rmSync(lateClaim);
+    assert.equal((await hasty).code,0,(await hasty).text);
     pass("explicit replacement took " + seconds(since) + ", steps " + done.phases.join(" > "));
 
     // Another profile of the same folder is another container with its own login folder.
@@ -262,12 +335,32 @@ try {
     assert.equal((await server.post("environmentState",target)).container.state,"running");
     pass("a second profile has its own container, and stopping it leaves the first one running");
 
+    // A second folder of the project is prepared, then deleted. Its container must stay reachable.
+    const extra = join(home,"extra");
+    mkdirSync(extra);
+    const checkout = (await server.post("checkoutConnect",{project,path:extra})).checkouts.find(c => c.path === extra).id;
+    target = {project,checkout};
+    requestId = randomUUID();
+    await server.post("environmentPrepare",{...target,requestId});
+    await finish(requestId);
+    assert.equal(await code(server.post("checkoutDisconnect",{project,checkout})),"environment-running");
+    rmSync(extra,{recursive:true});
+    assert.equal(await code(server.post("environmentState",target)),"folder-missing");
+    const {containers:[gone]} = await server.post("environmentLeft");
+    assert.equal(gone.path,extra);
+    await server.post("environmentStopLeft",{name:gone.name,container:gone.container.id,accepted:[],requestId:randomUUID()});
+    await until(() => docker("inspect",gone.container.id,"--format","{{.State.Running}}") === "false","end of the left container",60000);
+    await until(async () => !(await server.post("environmentLeft")).containers.length,"empty list");
+    await server.post("checkoutDisconnect",{project,checkout});
+    target = shared;
+    assert.equal((await server.post("environmentState",target)).container.state,"running");
+    pass("a kept container of a deleted folder blocks the disconnect, is listed and can be stopped");
+
     // Somebody else ends the container. Nothing of CCC may hold it any longer.
     docker("stop",container);
     await until(() => !jobs().length,"keeper end after an outside stop");
     assert.equal((await server.post("environmentState",target)).container.state,"stopped");
     pass("an outside stop also ends the keeper");
-    assert(!existsSync(join(root,"mise-ran")));
     for (const verb of ["pull","build","tag"]) assert.equal(calls(verb),0,verb);
 } catch (error) {
     console.error(server?.text());

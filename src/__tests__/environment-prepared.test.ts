@@ -1,0 +1,107 @@
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Coordinator } from "../agent/adapters/server.js";
+import type { ContainerExecPorts } from "../container/ports/container-exec.js";
+import { captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
+import { containerRunning } from "../environment/adapters/container.js";
+import { projectToolsTrusted } from "../environment/adapters/mise.js";
+import { preparedContainerPorts } from "../environment/composition/prepared-container.js";
+import { preparedContainerVariable } from "../environment/domain/environment.js";
+import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { ServerError } from "../server/adapters/errors.js";
+import { agentCommand, createSessions } from "../server/composition/sessions.js";
+import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+const id = "a".repeat(64);
+let home: string;
+beforeEach(() => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS"]) vi.stubEnv(name,"");
+    vi.spyOn(console,"error").mockImplementation(() => undefined);
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+
+function native(status = {exists:true,running:true,containerId:id,imageId:"i"}) {
+    const start = vi.fn((..._args: unknown[]) => "ccc-app"), prepareCommand = vi.fn(), installProjectTools = vi.fn(), ensureProjectTools = vi.fn();
+    const ports = {containerStatus:() => status,prepareContainer:() => ({start,initialize:vi.fn()}),prepareCommand,installProjectTools,ensureProjectTools} as unknown as ContainerExecPorts<object>;
+    return {ports,start,prepareCommand,installProjectTools,ensureProjectTools};
+}
+/** A script stands for docker. It never reaches the real one. */
+function standin() {
+    const file = join(home,"bin/docker");
+    mkdirSync(join(home,"bin"),{recursive:true});
+    writeFileSync(file,"#!/bin/sh\necho '{\"Name\":\"default\",\"Endpoints\":{\"docker\":{\"Host\":\"unix:///nonexistent\"}}}'");
+    chmodSync(file,0o755);
+    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
+    return {file,invocation:captureNativeRuntimeInvocation("docker")};
+}
+const intent = {runtime:"docker",target:"ccc-app",workdir:"/project/app",environment:[["A","1"],["MISE_TRUSTED_CONFIG_PATHS","/project/app"]],command:{kind:"command",arguments:["codex"]}} as never;
+
+it("lets an agent of the page join only the prepared container, without replacing it or installing its tools", async () => {
+    const n = native(), ports = preparedContainerPorts(n.ports,id,() => true);
+    expect(ports.containerStatus("ccc-app").containerId).toBe(id);
+    ports.prepareContainer().start("/app",() => undefined,undefined,undefined,undefined,undefined,(recreate: () => void) => { recreate(); return true; });
+    const guard = n.start.mock.calls[0][6] as (recreate: () => void) => boolean, recreate = vi.fn();
+    expect(guard(recreate)).toBe(false);
+    expect(recreate).not.toHaveBeenCalled();
+    ports.installProjectTools("ccc-app","/project/app");
+    await ports.ensureProjectTools("/app");
+    expect(n.installProjectTools).not.toHaveBeenCalled();
+    expect(n.ensureProjectTools).not.toHaveBeenCalled();
+    for (const other of [{running:false,containerId:id},{running:true,containerId:"b".repeat(64)}])
+        expect(() => preparedContainerPorts(native({exists:true,imageId:"i",...other}).ports,id).containerStatus("ccc-app")).toThrow(/no longer runs/);
+    // Account variables of the user may choose another profile. Its container is still never replaced.
+    expect(preparedContainerPorts(native({exists:true,imageId:"i",running:false,containerId:"b"}).ports,undefined).containerStatus("x").running).toBe(false);
+});
+
+it("never passes trust of the project's mise files on, and ignores them until the user trusted them", async () => {
+    const n = native();
+    await preparedContainerPorts(n.ports,id,() => false).prepareCommand(intent);
+    await preparedContainerPorts(n.ports,id,() => true).prepareCommand(intent);
+    expect(n.prepareCommand.mock.calls.map(([i]) => i.environment)).toEqual([
+        [["A","1"],["MISE_TRUSTED_CONFIG_PATHS",""],["MISE_IGNORED_CONFIG_PATHS","/project/app"]],
+        [["A","1"],["MISE_TRUSTED_CONFIG_PATHS",""]]]);
+    const {invocation} = standin();
+    expect(dockerTerminal({invocation,containerId:id,cwd:"/project/app"},randomUUID(),{}).args).toContain("MISE_TRUSTED_CONFIG_PATHS=");
+});
+
+it.skipIf(process.platform === "win32")("tells a missing container and an untrusted file from a missing answer", () => {
+    const {file,invocation} = standin();
+    const answer = <T>(script: string, ask: () => T) => { writeFileSync(file,"#!/bin/sh\n" + script); return runWithNativeRuntimeInvocation(invocation,ask); };
+    const running = (value: boolean) => `echo '${JSON.stringify([{Id:id,State:{Running:value},Config:{Labels:{}},Mounts:[]}])}'`;
+    expect(answer(running(true),() => containerRunning(id))).toBe(true);
+    expect(answer(running(false),() => containerRunning(id))).toBe(false);
+    expect(answer("echo 'Error response from daemon: No such container: x' >&2; exit 1",() => containerRunning(id))).toBe(false);
+    expect(answer("echo 'Cannot connect to the Docker daemon' >&2; exit 1",() => containerRunning(id))).toBeUndefined();
+    const trusted = () => projectToolsTrusted(id,"/project/app");
+    expect(answer("echo '/project/app: trusted'",trusted)).toBe(true);
+    expect(answer("echo '/project/app: trusted'; echo '/project: untrusted'",trusted)).toBe(false);
+    expect(answer("echo 'No trusted config files found.' >&2",trusted)).toBe(true);
+    expect(answer("exit 1",trusted)).toBe(false);
+});
+
+it("starts a Docker agent only if its container already runs, and hands its ID over", async () => {
+    mkdirSync(join(home,"app"));
+    const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id;
+    const open = vi.fn(() => ({id:randomUUID(),key:"k"})), close = vi.fn();
+    const host = {coordinator:{open,close,registry:{list:() => []}} as unknown as Coordinator,port:1,watch:vi.fn()};
+    const call = vi.fn(async (action: string, request: {command: object}) => action === "list" ? {sessions:[]} : {...request,pid:1,refs:{}});
+    const container = vi.fn((): never => { throw new ServerError("environment-not-ready",""); });
+    const make = (find: typeof container | (() => {containerId: string})) => createSessions({projects,owner:{call} as unknown as OwnerClient,entry:"/ccc.js",hosted:() => host,host:async () => host,container:find as never});
+    const request = {project,environment:"docker" as const,runtime:"claude" as const,client:randomUUID(),cols:80,rows:24};
+    await expect(make(container).start({...request,requestId:randomUUID()})).rejects.toMatchObject({code:"environment-not-ready"});
+    expect(call.mock.calls.filter(([action]) => action === "start")).toEqual([]);
+    expect(close).toHaveBeenCalledTimes(1);
+    const started = await make(() => ({containerId:id})).start({...request,requestId:randomUUID()}) as unknown as {command: {env: Record<string,string>}};
+    expect(started.command.env[preparedContainerVariable]).toBe(id);
+    vi.stubEnv("CCC_CLAUDE_ACCOUNTS","work");
+    const routed = await make(container).start({...request,requestId:randomUUID()}) as unknown as {command: {env: Record<string,string>}};
+    expect(routed.command.env[preparedContainerVariable]).toBe("routed");
+    expect(agentCommand({environment:"docker",provider:"claude",cwd:home,profile:"default",port:1,key:"k",entry:"/ccc.js"}).env).not.toHaveProperty(preparedContainerVariable);
+});

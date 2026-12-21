@@ -173,7 +173,7 @@ describe.skipIf(process.platform !== "linux")("proven retained Codex state migra
     it("reports recovery context when early access fails", () => {
         mocks.spawn.mockReturnValue({ status: 1, stderr: "Permission denied: app-server-daemon" });
         expect(() => assertCodexStateAccessible("project" )).toThrow(/Project-folder chown does not repair this separate store/);
-        expect(mocks.spawn.mock.calls[0][1]).toEqual(["exec", "project", "python3", "-c", codexStateAccessScript]);
+        expect(mocks.spawn.mock.calls[0][1]).toEqual(["exec", "-w", "/home/ccc", "project", "python3", "-c", codexStateAccessScript]);
     });
     it.each([undefined, null, {}])("refuses incomplete previous Mounts %j before probing immutable account or the host store", Mounts => {
         const prior = { Image: previousImage, Mounts } as unknown as Parameters<typeof prepareCodexStateOwnership>[0];

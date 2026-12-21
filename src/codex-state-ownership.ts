@@ -277,7 +277,7 @@ export function assertCodexStateAccessible(containerName: string, profile?: stri
         const CODEX_DIR = getCodexDir(profile);
         try {
             if (getRuntimeInfo().dockerDesktop) repairWindowsCodexPrivateState(runtimeCli(), containerName, runtimeSpawnSync);
-            checked(["exec", containerName, "python3", "-c", codexStateAccessScript]);
+            checked(["exec", "-w", "/home/ccc", containerName, "python3", "-c", codexStateAccessScript]);
         } catch (error) {
             throw new Error(`${error instanceof Error ? error.message : error}\nCCC-managed Codex state (${CODEX_DIR}) is inaccessible. Stop containers using it and repair its confirmed previous UID/GID ownership. Project-folder chown does not repair this separate store; CCC will not guess the previous owner.`);
         }

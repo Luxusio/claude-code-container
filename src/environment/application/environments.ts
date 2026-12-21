@@ -60,8 +60,13 @@ export function createEnvironments(ports: EnvironmentPorts) {
         const {claims,...rest} = container;
         return {container:rest,sessions:affected(claims,sessions),...(files ? {files:lost ?? null} : {})};
     }
-    function run(action: Action, target: Target, requestId: string, consent?: Consent) {
-        const at = place(target,action === "prepare");
+    /** Folders that were disconnected, moved or deleted. No panel shows them, but their containers may still run. */
+    function abandoned(): Place[] {
+        const roots = ports.roots();
+        return ports.operations.read().flatMap(({project,checkout,profile,root,container}) =>
+            root === undefined || roots.includes(root) ? [] : [{project,checkout,profile,root,container,left:true}]);
+    }
+    function run(action: Action, at: Place, requestId: string, consent?: Consent) {
         const meaning = JSON.stringify(["environment",action,at.container,at.project,consent?.container ?? null,[...consent?.accepted ?? []].sort()]);
         return ports.once(requestId,meaning,async () => {
             if (consent) {
@@ -74,9 +79,9 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (known && active(known)) await settle(known.id);
             ports.operations.update(all => {
                 if (active(all.find(o => o.container === at.container))) throw ports.refuse("busy","Another operation of this container is still running.");
-                record(all,{id:requestId,container:at.container,project:at.project,checkout:at.checkout,profile:at.profile,action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
+                record(all,{id:requestId,container:at.container,project:at.project,checkout:at.checkout,profile:at.profile,root:at.root,action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
             });
-            ports.launch({id:requestId,action,root:at.root,profile:at.profile,container:at.container,...(consent ? {expected:consent.container} : {}),accepted:consent?.accepted ?? []});
+            ports.launch({id:requestId,action,root:at.root,profile:at.profile,container:at.container,...(at.left ? {left:true} : {}),...(consent ? {expected:consent.container} : {}),accepted:consent?.accepted ?? []});
             watch(requestId);
             return {operation:requestId};
         },async () => ports.operations.read().some(o => o.id === requestId) ? {result:{operation:requestId}} : "not-done");
@@ -112,9 +117,35 @@ export function createEnvironments(ports: EnvironmentPorts) {
         operation: (target: Target) => ({operation:shown(latest(place(target).container))}),
         /** What stopping or replacing would end. Changes nothing. */
         review: (target: Target, action: "stop" | "replace") => review(place(target),action === "replace"),
-        prepare: (target: Target, requestId: string) => run("prepare",target,requestId),
-        stop: (target: Target, requestId: string, consent: Consent) => run("stop",target,requestId,consent),
-        replace: (target: Target, requestId: string, consent: Consent) => run("replace",target,requestId,consent),
+        prepare: (target: Target, requestId: string) => run("prepare",place(target,true),requestId),
+        stop: (target: Target, requestId: string, consent: Consent) => run("stop",place(target),requestId,consent),
+        replace: (target: Target, requestId: string, consent: Consent) => run("replace",place(target),requestId,consent),
+        /** Containers of folders the page no longer shows, which would run on with nobody to end them. */
+        async left() {
+            const found = [];
+            for (const at of abandoned()) {
+                const now = await review(at,false), {state,kept} = now.container, operation = latest(at.container);
+                if (state === "running" && (kept || !now.sessions.length)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
+                // Stopped, or it ends with its last session. Not asked about again.
+                else if (!active(operation) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {
+                    const i = all.findIndex(o => o.id === operation?.id);
+                    if (i >= 0) all.splice(i,1);
+                });
+            }
+            return {containers:found};
+        },
+        stopLeft(name: string, requestId: string, consent: Consent) {
+            const at = abandoned().find(p => p.container === name);
+            if (!at) throw ports.refuse("changed","This container is no longer listed. Check again.");
+            return run("stop",at,requestId,consent);
+        },
+        /** Disconnecting the folder would take its running container out of sight. */
+        async beforeDisconnect(root: string) {
+            for (const {project,checkout,container,profile} of ports.operations.read().filter(o => o.root === root)) {
+                const now = await ports.observe({project,checkout,profile,root,container,left:true});
+                if (active(latest(container)) || (now.state === "running" && now.kept)) throw ports.refuse("environment-running","Stop the container of this folder first.");
+            }
+        },
         start() { for (const operation of ports.operations.read()) if (active(operation)) watch(operation.id); },
         /** The operations themselves continue. */
         end() { for (const cancel of following.values()) cancel(); following.clear(); },

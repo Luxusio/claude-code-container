@@ -6,6 +6,8 @@ export interface EnvironmentPorts {
     settings: Store<Settings>;
     operations: Store<Operation[]>;
     projects(): string[];
+    /** Connected folders that exist. */
+    roots(): string[];
     profiles(): string[];
     /** Checks the folder again on every use. Refuses new work in an archived project when `fresh` is set. */
     place(project: string, checkout: string | undefined, profile: string, fresh?: boolean): Place;

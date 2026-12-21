@@ -38,6 +38,8 @@ export interface Feature {
     actions?: Record<string,Action>;
     /** Answers `POST <origin>/hooks/<name>/<path>`. Requests of a browser never get here. */
     hooks?: Record<string,(request: HookRequest) => Promise<{status: number; body: unknown}>>;
+    /** The user disconnects a folder from its project. Throw to refuse while something of this feature still runs there. */
+    beforeDisconnect?(project: string, checkout: string): Promise<void>;
     /** Called once all features exist. Recover saved work here. */
     start?(): Promise<void> | void;
     /** This server ends. Sessions and external work continue. */

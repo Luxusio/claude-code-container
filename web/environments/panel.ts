@@ -7,6 +7,8 @@ interface Container { state: "none" | "stopped" | "running" | "unavailable" | "u
 interface Affected { key: string; title?: string; tool?: string; from: "page" | "terminal"; conversation: "kept" | "lost" | "unknown" }
 interface Review { container: Container; sessions: Affected[]; files?: {total: number; groups: {path: string; count: number}[]} | null }
 interface State extends Review { operation: Operation | null; mise: string | null; newSocket: boolean }
+/** A container whose folder is no longer connected or gone. */
+interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
 interface Project { id: string; name: string; checkouts: {id: string; path: string; state: string}[] }
 
 const css = `
@@ -25,6 +27,7 @@ const css = `
 .environments .danger{color:#f29c9e;border-color:#7d4247}
 .environments .warning{color:#e6be61}
 .environments .state{font-weight:600}
+.environments [tabindex="-1"]:focus{outline:none}
 .environments .review{border:1px solid #7d4247;border-radius:6px;padding:10px 12px;margin-top:10px}
 `;
 const states = {none:"컨테이너 없음",stopped:"중지됨",running:"실행 중",unavailable:"Docker 사용 불가",unverified:"확인 불가"};
@@ -54,8 +57,9 @@ function add<K extends keyof HTMLElementTagNameMap>(parent: Node, tag: K, text =
     parent.appendChild(item);
     return item;
 }
-function select(parent: Node, title: string, options: [value: string, text: string][], value: string, change: (value: string) => void) {
+function select(parent: Node, key: string, title: string, options: [value: string, text: string][], value: string, change: (value: string) => void) {
     const label = add(parent,"label",title), input = add(label,"select");
+    input.dataset.key = key;
     for (const [id,text] of options) add(input,"option",text).value = id;
     // A saved choice may no longer be offered. Showing another one instead would be wrong.
     if (!options.some(([id]) => id === value)) { const gone = add(input,"option",value + " (사용할 수 없음)"); gone.value = value; gone.disabled = true; }
@@ -67,58 +71,98 @@ function select(parent: Node, title: string, options: [value: string, text: stri
 export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
     let visible = false, disposed = false, turn = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let projects: Project[] = [], list: List | undefined, state: State | undefined, failure = "";
+    let projects: Project[] = [], list: List | undefined, state: State | undefined, failure = "", known = false;
     let review: (Review & {purpose: "stop" | "replace"}) | undefined, working = false;
+    let left: Left[] = [], leaving: string | undefined, leftFailure = "";
     let project = first.project, checkout = first.checkout, profile: string | undefined;
     const target = () => ({project,...(checkout ? {checkout} : {}),...(profile ? {profile} : {})});
     const view = add(root,"div","","environments");
     add(root,"style",css);
-    const choices = add(view,"div"), container = add(view,"div"), local = add(view,"section");
+    const choices = add(view,"div"), box = add(view,"section");
+    add(box,"h2","Docker 컨테이너");
+    const places = add(box,"div"), line = add(box,"p"), status = add(line,"span","","state"), elapsed = add(line,"small"), body = add(box,"div");
+    // One element for the whole life of the panel. Screen readers announce only changes of an element they know.
+    status.setAttribute("role","status"); status.tabIndex = -1; status.dataset.key = "status";
+    const remains = add(view,"div"), local = add(view,"section");
     add(local,"h2","Local에서 제한할 수 없는 것");
     add(local,"p","Local 세션은 이 컴퓨터에서 내 계정 권한으로 그대로 실행됩니다.");
     const limits = add(local,"ul");
     for (const text of ["프로젝트 밖의 파일도 읽고 고칠 수 있습니다.","이 컴퓨터의 로그인 정보, SSH 키, 다른 프로세스에 접근할 수 있습니다.","네트워크 접속과 CPU, 메모리 사용을 제한하지 않습니다.","CCC 프로필로 로그인을 나눌 수 없습니다. 이 컴퓨터의 로그인을 사용합니다."]) add(limits,"li",text);
     add(local,"p","분리가 필요하면 Docker를 선택하세요. Docker에서도 프로젝트 폴더는 그대로 연결되고 네트워크는 열려 있습니다.");
 
+    const drawn = new Map<HTMLElement,string>();
+    /** Key of the control that gets the focus as soon as it is there and enabled. */
+    let wanted: string | undefined;
+    function focus() {
+        if (wanted === undefined) return;
+        // The user already moved on. Only this panel ever focuses the status line.
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== status) return void (wanted = undefined);
+        const item = [...view.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === wanted);
+        if (!item || (item as HTMLButtonElement).disabled) return;
+        wanted = undefined;
+        item.focus();
+    }
+    /** For the control the user just pressed: the next draw replaces it. */
+    function go(key: string) {
+        if (document.activeElement instanceof HTMLElement && view.contains(document.activeElement)) document.activeElement.blur();
+        wanted = key;
+    }
+    /** Draws only after a change of `content`, and keeps the focus on the same control. */
+    function show(host: HTMLElement, content: unknown, draw: () => void) {
+        const next = JSON.stringify(content);
+        if (drawn.get(host) !== next) {
+            drawn.set(host,next);
+            const active = document.activeElement;
+            if (active instanceof HTMLElement && host.contains(active)) wanted ??= active.dataset.key;
+            host.replaceChildren();
+            draw();
+        }
+        focus();
+    }
+    const say = (item: HTMLElement, text: string) => { if (item.textContent !== text) item.textContent = text; };
+
     const explain = (error: unknown) => {
         const code = error instanceof RequestError ? error.code : "";
         return problems[code] ?? (error as Error).message;
     };
-    function button(parent: Node, text: string, run: () => void, cls = "") {
+    const busy = () => working || state?.operation?.state === "running";
+    function button(parent: Node, key: string, text: string, run: () => void, cls = "", disabled = busy()) {
         const item = add(parent,"button",text,cls);
         item.type = "button";
-        item.disabled = working || state?.operation?.state === "running";
+        item.dataset.key = key;
+        item.disabled = disabled;
         item.onclick = run;
         return item;
     }
 
-    function drawChoices() {
-        choices.replaceChildren();
+    const drawChoices = () => show(choices,[list,project],() => {
         if (!list) return;
         const {environments,profiles,standard,project:own} = list;
-        const pick = (parent: Node, now: Choice | null, save: (choice: Choice | null) => void) => {
+        const pick = (parent: Node, key: string, now: Choice | null, save: (choice: Choice | null) => void) => {
             const row = add(parent,"div","","row");
             const options = environments.map(e => [e.id,e.title] as [string,string]);
-            select(row,"실행 환경",now === null || parent !== all ? [["","전역 기본값 사용"],...options] : options,now?.environment ?? "",id =>
+            select(row,key + "environment","실행 환경",now === null || parent !== all ? [["","전역 기본값 사용"],...options] : options,now?.environment ?? "",id =>
                 save(id ? {environment:id,profile:id === "local" ? "default" : now?.profile ?? "default"} : null));
-            if (now && now.environment !== "local") select(row,"프로필",profiles.map(p => [p,p]),now.profile,p => save({...now,profile:p}));
+            if (now && now.environment !== "local") select(row,key + "profile","프로필",profiles.map(p => [p,p]),now.profile,p => save({...now,profile:p}));
         };
         const save = (id: string | undefined) => (choice: Choice | null) => void app.request<List>("environmentChoose",{...(id ? {project:id} : {}),choice})
-            .then(() => load(),error => { app.say(explain(error),"error"); drawChoices(); });
+            .then(() => load(),error => { app.say(explain(error),"error"); drawn.delete(choices); drawChoices(); });
         const all = add(choices,"section");
         add(all,"h2","새 세션의 기본 환경");
-        pick(all,standard,save(undefined));
+        pick(all,"standard-",standard,save(undefined));
         if (project) {
             const mine = add(choices,"section");
             add(mine,"h2","이 프로젝트의 환경");
-            pick(mine,own,save(project));
+            pick(mine,"own-",own,save(project));
             add(mine,"small","이미 실행 중인 세션은 시작할 때의 환경을 유지합니다.");
         }
-    }
+    });
 
-    function drawReview(parent: Node, shown: NonNullable<typeof review>) {
+    function drawReview(parent: Node, shown: NonNullable<typeof review>, run: (consent: {container?: string; accepted: string[]}) => void, cancel: () => void) {
         const box = add(parent,"div","","review"), {purpose,sessions,files} = shown;
-        add(box,"h2",purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?");
+        const title = add(box,"h2",purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?");
+        title.tabIndex = -1; title.dataset.key = "question";
         if (sessions.length) {
             add(box,"p","끝나는 세션 " + sessions.length + "개");
             const rows = add(box,"ul");
@@ -137,35 +181,56 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
         }
         add(box,"small","CCC가 이 프로젝트에 띄운 테스트 기기도 함께 중지됩니다.");
         const row = add(box,"div","","row");
-        button(row,sessions.length ? "세션을 끝내고 " + actions[purpose] : actions[purpose],() => void act(purpose,{container:shown.container.id,accepted:sessions.map(s => s.key)}),"danger");
-        button(row,"취소",() => { review = undefined; drawContainer(); });
+        button(row,"confirm",sessions.length ? "세션을 끝내고 " + actions[purpose] : actions[purpose],() => run({container:shown.container.id,accepted:sessions.map(s => s.key)}),"danger",working);
+        button(row,"cancel","취소",cancel,"",working);
     }
 
-    let status: HTMLElement | undefined;
-    const progress = (o: Operation) => actions[o.action] + " 중 · " + (phases[o.phase] ?? o.phase) + " · " + Math.max(0,Math.round((Date.now() - o.at) / 1000)) + "초";
+    const progress = (o: Operation) => actions[o.action] + " 중 · " + (phases[o.phase] ?? o.phase);
+    function drawStatus() {
+        const operation = state?.operation, running = operation?.state === "running";
+        say(status,!projects.length ? known ? "프로젝트 없음" : failure ? "확인하지 못했습니다." : "확인하는 중입니다."
+            : running ? progress(operation) : state ? states[state.container.state] : failure ? "확인하지 못했습니다." : "확인하는 중입니다.");
+        // Outside the status element, or every second would be read aloud.
+        say(elapsed,running ? " · " + Math.max(0,Math.round((Date.now() - operation.at) / 1000)) + "초" : "");
+    }
     function drawContainer() {
-        container.replaceChildren();
-        const box = add(container,"section");
-        add(box,"h2","Docker 컨테이너");
-        if (!projects.length) return void add(box,"p","먼저 프로젝트를 추가하세요.");
-        const row = add(box,"div","","row"), chosen = projects.find(p => p.id === project);
         const move = (change: () => void) => { change(); state = undefined; review = undefined; failure = ""; void load(); };
-        select(row,"프로젝트",projects.map(p => [p.id,p.name]),project ?? "",id => move(() => { project = id; checkout = undefined; profile = undefined; }));
-        if (chosen && chosen.checkouts.length > 1) select(row,"폴더",chosen.checkouts.map(c => [c.id,c.path]),checkout ?? chosen.checkouts[0].id,id => move(() => { checkout = id; }));
-        if (list) select(row,"프로필",list.profiles.map(p => [p,p]),profile ?? "default",p => move(() => { profile = p; }));
-        button(row,"새로 고침",() => void load());
-        if (failure) add(box,"p",failure,"warning").setAttribute("role","alert");
-        if (!state) return void (failure || add(box,"p","확인하는 중입니다."));
-        const {container:now,sessions,operation,mise,newSocket} = state, busy = operation?.state === "running";
-        status = add(box,"p",busy ? progress(operation) : states[now.state],"state");
-        status.setAttribute("role","status");
-        if (operation && (operation.state === "failed" || operation.state === "unconfirmed")) {
-            add(box,"p","지난 " + actions[operation.action] + " 작업: " + (problems[operation.code ?? ""] ?? "끝내지 못했습니다."),"warning");
-            if (operation.message) { const more = add(box,"details"); add(more,"summary","자세히"); add(more,"small",operation.message); }
+        show(places,[projects,project,checkout,profile,list?.profiles],() => {
+            if (!projects.length) return;
+            const row = add(places,"div","","row"), chosen = projects.find(p => p.id === project);
+            select(row,"project","프로젝트",projects.map(p => [p.id,p.name]),project ?? "",id => move(() => { project = id; checkout = undefined; profile = undefined; }));
+            if (chosen && chosen.checkouts.length > 1) select(row,"checkout","폴더",chosen.checkouts.map(c => [c.id,c.path]),checkout ?? chosen.checkouts[0].id,id => move(() => { checkout = id; }));
+            if (list) select(row,"profile","프로필",list.profiles.map(p => [p,p]),profile ?? "default",p => move(() => { profile = p; }));
+        });
+        drawStatus();
+        const o = state?.operation;
+        // The phase and its time are part of the status line, not of this block.
+        show(body,[known,projects.length > 0,failure,review,working,state && {...state,operation:o && [o.id,o.action,o.state,o.code,o.message]}],drawBody);
+    }
+    function drawBody() {
+        if (known && !projects.length) add(body,"p","먼저 프로젝트를 추가하세요.");
+        if (failure) add(body,"p",failure,"warning").setAttribute("role","alert");
+        if (state) drawState(state);
+        const buttons = add(body,"div","","row"), now = state?.container;
+        if (now?.state === "none") button(buttons,"prepare","준비",() => void act("prepare"));
+        if (now?.state === "stopped" && !now.outdated) button(buttons,"prepare","시작",() => void act("prepare"));
+        if (now?.state === "running" && !now.kept) button(buttons,"prepare","세션이 끝나도 계속 실행",() => void act("prepare"));
+        if (now?.state === "running") button(buttons,"stop","중지",() => void ask("stop"));
+        if (now?.id) button(buttons,"replace","교체",() => void ask("replace"));
+        button(buttons,"refresh","새로 고침",() => void load());
+        if (review && state?.operation?.state !== "running") {
+            const {purpose} = review;
+            drawReview(body,review,consent => void act(purpose,consent),() => { review = undefined; go(purpose); drawContainer(); });
         }
-        if (now.state === "unavailable") add(box,"p",now.reason === "not-docker" ? "웹에서는 Docker 컨테이너만 준비할 수 있습니다. 지금은 다른 컨테이너 프로그램이 선택돼 있습니다." : "Docker가 설치돼 실행 중인지 확인한 뒤 새로 고치세요.");
-        if (now.state === "unverified") add(box,"p","같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다.","warning");
-        const facts = add(box,"ul");
+    }
+    function drawState({container:now,sessions,operation,mise,newSocket}: State) {
+        if (operation && (operation.state === "failed" || operation.state === "unconfirmed")) {
+            add(body,"p","지난 " + actions[operation.action] + " 작업: " + (problems[operation.code ?? ""] ?? "끝내지 못했습니다."),"warning");
+            if (operation.message) { const more = add(body,"details"); add(more,"summary","자세히"); add(more,"small",operation.message); }
+        }
+        if (now.state === "unavailable") add(body,"p",now.reason === "not-docker" ? "웹에서는 Docker 컨테이너만 준비할 수 있습니다. 지금은 다른 컨테이너 프로그램이 선택돼 있습니다." : "Docker가 설치돼 실행 중인지 확인한 뒤 새로 고치세요.");
+        if (now.state === "unverified") add(body,"p","같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다.","warning");
+        const facts = add(body,"ul");
         if (now.state === "running") {
             add(facts,"li",now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.");
             add(facts,"li","실행 중인 세션 " + sessions.length + "개");
@@ -174,31 +239,57 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
         if (now.socket) add(facts,"li","Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다.","warning");
         else if (now.id) add(facts,"li","Docker 소켓은 연결돼 있지 않습니다.");
         if (newSocket) add(facts,"li","CCC 서버가 CCC_DOCKER_SOCKET=1로 시작됐습니다. 새 컨테이너에는 Docker 소켓이 연결됩니다.","warning");
-        add(facts,"li",mise ? "도구 버전 파일 " + mise + "이 있습니다. 준비할 때 이 파일을 신뢰하거나 실행하지 않습니다. 내용을 확인한 뒤 셸에서 mise trust와 mise install을 실행하세요."
+        add(facts,"li",mise ? "도구 버전 파일 " + mise + "이 있습니다. 준비할 때 이 파일을 신뢰하거나 실행하지 않습니다. 웹의 Claude, Codex, Antigravity 세션도 신뢰하기 전에는 이 파일을 무시합니다. 내용을 확인한 뒤 셸에서 mise trust와 mise install을 실행하세요. 터미널에서 직접 실행한 ccc는 이 파일을 신뢰하고 도구를 설치합니다."
             : "mise.toml이 없습니다. 이미지에 있는 도구를 사용합니다.");
-        const buttons = add(box,"div","","row");
-        if (now.state === "none") button(buttons,"준비",() => void act("prepare"));
-        if (now.state === "stopped" && !now.outdated) button(buttons,"시작",() => void act("prepare"));
-        if (now.state === "running" && !now.kept) button(buttons,"세션이 끝나도 계속 실행",() => void act("prepare"));
-        if (now.state === "running") button(buttons,"중지",() => void ask("stop"));
-        if (now.id) button(buttons,"교체",() => void ask("replace"));
-        if (review && !busy) drawReview(box,review);
+    }
+    const drawLeft = () => show(remains,[left,leaving,leftFailure,working],() => {
+        if (!left.length && !leftFailure) return;
+        const box = add(remains,"section");
+        add(box,"h2","연결이 끊긴 폴더의 컨테이너");
+        if (leftFailure) add(box,"p",leftFailure,"warning").setAttribute("role","alert");
+        if (left.length) add(box,"p","폴더의 연결을 해제했거나 폴더가 이동 또는 삭제됐지만 컨테이너는 계속 실행 중입니다.");
+        for (const item of left) {
+            const stopping = item.operation?.state === "running", key = "left-" + item.name;
+            const row = add(box,"div","","row");
+            add(row,"span",item.path + (item.profile === "default" ? "" : " · " + item.profile));
+            if (stopping) add(row,"small","중지하는 중");
+            button(row,key,"중지",() => { leaving = item.name; go("question"); drawLeft(); },"",working || stopping);
+            if (leaving === item.name && !stopping) drawReview(box,{...item,purpose:"stop"},consent => void stopLeft(item.name,consent),() => { leaving = undefined; go(key); drawLeft(); });
+        }
+    });
+    async function loadLeft() {
+        try {
+            const {containers} = await app.request<{containers: Left[]}>("environmentLeft");
+            if (!visible || disposed) return;
+            left = containers;
+        } catch (error) { if (!visible || disposed) return; leftFailure = explain(error); }
+        drawLeft();
+    }
+    async function stopLeft(name: string, consent: object) {
+        working = true; leftFailure = ""; drawLeft();
+        try { await app.request("environmentStopLeft",{name,...consent,requestId:crypto.randomUUID()}); leaving = undefined; }
+        catch (error) { leftFailure = explain(error); }
+        working = false;
+        if (visible && !disposed) await loadLeft();
     }
 
     async function load() {
         const mine = ++turn;
         clearTimeout(timer);
         const current = () => mine === turn && visible && !disposed;
+        if (!leaving) leftFailure = "";
+        void loadLeft();
         try {
             projects = (await app.request<{projects: Project[]}>("projectList")).projects;
             if (!current()) return;
+            known = true;
             if (!projects.some(p => p.id === project)) { project = projects[0]?.id; checkout = undefined; }
             const found = await app.request<List>("environmentList",project ? {project} : {});
             if (!current()) return;
             list = found;
             profile ??= found.effective.environment === "docker" ? found.effective.profile : "default";
             drawChoices(); drawContainer();
-            if (!project) return;
+            if (!project) { failure = ""; return drawContainer(); }
             const next = await app.request<State>("environmentState",target());
             if (!current()) return;
             state = next; failure = "";
@@ -220,7 +311,7 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
                 if (operation?.state !== "running") return void load();
                 // Only this line changes. Drawing everything again would take the focus away.
                 if (state) state.operation = operation;
-                if (status) status.textContent = progress(operation);
+                drawStatus();
             } catch { if (mine !== turn || !visible || disposed) return; }
             poll();
         })(),1000);
@@ -230,14 +321,15 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
         working = true; drawContainer();
         try {
             const found = await app.request<Review>("environmentReview",{...target(),purpose});
-            if (mine === turn) review = {...found,purpose};
+            if (mine === turn) { review = {...found,purpose}; wanted = "question"; }
         } catch (error) { if (mine === turn) failure = explain(error); }
         working = false;
         if (!disposed) drawContainer();
     }
     async function act(action: Operation["action"], consent: object = {}) {
         const mine = turn;
-        working = true; failure = ""; drawContainer();
+        // The pressed button is about to disappear. The status line tells what happens next.
+        working = true; failure = ""; go("status"); drawContainer();
         try {
             await app.request("environment" + action[0].toUpperCase() + action.slice(1),{...target(),...consent,requestId:crypto.randomUUID()});
             working = false;
@@ -253,7 +345,9 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
     }
     const unsubscribe = app.onEvents(["environment.changed","environment.chosen","session.started","session.ended","project.changed"],events => {
         // An open question keeps what the user is reading. The server compares again before it acts.
-        if (visible && !review && !working && (!events.length || events.some(e => !e.project || e.project === project))) void load();
+        if (!visible || working) return;
+        if (!review && !leaving && (!events.length || events.some(e => !e.project || e.project === project))) void load();
+        else if (events.some(e => e.type === "environment.changed" || e.type === "project.changed")) void loadLeft();
     });
     return {
         setVisible(next) {

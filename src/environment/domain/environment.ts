@@ -3,8 +3,15 @@ export interface Choice { environment: string; profile: string }
 export interface Settings { standard: Choice; projects: Record<string,Choice> }
 export const initialSettings = (): Settings => ({standard:{environment:"docker",profile:"default"},projects:{}});
 
+/** Internal hand-over from the server to the `ccc` process of one agent: the ID of the container it joins,
+ *  or `routed` if account variables of the user choose another profile and thereby another container. */
+export const preparedContainerVariable = "CCC_PREPARED_CONTAINER";
+
 /** One project folder with one profile. This pair is what a CCC container belongs to. */
-export interface Place { project: string; checkout: string; profile: string; root: string; container: string }
+export interface Place { project: string; checkout: string; profile: string; root: string; container: string;
+    /** The folder is gone or no longer connected. Its container can only be stopped. */
+    left?: boolean;
+}
 
 export type Action = "prepare" | "stop" | "replace";
 export type Phase = "waiting" | "checking" | "image" | "starting" | "setup" | "stopping" | "removing";
@@ -15,6 +22,8 @@ export interface Operation {
     project: string;
     checkout: string;
     profile: string;
+    /** Finds the container again after its folder is gone. */
+    root?: string;
     action: Action;
     state: "running" | "done" | "failed" | "unconfirmed";
     phase: Phase;
@@ -25,7 +34,7 @@ export interface Operation {
     process?: {pid: number; startToken: string; commandHash: string; stable?: string};
 }
 /** What the separate process gets to do. `accepted` are the sessions the user agreed to end. */
-export interface Job { id: string; action: Action; root: string; profile: string; container: string; expected?: string; accepted: string[] }
+export interface Job { id: string; action: Action; root: string; profile: string; container: string; left?: boolean; expected?: string; accepted: string[] }
 
 /** A CCC session that holds the container, whether it was opened in the page or in a terminal. */
 export interface Claim { key: string; pid?: number; tool?: string; session?: string }
@@ -65,9 +74,9 @@ export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
 export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));
 
 /** Written again by every CCC start or by Docker itself. Listing them would hide the user's own files. */
-const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.gitconfig$|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
-/** Groups the output of `docker diff`. Folders and mounted paths are not files that would be lost. */
-export function changedFiles(output: string, mounts: string[], shown = 12): Files {
+const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
+/** Groups the output of `docker diff`. Folders, mounted paths and `copied` files, which CCC writes again here, are not lost. */
+export function changedFiles(output: string, mounts: string[], copied: string[] = [], shown = 12): Files {
     const paths = output.split("\n").filter(line => /^[AC] \//.test(line)).map(line => line.slice(2));
     const parents = new Set<string>();
     for (const path of [...paths,...mounts]) for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/",end - 1)) {
@@ -75,7 +84,7 @@ export function changedFiles(output: string, mounts: string[], shown = 12): File
         if (parents.has(parent)) break;
         parents.add(parent);
     }
-    const files = paths.filter(path => !parents.has(path) && !recreated.test(path) && !mounts.some(m => path === m || path.startsWith(m + "/")));
+    const files = paths.filter(path => !parents.has(path) && !recreated.test(path) && !copied.includes(path) && !mounts.some(m => path === m || path.startsWith(m + "/")));
     const groups = new Map<string,number>();
     for (const path of files) {
         const parts = path.split("/").slice(1,-1);

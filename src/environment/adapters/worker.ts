@@ -1,6 +1,4 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -28,7 +26,7 @@ export function worker(launcher = defaultLauncher()) {
         return schema.parse(JSON.parse(stdout));
     }
     return {
-        observe: (root: string, profile: string) => read(observation,["observe",root,profile]),
+        observe: (root: string, profile: string, left = false) => read(observation,["observe",root,profile,...(left ? ["left"] : [])]),
         files: async (container: string) => await read(files,["files",container]) ?? undefined,
         launch(job: Job, failed: (error: Error) => void) {
             const child = spawn(launcher.command,[...launcher.args,"run",JSON.stringify(job)],{...options(),detached:true,stdio:"ignore"});
@@ -41,7 +39,3 @@ export function worker(launcher = defaultLauncher()) {
         },
     };
 }
-
-/** Only looks. The file is never trusted, installed from or executed here. */
-export const miseFile = (root: string) => ["mise.toml",".mise.toml","mise/config.toml",".config/mise.toml",".config/mise/config.toml",".tool-versions"]
-    .find(name => existsSync(join(root,name)));

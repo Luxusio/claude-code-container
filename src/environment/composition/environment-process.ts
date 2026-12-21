@@ -41,11 +41,11 @@ async function run(job: Job) {
     }
 }
 
-const [mode,first = "",second = ""] = process.argv.slice(2);
+const [mode,first = "",second = "",third] = process.argv.slice(2);
 if (mode === "observe" || mode === "files") {
     // Container code may print hints. Only the answer belongs on stdout.
     const {log} = console;
     console.log = console.error;
-    log(JSON.stringify(mode === "observe" ? observeContainer(first,second) : containerFiles(first)));
+    log(JSON.stringify(mode === "observe" ? observeContainer(first,second,third === "left") : containerFiles(first)));
 } else if (mode === "run") await run(JSON.parse(first) as Job).finally(() => process.exit());
 else throw new Error("Unknown mode");

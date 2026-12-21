@@ -19,7 +19,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.evaluate(({projects})=>{
    const w=window;w.log=[];w.said=[];
    const id="a".repeat(64);
-   w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
+   w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
    let own=null,standard={environment:"docker",profile:"default"};
    w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},open(){},select(){},async confirm(){return true;},
     async request(action,params={}){
@@ -31,6 +31,8 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
      if(action==="environmentChoose"){if(params.project)own=params.choice;else standard=params.choice;return{};}
      if(action==="environmentState")return structuredClone(s);
      if(action==="environmentOperation")return{operation:structuredClone(s.operation)};
+     if(action==="environmentLeft")return{containers:structuredClone(s.left)};
+     if(action==="environmentStopLeft"){s.left[0].operation={id:params.requestId,action:"stop",state:"running",phase:"stopping",at:Date.now()};return{operation:params.requestId};}
      if(action==="environmentReview")return structuredClone({container:s.container,sessions:s.sessions,...(params.purpose==="replace"?{files:s.files}:{})});
      const kind=action.slice(11).toLowerCase();
      s.operation={id:params.requestId,action:kind,state:"running",phase:"image",at:Date.now()};
@@ -92,6 +94,47 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.evaluate(()=>window.complete());
   await root.getByText("중지됨",{exact:true}).waitFor();
   console.log("PASS stop and replace show the effect first and ask again after a change");
+
+  // Keyboard use. Real key presses, and background events that must not take the focus away.
+  const focused=()=>page.evaluate(()=>{const e=document.activeElement;return e===document.body?"BODY":e.dataset.key??e.tagName;});
+  await page.evaluate(()=>{window.mark=document.querySelector("[role=status]");window.view.setVisible(false);window.view.setVisible(true);});
+  await button("시작").focus();await page.keyboard.press("Enter");
+  await root.getByText(/준비 중 · /).waitFor();
+  assert.equal(await focused(),"status");
+  await page.evaluate(()=>{window.complete();window.server.sessions=[{key:"k1",title:"Shell",tool:"shell",from:"page",conversation:"lost"}];});
+  await root.getByText("실행 중인 세션 1개").waitFor();
+  assert.equal(await page.evaluate(()=>window.mark===document.querySelector("[role=status]")&&document.querySelectorAll("[role=status]").length===1),true,"one lasting status element");
+  for(const purpose of [["중지","stop"],["교체","replace"]]){
+   await button(purpose[0]).focus();await page.keyboard.press("Enter");
+   await root.getByText(/할까요\?/).waitFor();
+   assert.equal(await focused(),"question");
+   await page.keyboard.press("Tab");assert.equal(await focused(),"confirm");
+   await page.keyboard.press("Tab");await page.keyboard.press("Enter");
+   assert.equal(await focused(),purpose[1],"cancelling returns to the button");
+  }
+  await root.getByLabel("프로젝트").focus();
+  await page.evaluate(()=>{window.select=document.activeElement;window.server.sessions=[];window.emit([{type:"session.ended",project:"11111111-1111-4111-8111-111111111111"}],false);});
+  await root.getByText("실행 중인 세션 0개").waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement===window.select),true,"a selector survives a session event");
+  await button("중지").focus();
+  await page.evaluate(()=>{window.server.sessions=[{key:"k2",tool:"claude",from:"terminal",conversation:"kept"}];window.emit([{type:"session.started"}],false);});
+  await root.getByText("실행 중인 세션 1개").waitFor();
+  assert.equal(await focused(),"stop");
+  console.log("PASS the keyboard focus stays through questions, cancelling, work and background events");
+
+  await page.evaluate(()=>{window.server.left=[{name:"ccc-old",path:"/work/<b>old</b>",profile:"work",container:{state:"running",id:"c".repeat(64),kept:true},sessions:[{key:"o1",tool:"codex",from:"terminal",conversation:"kept"}],operation:null}];window.emit([{type:"environment.changed",project:"other"}],false);});
+  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+  assert.match(await root.innerText(),/\/work\/<b>old<\/b> · work/);
+  await button("중지").nth(1).click();
+  await root.getByText("끝나는 세션 1개").waitFor();
+  assert.equal(await focused(),"question");
+  await picture("left");
+  await button("세션을 끝내고 중지").click();
+  await root.getByText("중지하는 중",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>{const {requestId,...rest}=window.log.find(l=>l[0]==="environmentStopLeft")[1];return rest;}),{name:"ccc-old",container:"c".repeat(64),accepted:["o1"]});
+  await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
+  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
+  console.log("PASS a container of a disconnected folder is shown and stopped");
 
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:true,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
   await root.getByText(/시작하려면 교체하세요/).waitFor();

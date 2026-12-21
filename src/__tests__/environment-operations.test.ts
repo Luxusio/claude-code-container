@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { untilEnded } from "../environment/application/keeper.js";
 import { operationStore } from "../environment/adapters/state.js";
 import { affected, changedFiles, record, unseen, type Operation } from "../environment/domain/environment.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
@@ -66,6 +67,12 @@ it("counts files that a replacement loses, without folders, mounts and files CCC
         "A /home/ccc/.claude","A /home/ccc/.claude/token","A /project","A /project/app-1","C /usr/local/bin/xclip","A /usr/local/bin/mine","A /usr/local/bin/ccc-open-url",""].join("\n");
     expect(changedFiles(diff,["/home/ccc/.claude","/project/app-1"])).toEqual({total:4,groups:[
         {path:"/tmp",count:1},{path:"/tmp/dir",count:1},{path:"/home/ccc/.cache",count:1},{path:"/usr/local",count:1}].sort((a,b) => a.path < b.path ? -1 : 1)});
+});
+
+it("hides ~/.gitconfig from the files to lose only where CCC writes it again", () => {
+    const diff = "C /home/ccc/.gitconfig\nA /tmp/x";
+    expect(changedFiles(diff,[]).total).toBe(2);
+    expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,groups:[{path:"/tmp",count:1}]});
 });
 
 it("keeps one operation per container and never forgets a running one", () => {
@@ -168,4 +175,41 @@ it("an archived project gets no new container but can still be stopped", async (
     const {ask} = server();
     expect((await ask("environmentPrepare",{project,requestId:randomUUID()})).refused).toBe("archived");
     expect((await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[]})).operation).toBeDefined();
+});
+
+it("does not disconnect a folder under its running container, and lists the container if the folder is gone", async () => {
+    const {ask,published} = server(), projects = nativeProjects();
+    mkdirSync(join(home,"api"));
+    const api = projects.connect(project,join(home,"api")).checkouts[1].id;
+    await ask("environmentPrepare",{project,checkout:api,requestId:randomUUID()});
+    await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
+    operationStore().update(all => { all[0].state = "done"; });
+    container({state:"running",id,kept:true,claims:[]});
+    expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBe("environment-running");
+    expect(projects.list()[0].checkouts).toHaveLength(2);
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+
+    rmSync(join(home,"api"),{recursive:true});
+    expect((await ask("environmentStop",{project,checkout:api,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("folder-missing");
+    const {containers:[found]} = await ask("environmentLeft");
+    expect(found).toMatchObject({path:join(home,"api"),profile:"default",container:{state:"running",id},sessions:[]});
+    expect((await ask("environmentStopLeft",{name:found.name,requestId:randomUUID(),container:other,accepted:[]})).refused).toBe("changed");
+    expect((await ask("environmentStopLeft",{name:"ccc-unknown",requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("changed");
+    const requestId = randomUUID();
+    expect((await ask("environmentStopLeft",{name:found.name,requestId,container:id,accepted:[]})).operation).toBe(requestId);
+    await vi.waitFor(() => expect(jobs()).toHaveLength(2),5000);
+    expect(jobs()[1]).toMatchObject({action:"stop",root:join(home,"api"),left:true,expected:id});
+    operationStore().update(all => { all[0].state = "done"; });
+    container({state:"stopped",id,kept:false,claims:[]});
+    await vi.waitFor(() => expect(published).toHaveBeenCalledWith(expect.objectContaining({type:"environment.changed",data:expect.objectContaining({action:"stop",state:"done"})})),5000);
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    expect(operationStore().read()).toEqual([]);
+    expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+},15000);
+
+it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {
+    const answers = [true,undefined,undefined,undefined,undefined,undefined,undefined,true,undefined,false], pauses: number[] = [];
+    await untilEnded({waited:async () => undefined,running:() => answers.shift(),pause:async ms => { pauses.push(ms); }});
+    expect(answers).toEqual([]);
+    expect(pauses).toEqual([1000,2000,4000,8000,16000,30000,30000,1000,2000]);
 });

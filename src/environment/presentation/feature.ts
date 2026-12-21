@@ -6,7 +6,8 @@ import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
-import { miseFile, worker, type WorkerLauncher } from "../adapters/worker.js";
+import { miseFile } from "../adapters/mise.js";
+import { worker, type WorkerLauncher } from "../adapters/worker.js";
 import { createEnvironments } from "../application/environments.js";
 
 const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
@@ -21,13 +22,14 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
     const environments = createEnvironments({
         settings:settingsStore(),operations:store,
         projects:() => projects.list(true).map(p => p.id),
+        roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
         profiles:listProfiles,
         place(id,checkoutId,name,fresh) {
             const {project,checkout} = projects.resolve(id,checkoutId);
             if (fresh && project.archived) throw new ProjectError("archived","Restore the project before preparing its container.");
             return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,container:getContainerName(checkout.path,normalizeProfile(name))};
         },
-        observe:at => processes.observe(at.root,at.profile),
+        observe:at => processes.observe(at.root,at.profile,at.left),
         files:(_at,container) => processes.files(container),
         launch:job => processes.launch(job,error => {
             report(error);
@@ -59,6 +61,12 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentPrepare:action(z.strictObject({...target,requestId}),({requestId,...input}) => environments.prepare(input,requestId)),
             environmentStop:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.stop(input,requestId,{container,accepted})),
             environmentReplace:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.replace(input,requestId,{container,accepted})),
+            environmentLeft:action(z.strictObject({}),() => environments.left()),
+            environmentStopLeft:action(z.strictObject({name:z.string().min(1).max(300),...consent}),({name,requestId,container,accepted}) => environments.stopLeft(name,requestId,{container,accepted})),
+        },
+        async beforeDisconnect(project,checkout) {
+            const path = projects.list(true).find(p => p.id === project)?.checkouts.find(c => c.id === checkout)?.path;
+            if (path) await environments.beforeDisconnect(path);
         },
         start:() => environments.start(),
         stop:() => environments.end(),

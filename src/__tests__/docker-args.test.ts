@@ -52,7 +52,8 @@ it("preserves duplicate mounts and hostile values as separate native argv", () =
         extraMounts: [{ hostPath: "/last", containerPath: "/target" }], imageName: "image; literal" });
     const args = buildDockerRunArgs(options);
     expect(extractVolumeMounts(args).slice(0, 3)).toEqual([hostile + ":" + hostile, "/duplicate:/target", "/duplicate:/target"]);
-    expect(args).toContain("MISE_TRUSTED_CONFIG_PATHS=" + hostile);
+    // Trust belongs to a command that the user starts, not to the container. Otherwise every setup step runs code of the project.
+    expect(args.join(" ")).not.toContain("MISE_");
     expect(args).toContain("ccc.project.path=" + hostile);
     expect(args.at(-1)).toBe("image; literal");
     expect(extractVolumeMounts(args).at(-1)).toBe("/last:/target");
