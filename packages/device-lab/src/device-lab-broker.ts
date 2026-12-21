@@ -70,6 +70,7 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
+import { createBrokerStartup, createHostBrokerLogFile } from "./device-lab/broker/launch/index.js";
 import { isDeepStrictEqual } from "util";
 import { Worker } from "worker_threads";
 import { androidAvdHome, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
@@ -268,21 +269,6 @@ const DEVICE_BROKER_STARTUP_ATTEMPT_HISTORY_LIMIT = 8;
 const DEVICE_BROKER_WINDOWS_SANDBOX_MINIMIZE_WATCHDOG_MS = 180000;
 const DEVICE_BROKER_WINDOWS_SANDBOX_MINIMIZE_CONFIRM_TIMEOUT_MS = 30000;
 const DEVICE_BROKER_MACOS_PROVIDER_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
-// The identity probe's wall-clock budget, unchanged from the fixed 25ms × 20 it replaces —
-// what changed is how many launches fit inside it. Doubling from 25ms spends it across five
-// sleeps (25+50+100+200+125) rather than twenty flat ones, and the loop still exits the instant
-// both values are known, which is the ordinary case.
-const DEVICE_BROKER_IDENTITY_PROBE_SLEEP_BUDGET_MS = 500;
-// Six, down from twenty. "One probe per attempt" is true of the PRE-LOOP read and NOT of the
-// loop, which is the arithmetic an earlier version of this comment got backwards: entering the
-// loop requires `!identity || !token`, and `identity()` refuses to build an identity without a
-// token, so loop entry implies identity is null and the standalone fallback fires on every
-// attempt. Six attempts therefore cost twelve launches where the old twenty cost forty — a real
-// reduction, but not the "fewer than the old three" this used to claim. The number is chosen so
-// a slow host keeps six chances at a transient WMI failure; a wall-clock bound gave it none.
-const DEVICE_BROKER_IDENTITY_PROBE_ATTEMPTS = 6;
-const DEVICE_BROKER_IDENTITY_PROBE_FIRST_DELAY_MS = 25;
-const DEVICE_BROKER_IDENTITY_PROBE_MAX_DELAY_MS = 200;
 const DEVICE_BROKER_DETACHED_READY_MS = 150;
 const DEVICE_BROKER_RECORDING_STOP_TIMEOUT_MS = 3000;
 const DEVICE_BROKER_PHYSICAL_LEASE_TTL_MS = 60 * 60 * 1000;
@@ -1250,63 +1236,6 @@ function ensureDeviceBrokerAuthDirectory(): void {
             throw new Error("device-broker-auth-directory-invalid");
         }
     }
-}
-
-function deviceBrokerLogDirectoryChain(): string[] {
-    const root = brokerRoot();
-    return [root, join(root, "broker"), join(root, "broker", "logs")];
-}
-
-function ensureDeviceBrokerLogDirectory(): void {
-    const [root, ...children] = deviceBrokerLogDirectoryChain();
-    try {
-        mkdirSync(root, { recursive: true, mode: 0o700 });
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error("host-broker-log-directory-create-failed");
-    }
-    for (const directory of [root, ...children]) {
-        if (directory !== root) {
-            try {
-                mkdirSync(directory, { mode: 0o700 });
-            } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error("host-broker-log-directory-create-failed");
-            }
-        }
-        try {
-            const stat = lstatSync(directory);
-            if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("host-broker-log-directory-invalid");
-        } catch (error) {
-            if (error instanceof Error && error.message === "host-broker-log-directory-invalid") throw error;
-            throw new Error("host-broker-log-directory-read-failed");
-        }
-    }
-}
-
-function createHostBrokerLogFile(): { path: string; descriptor: number } {
-    ensureDeviceBrokerLogDirectory();
-    const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-        const path = join(brokerRoot(), "broker", "logs", `host-broker-${Date.now()}-${randomBytes(8).toString("hex")}.log`);
-        let descriptor: number | null = null;
-        try {
-            descriptor = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(path);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
-                throw new Error("host-broker-log-file-invalid");
-            }
-            try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
-            return { path, descriptor };
-        } catch (error) {
-            if (descriptor !== null) closeSync(descriptor);
-            if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-            if (error instanceof Error && error.message === "host-broker-log-file-invalid") throw error;
-            throw new Error("host-broker-log-file-create-failed");
-        }
-    }
-    throw new Error("host-broker-log-file-create-failed");
 }
 
 function removeAbandonedDeviceBrokerAuthArtifacts(file: string): void {
@@ -2372,6 +2301,7 @@ export function verifySpawnedHostBrokerListenerForTest(
         pid
         && listener?.pid === pid
         && !listener.commandLine?.trim()
+        && (!spawnedIdentity || (listenerIdentity && deviceRuntimeProcessIdentityMatches(spawnedIdentity, listenerIdentity)))
         && startTokens.spawned
         && startTokens.spawned === startTokens.listener
         && startTokens.spawned === startTokens.status,
@@ -2476,7 +2406,7 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
             || hostBrokerStatusMatchesRequiredBindHost(compatibility, port, bindHost))
             && verifiedRuntime
             && verifiedIdentity?.pid === Number(verifiedRuntime.pid)) {
-            if (runtime?.managedBy !== "device-lab-mcp") writeHostBrokerRuntime(runtimeFile, {
+            const verifiedRecord = {
                 ...(runtime || {}),
                 ...(statusRuntime || {}),
                 ...verifiedRuntime,
@@ -2489,7 +2419,11 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
                 port,
                 startedAt: verifiedIdentity.startedAt,
                 processStartToken: verifiedIdentity.processStartToken,
-            });
+            };
+            // An unchanged, attested owner must not replace the shared runtime inode on each poll.
+            if (runtime?.managedBy !== "device-lab-mcp" && !isDeepStrictEqual(runtime, verifiedRecord)) {
+                writeHostBrokerRuntime(runtimeFile, verifiedRecord);
+            }
             return {
                 ok: true,
                 ownerId,
@@ -2562,8 +2496,10 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
     if (options.profile && !env.CCC_PROFILE) env.CCC_PROFILE = options.profile;
 
     let logFd: number | null = null;
+    let discardUnspawned: (() => void) | undefined;
     try {
-        const log = createHostBrokerLogFile();
+        const log = createHostBrokerLogFile(brokerRoot());
+        discardUnspawned = log.discardEmpty;
         logPath = log.path;
         logFd = log.descriptor;
         const child = spawnImpl(command, args, {
@@ -2573,90 +2509,36 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
             env,
             windowsHide: true,
         });
+        discardUnspawned = undefined;
+        child.once("close", log.discardEmpty);
         child.once("error", () => { /* readiness probe below reports startup failure */ });
-        child.once("exit", () => { /* readiness probe below reports early exit as timeout */ });
+        let exited = false;
+        child.once("exit", () => { exited = true; });
         const pid = child.pid || null;
-        // ONE probe per attempt, not two, and a budget rather than a drumbeat.
-        //
-        // `readDeviceRuntimeProcessIdentity` already returns `startToken`, and it is
-        // byte-identical to what the standalone reader produces — both prefix it
-        // (`windows:`, `linux:`, `ps:`) in the same place — so asking for it separately
-        // launched a SECOND `powershell.exe` on Windows for a value already in hand.
-        // With the old fixed 25ms × 20 that was up to 40 PowerShell processes inside half
-        // a second, every time `Preparing device broker...` runs. The standalone reader is
-        // kept as the fallback because identity needs BOTH a start token and a command
-        // line: a process whose command line cannot be read yields no identity but still
-        // has a readable token.
-        // The retry bound is an ATTEMPT count, not wall clock. A wall-clock bound charges the
-        // probe's own cost against the retry budget, and these probes are synchronous
-        // `spawnSync` powershell launches: measured, once one probe costs ~475ms the loop body
-        // never runs at all. That is precisely the slow, loaded Windows host the retries exist
-        // for — `Get-CimInstance Win32_Process` behind a cold powershell.exe is routinely that
-        // slow, WMI fails transiently under exactly that load, and losing the retry there means
-        // no identity, which makes the launch unverifiable and kills a broker that came up
-        // healthy. The budget below bounds only how long this SLEEPS; when it is spent the
-        // remaining attempts run back to back.
-        const identitySleepDeadline = Date.now() + DEVICE_BROKER_IDENTITY_PROBE_SLEEP_BUDGET_MS;
-        let spawnedProcessIdentity = pid ? processIdentityReader(pid, normalized.platform) : null;
-        let spawnedProcessStartToken = spawnedProcessIdentity?.startToken
-            ?? (pid ? processStartTokenReader(pid, normalized.platform) : null);
-        for (
-            let attempt = 0, delay = DEVICE_BROKER_IDENTITY_PROBE_FIRST_DELAY_MS;
-            pid
-                && (!spawnedProcessIdentity || !spawnedProcessStartToken)
-                && attempt < DEVICE_BROKER_IDENTITY_PROBE_ATTEMPTS;
-            attempt += 1, delay = Math.min(delay * 2, DEVICE_BROKER_IDENTITY_PROBE_MAX_DELAY_MS)
-        ) {
-            // Clamped, not refused: the old guard declined to START a sleep that would end past
-            // the deadline, so it left the last ~125ms of its own budget unused.
-            const sleep = Math.max(0, Math.min(delay, identitySleepDeadline - Date.now()));
-            if (sleep > 0) await new Promise((resolve) => setTimeout(resolve, sleep));
-            spawnedProcessIdentity ||= processIdentityReader(pid, normalized.platform);
-            spawnedProcessStartToken ||= spawnedProcessIdentity?.startToken
-                ?? processStartTokenReader(pid, normalized.platform);
-        }
+        const startup = createBrokerStartup({
+            now: Date.now,
+            sleep,
+            identity: value => processIdentityReader(value, normalized.platform),
+            token: value => processStartTokenReader(value, normalized.platform),
+            observe: expected => exited ? { status: "exited", current: null } : inspectDeviceRuntimeProcessIdentity(expected.identity, expected.pid, {
+                platform: normalized.platform,
+                readIdentity: value => processIdentityReader(value, normalized.platform),
+            }),
+            terminate: expected => {
+                if (options.terminateProcess) return options.terminateProcess(expected.pid, expected.identity ?? undefined, expected.token ?? undefined);
+                if (process.platform === "win32") return terminateWindowsProcessTree(expected.pid, expected.identity ?? undefined, false, expected.token ?? undefined);
+                process.kill(expected.pid, "SIGTERM");
+                return { ok: true };
+            },
+        });
+        const generation = await startup.capture(pid);
+        const spawnedProcessIdentity = generation?.identity ?? null;
+        const spawnedProcessStartToken = generation?.token ?? null;
         child.unref();
 
         const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs);
         if (!ready.available) {
-            let startupCleanup: Record<string, unknown> = { attempted: false, reason: "spawned-process-identity-unavailable" };
-            if (pid) {
-                const observation = inspectDeviceRuntimeProcessIdentity(spawnedProcessIdentity, pid, {
-                    platform: normalized.platform,
-                    readIdentity: (value) => processIdentityReader(value, normalized.platform),
-                });
-                // The observation above already read the CURRENT identity, and its start token
-                // is the same value this asked a second process for — same prefix, same
-                // source. Only fall back to a separate read when the observation produced no
-                // identity at all, which is the case where a command line is unreadable but a
-                // start token is not.
-                const currentStartToken = spawnedProcessStartToken
-                    ? observation.current?.startToken ?? processStartTokenReader(pid, normalized.platform)
-                    : null;
-                if (observation.status === "match"
-                    || (spawnedProcessStartToken && currentStartToken === spawnedProcessStartToken)) {
-                    try {
-                        const result = options.terminateProcess
-                            ? options.terminateProcess(pid, spawnedProcessIdentity || undefined, spawnedProcessStartToken || undefined)
-                            : process.platform === "win32"
-                                ? terminateWindowsProcessTree(pid, spawnedProcessIdentity || undefined, false, spawnedProcessStartToken || undefined)
-                                : currentStartToken === spawnedProcessStartToken
-                                    ? (process.kill(pid, "SIGTERM"), { ok: true })
-                                    : { ok: false, error: "runtime-process-start-token-mismatch" };
-                        startupCleanup = {
-                            attempted: true,
-                            ok: result.ok,
-                            pid,
-                            signal: "SIGTERM",
-                            ...("error" in result && result.error ? { error: result.error } : {}),
-                        };
-                    } catch (error) {
-                        startupCleanup = { attempted: true, ok: false, pid, signal: "SIGTERM", error: error instanceof Error ? error.message : String(error) };
-                    }
-                } else {
-                    startupCleanup = { attempted: false, reason: `spawned-process-identity-${observation.status}`, observation };
-                }
-            }
+            const startupCleanup = startup.cleanup(generation);
             return {
                 ok: false,
                 ownerId,
@@ -2694,37 +2576,8 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
                 status: verifiedIdentity?.processStartToken,
             },
         );
-        if (!listenerVerified || !verifiedIdentity || verifiedIdentity.pid !== pid) {
-            const observation = pid
-                ? inspectDeviceRuntimeProcessIdentity(spawnedProcessIdentity, pid, {
-                    platform: normalized.platform,
-                    readIdentity: (value) => processIdentityReader(value, normalized.platform),
-                })
-                : { status: "unavailable", current: null };
-            // Same substitution as the readiness path, and here it is CORRECTNESS rather than
-            // a saved launch. `spawnedProcessStartToken` now comes from the identity probe,
-            // so reading the current token with the standalone reader compares two DIFFERENT
-            // producers of the same value on every execution of this path — and this
-            // comparison decides whether ccc may terminate the process it just launched. The
-            // observation above already read the current identity, from the same producer, and
-            // it is read fresh every time rather than echoed back. It is read EARLIER than a second
-            // read would be, so marginally staler — not fresher, as this once claimed; what matters
-            // is that it is a real observation of the current process, not the expected value.
-            const currentStartToken = pid && spawnedProcessStartToken
-                ? observation.current?.startToken ?? processStartTokenReader(pid, normalized.platform)
-                : null;
-            if (pid && (observation.status === "match"
-                || (spawnedProcessStartToken && currentStartToken === spawnedProcessStartToken))) {
-                try {
-                    if (options.terminateProcess) {
-                        options.terminateProcess(pid, spawnedProcessIdentity || undefined, spawnedProcessStartToken || undefined);
-                    } else if (process.platform === "win32") {
-                        terminateWindowsProcessTree(pid, spawnedProcessIdentity || undefined, false, spawnedProcessStartToken || undefined);
-                    } else if (currentStartToken === spawnedProcessStartToken) {
-                        process.kill(pid, "SIGTERM");
-                    }
-                } catch { /* bounded failure below is sufficient */ }
-            }
+        if (exited || !listenerVerified || !verifiedIdentity || verifiedIdentity.pid !== pid) {
+            const startupCleanup = startup.cleanup(generation);
             return {
                 ok: false,
                 ownerId,
@@ -2737,6 +2590,7 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
                 command,
                 args,
                 logPath,
+                startupCleanup,
                 listener: listener ? { pid: listener.pid, processIdentity: listenerIdentity } : null,
                 attempts: [...prelaunchAttempts, ...ready.attempts],
             };
@@ -2798,6 +2652,7 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
         if (logFd !== null) {
             try { closeSync(logFd); } catch { /* ignore close failure */ }
         }
+        discardUnspawned?.();
     }
 }
 

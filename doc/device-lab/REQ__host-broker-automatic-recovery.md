@@ -19,6 +19,12 @@ The user requests automatic broker recovery during ordinary CCC startup and expl
 
 These constraints extend [host broker launch](REQ__host-broker-launch.md) and retain [stop completion proof](REQ__broker-stop-completion-proof.md). They introduce no new CLI command, storage format, multi-candidate discovery framework or automatic provider startup.
 
+## Launch and file ownership
+
+[Launch](../../packages/device-lab/src/device-lab/broker/launch/) owns capture, retry limits and cleanup decisions. The broker entry point supplies process observations and termination through the startup port. Both readiness timeout and listener rejection use the same check. Once the spawned child has exited, a new process at its PID cannot authorize runtime publication or cleanup. A redacted listener with a matching token still needs a matching full identity when one was captured.
+
+Reusing an unchanged verified host record leaves the runtime file in place. Each launch gets a private exclusive log. On synchronous spawn failure or child close, the launcher can remove only its own empty, single-link file after checking directory type and file identity. Diagnostics, replaced files, earlier logs and files with uncertain ownership stay in place. A detached broker may outlive its launcher, so its log can remain. There is no age-based sweep of the log or credential directory.
+
 ## Acceptance
 
 Exercise the actual POSIX branch without an injected terminator: metadata-only TERM and KILL paths, changed PID/token/port before both signals, full-identity refusal without downgrade, failed signal and EPERM/unknown exit retention. Verify dead local cached ports yield configured-default selection, including missing-platform native-token records; explicit-port, live-MCP, foreign-platform and unknown observations retain existing policy. Default endpoint fixtures must use synthetic HTTP or isolated listeners, not shared host ports.

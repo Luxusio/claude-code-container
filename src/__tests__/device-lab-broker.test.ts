@@ -338,6 +338,21 @@ describe("device-lab host broker daemon", () => {
         )).toBe(false);
     });
 
+    it("rejects a redacted listener when a captured full identity is no longer proven", () => {
+        const port = 17373;
+        const cliPath = "/opt/ccc/dist/index.js";
+        const child = fakeBrokerPortProcess(51001, "node");
+        const token = child.processStartToken;
+        const listener = { ...child, commandLine: "" };
+        const tokens = { spawned: token, listener: token, status: token };
+        for (const identity of [null, { ...child.processIdentity, commandHash: "successor" }]) {
+            expect(verifySpawnedHostBrokerListenerForTest(
+                child.pid, child.processIdentity, listener, identity, port, cliPath, tokens,
+            )).toBe(false);
+        }
+        expect(verifySpawnedHostBrokerListenerForTest(child.pid, null, listener, null, port, cliPath, tokens)).toBe(true);
+    });
+
     it("rejects current broker status that omits its advertised process generation token", () => {
         const status = {
             body: {
@@ -1530,6 +1545,7 @@ try {
         const result = await ensureHostDeviceBroker({
             ownerId: "cdcdcdcdcdcdcdcd",
             cwd: "/project/broker-probe-count-test",
+            terminateProcess: vi.fn(() => ({ ok: true })),
             port: 0,
             timeoutMs: 1,
             startupTimeoutMs: 1,
@@ -1575,6 +1591,7 @@ try {
         await ensureHostDeviceBroker({
             ownerId: "cdcdcdcdcdcdcdcf",
             cwd: "/project/broker-late-identity-test",
+            terminateProcess: vi.fn(() => ({ ok: true })),
             port: 0,
             timeoutMs: 1,
             startupTimeoutMs: 1,
@@ -1616,6 +1633,7 @@ try {
         await ensureHostDeviceBroker({
             ownerId: "cdcdcdcdcdcdcdd0",
             cwd: "/project/broker-slow-probe-test",
+            terminateProcess: vi.fn(() => ({ ok: true })),
             port: 0,
             timeoutMs: 1,
             startupTimeoutMs: 1,
@@ -1649,6 +1667,7 @@ try {
         await ensureHostDeviceBroker({
             ownerId: "cdcdcdcdcdcdcdce",
             cwd: "/project/broker-probe-fallback-test",
+            terminateProcess: vi.fn(() => ({ ok: true })),
             port: 0,
             timeoutMs: 1,
             startupTimeoutMs: 1,
@@ -1809,7 +1828,7 @@ try {
         try {
             const port = Number(new URL(baseUrl).port);
             const spawnImpl = vi.fn();
-            const result = await ensureHostDeviceBroker({
+            const reuse = () => ensureHostDeviceBroker({
                 timeoutMs: 10000,
                 cwd: "/project/broker-auto-reuse-test",
                 bindHost: "127.0.0.1",
@@ -1820,6 +1839,7 @@ try {
                 spawnImpl: spawnImpl as any,
             });
 
+            const result = await reuse();
             expect(result, JSON.stringify(result)).toEqual(expect.objectContaining({
                 ok: true,
                 launched: false,
@@ -1828,6 +1848,10 @@ try {
                 probeHost: "127.0.0.1",
             }));
             expect(spawnImpl).not.toHaveBeenCalled();
+            const file = join(homedir(), ".ccc/devices/broker/runtime.json");
+            const identity = lstatSync(file, { bigint: true });
+            expect((await reuse()).ok).toBe(true);
+            expect(lstatSync(file, { bigint: true })).toMatchObject({ ino: identity.ino, mtimeNs: identity.mtimeNs });
         } finally {
             await close(server);
         }
@@ -3028,14 +3052,77 @@ try {
         }
     });
 
+    it.each(["changed", "unavailable"])("refuses failed-launch cleanup when a captured identity is %s despite a matching token", async fault => {
+        const child = Object.assign(new EventEmitter(), { pid: 54321, unref: vi.fn() });
+        let reads = 0;
+        const terminateProcess = vi.fn(() => ({ ok: true }));
+        const token = vi.fn(() => "stable");
+        const result = await ensureHostDeviceBroker({
+            port: 0, cwd: "/project/broker-cleanup", timeoutMs: 1, startupTimeoutMs: 1,
+            spawnImpl: vi.fn(() => child) as any, terminateProcess, processStartTokenReader: token,
+            processIdentityReader: pid => {
+                reads++;
+                if (reads > 1 && fault === "unavailable") return null;
+                return { pid, startToken: "stable", commandHash: reads === 1 ? "original" : "successor" };
+            },
+        });
+        expect(result).toMatchObject({ error: "host-broker-health-timeout", startupCleanup: { attempted: false } });
+        expect(reads).toBe(2);
+        expect(terminateProcess).not.toHaveBeenCalled();
+        expect(token).not.toHaveBeenCalled();
+    });
+
+    it("discards its own empty logs on synchronous spawn failure and leaves prior logs alone", async () => {
+        const dir = join(homedir(), ".ccc/devices/broker/logs");
+        mkdirSync(dir, { recursive: true });
+        const prior = "host-broker-1000000000000-abcdef1234567890.log";
+        writeFileSync(join(dir, prior), "");
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const result = await ensureHostDeviceBroker({
+                port: 0, cwd: "/project/broker-failure", timeoutMs: 1,
+                spawnImpl: () => { throw new Error("spawn refused"); },
+            });
+            expect(result).toMatchObject({ error: "host-broker-launch-failed", detail: "spawn refused" });
+            expect(readdirSync(dir)).toEqual([prior]);
+        }
+    });
+
+    it.each(["empty", "diagnostics", "replacement"])("guards launch log retirement on child close (%s)", async mode => {
+        const child = Object.assign(new EventEmitter(), { pid: 54321, unref: vi.fn() });
+        const terminateProcess = vi.fn(() => ({ ok: true }));
+        const result = await ensureHostDeviceBroker({
+            port: 0, cwd: "/project/broker-close", timeoutMs: 1, startupTimeoutMs: 1,
+            spawnImpl: vi.fn(() => {
+                queueMicrotask(() => child.emit("exit", 1));
+                return child;
+            }) as any,
+            terminateProcess,
+            processIdentityReader: pid => ({ pid, startToken: "stable", commandHash: "original" }),
+        });
+        expect(result).toMatchObject({ error: "host-broker-health-timeout", startupCleanup: { attempted: false } });
+        expect(terminateProcess).not.toHaveBeenCalled();
+        const path = (result as { logPath: string }).logPath;
+        expect(existsSync(path)).toBe(true);
+        if (mode === "diagnostics") writeFileSync(path, "failure");
+        if (mode === "replacement") {
+            nativeFs.renameSync(path, path + ".old");
+            writeFileSync(path, "");
+        }
+        child.emit("close", 1);
+        expect(existsSync(path)).toBe(mode !== "empty");
+    });
+
     it("spawns a detached host broker command when auto-start cannot reuse one", async () => {
         const child = new EventEmitter() as EventEmitter & { pid: number; unref: () => void };
         child.pid = 12345;
         child.unref = vi.fn();
-        const spawnImpl = vi.fn(() => child);
+        // Keep inherited environment values out of assertion diagnostics.
+        const spawnImpl = vi.fn((_command: string, _args: string[], _options: import("child_process").SpawnOptions) => child);
         const killSpy = vi.spyOn(process, "kill");
         const result = await ensureHostDeviceBroker({
             cwd: "/project/broker-auto-spawn-test",
+            processIdentityReader: () => null,
+            processStartTokenReader: () => null,
             bindHost: "0.0.0.0",
             probeHost: "127.0.0.1",
             port: 65534,
@@ -3052,7 +3139,8 @@ try {
             command: process.execPath,
             args: ["/opt/ccc/dist/index.js", "devices", "broker", "serve", "--host", "0.0.0.0", "--port", "65534"],
         }));
-        expect(spawnImpl).toHaveBeenCalledWith(
+        expect(spawnImpl.mock.calls.map(([command, args, { cwd, detached, windowsHide }]) =>
+            [command, args, { cwd, detached, windowsHide }])).toEqual([[
             process.execPath,
             ["/opt/ccc/dist/index.js", "devices", "broker", "serve", "--host", "0.0.0.0", "--port", "65534"],
             expect.objectContaining({
@@ -3060,7 +3148,7 @@ try {
                 detached: true,
                 windowsHide: true,
             }),
-        );
+        ]]);
         expect(child.unref).toHaveBeenCalled();
         expect(result, JSON.stringify(result)).toEqual(expect.objectContaining({
             startupCleanup: expect.objectContaining({ attempted: false }),
