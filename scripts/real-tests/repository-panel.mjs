@@ -190,6 +190,34 @@ await sandbox(async t => {
     await status(/작업 사본을 정리했습니다/);
     assert.equal(existsSync(at("work--stuck")),false);
 
+    // A copy takes over the selection of a sparse checkout. A file in a submodule that was never filled is named, not deleted.
+    t.folder("large");git(at("large"),"init","-q");
+    for (const name of ["big","small"]) { mkdirSync(at("large",name));writeFileSync(at("large",name,"x"),name); }
+    git(at("large"),"-c","protocol.file.allow=always","submodule","--quiet","add",at("origin"),"small/lib");git(at("large"),"add",".");git(at("large"),"commit","-qm","first");
+    git(at("large"),"sparse-checkout","set","small");
+    await panel.getByLabel("폴더 경로").fill(at("large"));
+    await section("내 폴더 연결").getByRole("button",{name:"연결",exact:true}).click();
+    await section("large").getByRole("button",{name:"따로 작업"}).click();
+    await panel.getByLabel("새 브랜치 이름").fill("part");
+    await panel.getByRole("button",{name:"작업 사본 만들기"}).click();
+    await status(/part 브랜치로 만들었습니다/);
+    assert.deepEqual(["big","small"].map(name => existsSync(at("large--part",name))),[false,true]);
+    const part = section("large").locator(".repos-folder").filter({hasText:"large--part"});
+    await part.getByText("변경 없음").waitFor();
+    await part.getByText(/서브모듈 1개가 비어 있습니다/).waitFor();
+    writeFileSync(at("large--part/small/lib/note.txt"),"mine");
+    await panel.getByRole("button",{name:"새로고침"}).click();
+    await part.getByText("변경 1").waitFor();
+    await part.getByRole("button",{name:"정리"}).click();
+    await status(/커밋하지 않은 변경.*서브모듈: small\/lib\/note\.txt/);
+    await picture("submodule");
+    assert.equal(readFileSync(at("large--part/small/lib/note.txt"),"utf8"),"mine");
+    rmSync(at("large--part/small/lib/note.txt"));
+    await part.getByRole("button",{name:"정리"}).click();
+    await agree();
+    await status(/작업 사본을 정리했습니다/);
+    assert.equal(existsSync(at("large--part")),false);
+
     const fits = () => page.evaluate(() => { const box = document.querySelector(".repos"); return box.clientWidth > 0 && box.scrollWidth <= box.clientWidth; });
     assert.equal(await fits(),true,"no sideways scrolling");
     await page.setViewportSize({width:420,height:900});
@@ -198,5 +226,5 @@ await sandbox(async t => {
     assert.equal(await fits(),true,"no sideways scrolling in a narrow window");
     await picture("narrow");
     assert.equal(readdirSync(at(".ccc/repositories")).length,1);
-    console.log("PASS repositories: connect, add, fork, retry, offline, subfolder, session, refusals, local merge, server replacement, cleanup, relink, interrupted copy, styles in the merged page");
+    console.log("PASS repositories: connect, add, fork, retry, offline, subfolder, session, refusals, local merge, server replacement, cleanup, relink, interrupted copy, sparse copy, files in an empty submodule, styles in the merged page");
 });

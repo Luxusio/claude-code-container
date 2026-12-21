@@ -1,11 +1,12 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname, join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
-import { explain, line, linked, output, readLink, real, run, view, type View } from "./safe-git.js";
+import { explain, line, linked, output, readLink, real, run, text, view, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const inside = async (common: string, args: string[]) => output(await run(["--git-dir=" + common,...args],common));
@@ -54,8 +55,11 @@ async function status(path: string): Promise<Status> {
                 if (kind === "1") listed.add(rest.slice(4).join(" "));
             }
         }
-        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git)))
-            if (!listed.has(name) && readLink(join(path,name)).kind !== "none" && (await status(join(path,name))).changes) { result.changes++; result.edits++; }
+        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git))) if (!listed.has(name)) {
+            const folder = join(path,name);
+            // Git says nothing about files in the folder of a submodule that was never filled.
+            if (readLink(folder).kind === "none" ? readdirSync(folder).length : (await status(folder)).changes) { result.changes++; result.edits++; }
+        }
         return result;
     });
 }
@@ -101,7 +105,7 @@ async function submoduleWork(path: string, directory: string, rows: Entry[], pre
     const work: string[] = [], ignored: string[] = [], seen = new Set<string>();
     for (const name of submodules(path,rows)) {
         const folder = join(path,name), link = readLink(folder);
-        if (link.kind === "none") continue;
+        if (link.kind === "none") { work.push(...readdirSync(folder).slice(0,5).map(file => prefix + name + "/" + file)); continue; }
         seen.add(link.kind === "broken" ? folder : link.directory);
         const found = await workIn(folder,prefix + name);
         work.push(...found.work);
@@ -179,6 +183,36 @@ async function foreign(git: View, path: string, commit: string) {
     return {added,changed:[...changed]};
 }
 
+/** Git copies these small files into a new worktree. A session could put a link there and read a file of this computer in the copy. */
+function present(file: string) {
+    const stat = lstatSync(file,{throwIfNoEntry:false});
+    if (stat && !stat.isFile()) throw new RepositoryError("git-failed","This is not a Git file: " + file);
+    return stat !== undefined;
+}
+/** What `git worktree add` writes for a new worktree, but could not with private settings. Repeatable until the files are there. */
+async function handOver(path: string) {
+    const {common,directory} = linked(path), config = (...args: string[]) => run(["--git-dir=" + common,"config",...args],common);
+    const on = async (key: string) => (await run(["config","--file",join(common,"config"),"--no-includes","--type=bool","--get",key],common)).out.trim() === "true";
+    const source = join(common,"config.worktree"), target = join(directory,"config.worktree");
+    // The selection of a sparse checkout is in there, and whatever else the user set for this folder only.
+    if (present(source) && !existsSync(target) && await on("extensions.worktreeConfig")) {
+        const place = mkdtempSync(join(tmpdir(),"ccc-git-")), draft = join(place,"config");
+        try {
+            writeFileSync(draft,text(source,1024 * 1024));
+            for (const key of ["core.bare","core.worktree"]) {
+                const result = await run(["config","--file",draft,"--unset-all",key],place);
+                if (result.code !== 5) output(result); // 5: not set
+            }
+            writeFileSync(target,text(draft,1024 * 1024),{flag:"wx"}); // never through a link
+        } finally { rmSync(place,{recursive:true,force:true}); }
+    }
+    // Git before 2.48 would take a relative link for a broken one and drop the registration. This keeps it out.
+    if (!isAbsolute(line(join(path,".git")).replace(/^gitdir: /,"")) && !await on("extensions.relativeWorktrees")) {
+        output(await config("core.repositoryFormatVersion","1"));
+        output(await config("extensions.relativeWorktrees","true"));
+    }
+}
+
 export const nativeGit: Git = {
     link:readLink,
     status,
@@ -189,7 +223,7 @@ export const nativeGit: Git = {
             if (at === dirname(at)) return undefined;
         }
     },
-    emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,entries)).filter(name => readLink(join(path,name)).kind === "none").length : 0,
+    emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,entries)).filter(name => !readdirSync(join(path,name)).length).length : 0,
     operation,
     locked:directory => existsSync(join(directory,"locked")),
     leftovers:(path, branch) => {
@@ -280,6 +314,7 @@ export const nativeGit: Git = {
         return true;
     },
     async addWorktree(common, path, branch) {
+        present(join(common,"info/sparse-checkout"));
         mkdirSync(join(common,"worktrees"),{recursive:true}); // Git would otherwise make it beside the private settings
         await view({directory:common,common},undefined,async ({read}) => {
             await read(["worktree","add","--quiet","--no-checkout",path,branch]);
@@ -297,12 +332,13 @@ export const nativeGit: Git = {
         return existsSync(join(directory,"index"));
     },
     async fill(path, branch) {
+        await handOver(path);
         await within(path,async ({run,read,filters}) => {
             // Objects of a partial clone come from its remote only now.
             output(await run(["checkout","--quiet","--force","--no-recurse-submodules",branch,"--"],30 * 60000,{GIT_ALLOW_PROTOCOL:"http:https:ssh",GIT_NO_LAZY_FETCH:"0"}));
             for (const name of filters) {
                 if ((await run(["config","--get-regexp","^filter\\." + name.replace(/[^A-Za-z0-9_-]/g,"\\$&") + "\\."])).code === 0) continue; // the user has it too
-                if (/^[\w.-]+$/.test(name) && !await read(["ls-files","-z","--",":(attr:filter=" + name + ")"])) continue;
+                if (/^[\w.-]+$/.test(name) && !(await read(["ls-files","-t","-z","--",":(attr:filter=" + name + ")"])).split("\0").some(f => f && !f.startsWith("S "))) continue;
                 rmSync(join(linked(path).directory,"index"),{force:true}); // not complete
                 throw new RepositoryError("filter-local","Files here need the filter program " + name + ", which only this repository defines. CCC does not run programs from repository settings. Add the filter to your own Git settings, for example with `git config --global`.");
             }

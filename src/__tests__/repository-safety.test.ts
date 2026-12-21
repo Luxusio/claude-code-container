@@ -281,6 +281,73 @@ it("sets the upstream also when the first attempt ended right after creating the
     expect(git(copy.path,"rev-parse","--abbrev-ref","develop@{upstream}")).toBe("origin/develop");
 },60000);
 
+describe("what Git passes on to a new worktree", () => {
+    const trees = ["big","small"];
+    function sparse() {
+        const work = repository("work");
+        for (const name of trees) { mkdirSync(join(work,name));writeFileSync(join(work,name,"x"),name); }
+        // Only files outside the selection need this filter.
+        git(work,"config","filter.lock.smudge","cat");writeFileSync(join(work,".gitattributes"),"/big/* filter=lock\n");commit(work,"b.txt");
+        git(work,"sparse-checkout","set","small");
+        git(work,"config","--worktree","user.email","wt@example.invalid");git(work,"config","--worktree","core.worktree",work);
+        return work;
+    }
+    const seen = (folder: string) => trees.filter(name => existsSync(join(folder,name)));
+    it("is the selection of a sparse checkout and the settings of that folder", async () => {
+        const work = sparse(), {projects,repositories} = client(), p = projects.open(work).project.id;
+        const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+        git(work,"worktree","add","-q",at("plain"),"-b","plain");
+        expect([seen(work),seen(at("plain")),seen(job.path)]).toEqual([["small"],["small"],["small"]]);
+        const own = (folder: string) => git(folder,"config","--worktree","--list");
+        expect(own(job.path)).toBe(own(at("plain")));
+        expect([git(job.path,"config","user.email"),git(job.path,"rev-parse","--show-toplevel"),git(job.path,"status","--porcelain")]).toEqual(["wt@example.invalid",job.path,""]);
+        await remove(repositories,p,await copyAt(repositories,p,job.checkout));
+        expect(existsSync(job.path)).toBe(false);
+    });
+    it("so a partial clone does not fetch what is outside the selection", async () => {
+        const source = sparse();
+        git(source,"config","uploadpack.allowFilter","true");
+        git(home,"clone","-q","--no-checkout","--filter=blob:none","file://" + source,at("part"));git(at("part"),"sparse-checkout","set","small");git(at("part"),"checkout","-q","main");
+        const {projects,repositories} = client(), p = projects.open(at("part")).project.id, missing = () => git(at("part"),"rev-list","--objects","--all","--missing=print").split("\n").filter(l => l.startsWith("?"));
+        const before = missing();
+        const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+        expect([seen(job.path),before.length,missing()]).toEqual([["small"],1,before]);
+    });
+    it("also when the server ended right after Git had added the folder", async () => {
+        const work = sparse(), {projects,repositories} = client(), p = projects.open(work).project.id;
+        const request = {requestId:id(),project:p,repositories:[{repository:repositories.list(p)[0].id,mode:"fork" as const,branch:"job"}]};
+        // The first settings that are read again after `worktree add`.
+        writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec /,`case " $* " in *" --unset-all "*) : > "${home}/reached"; sleep 1.5;; esac\nexec `));
+        const {child,answer} = other(["prepare",request]);
+        await until(() => existsSync(at("reached")));
+        child.kill("SIGKILL");await answer;
+        const {checkouts:[job]} = await repositories.prepare(request);
+        expect([seen(job.path),git(job.path,"config","user.email")]).toEqual([["small"],"wt@example.invalid"]);
+    },60000);
+    it.each(["--local","--global"])("are relative links that older Git versions are warned of, set with %s", async scope => {
+        const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
+        git(work,"config",scope,"worktree.useRelativePaths","true");
+        const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+        const known = Number(/ 2\.(\d+)/.exec(git(home,"--version"))?.[1]) >= 48;
+        const links = [join(job.path,".git"),join(work,".git/worktrees/work--job/gitdir")].map(f => readFileSync(f,"utf8").trim());
+        expect(links).toEqual(known ? ["gitdir: ../work/.git/worktrees/work--job","../../../../work--job/.git"] : ["gitdir: " + join(work,".git/worktrees/work--job"),join(job.path,".git")]);
+        if (known) expect(["extensions.relativeWorktrees","core.repositoryFormatVersion"].map(key => git(work,"config","--local",key))).toEqual(["true","1"]);
+        expect((await repositories.overview(p)).folders[1]).toMatchObject({branch:"job",changes:0});
+        await remove(repositories,p,await copyAt(repositories,p,job.checkout));
+        expect(git(work,"worktree","list").split("\n")).toHaveLength(1);
+    });
+    it("is never a file elsewhere on this computer that a session linked there", async () => {
+        writeFileSync(at("secret"),"[user]\n\tname = secret\n");
+        for (const name of ["config.worktree","info/sparse-checkout"]) {
+            const work = repository("work-" + name.length), {projects,repositories} = client(), p = projects.open(work).project.id;
+            git(work,"config","extensions.worktreeConfig","true");mkdirSync(join(work,".git/info"),{recursive:true});
+            symlinkSync(at("secret"),join(work,".git",name));
+            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe("git-failed");
+            expect([existsSync(work + "--job"),git(work,"branch","--format=%(refname:short)")],name).toEqual([false,"main"]);
+        }
+    });
+});
+
 it("places a copy of a nested repository outside the repository around it", async () => {
     const outer = repository("outer");
     writeFileSync(join(outer,".gitignore"),"/libs/inner/\n");commit(outer,"x");
@@ -520,6 +587,22 @@ describe("work below a copy", () => {
         expect(git(job.path,"status","--porcelain")).toBe("");
         expect(await codes(repositories,p,copy)).toEqual(["dirty"]);
         writeFileSync(join(job.path,"a.txt"),"one\n");
+        await remove(repositories,p,copy);
+        expect(existsSync(job.path)).toBe(false);
+    },30000);
+    it("names files in the folder of a submodule that was never filled", async () => {
+        const work = repository("work");
+        git(work,"submodule","--quiet","add",repository("library"),"sub");git(work,"commit","-qm","library");
+        const {projects,repositories} = client(), p = projects.open(work).project.id;
+        const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}), copy = await copyAt(repositories,p,job.checkout);
+        expect((await repositories.overview(p)).folders[1]).toMatchObject({changes:0,emptySubmodules:1});
+        writeFileSync(join(job.path,"sub/note.txt"),"mine");
+        expect(git(job.path,"status","--porcelain","--ignored")).toBe("");
+        expect((await repositories.overview(p)).folders[1]).toMatchObject({changes:1,emptySubmodules:0});
+        expect(await repositories.inspect(p,copy)).toMatchObject({objections:[{code:"dirty"},{code:"submodule-work"}],submoduleWork:["sub/note.txt"]});
+        expect((await refusal(remove(repositories,p,copy))).code).toBe("dirty");
+        expect(readFileSync(join(job.path,"sub/note.txt"),"utf8")).toBe("mine");
+        rmSync(join(job.path,"sub/note.txt"));
         await remove(repositories,p,copy);
         expect(existsSync(job.path)).toBe(false);
     },30000);

@@ -47,7 +47,7 @@ export function output(result: Result) {
     return result.out;
 }
 /** A session can put a pipe or a device where Git keeps a small file. Opening one normally would stop the whole server. */
-function text(path: string, limit = 65536) {
+export function text(path: string, limit = 65536) {
     const file = openSync(path,constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     try {
         if (!fstatSync(file).isFile()) throw new RepositoryError("git-failed","This is not a Git file: " + path);
@@ -89,7 +89,7 @@ export function linked(path: string) {
 }
 
 /** Settings that describe a repository. Every other one could name a program, another server or another folder. */
-const harmless = /^(core\.(repositoryformatversion|bare|filemode|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|trustctime|checkstat|longpaths|sparsecheckout|sparsecheckoutcone|sharedrepository|logallrefupdates)|extensions\.(?!worktreeconfig$).+|branch\..+\.(remote|merge)|remote\..+\.(url|fetch|promisor|partialclonefilter))$/s;
+const harmless = /^(core\.(repositoryformatversion|bare|filemode|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|trustctime|checkstat|longpaths|sparsecheckout|sparsecheckoutcone|sharedrepository|logallrefupdates)|worktree\.userelativepaths|extensions\.(?!worktreeconfig$).+|branch\..+\.(remote|merge)|remote\..+\.(url|fetch|promisor|partialclonefilter))$/s;
 /** Settings that name a list of patterns. Git gets a copy of the list. */
 const lists = ["core.excludesfile","core.attributesfile"];
 const escaped = (value: string) => '"' + value.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n") + '"';
@@ -106,7 +106,7 @@ export interface PrivateSettings {
  *
  * `path` is the working tree, undefined for commands without one. `remote` replaces every remote by an `origin` at this address.
  * The settings are read once and removed after `work`. Not for `git config`, which has to change the real file, and not for
- * the path of the main folder in `git worktree list`, which Git derives from the place of the settings.
+ * the path of the main folder in `git worktree list` and `%(worktreepath)`, which Git derives from the place of the settings.
  */
 export async function withPrivateSettings<T>({directory,common}: {directory: string; common: string}, path: string | undefined, work: (git: PrivateSettings) => Promise<T>, remote?: string): Promise<T> {
     const place = mkdtempSync(join(tmpdir(),"ccc-git-"));
