@@ -11,27 +11,28 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let graph: Graph = {sessions:[],checkouts:[],edges:[]};
     let projects = new Map<string,string>(), drawn: ReturnType<typeof drawGraph> | undefined;
     const kinds = new Set<EdgeKind>(["created","talks"]);
-    const canvas = h("div",{class:"g-canvas"}), side = h("aside",{class:"g-side",hidden:true,ariaLabel:"선택한 항목"}), note = h("p",{class:"g-empty"},"불러오는 중…");
+    const canvas = h("div",{class:"dash-canvas"}), side = h("div",{class:"dash-side",hidden:true,ariaLabel:"선택한 항목",attrs:{role:"complementary"}}), note = h("p",{class:"dash-empty"},"불러오는 중…");
     const search = h("input",{type:"search",placeholder:"세션, 프로젝트, 폴더 찾기",ariaLabel:"그래프에서 찾기",oninput:() => draw()});
     const project = h("select",{ariaLabel:"프로젝트",onchange:() => { fitted = false; void read(); }});
-    const ended = h("input",{type:"checkbox",onchange:() => { fitted = false; draw(); }}), count = h("span",{class:"g-quiet",attrs:{role:"status"}});
+    const ended = h("input",{type:"checkbox",onchange:() => { fitted = false; draw(); }}), count = h("span",{class:"dash-quiet",attrs:{role:"status"}});
     const toggles = relations.map(([kind,label]) => {
-        const b = h("button",{type:"button",class:"g-button",ariaPressed:String(kinds.has(kind)),onclick:() => {
+        const b = h("button",{type:"button",class:"dash-button",ariaPressed:String(kinds.has(kind)),onclick:() => {
             if (!kinds.delete(kind)) kinds.add(kind);
             b.ariaPressed = String(kinds.has(kind));
             draw();
-        }},h("i",{class:"g-line " + kind}),label);
+        }},h("i",{class:"dash-line " + kind}),label);
         return b;
     });
-    root.replaceChildren(h("div",{class:"g-bar"},project,search,...toggles,h("label",{class:"g-quiet"},ended," 끝난 세션 표시"),count,
-        h("span",{class:"g-space"}),button("−",() => scale(zoom / 1.25)),button("+",() => scale(zoom * 1.25)),button("맞춤",fit)),h("div",{class:"g-graph"},canvas,side));
+    root.replaceChildren(h("div",{class:"dash-bar"},project,search,...toggles,h("label",{class:"dash-quiet"},ended," 끝난 세션 표시"),count,
+        h("span",{class:"dash-space"}),button("−",() => scale(zoom / 1.25)),button("+",() => scale(zoom * 1.25)),button("맞춤",fit)),h("div",{class:"dash-graph"},canvas,side));
 
     function scale(next: number, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
         if (!drawn) return;
         const before = zoom;
         zoom = Math.max(.2,Math.min(2.5,next));
-        drawn.svg.setAttribute("width",String(drawn.drawing.width * zoom));
-        drawn.svg.setAttribute("height",String(drawn.drawing.height * zoom));
+        // As a style: the page gives every svg the size of an icon, and that wins over attributes.
+        drawn.svg.style.width = drawn.drawing.width * zoom + "px";
+        drawn.svg.style.height = drawn.drawing.height * zoom + "px";
         canvas.scrollLeft = (canvas.scrollLeft + x) * zoom / before - x;
         canvas.scrollTop = (canvas.scrollTop + y) * zoom / before - y;
     }
@@ -73,22 +74,22 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     const name = (id: string) => { const s = graph.sessions.find(v => v.id === id); return s ? s.title + " " + id.slice(0,7) : graph.checkouts.find(c => c.id === id)?.name ?? id.slice(0,7); };
     function related(title: string, ids: string[]) {
-        return ids.length > 0 && h("div",{},h("h3",{class:"g-quiet"},title),...ids.map(id => h("button",{type:"button",class:"g-row",onclick:() => { select(id); find(id)?.scrollIntoView({block:"nearest",inline:"nearest"}); }},h("span",{class:"g-clip"},name(id)))));
+        return ids.length > 0 && h("div",{},h("h3",{class:"dash-quiet"},title),...ids.map(id => h("button",{type:"button",class:"dash-row",onclick:() => { select(id); find(id)?.scrollIntoView({block:"nearest",inline:"nearest"}); }},h("span",{class:"dash-clip"},name(id)))));
     }
     function details() {
         const session = graph.sessions.find(s => s.id === selected), checkout = graph.checkouts.find(c => c.id === selected);
         side.hidden = !session && !checkout;
         const pick = (kind: EdgeKind, from: "from" | "to", silent = false) => graph.edges.filter(e => e.kind === kind && Boolean(e.silent) === silent && e[from] === selected).map(e => e[from === "from" ? "to" : "from"]);
-        if (checkout) side.replaceChildren(h("h3",{},checkout.name),h("p",{class:"g-quiet"},checkout.path || "프로젝트에서 연결을 끊었습니다."),
+        if (checkout) side.replaceChildren(h("h3",{},checkout.name),h("p",{class:"dash-quiet"},checkout.path || "프로젝트에서 연결을 끊었습니다."),
             h("dl",{},h("dt",{},"저장소"),h("dd",{},checkout.repository ?? "확인되지 않음")),related("이 폴더를 쓰는 세션",pick("uses","to")) || "");
         if (!session) return;
         const target = {project:session.project,session:session.id};
         side.replaceChildren(h("h3",{},session.title),h("dl",{},h("dt",{},"상태"),h("dd",{},stateOf(session).label),h("dt",{},"런타임"),h("dd",{},runtimes[session.runtime] ?? session.runtime),
             h("dt",{},"프로젝트"),h("dd",{},projects.get(session.project) ?? "")),
-            session.external ? h("p",{class:"g-quiet"},"다른 터미널에서 연 세션입니다. 화면은 그 터미널에만 있습니다.") : button("세션 열기",() => app.select(target),"g-button main"),
+            session.external ? h("p",{class:"dash-quiet"},"다른 터미널에서 연 세션입니다. 화면은 그 터미널에만 있습니다.") : button("세션 열기",() => app.select(target),"dash-button main"),
             related("만든 세션",pick("created","to")) || "",related("여기서 만든 세션",pick("created","from")) || "",
             related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]) || "",related("메시지 연결됨 (주고받은 기록 없음)",[...pick("talks","from",true),...pick("talks","to",true)]) || "",related("작업 사본",pick("uses","from")) || "",
-            session.subagents?.length ? h("div",{},h("h3",{class:"g-quiet"},"CLI가 알린 보조 에이전트"),...session.subagents.map(a => h("div",{class:"g-row"},h("i",{class:"g-dot " + a.state}),h("span",{class:"g-clip"},a.type || "보조 에이전트"),h("span",{class:"g-quiet"},a.state === "running" ? "실행 중" : "끝남")))) : "");
+            session.subagents?.length ? h("div",{},h("h3",{class:"dash-quiet"},"CLI가 알린 보조 에이전트"),...session.subagents.map(a => h("div",{class:"dash-row"},h("i",{class:"dash-dot " + a.state}),h("span",{class:"dash-clip"},a.type || "보조 에이전트"),h("span",{class:"dash-quiet"},a.state === "running" ? "실행 중" : "끝남")))) : "");
     }
     canvas.onclick = event => select((event.target as Element).closest<SVGGElement>(".node")?.dataset.id ?? "");
     canvas.ondblclick = event => {
@@ -144,6 +145,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     return {
         setVisible(next) { if (next === visible) return; visible = next; if (visible) void read(); else { abort?.abort(); clearTimeout(timer); } },
         setScope(next) { if (next.project && next.project !== scope.project && projects.has(next.project)) { project.value = next.project; fitted = false; if (visible) void read(); } scope = next; },
-        dispose() { visible = false; abort?.abort(); clearTimeout(timer); unwatch(); root.replaceChildren(); root.classList.remove("g-root"); },
+        dispose() { visible = false; abort?.abort(); clearTimeout(timer); unwatch(); root.replaceChildren(); root.classList.remove("dash-root"); },
     };
 };

@@ -30,7 +30,7 @@ export interface StartSession {
     profile?: string;
     /** A connected account. Without it the profile chooses. */
     account?: string;
-    /** Continues a conversation of this earlier session in a new one, with the account it had. The CLI shows its own list. */
+    /** Continues exactly the conversation of this ended session in a new one, with the account it had. */
     resumeOf?: string;
     /** Opens the CLI with the login of the profile itself, so the user can sign in there. */
     signIn?: boolean;
@@ -76,8 +76,9 @@ function withProfile(env: Record<string,string>, profile: string) {
 /** Every session of a folder shares its container, and `ccc` in a terminal accepts no container with further mounts. */
 const oneFolder = "Docker 세션은 연결한 폴더 하나만 쓸 수 있습니다. 이 컴퓨터에서 직접 실행하거나, 필요한 저장소가 바로 들어 있는 상위 폴더를 프로젝트에 연결하세요. 원본 저장소와 작업 사본이 섞인 상위 폴더는 쓸 수 없습니다.";
 
-/** Claude and Codex let the user pick the conversation. Antigravity opens the last one. */
-const resumeArguments: Record<Provider,string[]> = {claude:["--resume"],codex:["resume"],antigravity:["--continue"]};
+/** Antigravity reports no conversation. It opens the last one of the account. */
+const resumeArguments = (provider: Provider, id: string) => provider === "antigravity" ? ["--continue"] : [provider === "claude" ? "--resume" : "resume",id];
+const reports = (provider: string) => provider === "claude" || provider === "codex";
 
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
 export function agentContainer(request: {provider: Provider; cwd: string; profile: string; account?: AccountAssignment}, find: SessionPorts["container"] = preparedContainer) {
@@ -87,10 +88,10 @@ export function agentContainer(request: {provider: Provider; cwd: string; profil
 }
 
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
-export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; resume?: boolean; folders?: string[]; entry: string; account?: AccountAssignment; container?: string}): Command {
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; resume?: string; folders?: string[]; entry: string; account?: AccountAssignment; container?: string}): Command {
     const {environment,provider,cwd,profile,port,key,task,prompt,resume,folders = [],entry,account,container} = request;
     if (prompt !== undefined && (provider === "antigravity" || !prompt.trim() || prompt.startsWith("-"))) throw new ServerError("unsupported","This CLI cannot start with this input.");
-    const first = resume ? resumeArguments[provider] : prompt === undefined ? [] : [prompt];
+    const first = resume !== undefined ? resumeArguments(provider,resume) : prompt === undefined ? [] : [prompt];
     // A container sees only the folder it was created with.
     if (environment !== "local" && folders.length) throw new ServerError("unsupported",oneFolder);
     const env = terminalEnvironment(cwd);
@@ -119,13 +120,19 @@ export function createSessions(ports: SessionPorts) {
             return owner.leftovers(project).map(({cleanup:_cleanup,started:_started,...s}) => ({...s,exited:s.state !== "running"}));
         }
     }
+    const conversationsOf = (all: {id: string}[]) => ports.accounts?.()?.conversationsOf?.(all.map(s => s.id)) ?? new Map<string,string>();
+    /** Conversations that requests are opening now, and so in no list yet. */
+    const opening = new Map<string,string>();
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
         const hosted = await terminals(project);
         const agents = ports.hosted(project)?.coordinator.registry.list() ?? [];
         const links = new Map(agents.map(a => [a.id,{phase:a.phase,peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
+        const ended = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty" && (s.state === "exited" || s.state === "lost"));
+        const known = ended.length ? conversationsOf(ended) : undefined;
+        const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known!.has(s.id)).map(s => s.id));
         return {sessions:[
-            ...hosted.map(s => ({...s,source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
+            ...hosted.map(s => ({...s,...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
             ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,title:labels[a.provider],
                 refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
@@ -139,6 +146,26 @@ export function createSessions(ports: SessionPorts) {
         const {profile} = session.refs;
         try { await (ports.claim ?? protectShell)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id); }
         catch { throw new ServerError("not-protected","The session runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
+    }
+    /** The conversation of an ended session. Other choices than it had would open it elsewhere, or not at all. */
+    async function conversation(request: StartSession, checkout: string, profile: string) {
+        const {project} = request, all = await terminals(project), earlier = all.find(s => s.id === request.resumeOf);
+        if (!earlier) throw new ServerError("conversation-unknown","This session is no longer listed, so CCC cannot tell which conversation it had.");
+        const {runtime,environment,cwdRef,folder} = earlier.refs;
+        if (runtime !== request.runtime || environment !== request.environment || earlier.refs.profile !== profile || cwdRef !== checkout || folder !== request.folder)
+            throw new ServerError("unsupported","A conversation continues only with the CLI, profile, environment and folder it had.");
+        const known = conversationsOf(all), id = known.get(earlier.id);
+        if (reports(runtime) && id === undefined) throw new ServerError("conversation-unknown","The CLI of this session never reported a conversation.");
+        if ((id !== undefined && [...opening.values()].includes(id)) || all.some(s => (s.state === "running" || s.state === "unknown") && (s.id === earlier.id || (id !== undefined && known.get(s.id) === id))))
+            throw new ServerError("conversation-open","This conversation is still open in a running session.");
+        if (id === undefined) {
+            // The last conversation can be the one of any session that shares its files. Those are kept per profile and account, not per folder.
+            const accountOf = (session: string) => ports.accounts?.()?.accountOf(session)?.account, own = accountOf(earlier.id), last = ["last",project,runtime,environment,profile].join(" ");
+            if ([...opening.values()].includes(last) || all.some(({state,id:other,refs}) => (state === "running" || state === "unknown") && refs.runtime === runtime && refs.environment === environment && refs.profile === profile
+                && (own === undefined || [own,undefined].includes(accountOf(other))))) throw new ServerError("conversation-open","Another running session could have the last conversation open.");
+            opening.set(request.requestId,last);
+        } else opening.set(request.requestId,id);
+        return id ?? "";
     }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
@@ -171,8 +198,9 @@ export function createSessions(ports: SessionPorts) {
             }
             const id = randomUUID(), named = profile === "default" ? undefined : profile;
             const env = terminalEnvironment(checkout.path);
-            const session = await start(id,{...dockerTerminal((ports.container ?? preparedContainer)(checkout.path,cwd,named),id,env),cwd:checkout.path,mode:"pty"} as Command);
-            return session;
+            const container = (ports.container ?? preparedContainer)(checkout.path,cwd,named);
+            await ports.accounts?.()?.freshen?.(profile);
+            return start(id,{...dockerTerminal(container,id,env),cwd:checkout.path,mode:"pty"} as Command);
         }
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
         // `ccc` would look for a container of the subfolder, which nobody can prepare.
@@ -180,12 +208,17 @@ export function createSessions(ports: SessionPorts) {
         // Asked before anything is registered. `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
         const prepared = environment === "docker" ? agentContainer({provider:runtime,cwd,profile},ports.container) : undefined;
         const host = await ports.host(project.id);
+        // Refused before the coordinator knows it, so nothing is left in the lists.
+        const resume = resumeOf === undefined ? undefined : await conversation(request,checkout.id,profile);
+        if (resumeOf && environment === "local") ports.accounts?.()?.checkComputer?.(resumeOf,runtime);
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;
         try {
             if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account,resumeOf,signIn});
             const container = prepared === "routed" && account ? agentContainer({provider:runtime,cwd,profile,account},ports.container) : prepared;
-            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,container,folders:others.map(o => o.cwd),resume:resumeOf !== undefined,...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
+            // Until its CLI reports, the new session shows the conversation it was opened with.
+            if (resume) ports.accounts?.()?.conversation?.(id,resume,{runtime,...(environment === "docker" ? {profile} : {})});
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,container,folders:others.map(o => o.cwd),resume,...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             account?.started(session.pid);
             host.watch(id);
             return session;
@@ -215,7 +248,7 @@ export function createSessions(ports: SessionPorts) {
                     || (request.account !== undefined && ports.accounts?.()?.accountOf(earlier.id)?.account !== request.account)) throw new TerminalError("conflict","This request ID already started a different session.");
                 await protect(earlier);
                 return earlier;
-            })().finally(() => pending.delete(JSON.stringify(choice)));
+            })().finally(() => { pending.delete(JSON.stringify(choice)); opening.delete(request.requestId); });
             pending.set(JSON.stringify(choice),task);
             return task;
         },

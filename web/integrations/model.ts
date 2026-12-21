@@ -1,7 +1,12 @@
-export type Kind = "jira-cloud" | "jira-server" | "github" | "gitlab";
+export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
+/** `<extension>/<id>` for a service that an extension adds. */
+export type Kind = BuiltinKind | `${string}/${string}`;
+export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string }
+export interface AddedKind { kind: `${string}/${string}`; title: string; settings: Setting[] }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";
 export type Place = "local" | "docker";
-export interface Connection { id: string; kind: Kind; name: string; baseUrl: string; email?: string; token: boolean }
+/** `token`: it can be used. `saved`: names of the stored secrets of an extension. `tracks`: it has issues. */
+export interface Connection { id: string; kind: Kind; name: string; baseUrl: string; email?: string; settings?: Record<string,string | number | boolean>; token: boolean; saved?: string[]; tracks: boolean }
 export interface Watch { id: string; connection: string; query: string; everySeconds: number; enabled: boolean; autoStart: boolean; status?: {at: number; count?: number; complete?: boolean; error?: string; nextAt?: number} }
 export interface RepositoryRule { repository: string; mode: "shared" | "fork"; bases: {cycle?: string; branch: string}[] }
 export interface Solution { id: string; name: string; match: string[]; project: string; repositories: RepositoryRule[]; runtime?: Runtime; profile?: string; environment?: Place; prompt?: string }
@@ -11,26 +16,30 @@ export interface Plan { solution: string; project: string; repositories: {reposi
 export type Decision = {state: "ready"; plan: Plan; prompt?: string; explanation: string[]} | {state: "waiting"; problem: string; about: string; explanation: string[]};
 export interface Issue { id: string; key: string; title: string; url: string; status: string; fields: Record<string,string[]>; decision: Decision }
 export interface Found { issues: Issue[]; complete: boolean }
-export interface IssueRecord { id: string; connection: string; key: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed"; at: number;
-    reason?: "mapping" | "copy" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]}; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
-export interface State { connections: Connection[]; watches: Watch[]; limit: number; mapping: Mapping; revision: number; records: IssueRecord[] }
+export interface IssueRecord { id: string; connection: string; key: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left"; at: number;
+    reason?: "mapping" | "copy" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
+export interface State { connections: Connection[]; kinds: AddedKind[]; watches: Watch[]; limit: number; mapping: Mapping; revision: number; records: IssueRecord[] }
 export interface Project { id: string; name: string; checkouts?: {id: string; path: string}[] }
 export interface Repositories { fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[] }
 export interface MergeRequest { id: string; url: string; state: "open" | "merged" | "closed"; source: string; target: string }
 export interface Linked { checkout: string; repository?: string; source?: string; target?: string; connection?: string; service?: string; kind?: Kind; note?: string; requests?: MergeRequest[] }
 
 export const fieldsOf = (mapping: Mapping, connection: string): Fields => mapping.fields?.find(f => f.connection === connection) ?? mapping;
-export const kindNames: Record<Kind,string> = {"jira-cloud":"Jira Cloud","jira-server":"Jira Server / Data Center",github:"GitHub",gitlab:"GitLab"};
-export const queryHelp: Record<Kind,{label: string; initial: string}> = {
+export const kindNames: Record<BuiltinKind,string> = {"jira-cloud":"Jira Cloud","jira-server":"Jira Server / Data Center",github:"GitHub",gitlab:"GitLab"};
+export const isAdded = (kind: Kind): kind is AddedKind["kind"] => kind.includes("/");
+export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 Extension" : kindNames[kind];
+export const queryHelp = (kind: Kind) => isAdded(kind) ? {label:"검색 조건",initial:""} : queries[kind];
+const queries: Record<BuiltinKind,{label: string; initial: string}> = {
     "jira-cloud":{label:"JQL",initial:"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},
     "jira-server":{label:"JQL",initial:"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},
     github:{label:"GitHub 검색식",initial:"is:issue is:open assignee:@me"},
     gitlab:{label:"GitLab 조건",initial:"scope=assigned_to_me&state=opened"},
 };
-export function describe(r: IssueRecord): {text: string; tone: "good" | "wait" | "bad" | ""} {
-    if (r.state === "started") return r.main === "ended" ? {text:"세션 끝남",tone:""} : r.main === "completed" ? {text:"완료로 표시함",tone:"good"} : {text:"개발 중",tone:"good"};
-    if (r.state === "starting") return r.reason === "unconfirmed" ? {text:"시작 확인 필요",tone:"bad"} : {text:"시작하는 중",tone:"wait"};
-    if (r.state === "failed") return {text:"시작 실패",tone:"bad"};
+export function describe(r: IssueRecord): {text: string; tone: "ig-good" | "ig-wait" | "ig-bad" | ""} {
+    if (r.state === "started") return r.main === "ended" ? {text:"세션 끝남",tone:""} : r.main === "completed" ? {text:"완료로 표시함",tone:"ig-good"} : {text:"개발 중",tone:"ig-good"};
+    if (r.state === "starting") return r.reason === "unconfirmed" ? {text:"시작 확인 필요",tone:"ig-bad"} : {text:"시작하는 중",tone:"ig-wait"};
+    if (r.state === "failed") return {text:"시작 실패",tone:"ig-bad"};
+    if (r.state === "left") return {text:"대기 끝남",tone:""};
     if (r.state === "dismissed") return {text:"취소함",tone:""};
-    return {text:{mapping:"매핑 필요",copy:"사본 선택 필요",environment:"준비 대기",limit:"자리 대기",account:"계정 대기",service:"이슈 서비스 대기",unconfirmed:"확인 대기"}[r.reason ?? "limit"],tone:"wait"};
+    return {text:{mapping:"매핑 필요",copy:"사본 선택 필요",environment:"준비 대기",limit:"자리 대기",account:"계정 대기",service:"이슈 서비스 대기",unconfirmed:"확인 대기"}[r.reason ?? "limit"],tone:"ig-wait"};
 }

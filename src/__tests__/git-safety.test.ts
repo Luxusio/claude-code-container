@@ -139,7 +139,7 @@ it("tells what a failed stash really left behind", async () => {
     // The file that is in the way appears after the check, directly before Git starts.
     before("stash apply","echo AI > new");
     const error = await f.go({kind:"stash-apply",stash:head!}).catch(e => e);
-    expect([error.code,box.get("a"),box.get("new")]).toEqual(["stash-failed","2\n","AI\n"]); expect(error.message).toContain("상태가 바뀌었습니다"); expect(error.message).not.toContain("그대로입니다");
+    expect([error.code,box.get("a"),box.get("new")]).toEqual(["stash-failed","2\n","AI\n"]); expect(error.message).toContain("일부만 적용되었을 수 있습니다. 달라진 파일: a, new.");
 });
 
 it("stashes the whole of each chosen file and nothing else", async () => {

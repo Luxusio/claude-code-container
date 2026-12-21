@@ -40,8 +40,10 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
         const ended = !asks(n.kind);
         if (n.status !== "new" || ended && inbox.list().some(old => old.key === endKey(n.session))) return;
         // Failures of the work one session delegates count together.
-        const origin = ended && at(project)?.list().find(s => s.id === n.session)?.parent;
-        const incoming: Incoming = {key:ended ? endKey(n.session) : "agent:" + n.id,kind:kinds[n.kind],project,session:n.session,title:labels[n.provider] + titles[n.kind],
+        const job = ended ? at(project)?.list().find(s => s.id === n.session) : undefined, origin = job?.parent;
+        // The coordinator has no kind of its own for this. Told as a failure, the user might start the job again.
+        const unknown = job?.phase === "unknown";
+        const incoming: Incoming = {key:ended ? endKey(n.session) : "agent:" + n.id,kind:unknown ? "unknown" : kinds[n.kind],project,session:n.session,title:labels[n.provider] + (unknown ? " 작업의 결과를 확인하지 못했습니다" : titles[n.kind]),
             ...(n.text ? {text:n.text} : {}),...(asks(n.kind) && n.provider !== "antigravity" ? {reply:true} : {}),source:{feature,id:n.id},...(origin ? {origin} : {})};
         inbox.raise(incoming);
     }

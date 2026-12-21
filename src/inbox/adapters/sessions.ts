@@ -18,33 +18,42 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
     const running = jsonStore<{project: string; id: string}[]>({file:"inbox/sessions.json",version:1,schema:z.array(z.object({project:z.string(),id:z.string()})),initial:() => []});
     const hosted = async (project: string) => (await sessions.list(project)).sessions.filter((s): s is Hosted => s.source === "ccc");
 
-    function tell(project: string | undefined, id: string, title: string) {
+    /** Ends that could not be judged yet. */
+    const undecided = new Map<string,() => void>();
+    const forget = (id: string) => running.update(list => { const at = list.findIndex(s => s.id === id); if (at >= 0) list.splice(at,1); });
+
+    function tell(kind: "failed" | "unknown", project: string | undefined, id: string, title: string) {
         const key = endKey(id);
-        if (!inbox.list().some(n => n.key === key)) inbox.raise({key,kind:"failed",...(project ? {project} : {}),session:id,title,source:{feature:"session",id}});
+        if (!inbox.list().some(n => n.key === key)) inbox.raise({key,kind,...(project ? {project} : {}),session:id,title,source:{feature:"session",id}});
     }
-    const lost = (project: string | undefined, id: string) => tell(project,id,"세션의 종료 상태를 확인하지 못했습니다");
+    const lost = (project: string | undefined, id: string) => tell("unknown",project,id,"세션의 종료 상태를 확인하지 못했습니다");
     /** A shell passes on the result of its last command, and a job has its own notice. */
     function broken(project: string, s: Hosted) {
         const {exitCode,refs,mode,completed,title} = s;
-        if (exitCode && exitCode !== interrupted && refs.runtime !== "shell" && mode !== "pipe" && !completed) tell(project,s.id,title + " 세션이 오류로 끝났습니다 (종료 코드 " + exitCode + ")");
+        if (exitCode && exitCode !== interrupted && refs.runtime !== "shell" && mode !== "pipe" && !completed) tell("failed",project,s.id,title + " 세션이 오류로 끝났습니다 (종료 코드 " + exitCode + ")");
     }
+    /** The session stays in the saved list until its notice is stored or not needed. If this server ends before, the next one compares it. */
     async function ended(project: string | undefined, id: string, known: boolean, failed: boolean) {
-        if (known && !failed) return;
-        // A session the user ended is no longer listed.
-        const list = project ? await hosted(project).catch(() => undefined) : undefined, s = list?.find(item => item.id === id);
+        if (known && (!failed || !project)) return forget(id);
+        let list: Hosted[] | undefined;
+        try { list = project ? await hosted(project) : undefined; } catch (error) { if (known) throw error; }
         if (!active()) return;
+        // A session the user ended is no longer listed.
+        const s = list?.find(item => item.id === id);
         if (known) { if (s && project) broken(project,s); }
         else if (!list || s && s.mode !== "pipe") lost(project,id);
+        forget(id);
     }
     return {
         event({type,project,session,data}: ServerEvent) {
             if (!session || type !== "session.started" && type !== "session.ended") return;
-            running.update(list => {
-                const at = list.findIndex(s => s.id === session);
-                if (type === "session.started") { if (project && at < 0) list.push({project,id:session}); } else if (at >= 0) list.splice(at,1);
-            });
-            if (type === "session.ended") void ended(project,session,data?.known !== false,Boolean(data?.exitCode)).catch(report);
+            if (type === "session.started") { if (project) running.update(list => { if (!list.some(s => s.id === session)) list.push({project,id:session}); }); return; }
+            const judge = () => void ended(project,session,data?.known !== false,Boolean(data?.exitCode)).then(() => { undecided.delete(session); },
+                error => { if (!undecided.has(session)) report(error); undecided.set(session,judge); });
+            judge();
         },
+        /** The list could not be read or the notice not be stored. */
+        retry() { for (const judge of undecided.values()) judge(); },
         /** What became of the sessions of the last server. */
         async start() {
             const before = running.read(), now: {project: string; id: string}[] = [];

@@ -2,7 +2,7 @@ import { IntegrationError, issueKey, issueUrl, validRepository, type Connection,
 import { httpClient, maxPages, plain, readable, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
-interface RawIssue { iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {username?: unknown}[] }
+interface RawIssue { id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {username?: unknown}[] }
 interface RawMerge { iid?: unknown; state?: unknown; source_branch?: unknown; target_branch?: unknown }
 interface RawProject { id?: unknown; path_with_namespace?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
@@ -19,7 +19,7 @@ function parse(query: string) {
     return {scope:"assigned_to_me",state:"opened",...result};
 }
 
-export function gitlab(connection: Connection, token: () => string, options?: HttpOptions): Service {
+export function gitlab(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
     const {baseUrl} = connection;
     const call = httpClient(connection,baseUrl + "/api/v4",() => ({"PRIVATE-TOKEN":token()}),options);
     function issue(raw: RawIssue): Issue {
@@ -57,7 +57,15 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
         },
         async get(key, _fields, signal) {
             const [project,iid] = issueKey("gitlab",key).split("#");
-            return issue((await call({path:"/projects/{0}/issues/{1}",segments:[at(project),iid],signal})).value as RawIssue);
+            let raw = (await call({path:"/projects/{0}/issues/{1}",segments:[at(project),iid],moved:/^\/projects\/\d+\/issues\/\d+$/,signal})).value as RawIssue;
+            // A moved issue names only the global ID of its successor, which GitLab gives to nobody but administrators. The title moves along.
+            for (let i = 0; i < 5 && typeof raw?.moved_to_id === "number"; i++) {
+                const {value} = await call({path:"/issues",query:{scope:"all",in:"title",search:plain(raw.title),order_by:"updated_at",per_page:"100"},signal});
+                const next = list<RawIssue>(value).find(r => r?.id === raw.moved_to_id);
+                if (!next) break;
+                raw = next;
+            }
+            return issue(raw);
         },
         async repositories(query, signal) {
             const {value} = await call({path:"/projects",query:{membership:"true",simple:"true",order_by:"last_activity_at",per_page:"100",search:query.trim() || undefined},signal});

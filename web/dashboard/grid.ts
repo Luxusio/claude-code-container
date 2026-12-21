@@ -14,7 +14,7 @@ const named = (entry: WidgetEntry, catalog: Catalog) => typeof entry.title === "
 
 /** One dashboard on the screen. Unchanged widgets keep their elements while others move. */
 export function createGrid(app: App, options: GridOptions) {
-    const root = h("div",{class:"g-grid" + (options.mode === "edit" ? " g-edit" : ""),attrs:{role:"list"}}), live = h("div",{class:"g-hidden",attrs:{"aria-live":"polite"}});
+    const root = h("div",{class:"dash-grid" + (options.mode === "edit" ? " dash-edit" : ""),attrs:{role:"list"}}), live = h("div",{class:"dash-hidden",attrs:{"aria-live":"polite"}});
     const parts = new Map<string,{element: HTMLElement; content: Content; key: string}>();
     let doc: DashboardDocument | undefined, catalog: Catalog, visible = false, scope: Scope = {}, drag: AbortController | undefined;
 
@@ -34,7 +34,7 @@ export function createGrid(app: App, options: GridOptions) {
     }
     function follow(event: PointerEvent, id: string, resize: boolean) {
         const entry = doc?.widgets.find(w => w.id === id), element = parts.get(id)?.element;
-        if (event.button || !entry || !element || !doc || root.closest(".g-narrow")) return;
+        if (event.button || !entry || !element || !doc || root.closest(".dash-narrow")) return;
         event.preventDefault();
         drag?.abort();
         const current = drag = new AbortController(), {signal} = current, start = doc, [x,y,w,height] = entry.rect;
@@ -42,8 +42,8 @@ export function createGrid(app: App, options: GridOptions) {
         let rect = entry.rect;
         const handle = event.currentTarget as HTMLElement;
         handle.setPointerCapture(event.pointerId);
-        element.classList.add("g-moving");
-        const end = () => { current.abort(); element.classList.remove("g-moving"); };
+        element.classList.add("dash-moving");
+        const end = () => { current.abort(); element.classList.remove("dash-moving"); };
         handle.addEventListener("pointermove",e => {
             const dx = (e.clientX - event.clientX) / cell, dy = (e.clientY - event.clientY + scroller.scrollTop - top) / (rowHeight + gap);
             rect = bounded(resize ? [x,y,w + dx,height + dy] : [x + dx,y + dy,w,height],start.columns,minimum(id));
@@ -70,23 +70,23 @@ export function createGrid(app: App, options: GridOptions) {
         if (neighbour) parts.get(neighbour.id)?.element.focus();
     }
     function build(entry: WidgetEntry) {
-        const editing = options.mode === "edit", body = h("div",{class:"g-body"}), title = named(entry,catalog);
+        const editing = options.mode === "edit", body = h("div",{class:"dash-body"}), title = named(entry,catalog);
         // Nothing inside an example can be pressed.
         body.inert = options.mode !== "live";
         // One row has no room for a title above a button.
         const bare = !editing && entry.type === "ccc.action" && !entry.title;
-        const header = h("header",{hidden:bare},h("span",{class:"g-clip"},title));
-        const element = h("section",{class:"g-widget",data:{id:entry.id},ariaLabel:title,attrs:{role:"listitem"}},header,body);
+        const header = h("header",{hidden:bare},h("span",{class:"dash-clip"},title));
+        const element = h("section",{class:"dash-widget",data:{id:entry.id},ariaLabel:title,attrs:{role:"listitem"}},header,body);
         if (editing) {
             element.tabIndex = 0;
             element.setAttribute("aria-description","화살표로 이동, Shift와 화살표로 크기 변경, Enter로 설정, Delete로 빼기");
             element.addEventListener("keydown",event => keys(event,entry.id));
-            const tools = [button("설정",() => options.settings?.(entry.id),"g-button g-tool"),button("빼기",() => remove(entry.id),"g-button g-tool")];
+            const tools = [button("설정",() => options.settings?.(entry.id),"dash-button dash-tool"),button("빼기",() => remove(entry.id),"dash-button dash-tool")];
             for (const tool of tools) tool.addEventListener("pointerdown",event => event.stopPropagation());
             tools[0].style.marginLeft = "auto";
             header.append(...tools);
             header.addEventListener("pointerdown",event => follow(event,entry.id,false));
-            const handle = h("div",{class:"g-handle",title:"끌어서 크기 변경",attrs:{"aria-hidden":"true"}});
+            const handle = h("div",{class:"dash-handle",title:"끌어서 크기 변경",attrs:{"aria-hidden":"true"}});
             handle.addEventListener("pointerdown",event => follow(event,entry.id,true));
             element.append(handle);
         }

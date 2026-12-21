@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
@@ -8,6 +8,7 @@ import { parseWorktrees } from "../domain/porcelain.js";
 import { blocked, branchName, must, plan, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { commitOf, digest, fileState, openRepository, snapshot, type Repository } from "./repository.js";
 import { read, text, write } from "./run.js";
+import { hidden } from "./unsaved.js";
 
 export type Found = Pick<Worktree,"id" | "path" | "name" | "main" | "here" | "head" | "branch" | "locked" | "missing" | "container" | "holds">;
 const content = (file: string) => readFile(file,"utf8").then(value => value.trim(),() => "");
@@ -38,18 +39,6 @@ async function ignored(cwd: string) {
     return raw.split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3)).sort();
 }
 
-/** Edits of files that Git was told not to look at. `git status` keeps quiet about them, and so does `git worktree remove`. */
-async function hidden(cwd: string) {
-    const raw = await text(cwd,["ls-files","-v","-z"],{limit:256 * 1024 * 1024,timeout:60000}), found: string[] = [], regular: string[] = [];
-    for (const path of raw.split("\0").filter(line => /^[a-zS] /.test(line)).map(line => line.slice(2))) {
-        const stat = await lstat(join(cwd,path)).catch(() => undefined);
-        if (stat?.isFile() && !path.includes("\n")) regular.push(path); else if (stat && !stat.isDirectory()) found.push(path);
-    }
-    if (!regular.length) return found;
-    const [now,index] = await Promise.all([text(cwd,["hash-object","--stdin-paths"],{input:regular.join("\n") + "\n",limit:64 * 1024 * 1024,timeout:60000}),text(cwd,["ls-files","-s","-z"],{limit:256 * 1024 * 1024,timeout:60000})]);
-    const kept = new Map(index.split("\0").map(line => [line.slice(line.indexOf("\t") + 1),line.split(" ")[1]])), hashes = now.split("\n");
-    return [...found,...regular.filter((path,i) => kept.get(path) !== hashes[i])].sort();
-}
 /** The registration decides, not the exit code: a hook may fail after everything was made. */
 async function made(repo: Repository, around: Surroundings, path: string, sha: string, name?: string): Promise<Outcome | undefined> {
     const real = await realpath(path).catch(() => undefined);

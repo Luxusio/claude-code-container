@@ -20,6 +20,8 @@ export interface Call {
     body?: unknown;
     /** A lost answer to a write is `unconfirmed`. */
     write?: boolean;
+    /** Path of the same thing at another place. Only such a redirect is followed, once and within the configured address. */
+    moved?: RegExp;
     signal?: AbortSignal;
 }
 export interface HttpOptions { timeoutMs?: number; /** For all pages of one search. */ searchMs?: number; now?: () => number; shortWaitMs?: number; /** Ends all calls, also between two attempts. */ signal?: AbortSignal }
@@ -35,6 +37,18 @@ const maxBytes = 8 * 1024 * 1024;
 /** Untrusted text for display: no control or direction characters, limited length. */
 export const plain = (value: unknown, length = 500) => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim().slice(0,length);
+
+/** Text of a field, whatever its type: version, option, user, cascade, list or plain value. */
+export function values(value: unknown): string[] {
+    if (value === null || value === undefined) return [];
+    if (Array.isArray(value)) return value.flatMap(values);
+    if (typeof value === "object") {
+        const v = value as Record<string,unknown>;
+        return values(v.value ?? v.name ?? v.accountId ?? v.key);
+    }
+    const text = plain(value);
+    return text ? [text] : [];
+}
 
 function retryTime(headers: Headers, now: number) {
     const after = headers.get("retry-after");
@@ -68,6 +82,11 @@ export function httpClient(connection: Connection, api: string, headers: () => R
     const {timeoutMs = 15000,now = Date.now,shortWaitMs = 5000} = options;
     const root = serviceAddress(api);
     let blockedUntil = 0;
+    /** Path of a redirect that stays within the configured address. */
+    function within(location: string | null, from: URL) {
+        const href = location && URL.canParse(location,from) ? new URL(location,from).href : "";
+        return href.startsWith(root + "/") ? href.slice(root.length) : undefined;
+    }
     async function once(call: Call): Promise<{value: unknown; headers: Headers}> {
         const {path,segments = [],query = {},body,write} = call;
         const signals = [call.signal,options.signal].filter(s => s !== undefined);
@@ -93,14 +112,18 @@ export function httpClient(connection: Connection, api: string, headers: () => R
             throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다.");
         }
         const {status} = response;
+        const next = status >= 300 && status < 400 && call.moved && !write ? within(response.headers.get("location"),url) : undefined;
+        if (next && call.moved!.test(next)) return once({...call,path:next,segments:[],moved:undefined});
         if (status >= 300 && status < 400) throw new IntegrationError("redirected",connection.name + "이 다른 주소로 이동시킵니다. 연결 주소를 확인하세요.");
         if (status === 429 || (status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")))) {
             blockedUntil = Math.min(Math.max(retryTime(response.headers,now()) ?? now() + 60000,now()),now() + 6 * 3600000);
             throw limited(blockedUntil);
         }
-        if (status === 401 || status === 403) throw new IntegrationError("login",connection.name + "의 토큰이 거부되었습니다. 토큰과 권한을 확인하세요.");
-        if (status === 404) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
-        if (status >= 500) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError("unreachable",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
+        if (status === 401) throw new IntegrationError("login",connection.name + "의 토큰이 거부되었습니다. 토큰을 확인하세요.");
+        // The token works, but not for this issue or repository.
+        if (status === 403) throw new IntegrationError("refused",connection.name + "에서 볼 권한이 없습니다. 토큰의 권한을 확인하세요.");
+        if (status === 404 || status === 410) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
+        if (status >= 500) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError(status > 501 && status < 505 ? "unreachable" : "refused",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
         if (!response.ok) throw new IntegrationError(status === 409 || status === 422 ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
         try { return {value:JSON.parse(content) as unknown,headers:response.headers}; }
         catch { throw write ? new IntegrationError("unconfirmed","응답을 읽지 못해 결과를 알 수 없습니다.") : new IntegrationError("refused",connection.name + "의 응답을 읽을 수 없습니다. 주소를 확인하세요."); }
