@@ -6,7 +6,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
 
 export const builtin = "ccc-automation";
-const uuid = {type:"string",format:"uuid"}, client = randomUUID();
+const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = randomUUID();
 interface Start { checkout?: string; environment: "local" | "docker"; runtime: "shell" | "claude" | "codex" | "antigravity"; profile?: string; prompt?: string; mode?: "terminal" | "job" }
 const projectOf = (context: StepContext) => {
     if (!context.project) throw new ServerError("invalid","이 단계에는 프로젝트가 필요합니다. 자동화에서 프로젝트를 선택하세요.");
@@ -27,11 +27,11 @@ export function builtinSteps({projects,sessions,services}: FeatureContext): Auto
         input:{type:"object",additionalProperties:false,required:["runtime","environment"],properties:{
             runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity","shell"]},environment:{type:"string",title:"실행 환경",enum:["local","docker"]},
             mode:{type:"string",title:"방식",enum:["terminal","job"],description:"terminal은 화면을 열고, job은 작업을 마치면 끝납니다."},
-            prompt:{type:"string",title:"첫 메시지",maxLength:32768,"x-ccc-fixed-start":true},checkout:{...uuid,title:"작업 폴더"},profile:{type:"string",title:"프로필",maxLength:64}}},
+            prompt:{type:"string",title:"첫 메시지",maxLength:32768,"x-ccc-fixed-start":true},checkout:folder,profile:{type:"string",title:"프로필",maxLength:64,"x-ccc-choices":"profiles"}}},
         output:{type:"object",properties:{session:uuid,project:uuid,checkout:{type:"string"},runtime:{type:"string"},mode:{type:"string"}}},
         async preview(value,context) {
             const input = value as Start, {checkout} = projects.resolve(projectOf(context),input.checkout);
-            return {session:"",checkout:checkout.id,folder:checkout.path,runtime:input.runtime,environment:input.environment,profile:input.profile ?? "default",mode:input.mode ?? "terminal",
+            return {checkout:checkout.id,folder:checkout.path,runtime:input.runtime,environment:input.environment,profile:input.profile ?? "default",mode:input.mode ?? "terminal",
                 arguments:input.prompt ? [input.prompt] : []};
         },
         async execute(value,context) {
@@ -67,7 +67,7 @@ export function builtinSteps({projects,sessions,services}: FeatureContext): Auto
     const prepare: AutomationStep = {
         id:"repository-prepare",title:"작업 사본 준비",effect:"write",
         input:{type:"object",additionalProperties:false,required:["repositories"],properties:{repositories:{type:"array",title:"저장소",minItems:1,maxItems:50,items:{type:"object",additionalProperties:false,
-            required:["repository","mode"],properties:{repository:{type:"string",title:"저장소"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",maxLength:250},branch:{type:"string",title:"새 브랜치",maxLength:250}}}}}},
+            required:["repository","mode"],properties:{repository:{type:"string",title:"저장소","x-ccc-choices":"repositories"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",maxLength:250},branch:{type:"string",title:"새 브랜치",maxLength:250}}}}}},
         output:{type:"object",properties:{checkouts:{type:"array",items:{type:"object",properties:{repository:{type:"string"},checkout:uuid,path:{type:"string"},branch:{type:"string"},base:{type:"string"}}}}}},
         async preview(value,context) {
             const known = repositories().list(projectOf(context)), {repositories:wanted} = value as {repositories: {repository: string}[]};
@@ -89,7 +89,7 @@ export function builtinSteps({projects,sessions,services}: FeatureContext): Auto
     };
     const git: AutomationStep = {
         id:"git-summary",title:"Git 상태 확인",effect:"read",
-        input:{type:"object",additionalProperties:false,properties:{checkout:{...uuid,title:"작업 폴더"}}},
+        input:{type:"object",additionalProperties:false,properties:{checkout:folder}},
         output:{type:"object",properties:{checkout:uuid,head:{type:"string"},branch:{type:"string"},dirty:{type:"boolean"},operation:{type:"string"}}},
         preview:summary,
         execute:async (value,context) => ({output:await summary(value,context)}),

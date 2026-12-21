@@ -14,6 +14,8 @@ export interface Schema {
     default?: Json;
     /** The text must begin with fixed words, so an event alone cannot choose the command. */
     "x-ccc-fixed-start"?: boolean;
+    /** The editor offers what the project has. */
+    "x-ccc-choices"?: "checkouts" | "repositories" | "profiles";
     [key: string]: unknown;
 }
 const kinds = (s: Schema) => s.type === undefined ? undefined : Array.isArray(s.type) ? s.type : [s.type];
@@ -43,7 +45,7 @@ export function inferred(value: Json, at: (path: string[]) => Schema | undefined
     if (isObject(value)) return {type:"object",properties:Object.fromEntries(Object.entries(value).map(([k,v]) => [k,inferred(v,at)])),required:Object.keys(value)};
     return {type:typeof value === "number" ? Number.isInteger(value) ? "integer" : "number" : "boolean"};
 }
-function fits(from: Schema, to: Schema): boolean {
+export function fits(from: Schema, to: Schema): boolean {
     const a = kinds(from), b = kinds(to);
     if (!a || !b) return true;
     return a.some(t => b.includes(t) || t === "integer" && b.includes("number"));

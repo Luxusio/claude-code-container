@@ -48,6 +48,11 @@ export const createAutomationFeature: FeatureFactory = context => {
                 })};
             })),
             automationCatalog:action(z.strictObject({}),guarded(() => automations.describe())),
+            automationChoices:action(z.strictObject({project:z.uuid()}),guarded(input => ({
+                checkouts:(context.projects.list(true).find(p => p.id === input.project)?.checkouts ?? []).map(c => ({id:c.id,label:c.path})),
+                repositories:(context.services.repositories?.list(input.project) ?? []).map(r => ({id:r.id,label:r.name})),
+                profiles:(context.services.accounts?.profiles() ?? [{id:"default",name:"default"}]).map(p => ({id:p.id,label:p.name})),
+            }))),
             automationRead:action(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
             automationCreate:action(z.strictObject({...request,...content}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
             automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
