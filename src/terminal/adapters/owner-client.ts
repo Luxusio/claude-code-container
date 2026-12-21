@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, openSync, closeSync } from "node:fs";
 import { request as send } from "node:http";
 import { homedir } from "node:os";
@@ -11,7 +11,9 @@ import { survivor } from "./node-pty.js";
 import { ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, showsLife, socketAnswers, type OwnerDescriptor } from "./state.js";
 
 export interface OwnerReplies {
-    hello: {id:string; protocol:number; pid:number};
+    /** `release` is missing in owners of earlier versions. */
+    hello: {id:string; protocol:number; pid:number; release?:string};
+    retire: object;
     list: {sessions:TerminalSummary[]};
     start: TerminalSummary;
     read: {data:string; cursor:number; gap:boolean; missing?:{from:number;to:number}; owner:boolean; exited:boolean; state:TerminalState;
@@ -29,6 +31,10 @@ export interface OwnerReplies {
 export interface OwnerLauncher { command: string; args: string[] }
 const defaultLauncher = (): OwnerLauncher => ({command:process.execPath,
     args:[fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
+/** Whether an owner of this version loads and can open a terminal. A process of its own tries it and keeps nothing. */
+export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) => new Promise<boolean>(done => {
+    execFile(command,[...args,"check"],{cwd:homedir(),timeout:30000,killSignal:"SIGKILL",windowsHide:true},error => done(!error));
+});
 
 function exchange(target: OwnerDescriptor, method: string, params: unknown, timeout: number, signal?: AbortSignal) {
     return new Promise<unknown>((done,fail) => {
@@ -59,8 +65,9 @@ function exchange(target: OwnerDescriptor, method: string, params: unknown, time
     });
 }
 
-/** `hidden`: an owner lives, but its address is missing or damaged. It repairs that by itself. */
-type Status = {kind:"live"; owner:OwnerDescriptor} | {kind:"absent"} | {kind:"unresponsive"} | {kind:"hidden"};
+/** `hidden`: an owner lives, but its address is missing or damaged. It repairs that by itself.
+ *  `incompatible`: it speaks another protocol. */
+type Status = {kind:"live" | "incompatible"; owner:OwnerDescriptor} | {kind:"absent"} | {kind:"unresponsive"} | {kind:"hidden"};
 
 export async function ownerStatus(directory: string): Promise<Status> {
     let owner: OwnerDescriptor | undefined;
@@ -69,11 +76,9 @@ export async function ownerStatus(directory: string): Promise<Status> {
     if (!owner) return {kind:showsLife("terminals") || await socketAnswers(directory) ? "hidden" : "absent"};
     try {
         const hello = await exchange(owner,"hello",{},3000) as OwnerReplies["hello"];
-        if (hello.protocol !== protocol) throw new TerminalError("owner-unresponsive","Close the open terminals, then update CCC again. They belong to an incompatible version.");
+        if (hello.protocol !== protocol) return {kind:"incompatible",owner};
         if (hello.id === owner.id) return {kind:"live",owner};
-    } catch (error) {
-        if (error instanceof TerminalError && error.code === "owner-unresponsive") throw error;
-    }
+    } catch { /* Decide from the process below. */ }
     // A silent owner may still hold running shells. Only a dead one is replaced.
     const status = ownerProcess(owner);
     return {kind:status === "exited" || status === "mismatch" ? "absent" : "unresponsive"};
@@ -84,6 +89,12 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     const closed = new AbortController();
     let launching: Promise<OwnerDescriptor> | undefined;
     let known: OwnerDescriptor | undefined;
+    let replaced: string | undefined;
+
+    /** An update replaces the files of a running server. An owner started from them may speak another protocol. */
+    const mismatch = (owner: OwnerDescriptor) => owner.id === replaced
+        ? new TerminalError("restart-needed","Restart the CCC server to use the installed version.")
+        : new TerminalError("owner-incompatible","The open terminals belong to an incompatible version of CCC. Close them with that version, then try again.");
 
     async function current() {
         // Skip the handshake while the published owner is the one already verified.
@@ -94,6 +105,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             const status = await ownerStatus(directory);
             if (status.kind === "live") return known = status.owner;
             if (status.kind === "absent") return known = undefined;
+            if (status.kind === "incompatible") throw mismatch(status.owner);
             if (status.kind === "unresponsive" || Date.now() > patience || closed.signal.aborted)
                 throw new TerminalError("owner-unresponsive","The terminal owner is not responding. Its shells may still be running.");
             await new Promise(next => setTimeout(next,150));
@@ -114,6 +126,11 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
             const status = existsSync(directory) ? await ownerStatus(directory) : {kind:"absent" as const};
             if (status.kind === "live") return known = status.owner;
+            if (status.kind === "incompatible") {
+                // There was no owner a moment ago, so this one holds nothing.
+                replaced = status.owner.id;
+                throw mismatch(status.owner);
+            }
             await new Promise(next => setTimeout(next,40));
         }
         throw new TerminalError("owner-absent","The terminal owner did not start. See " + join(directory,"owner.log"));

@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { copyFile, lstat, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
 import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
 import { compare } from "./history.js";
-import { blocked, headOf, literal, must, plan, refused, rowsOf, unmerged, type Context, type Of, type Plan } from "./plan.js";
-import { indexHash, published, type Item, type Repository } from "./repository.js";
+import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
+import { commitOf, identify, indexHash, published, snapshot, staged as stagedFiles, type Item, type Repository } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
+import { contents, protect, written as files } from "./unsaved.js";
 
 const busy = (repo: Repository) => existsSync(join(repo.gitDir,"index.lock"))
     ? "다른 프로그램이 스테이징을 바꾸는 중입니다. 끝난 뒤 다시 시도하세요." : "스테이징을 바꾸지 못했습니다.";
@@ -73,12 +74,21 @@ async function installIndex(repo: Repository, from: string, expected: string) {
 }
 const parentsOf = async (repo: Repository, sha: string) => (await text(repo.cwd,["rev-list","--parents","--max-count=1",sha,"--"])).trim().split(" ").slice(1);
 
+/** Positions of HEAD, newest first, with what moved it there. Empty if the repository keeps no such record. */
+const positions = async (repo: Repository) => (await maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=50","--format=%H %gs","HEAD","--"]) ?? "").split("\n").filter(Boolean)
+    .map(line => { const at = line.indexOf(" "); return {sha:line.slice(0,at),action:line.slice(at + 1)}; });
+const hookNames = ["pre-commit","prepare-commit-msg","commit-msg","post-commit"];
+async function hooksOf(repo: Repository) {
+    const folder = await maybe(repo.cwd,["rev-parse","--path-format=absolute","--git-path","hooks"]);
+    const there = await Promise.all(hookNames.map(name => folder ? access(join(folder,name),constants.X_OK).then(() => true,() => false) : false));
+    return hookNames.filter((_,i) => there[i]);
+}
+
 export async function commit({repo,now}: Context, request: Of<"commit">): Promise<Plan> {
     const {message,amend = false} = request, active = now.operation;
-    const staged = now.changes.filter(row => row.layer === "staged");
-    const [identity,open] = await Promise.all([maybe(repo.cwd,["var","GIT_AUTHOR_IDENT"]),amend && now.head ? published(repo,now.head) : false]);
+    const [staged,hooks,identity,open] = await Promise.all([now.conflicts ? [] : stagedFiles(repo,now.head),hooksOf(repo),maybe(repo.cwd,["var","GIT_AUTHOR_IDENT"]),amend && now.head ? published(repo,now.head) : false]);
     const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? ""};
-    const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),files:staged.map(({path,from,code}) => ({path,from,code}))};
+    const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),...listed(staged),...(hooks.length ? {hooks} : {})};
     const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.")
         : !identity ? blocked("no-author","Git에 이름과 이메일이 없습니다. user.name과 user.email을 설정하세요.")
         : amend && (!now.head || active) ? blocked("no-amend","지금 고칠 수 있는 커밋이 없습니다.")
@@ -91,14 +101,22 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             await copyFile(join(repo.gitDir,"index"),copy);
             if (await indexHash(repo,env) !== now.index) throw new ServerError("changed","방금 스테이징이 바뀌었습니다. 다시 확인하세요.");
             const tree = (await text(repo.cwd,["write-tree"],{env})).trim();
+            // Some programs move HEAD without a record. Then only the parents can tell what was replaced.
+            const recorded = now.head !== "" && (await positions(repo))[0]?.sha === now.head;
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
-            const written = await write(repo.cwd,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env});
-            const head = await headOf(repo);
-            if (written.code !== 0 || head === now.head) throw refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
-            const parents = await parentsOf(repo,head);
-            if (before.length ? parents[0] !== before[0] : parents.length) {
-                // Someone else committed in between. This commit would undo that work, so it is taken back.
-                await write(repo.cwd,["update-ref","-m","ccc: commit taken back","HEAD",parents[0],head]);
+            // The name finds this very commit again, whatever other programs do to the branch at the same time.
+            const action = (amend ? "commit (amend)" : !now.head ? "commit (initial)" : active?.kind === "merge" ? "commit (merge)" : "commit") + " [ccc " + randomUUID().slice(0,8) + "]";
+            const written = await write(repo.cwd,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env:{...env,GIT_REFLOG_ACTION:action}});
+            const moves = await positions(repo), own = moves.map(move => move.action.startsWith(action)), at = own.lastIndexOf(true);
+            // A hook may have changed the commit once more. That still belongs to this one.
+            const head = at < 0 ? await headOf(repo) : moves[own.indexOf(true)].sha;
+            if (at < 0 && (written.code !== 0 || head === now.head)) throw refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
+            const replaced = at < 0 || !recorded ? undefined : moves[at + 1]?.sha, parents = await parentsOf(repo,at < 0 ? head : moves[at].sha);
+            if (replaced === undefined ? parents[0] !== before[0] : replaced !== now.head) {
+                // Someone else committed in between. This commit would undo that work, so the branch goes back to theirs.
+                const theirs = replaced ?? (amend ? undefined : parents[0]);
+                if (!theirs || !own[0] && at >= 0 || (await write(repo.cwd,["update-ref","-m","ccc: commit taken back","HEAD",theirs,head])).code !== 0)
+                    throw new ServerError("raced","다른 프로그램이 동시에 커밋했습니다. 기록 화면에서 마지막 커밋들을 확인하세요.");
                 throw new ServerError("changed","방금 브랜치가 이동했습니다. 커밋하지 않았습니다.");
             }
             const made = (await text(repo.cwd,["rev-parse",head + "^{tree}"])).trim();
@@ -118,37 +136,73 @@ export async function committed(repo: Repository, {message,amend}: Of<"commit">,
     return parents[0] === expected && same(body) === same(message) ? {state:"done",head} : undefined;
 }
 
-export async function stash({repo,now}: Context, {message,untracked,files}: Of<"stash">): Promise<Plan> {
-    const all = now.changes.filter(row => untracked || row.layer !== "untracked");
-    const rows = files ? rowsOf(now,files,["staged","unstaged","untracked"]) : all;
-    const ids = files ? tokens(files,rows) : {head:now.head,index:now.index,...tokens(all.map(r => r.id),all)};
-    return plan(ids,{files:rows.flatMap(r => r ? [{path:r.path,from:r.from,code:r.code}] : [])},async () => {
+export async function stash({repo,now}: Context, {message,untracked,files:chosen}: Of<"stash">): Promise<Plan> {
+    const picked = chosen && rowsOf(now,chosen,["staged","unstaged","untracked"]);
+    const paths = new Set(picked?.flatMap(row => row ? row.from ? [row.from,row.path] : [row.path] : []));
+    // Git puts whole files aside, staged and unstaged parts together, so both are shown and confirmed.
+    const rows = await identify(repo,now.all.filter(row => picked ? paths.has(row.path) || (row.from !== undefined && paths.has(row.from)) : untracked || row.layer !== "untracked"));
+    for (const row of picked ? rows : []) { paths.add(row.path); if (row.from) paths.add(row.from); }
+    const layers = (layer: string) => new Set(rows.filter(row => row.layer === layer).map(row => row.path)), loose = layers("untracked"), twice = layers("unstaged");
+    const both = [...layers("staged")].filter(path => twice.has(path)), others = picked ? [...new Set(now.all.filter(row => row.layer === "staged" && !paths.has(row.path)).map(row => row.path))] : [];
+    const ids = {...(picked ? tokens(chosen!,picked) : {head:now.head,index:now.index}),...tokens(rows.map(r => r.id),rows)};
+    return plan(ids,listed(rows),async () => {
         const before = await maybe(repo.cwd,["rev-parse","--verify","--quiet","refs/stash"]);
-        const paths = rows.flatMap(row => row!.from ? [row!.from,row!.path] : [row!.path]);
-        const written = await write(repo.cwd,["stash","push","--message",message || "CCC",...(untracked ? ["--include-untracked"] : []),
-            ...(files ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],files ? {input:literal(paths)} : {});
+        const written = await write(repo.cwd,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
+            ...(picked ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],picked ? {input:literal([...paths])} : {});
         const head = await maybe(repo.cwd,["rev-parse","--verify","--quiet","refs/stash"]);
-        if (written.code !== 0 || !head || head === before) throw refused("stash-failed","변경을 stash에 넣지 못했습니다.",written);
+        if (!head || head === before) throw refused("stash-failed","변경을 stash에 넣지 못했습니다. " + await aftermath(repo,now),written);
+        if (written.code !== 0) throw refused("stash-partial","변경은 stash에 넣었지만 작업 폴더를 정리하지 못했습니다. 변경 목록을 확인하세요.",written);
         return {state:"done",head};
-    },now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
-        : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.") : {});
+    },{warnings:[...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(now.unlisted && !picked ? [`이름을 표시할 수 없는 변경 ${now.unlisted}개도 함께 들어갑니다.`] : [])],
+        ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : unfinished(now) ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
+        : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.") : {}))});
+}
+/** The shape that `git stash` gives its commits. A stash that is in no list any more can still be applied. */
+async function isStash(repo: Repository, sha: string) {
+    const [base,index] = await commitOf(repo,sha) ? await parentsOf(repo,sha) : [];
+    return index !== undefined && (await parentsOf(repo,index))[0] === base && (await text(repo.cwd,["log","-1","--no-show-signature","--format=%s",index,"--"])).startsWith("index on ");
 }
 export async function stashApply({repo,now}: Context, request: Of<"stash-apply" | "stash-drop">, list: {sha: string; name: string}[]): Promise<Plan> {
-    const found = list.find(s => s.sha === request.stash), ids = {stash:found?.sha ?? "gone",...(request.kind === "stash-apply" ? {head:now.head,index:now.index} : {name:found?.name ?? ""})};
+    const found = list.find(s => s.sha === request.stash) ?? (request.kind === "stash-apply" && await isStash(repo,request.stash) ? {sha:request.stash,name:""} : undefined);
+    const gone = found ? undefined : blocked("missing","stash가 더 이상 없습니다."), ids = {stash:found?.sha ?? "gone",...(request.kind === "stash-apply" ? {head:now.head,index:now.index} : {name:found?.name ?? ""})};
     if (request.kind === "stash-drop") return plan(ids,{targetSha:found?.sha},async () => {
-        await must(repo,["stash","drop","--quiet",found!.name],"stash-failed","stash를 지우지 못했습니다.");
+        // Git only knows positions here. If another program added a stash meanwhile, its one was hit and is put back.
+        const {output} = await must(repo,["stash","drop",found!.name],"stash-failed","stash를 지우지 못했습니다."), sha = /\b[0-9a-f]{40,64}\b/.exec(output)?.[0];
+        if (sha && sha !== found!.sha) {
+            await must(repo,["stash","store","--message",(await text(repo.cwd,["log","-1","--no-show-signature","--format=%s",sha,"--"])).trim(),sha],"stash-failed","다른 stash가 지워졌습니다. 다음 커밋에서 되살리세요: " + sha);
+            throw new ServerError("changed","방금 stash 목록이 바뀌었습니다. 아무것도 지우지 않았습니다. 다시 확인하세요.");
+        }
         return {state:"done",note:found!.sha};
-    });
+    },gone);
+    const [base,index,fresh] = found ? await parentsOf(repo,found.sha) : [];
+    const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : gone ?? await protect(repo,[...await files(repo,base,found!.sha),...(fresh ? await contents(repo,fresh) : [])]);
     return plan(ids,{targetSha:found?.sha},async () => {
-        const written = await write(repo.cwd,["stash","apply","--quiet",found!.sha]);
-        if (written.code === 0) return {state:"done"};
-        if (await unmerged(repo)) return {state:"conflict"};
-        throw refused("stash-failed","stash를 적용하지 못했습니다. 파일은 그대로입니다.",written);
-    },now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : {});
+        const before = await snapshot(repo), staging = (await files(repo,base,index)).length > 0 || (await files(repo,index,base)).length > 0;
+        const note = "스테이징한 상태는 되살리지 못했습니다. 모두 작업 중인 변경으로 적용했습니다.";
+        let written = await write(repo.cwd,["stash","apply","--quiet",...(staging ? ["--index"] : []),found!.sha]), plain = false;
+        // Git tries the staged part first and stops before it touches a file if that does not fit.
+        if (staging && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo.cwd,["stash","apply","--quiet",found!.sha]); plain = true; }
+        if (written.code === 0) return {state:"done",...(plain ? {note} : {})};
+        if (await unmerged(repo)) return {state:"conflict",...(staging ? {note} : {})};
+        throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before),written);
+    },reason);
 }
 
 const sideLimit = 512 * 1024, editLimit = 90000;
-const markers = /^(<{7}|>{7})( |\r?$)/m;
+const markers = /\n(<{7}|>{7})( |\r?\n)/, marked = (text: string) => markers.test("\n" + text + "\n");
+/** Looks through the whole file, however large it is. */
+async function markedFile(repo: Repository, path: string) {
+    const {full,stat} = await working(repo,path);
+    if (!stat?.isFile()) return false;
+    const file = await open(full,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    let tail = "\n";
+    for await (const chunk of file.createReadStream({encoding:"latin1"})) {
+        tail += chunk;
+        if (markers.test(tail)) return true;
+        tail = tail.slice(-10);
+    }
+    return markers.test(tail + "\n");
+}
 async function working(repo: Repository, path: string) {
     // Parents of the file must be real folders inside the working copy.
     const full = join(repo.cwd,path), parent = dirname(full);
@@ -196,8 +250,7 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
     const {modes} = row.entry, absent = (n: number) => /^0*$/.test(modes[n]);
     const remove = choice === "delete" || (choice === "ours" && absent(1)) || (choice === "theirs" && absent(2));
     const update = () => must(repo,["update-index","--add","--remove","-z","--stdin"],"stage-failed",busy(repo),{input:row.path + "\0"});
-    const left = choice === "file" ? await workingBytes(repo,row.path) : undefined;
-    const marked = !request.markers && markers.test(choice === "content" ? request.content ?? "" : left?.data?.toString("latin1") ?? "");
+    const open = !request.markers && (choice === "content" ? marked(request.content ?? "") : choice === "file" && await markedFile(repo,row.path));
     return plan({[row.id]:row.seen},{},async () => {
         const {full,stat} = await working(repo,row.path);
         if (remove) {
@@ -214,5 +267,5 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
         }
         await update();
         return {state:"done"};
-    },marked ? {confirm:{field:"markers",message:"충돌 표시(<<<<<<<)가 남아 있습니다."}} : {});
+    },open ? {confirm:{field:"markers",message:"충돌 표시(<<<<<<<)가 남아 있습니다."}} : {});
 }

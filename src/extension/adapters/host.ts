@@ -1,5 +1,5 @@
 import { ExtensionError, restartDelay, type Described } from "../domain/index.js";
-import type { Host, HostEvents, Invocation } from "../ports/index.js";
+import type { Host, HostEvents, Invocation, Stored } from "../ports/index.js";
 import { AnsweredError, extensionProcess, type ExtensionProcess, type Launcher, type Limits } from "./process.js";
 
 export interface HostOptions {
@@ -8,7 +8,7 @@ export interface HostOptions {
     main: string;
     id: string;
     version: string;
-    settings: Record<string,unknown>;
+    settings: Stored;
     /** Values that must not appear in messages. */
     secrets(): string[];
     /** Before each start: checks the copy and provides the data folder. */

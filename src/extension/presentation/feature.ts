@@ -133,8 +133,9 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                     if (found.target === "commit" && !commits.length) throw new ExtensionError("invalid","커밋을 먼저 선택하세요.");
                     const {cwd:path} = context.projects.resolve(project,checkout);
                     return context.operations.run(requestId,JSON.stringify(["extensionGitAction",project,checkout,name,commits]),async () => {
-                        const {text} = await found.run({project,checkout,path,commits,requestId},AbortSignal.timeout(5 * 60000));
-                        return {text:String(text).slice(0,20000)};
+                        // The work is done, also if the code forgot its answer. A failure here would invite a repetition.
+                        const result = await found.run({project,checkout,path,commits,requestId},AbortSignal.timeout(5 * 60000)) as {text?: unknown} | null | undefined;
+                        return {text:typeof result?.text === "string" && result.text ? result.text.slice(0,20000) : "완료했습니다."};
                     });
                 }),
         },

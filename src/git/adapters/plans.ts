@@ -5,10 +5,10 @@ import { createBranch, deleteBranch, landed, merge, proceed, rebase, renameBranc
 import { commit, committed, lines, resolve, stage, stash, stashApply, unstage } from "./changes.js";
 import { stashList } from "./history.js";
 import { withRepositoryLock } from "./lock.js";
-import type { Context, Plan } from "./plan.js";
+import type { Context, Plan, Surroundings } from "./plan.js";
 import { fetch, push, pushed } from "./remotes.js";
 import { snapshot, type Repository } from "./repository.js";
-import { addWorktree, changeWorktree } from "./worktrees.js";
+import { addedWorktree, addWorktree, changeWorktree } from "./worktrees.js";
 
 export async function planFor(context: Context, request: Request): Promise<Plan> {
     switch (request.kind) {
@@ -32,23 +32,25 @@ export async function planFor(context: Context, request: Request): Promise<Plan>
         case "stash-apply": case "stash-drop": return stashApply(context,request,await stashList(context.repo));
     }
 }
-/** Work on one index waits for its checkout. Work on branches, worktrees and fetched refs waits for the whole
- *  repository, also in other CCC processes. A push changes the remote, so it only waits for other pushes. */
+/** Work on one index waits for its checkout. Work on branches and worktrees waits for the whole repository, also in
+ *  other CCC processes. Fetch and push depend on a network that may hang, so nothing local waits for them. Git itself
+ *  updates every fetched ref in one step, and a merge or switch compares the commit that the user saw. */
 export async function inTurn<T>(serial: Queue, repo: Repository, {kind}: Request, work: () => Promise<T>): Promise<T> {
     const index = () => serial(repo.gitDir + "\0index",work); // in the main working copy both folders are the same
     if (["stage","unstage","stage-lines","unstage-lines","resolve"].includes(kind)) return index();
-    if (kind === "push") return serial(repo.commonDir + "\0push",work);
-    // The index is only taken once the repository is free, so staging goes on during a long fetch or fork.
-    return serial(repo.commonDir,() => withRepositoryLock(repo.commonDir,kind === "fetch" ? work : index,
+    if (kind === "push" || kind === "fetch") return serial(repo.commonDir + "\0" + kind,work);
+    // The index is only taken once the repository is free, so staging goes on during a long fork.
+    return serial(repo.commonDir,() => withRepositoryLock(repo.commonDir,index,
         () => new ServerError("busy","다른 작업이 이 저장소를 바꾸는 중입니다. 끝난 뒤 다시 실행하세요."),120000));
 }
 /** Looks up what became of a request whose answer was lost. Undefined: nobody can tell. Never writes. */
-export async function outcomeOf(repo: Repository, request: Request, seen: Record<string,string>): Promise<{result: Outcome} | "not-done" | undefined> {
+export async function outcomeOf(repo: Repository, around: Surroundings, request: Request, seen: Record<string,string>): Promise<{result: Outcome} | "not-done" | undefined> {
     const found = async (result?: Outcome) => result && {result};
     switch (request.kind) {
         case "fetch": return "not-done"; // safe to repeat
         case "commit": return found(await committed(repo,request,seen));
         case "push": return found(await pushed(repo,request,seen));
+        case "worktree-add": return found(await addedWorktree(repo,around,request,seen));
         case "merge": case "rebase": case "branch-create": return found(await landed(repo,await snapshot(repo),request,seen));
         default: return undefined;
     }

@@ -84,7 +84,15 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => owner.call("stop",input,left(input.project,input.id)),
         sessionForget:input => owner.call("forget",input,left(input.project,input.id)),
-        sessionComplete:input => owner.call("complete",input,left(input.project,input.id)),
+        async sessionComplete(input) {
+            const {project,id:session,completed} = input;
+            const found = completed ? (await sessions.list(project)).sessions.find(s => s.id === session) : undefined;
+            const news = found && "completed" in found && !found.completed ? found.refs.runtime : undefined;
+            const value = await owner.call("complete",input,left(project,session));
+            // Confirming it twice is not a second completion.
+            if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
+            return value;
+        },
     };
     return async (request: unknown): Promise<{status: number; body: unknown}> => {
         try {
