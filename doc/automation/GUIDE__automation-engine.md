@@ -17,14 +17,14 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | Who prevents a second run? | The run ID is a hash of rule and event ID. Creating the file fails if it exists, in every process. |
 | Who drives a run? | One process, named in the run file by PID and start time. Another one takes over after that process is gone. |
 | What is stored? | A list of facts in `~/.ccc/server/automation-runs/<run>.json`: intent before a step, result after it. State is computed from it. |
-| Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. |
+| Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. So does a step that was interrupted three times in a row. An attempt that ended with a wait is not counted. |
 | Failed step? | The run stops there. Retrying creates a new request ID, after `reconcile` looked for a late result of the old one. |
 | Extension updated meanwhile? | A run notes the copy of each extension it uses and holds it until it ends. |
 | Limit of open runs? | The limit of the active version, counted under a lock per rule, oldest first. Waiting and paused runs keep their place. Failed ones give it up, and so do runs that changed nothing yet and wait for a setting of their own (`cause: "setup"`), such as an issue without a mapping. Such an issue is started by its run, when the run has a place again, and not by the issue queue. If the user starts it by hand, its run takes note at once and may exceed the limit. |
 | Too many events? | 500 runs of a rule may wait for a place. After that the Inbox names the rule that missed an event. Other rules get it. An issue trigger looks again when half of the queue is empty. |
 | How long is it kept? | The 500 runs that ended last, each one for at least an hour, and the newest one per rule and kind of start. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
 | Cancel or pause while a step waits? | The step's `cancel` takes back what it queued elsewhere. After a pause the step runs again. |
-| Cancel or pause while a step works? | After a cancel, `cancel` is called at once and again when the step has ended. An issue that is still being prepared then opens no session, also after a restart. Prepared folders stay for a later start. After a pause the step at work finishes, and the next one waits. |
+| Cancel or pause while a step works? | After a cancel, `cancel` is called at once and again when the step has ended. An issue that is still being prepared then opens no session, also after a restart or when nobody can tell yet whether its session was opened. Prepared folders stay for a later start. After a pause the step at work finishes, and the next one waits. |
 | Result too large (256 KB)? | A `write` step keeps values up to 4 KB each and a note. A `read` or `code` step fails. |
 | Event during a step? | A step that starts to wait looks once more if its event came while it was still working. Waits for an event or a limit are looked at again every 15 minutes in any case. |
 
@@ -41,7 +41,7 @@ Changes in Git while no server runs start nothing. `integration.issue` (`{id, is
 
 A wait ends early when an event comes whose type is its `key`, optionally followed by `:` and the session, the project or the `id` in the data of the event.
 
-A rule never reacts to a session that it, or a rule before it in the same chain, started. This covers its start, its end, its completion, its children, and outside changes in the folders it works in, also those of the user while it runs there. The same goes for outside changes in the project that are seen at the first look after a write step of the rule has worked, so a rule that commits does not start itself. A change of the user within those 30 seconds is not told apart. An event without a session does not start the rules whose step is running at that moment in the same project. `automation.*` and `inbox.*` start nothing.
+A rule never reacts to a session that it, or a rule before it in the same chain, started. This covers its start, its end, its completion, its children, and outside changes in the folders it works in, also those of the user while it runs there. The same goes for changes in Git that appear in the project while a write step of the rule works, so a rule that commits does not start itself. The folders are read right before and right after the step, so only a change of the user during the step is not told apart. Starting a session and creating merge requests do not count as such steps, because they change no folder. Another event without a session does not start the rules whose step is running at that moment in the same project. `automation.*` and `inbox.*` start nothing.
 
 ## Inbox
 

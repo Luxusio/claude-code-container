@@ -416,6 +416,53 @@ it("does not start a rule again through a commit of its own step, and shows that
     expect([runsOf(s,own).length,runsOf(s,other).length,execute.mock.calls.length]).toEqual([2,4,2]);
 },60000);
 
+it("starts a rule for every commit of the user that was not made while its step worked",async () => {
+    let head = 1, readable = true, works = () => { /* set below */ };
+    context.services.git = {summary:async (_p,c) => { if (!readable) throw new Error("busy"); return {head:c === checkout ? String(head) : "other",branch:"main",dirty:false}; }};
+    const s = await serve(), rule = enable(s,on("git.changed",[step("tell","fake/write",{head:"{{head}}"})]));
+    await settled(s);
+    const heads = () => runsOf(s,rule).map(r => (r.event.data as {head: string}).head).sort();
+    const look = async () => { clock += 30000; s.round(); await settled(s); };
+    await look();
+    head = 2; await look();
+    clock += 10000; head = 3; await look(); await look();
+    expect(heads()).toEqual(["2","3"]);
+    // A commit in the page of CCC, and one right before a step whose run had to wait.
+    clock += 1000; head = 4;
+    context.events.publish({type:"git.changed",project,data:{checkout,repository:"r",action:"commit"}});
+    await settled(s);
+    expect(heads()).toEqual(["2","3","4"]);
+    const late = enable(s,manual([step("sleep","delay",{minutes:1}),step("tell","fake/write")]));
+    await look();
+    await start(s,late);
+    clock += 60000; head = 5;
+    await s.engine.tick(); await settled(s);
+    expect(heads()).toEqual(["2","3","4","5"]);
+    // The step commits, and at first nobody can read the folder afterwards.
+    execute.mockImplementationOnce(async () => { head = 7; readable = false; works(); return {output:{}}; });
+    const worked = new Promise<void>(done => { works = done; });
+    head = 6; await look(); await worked;
+    await look();
+    readable = true;
+    for (let i = 0; i < 3; i++) await look();
+    expect(heads()).toEqual(["2","3","4","5","6"]);
+    head = 8; await look();
+    expect(heads().at(-1)).toBe("8");
+},60000);
+
+it("starts no session for a run that is cancelled during the check of the account",async () => {
+    let check = () => { /* set below */ };
+    context.services.accounts = {capacity:() => new Promise(done => { check = () => done({available:true}); })} as never;
+    const s = await serve(), rule = enable(s,manual([step("go","session.start",{runtime:"claude",environment:"docker",prompt:"안녕"})]));
+    const {run} = s.start(rule,randomUUID(),{});
+    await vi.waitFor(() => expect(s.run(run).activities.go?.state).toBe("started"));
+    await new Promise(setImmediate);
+    s.engine.cancel(run);
+    check();
+    await settled(s);
+    expect([state(s,run),sessions]).toEqual(["cancelled",[]]);
+});
+
 it("does not touch queued runs while no place is free",async () => {
     const s = await serve();
     const rule = enable(s,manual([step("a","ask",{question:"?"})],{limit:1}));
