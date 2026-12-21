@@ -1,6 +1,10 @@
+import type { CreatePermission } from "./permission.js";
+
+/** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. */
+export interface Place { checkout?: string; checkouts?: string[]; folder?: string; profile?: string }
+
 export type Provider = "claude" | "codex" | "antigravity";
 export type Phase = "open" | "running" | "completed" | "failed" | "cancelling" | "cancelled" | "unknown";
-export interface Envelope { id: string; from: string; text: string; }
 export interface Notice {
     id: string;
     session: string;
@@ -14,28 +18,59 @@ export interface Notice {
 export interface Subagent { id: string; type: string; state: "running" | "ended" }
 export interface Session {
     id: string;
+    /** Who created it. Kept after the parent ended. May be a shell, which this registry does not know. */
     parent?: string;
     provider: Provider;
     phase: Phase;
-    inbox: Envelope[];
+    /** Messages that this session's runtime has taken. */
     retrieved: number;
+    /** Links the user made. The link between parent and child exists by itself, see `unlinked`. */
     peers: string[];
+    /** The user cut the messages between this child and its parent. */
+    unlinked?: boolean;
+    create?: CreatePermission;
+    environment?: string;
+    /** Kept after the end, because children still start where their parent worked. Missing: nobody knows it. */
+    place?: Place;
     result?: string;
+    /** `result` is the confirmed final answer and not the reason why there is none. In memory only. */
+    answered?: boolean;
     /** In memory only. */
     subagents?: Subagent[];
-    /** Started by delegation. Its process belongs to the terminal owner. */
+    /** Runs one task and ends, in a process of the terminal owner. Otherwise it is a terminal the user can open. */
     job?: boolean;
-    /** Messages that were still queued when a server ended. They are not stored. */
+    /** Lets a repeated request find its child instead of starting another. */
+    request?: {id: string; meaning: string};
+    /** Messages whose text was missing after a server change. */
     lost?: number;
 }
-/** What survives a server. Message, task and result texts are left out on purpose. */
-export type SavedSession = Pick<Session, "id" | "parent" | "provider" | "phase" | "retrieved" | "peers" | "job" | "lost">;
+/** What survives a server. Task and result texts are left out on purpose. */
+export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;
 
-export function visible(caller: string | undefined, target: Session, sessions: Session[]) {
-    if (!caller || caller === target.id || caller === target.parent || target.peers.includes(caller)) return true;
-    return sessions.some(s => s.id === caller && s.parent === target.id);
+/** Reasons a request of an agent or the page was refused. The message tells an agent what to do. */
+export class AgentError extends Error {
+    constructor(readonly code: "unknown-session" | "no-channel" | "not-linked" | "ended" | "conflict" | "inbox-full" | "invalid"
+        | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain" | "place-unknown", message: string) {
+        super(message);
+        this.name = "AgentError";
+    }
 }
 
 export function isProvider(value: unknown): value is Provider {
     return value === "claude" || value === "codex" || value === "antigravity";
+}
+/** Only these CLIs offer a prompt hook and MCP. For the others CCC has no way to hand over a message. */
+export const hasChannel = (runtime: string) => runtime === "claude" || runtime === "codex";
+export const working = (s: Pick<Session, "phase">) => s.phase === "open" || s.phase === "running";
+export const active = (s: Pick<Session, "phase">) => working(s) || s.phase === "cancelling";
+
+/** Whether two sessions may exchange messages. Says nothing about results or cancelling. */
+export function linked(a: Session, b: Session) {
+    if (a.parent === b.id) return !a.unlinked;
+    if (b.parent === a.id) return !b.unlinked;
+    return a.peers.includes(b.id);
+}
+export function visible(caller: string | undefined, target: Session, sessions: Session[]) {
+    if (!caller || caller === target.id || caller === target.parent || target.peers.includes(caller)) return true;
+    return sessions.some(s => s.id === caller && s.parent === target.id);
 }

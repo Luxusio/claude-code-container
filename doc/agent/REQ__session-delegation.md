@@ -43,35 +43,162 @@ ccc agent cancel CHILD_ID
 ccc agent graph                     # Mermaid
 ```
 
-Claude and Codex receive a session-scoped MCP server with spawn_agent,
-list_child_agents, send_agent_message, read_agent_inbox, get_agent_result
-and cancel_agent. The host operator can address any session in this project.
-A session can contact its direct parent, children and operator-linked terminals. Peer links do not confer cancellation or result permissions. Only the owner and
-operator can cancel a running child. The limit is three concurrent jobs.
-A child runs one native CLI request. A later follow-up requires a new task.
-Antigravity (agy) supports one-shot launches only and has no inbox or delegation adapter.
-The graph records explicit delegation, not native CLI-internal subagents.
+The same coordinator serves the page. Select a session and open "메시지" in its
+toolbar. The page can also create a child for a session that cannot ask for one.
 
-A2A SendMessage accepts one text part. A queued receipt does not confirm model
-consumption. The terminal gets a bell, not keystrokes. A prompt-submit hook
-retrieves messages when supported and trusted. Use read_agent_inbox if a hook
-is unavailable. Preview is non-consuming. Retrieved counts measure reads,
-not model comprehension. Sending a message does not initiate a paid turn.
+## What each runtime can do
 
-## Verification and limits
+| Runtime | Receives messages | Creates children itself | Reports its own sub-agents |
+| --- | --- | --- | --- |
+| Claude | prompt hook, `read_agent_inbox` | yes, MCP | yes, SubagentStart and SubagentStop hooks |
+| Codex | prompt hook, `read_agent_inbox` | yes, MCP | no |
+| Antigravity | no channel | no, the user does it on the page | no |
+| Shell | no channel | no, the user does it on the page | no |
 
-The coordinator is loopback-only and per-project. Its registry is in memory.
-Keep it running. It has no PTY replay, persistent task store, Agent Card or
-remote A2A discovery. Stopping the host CLI is not proof that all detached
-grandchildren in a shared container have exited. Session credentials assume
-a trusted project and container, not isolation between processes of one UID.
+A message to a runtime without a channel is refused with that reason and never
+queued. A shell gets no agent key, so a program in it cannot act in its name.
+Any session can be a parent. There is no orchestrator type.
 
-The integration tests exercise real HTTP, MCP tools, A2A text decoding,
-authorization, cancellation, idle heartbeats and the prompt hook. CCC pins the
-session-flags hook to the hash of its static command and supplies no global
-hook bypass. The host leaves persistent Codex hook trust unchanged.
+## Messages
 
-## Local verification
+The sender chooses the message ID (`message_id`, the A2A `messageId`, or the
+request ID of the page). The same ID with the same text and receiver is one
+message, also after a server change. With other content it is refused. CCC
+remembers the last 500 messages of a project. Older IDs are no longer protected.
+
+| State | Known because |
+| --- | --- |
+| queued | CCC holds the message and stored it |
+| received | the hook printed it for the CLI and confirmed that, or the MCP answer was written completely |
+| processed, failed | the receiver said so with `report_agent_message` |
+| undeliverable | it was never handed over: the session ended, the link was removed, three days passed, or the text was lost |
+| unconfirmed | one of these happened after the runtime had fetched it. Nobody knows whether it was read |
+
+Received does not mean that the model read or followed the message. If the
+runtime fetched a message but the confirmation is missing, it stays queued and
+the next delivery carries `repeated: true`. A late confirmation or a report of
+the receiver still settles an unconfirmed message.
+
+An answer of the user to a question counts as delivered in the inbox at the same
+moment as the message counts as received, and this is stored first. An answer
+that was only fetched when its session ended is shown there as unclear, not as
+unread. The user can then send it again, and it carries `repeated: true`.
+
+The graph takes its lines between sessions from these stored messages, without
+those of the user and without CCC's own notices.
+
+The CLIs show the model only a preview of long hook output: Claude Code above
+10,000 characters, Codex above 2,500 tokens of four bytes. One delivery
+therefore stays below 9,800 characters or bytes. The user's messages come first,
+then the oldest. The rest stays queued, and the text asks the model to call
+`read_agent_inbox`, which returns long messages one at a time. A long message
+that does not fit the hook at all, such as more than about 3,000 Korean
+characters for Codex, reaches the model only this way.
+
+The delivered text says that CCC sets `from`, that `operator` is the user, and
+that every other sender is untrusted.
+
+Nothing is ever typed into a terminal. `ccc agent open` rings the bell. The page
+gets a `message.changed` event with IDs and the state, without text. A message
+starts no paid turn: an idle agent sees it with its next prompt.
+
+### Why the queue is on disk
+
+A message that was reported as queued must not vanish when the server is
+updated. Its text is therefore stored in
+`~/.ccc/server/messages/<project>.json`, readable by the user only, and removed
+from there when it is received or can no longer arrive. The file is deleted when
+nothing waits. Limits: 8,192 characters per message and three days (a weekend).
+For one receiver, 8 messages of one session and 32 of all sessions can wait. One
+session can have 65,536 waiting characters, all sessions of a project 262,144.
+The user has separate room of 32 messages per receiver and 262,144 characters,
+so no session can block an answer. CCC's notice that a child ended always fits.
+Message IDs that start with `ended:` are reserved for it. The limit in
+time is applied by a running server. States, IDs and a checksum stay in the
+coordinator state without the text. The page shows delivered texts only while
+the server that delivered them runs. Tasks and results are not stored.
+
+## Permissions
+
+Two separate permissions, both shown and changed in the panel:
+
+- Messages: a link between two sessions. A child is linked with its parent from
+  the start and this link can be removed too. Removing a link also withdraws
+  messages that were not read yet.
+- Creating: on or off, generations below (at most 3), children at the same time
+  (at most 8, initially 3), runtimes and environments. Initially a session may
+  only use its own environment, so an agent in a container cannot start a child
+  outside of it unless the user allows that. The environment of a child is
+  determined before it is registered, also below a shell. If it is not known,
+  the session may not create anything.
+
+A child never gets more than its parent. Reducing a permission reduces all
+sessions below at once. Raising it again does not widen existing children.
+Running sessions continue. The user is not bound by
+these limits, only by eight active children per project.
+
+One session can start at most 10 sessions within a minute, so that short jobs in
+a loop stop early. The refusal says that nothing was started and when to try
+again. Repeating a request ID starts nothing and does not count. The count is in
+memory and begins anew with the server.
+
+A link gives no access to results or cancelling. Only the parent and the user
+have that.
+
+## Children
+
+`spawn_agent` starts a one-shot job or, with `mode: terminal`, an interactive
+session that the user can open. A terminal gets its task as the first argument
+of the CLI. Antigravity supports jobs only. `request_id` makes a repeated call
+return the first child. A child works in the folders, environment and profile of its
+parent, also with several folders and after the parent ended: the coordinator
+keeps these IDs and names, because the terminal owner forgets ended sessions. If
+the place of a parent is unknown, such as one that ended under an earlier
+version, the child is refused. Below an agent that the user opened with `ccc agent open`,
+a child uses the first folder and the profile of the server, through the ordinary command. In Docker it joins the container that already
+runs, or is refused, also below a parent that works in a subfolder, which has no
+container of its own. An account that was chosen for it is released if it does not
+start, also if that becomes known later. A refused request started nothing and can be repeated
+with the same ID. If the server ended while a terminal was being opened and the
+terminal owner does not know it, the child is `unknown`, the parent is told, and
+a repetition is refused until the caller chooses a new ID. If the terminal owner did not confirm the start of a job, CCC looks for its
+process for a few seconds and then follows it like any other. Children run in the terminal owner. They survive the end
+of their parent and of the server and keep their place in the tree. A message to
+an ended parent is refused with a hint to use `notify_operator`, and the result
+of a job stays available to the user.
+
+Other parts of CCC, such as a rule, start work without a parent through
+`context.services.delegation`. See `doc/architecture/GUIDE__feature-contract.md`.
+
+## Limits
+
+The coordinator is loopback-only and per project, so sessions of different
+projects cannot exchange messages. There is no Agent Card or remote A2A
+discovery. Stopping the host CLI is not proof that all detached grandchildren in
+a shared container have exited. Session credentials assume a trusted project and
+container, not isolation between processes of one UID. CCC pins the Codex
+session-flags hook to the hash of its static command and supplies no global hook
+bypass. The host leaves persistent Codex hook trust unchanged.
+
+## Tests
+
+`src/__tests__/messages-registry.test.ts` and `agent-coordinator.test.ts` cover
+rules, HTTP, MCP and the hook. `scripts/real-tests/messages-delegation.mjs` uses
+a real server, owner and PTYs, and stand-ins for the provider CLIs that run the
+real hook command and MCP requests. It covers all runtimes, repetitions, a
+server killed before and during delivery or while a child opens, refused and
+repeated children, the output limits of the CLIs, ended parents, removed links
+and unfinished Korean input. `messages-inbox.test.ts` joins it with the inbox of the
+user. `messages-work.test.ts` runs delegated work with a real terminal owner and a
+stand-in CLI, container and account. `scripts/real-tests/messages-panel.mjs` mounts the panel
+in Chromium against such a server, and `messages-page.mjs` opens it in the page next
+to all other panels. The output limits come from the Claude Code
+documentation and the Codex source (December 2026). The changed hook, the first argument of an
+interactive child and the sub-agent hooks have not been run with the real CLIs.
+
+## Earlier check with the real CLIs
+
+This was measured with the hook before it confirmed deliveries.
 
 On 2026-12-21 two linked CCC terminals running Claude Code 2.1.353 and Codex
 0.174.0 sent distinct Korean messages in both directions via MCP. Each receiver

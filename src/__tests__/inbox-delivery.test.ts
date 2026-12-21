@@ -162,7 +162,7 @@ it("finished jobs and lost sessions become one notice each, and a helper is show
     let done: ((ok: boolean, text: string) => void) | undefined;
     const host = coordinator((_k,_p,_t,finish) => { done = finish; return () => {}; });
     const s = await server(undefined,host);
-    const job = host.registry.spawn(undefined,"codex","task");
+    const job = await host.registry.adopt(undefined,{provider:"codex",task:"task"});
     done!(false,"SECRET result");
     s.events.publish({type:"session.ended",project,session:job,data:{known:false}});
     await vi.waitFor(async () => expect(await s.list()).toHaveLength(1),{timeout:3000});
@@ -184,7 +184,7 @@ it("finished jobs and lost sessions become one notice each, and a helper is show
 it("a job whose end nobody saw is not told as a failure", async () => {
     let done: ((ok: boolean | undefined, text: string) => void) | undefined;
     const host = coordinator((_k,_p,_t,finish) => { done = finish; return () => {}; }), s = await server(undefined,host);
-    host.registry.spawn(undefined,"claude","task");
+    await host.registry.adopt(undefined,{provider:"claude",task:"task"});
     done!(undefined,"CCC lost track of this job.");
     expect(await s.list()).toMatchObject([{kind:"unknown",title:"Claude 작업의 결과를 확인하지 못했습니다",attention:true}]);
     expect(await s.call("inboxResult",{id:(await s.list())[0].id})).toEqual({result:"CCC lost track of this job."});
@@ -235,7 +235,7 @@ it("a question and the end of a job are stored before anyone hears about them", 
     const agent = host.registry.open("claude");
     host.registry.attention(agent,"input","Which branch?");
     expect(stored()).toBe(1); // no time passed: the server may end right here
-    host.registry.spawn(undefined,"codex","task");
+    await host.registry.adopt(undefined,{provider:"codex",task:"task"});
     done!(true,"ok");
     expect(stored()).toBe(2);
     expect(saves.filter(x => x.includes("completed"))[0]).toBe("open,completed:2");

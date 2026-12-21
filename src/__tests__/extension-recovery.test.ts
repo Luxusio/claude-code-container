@@ -567,7 +567,7 @@ it("starts sessions with a first input, several folders and its own runtime", as
     const claude = {...base,runtime:"claude",prompt:"/talos:develop A-1",checkouts:[more]}, own = {...base,runtime:"test.one/repl",environment:"test.one/box"};
     for (const request of [claude,own]) {
         expect(await run(s,"start",request)).toEqual({output:{id:"new"}});
-        expect(s.sessions.start).toHaveBeenLastCalledWith(expect.objectContaining(request));
+        expect(s.sessions.start).toHaveBeenLastCalledWith(expect.objectContaining(request === claude ? {...claude,prompt:{text:claude.prompt,mode:"terminal"}} : request));
     }
     for (const wrong of [{...claude,prompt:" "},{...claude,checkouts:["/etc"]},{...own,runtime:"../x"},{...claude,folder:"/"}]) expect(await run(s,"start",wrong)).toEqual({output:"invalid"});
 });

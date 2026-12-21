@@ -1,3 +1,4 @@
+import type { Registry } from "../../agent/application/registry.js";
 import type { Contributions, Contributed } from "@ccc/extension-sdk";
 
 /** What features offer each other. The named feature sets its own field while it is created. */
@@ -8,7 +9,46 @@ export interface Services {
     git?: GitService;
     inbox?: InboxService;
     automations?: AutomationService;
+    delegation?: DelegationService;
     environments?: EnvironmentService;
+}
+
+/** Work of a feature. It runs one task without a terminal and ends with an answer. */
+export interface Work {
+    /** A UUID. The same request never starts a second job, also after a server change. */
+    requestId: string;
+    project: string;
+    /** The folder it starts in. Default: the first one of the project. */
+    checkout?: string;
+    /** Further folders of the project it may use. Local only. */
+    checkouts?: string[];
+    /** Below `checkout`. */
+    folder?: string;
+    environment: "local" | "docker";
+    runtime: "claude" | "codex" | "antigravity";
+    /** Docker only, like `account`. Default there: the profile of the server. */
+    profile?: string;
+    account?: string;
+    /** Reaches the CLI unchanged, as one argument. Neither stored nor logged. */
+    prompt: string;
+}
+/** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
+ *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked. */
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; reason?: string }
+/** src/agent. Set by the server, which hosts the coordinators. */
+export interface DelegationService {
+    /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
+    registry(project: string): Registry | undefined;
+    /** Starts a job that no session asked for. Resolves once its process exists, or CCC gave up looking for it after some seconds. If it throws, nothing was
+     *  started and the same request may try again. A repetition of a started request returns the same session. */
+    start(work: Work): Promise<{session: string}>;
+    /** The session that a request started. For finding out what became of it after a crash. */
+    find(project: string, requestId: string): Promise<string | undefined>;
+    outcome(project: string, session: string): Promise<WorkOutcome>;
+    /** Resolves when the work is over. Another server may ask again. This server's end does not settle it, so give a signal. */
+    wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
+    /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. For `unknown` work: ends its process if it still runs, or throws. */
+    cancel(project: string, session: string): Promise<void>;
 }
 
 export interface EnvironmentChoice { environment: string; profile: string }
