@@ -43,7 +43,7 @@ export type SavedSession = Omit<Session, "result" | "subagents">;
 /** Reasons a request of an agent or the page was refused. The message tells an agent what to do. */
 export class AgentError extends Error {
     constructor(readonly code: "unknown-session" | "no-channel" | "not-linked" | "ended" | "conflict" | "inbox-full" | "invalid"
-        | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable", message: string) {
+        | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain", message: string) {
         super(message);
         this.name = "AgentError";
     }

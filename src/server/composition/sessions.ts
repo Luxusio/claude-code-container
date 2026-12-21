@@ -128,7 +128,7 @@ export function createSessions(ports: SessionPorts) {
         } catch (error) {
             // Without an answer the terminal may exist. Its key stays valid until its end is seen.
             if (error instanceof TerminalError && error.code === "unconfirmed") host.watch(id);
-            else host.coordinator.close(id);
+            else host.coordinator.close(id,"never");
             throw error;
         }
     }

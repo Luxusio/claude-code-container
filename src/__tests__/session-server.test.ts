@@ -83,10 +83,10 @@ it("the next coordinator continues keys, relations and jobs without storing any 
     expect((await post(port,"inbox",a.key)).status).toBe(403);
 });
 
-it("makes room for new agent sessions and does not call finished work lost", () => {
+it("makes room for new agent sessions and does not call finished work lost", async () => {
     const registry = createRegistry({id:randomUUID,now:() => 1,notify:vi.fn(),launch:() => vi.fn()});
     const parent = registry.open("claude");
-    const child = registry.spawn(parent,"codex","work");
+    const child = await registry.adopt(parent,{provider:"codex",task:"work"});
     registry.close(parent);
     for (let i=0;i<300;i++) registry.close(registry.open("claude"));
     // The finished parent of running work is kept, so the tree stays whole.

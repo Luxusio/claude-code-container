@@ -51,6 +51,11 @@ async function become(entry: string, folder: string) {
         if (await folderIsServed(root)) return;
         const jobs = delegatedJobs(owner,project,client);
         const saved = readCoordinator(project);
+        // An earlier version did not store where its agents run. What they may start depends on it.
+        if (saved?.sessions.some(s => !s.environment)) {
+            const known = new Map((await sessions.list(project)).sessions.map(s => [s.id,"environment" in s.refs ? s.refs.environment : undefined]));
+            for (const s of saved.sessions) s.environment ??= known.get(s.id) ?? (s.id in saved.external ? "docker" : undefined);
+        }
         let port = 0;
         /** A child works where its parent works. Without a parent it uses the project defaults. */
         async function place(parent?: string, wanted?: string) {
@@ -77,6 +82,7 @@ async function become(entry: string, folder: string) {
                 return (await sessions.start({project,checkout:checkout.id,...(folder ? {folder} : {}),environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,
                     prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
             },
+            place:async parent => (await place(parent)).environment,
             fact(fact: AgentFact) {
                 if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
                 else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
@@ -89,7 +95,7 @@ async function become(entry: string, folder: string) {
         });
         else await listen(0);
         port = (agents.server.address() as {port: number}).port;
-        const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session); });
+        const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session,end.known ? "closed" : "unknown"); });
         hosts.set(project,{coordinator:agents,port,root,watch});
         agents.save();
         // Terminals that ended while no server ran are closed now.

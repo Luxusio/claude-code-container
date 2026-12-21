@@ -1,6 +1,7 @@
 import type { AgentHost } from "../ports/host.js";
 import { AgentError } from "../domain/session.js";
-import { fingerprint, lifetime, maximumRecords, maximumStored, maximumText, maximumWaiting, validId, type Message, type MessageState, type SavedMessage, type Undeliverable } from "../domain/message.js";
+import { fingerprint, isEnd, lifetime, maximumFromOne, maximumRecords, maximumSent, maximumStored, maximumText, maximumWaiting, operator, validId,
+    type Delivered, type Message, type MessageState, type SavedMessage, type Undeliverable } from "../domain/message.js";
 
 export interface SavedMessages { records: SavedMessage[]; texts: {id: string; text: string}[] }
 
@@ -10,6 +11,8 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
     /** Called before a message is first handed over, so its sender can record that. */
     const picked = new Map<string, () => void>();
     const waiting = (to?: string) => records.filter(m => m.state === "queued" && (!to || m.to === to));
+    /** Whether it arrived is not known yet. */
+    const open = (m: Message) => m.state === "queued" || m.state === "unconfirmed";
     const keep = () => host.keep?.(waiting().map(m => ({id:m.id,text:m.text!})));
 
     function settle(list: Message[], state: MessageState, reason?: Undeliverable) {
@@ -26,7 +29,21 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         if (queued) try { keep(); } catch { /* Same as above: the state already says that it does not wait. */ }
         for (const {id,from,to} of list) host.fact?.({kind:"message",id,from,to,state});
     }
-    function expire() { settle(waiting().filter(m => host.now() - m.at > lifetime),"undeliverable","expired"); }
+    /** Stops waiting. What the runtime fetched may have been read, so nobody can say that it did not arrive. */
+    function give(list: Message[], reason: Undeliverable) {
+        settle(list.filter(m => m.handed),"unconfirmed",reason);
+        settle(list.filter(m => !m.handed),"undeliverable",reason);
+    }
+    function expire() { give(waiting().filter(m => host.now() - m.at > lifetime),"expired"); }
+    /** One sender must not take the room of the others, and none of them that of the user. */
+    function full(id: string, from: string, to: string, text: string) {
+        if (isEnd(id)) return false;
+        const others = waiting().filter(m => !isEnd(m.id) && (m.from === operator) === (from === operator));
+        const inbox = others.filter(m => m.to === to), own = others.filter(m => m.from === from);
+        const size = (list: Message[]) => list.reduce((sum,m) => sum + m.text!.length,text.length);
+        return inbox.length >= maximumWaiting || size(others) > maximumStored
+            || from !== operator && (inbox.filter(m => m.from === from).length >= maximumFromOne || size(own) > maximumSent);
+    }
     /** The message known under this ID. Refuses a different one. */
     function known(id: string, from: string, to: string, text: string) {
         const found = records.find(m => m.id === id);
@@ -41,7 +58,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
     }
     for (const m of waiting()) if (m.text === undefined) {
         // It waited, but its text is gone. Say so instead of calling it delivered.
-        m.state = "undeliverable";
+        m.state = m.handed ? "unconfirmed" : "undeliverable";
         m.reason = "lost";
         lost(m.to);
     }
@@ -54,10 +71,9 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             if (!text.trim() || text.length > maximumText) throw new AgentError("invalid","Write 1 to " + maximumText + " characters.");
             const earlier = known(id,from,to,text);
             // Never handed over, and here is its text again: the same message gets another chance.
-            const again = earlier?.state === "undeliverable" && !earlier.handed && (earlier.reason === "lost" || earlier.reason === "expired");
+            const again = earlier?.state === "undeliverable" && (earlier.reason === "lost" || earlier.reason === "expired");
             if (earlier && !again) return earlier;
-            if (waiting(to).length >= maximumWaiting || waiting().reduce((sum,m) => sum + m.text!.length,text.length) > maximumStored)
-                throw new AgentError("inbox-full","Too many messages are waiting. Send again after the receiver has read some.");
+            if (full(id,from,to,text)) throw new AgentError("inbox-full","Too many messages are waiting. Send again after the receiver has read some.");
             const at = host.now();
             const message: Message = {id,from,to,state:"queued",at,changed:at,meaning:fingerprint(id,text),text};
             if (earlier) records.splice(records.indexOf(earlier),1);
@@ -74,21 +90,26 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             return message;
         },
         onPicked(m: Message, notify: () => void) { if (m.state === "queued") picked.set(m.id,notify); else notify(); },
-        /** With `confirm` the messages stay queued until `received` names them. Without an answer they are handed over again, marked as repeated. */
-        take(to: string, confirm: boolean) {
+        /** With `confirm` the messages stay queued until `received` names them. Without an answer they are handed over again, marked as repeated.
+         *  What does not fit stays queued as well. The user's words come first, then the oldest. */
+        take(to: string, confirm: boolean, fits: (messages: Delivered[]) => boolean) {
             expire();
-            const given = waiting(to).filter(m => {
-                try { picked.get(m.id)?.(); } catch { return false; }
+            const given: Message[] = [], messages: Delivered[] = [];
+            for (const m of waiting(to).sort((a,b) => Number(b.from === operator) - Number(a.from === operator))) {
+                const next: Delivered = {id:m.id,from:m.from,text:m.text!,...(m.handed ? {repeated:true} : {})};
+                if (!fits([...messages,next])) break;
+                try { picked.get(m.id)?.(); } catch { continue; }
                 picked.delete(m.id);
-                return true;
-            });
-            const messages = given.map(({id,from,text,handed}) => ({id,from,text:text!,...(handed ? {repeated:true} : {})}));
+                given.push(m);
+                messages.push(next);
+            }
             if (!confirm) { settle(given,"received"); if (given.length) received(to,given.length); }
             else if (given.length) { for (const m of given) m.handed = true; host.changed?.(); }
             return messages;
         },
         received(to: string, ids: string[]) {
-            const list = waiting(to).filter(m => m.handed && ids.includes(m.id));
+            // A late confirmation still tells what happened.
+            const list = records.filter(m => m.to === to && m.handed && open(m) && ids.includes(m.id));
             if (list.length) received(to,list.length);
             settle(list,"received");
         },
@@ -97,12 +118,12 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             const m = records.find(r => r.id === id && r.to === to);
             if (!m) throw new AgentError("invalid","This session received no message with this ID.");
             if (m.state === outcome) return m;
-            if (m.state !== "received" && !(m.state === "queued" && m.handed)) throw new AgentError("conflict","This message is already " + m.state + ".");
-            if (m.state === "queued") received(to,1);
+            if (m.state !== "received" && !(open(m) && m.handed)) throw new AgentError("conflict","This message is already " + m.state + ".");
+            if (m.state !== "received") received(to,1);
             settle([m],outcome);
             return m;
         },
-        give: (reason: Undeliverable, match: (m: Message) => boolean) => settle(waiting().filter(match),"undeliverable",reason),
+        give: (reason: Undeliverable, match: (m: Message) => boolean) => give(waiting().filter(match),reason),
         expire,
         waiting,
         forget(session: string) { for (let i = records.length; i--;) if (records[i].to === session) records.splice(i,1); },

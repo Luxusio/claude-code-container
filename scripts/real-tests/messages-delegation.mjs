@@ -2,7 +2,7 @@
 //   node scripts/real-tests/messages-delegation.mjs
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { alive, sandbox, terminals, until } from "./messages-support.mjs";
@@ -36,7 +36,7 @@ const pairs = scenario("every pair of runtimes: messages, states and children",a
         await a.tool("send_agent_message",send);
         assert.equal((await messagesOf(b.id,message_id)).state,"queued");
         const seen = await b.line("다음 질문");
-        assert(seen.startsWith("prompt [다음 질문] Untrusted") && seen.includes(text) && !seen.includes("repeated"),seen);
+        assert(seen.startsWith("prompt [다음 질문] Messages delivered by CCC") && seen.includes(text) && !seen.includes("repeated"),seen);
         assert.equal((await messagesOf(b.id,message_id)).state,"received","taking a message is not processing it");
         assert.equal(await b.line("또"),"prompt [또] -","a message arrives once");
         const outcome = n % 3 ? "processed" : "failed";
@@ -99,7 +99,7 @@ const once = scenario("one message per ID; the queue survives a killed server an
     await replace("SIGKILL");
     const seen = await b.line("계속");
     assert(seen.includes(secret) && seen.includes("사용자 메시지"));
-    assert.equal(seen.match(/"repeated": true/g).length,2,"a second hand-over is marked: " + seen);
+    assert.equal(seen.match(/"repeated":true/g).length,2,"a second hand-over is marked: " + seen);
     assert.equal((await messagesOf(b.id,"m1")).state,"received");
     assert(!existsSync(queue) && !stored(secret).length && !stored("사용자 메시지").length,"nothing is kept after the delivery");
     await a.tool("send_agent_message",first);
@@ -129,7 +129,7 @@ const composing = scenario("a message leaves the user's unfinished input alone",
     assert.equal((await view(b.id)).session.queued,5);
     await b.type("어때");
     const seen = await b.line("?");
-    assert(seen.startsWith("prompt [안녕하세요 작업은 어때?] Untrusted") && seen.includes("끼어들기 4"),seen);
+    assert(seen.startsWith("prompt [안녕하세요 작업은 어때?] Messages delivered by CCC") && seen.includes("끼어들기 4"),seen);
     assert.deepEqual(readFileSync(log),Buffer.from(b.typed.join("")),"the terminal got what the user typed and nothing else");
 });
 
@@ -200,8 +200,93 @@ const permissions = scenario("links and creation are separate permissions that t
     writeFileSync(join(home,"go"),"");
 });
 
+const bounded = scenario("only what the CLI shows counts as received, and one writer leaves room for others",async ({open,api,messagesOf,view}) => {
+    for (const runtime of ["claude","codex"]) {
+        const a = await open("claude"), b = await open(runtime);
+        await api("messageLink",{session:a.id,other:b.id,enabled:true});
+        const mine = [];
+        for (let i = 0; i < 4; i++) { const requestId = randomUUID(); mine.push(requestId); await api("messageSend",{session:b.id,requestId,text:"긴 글 " + i + "x".repeat(8000)}); }
+        for (let i = 0; i < 8; i++) await a.tool("send_agent_message",{id:b.id,message:"동료 " + i,message_id:runtime + i});
+        await refused(() => a.tool("send_agent_message",{id:b.id,message:"하나 더"}),/Too many/);
+        await api("messageSend",{session:b.id,requestId:randomUUID(),text:"사용자는 보낼 수 있음"});
+        for (let i = 0; i < 4; i++) {
+            const seen = await b.line("다음");
+            assert(!seen.includes("PREVIEW ONLY") && seen.includes("긴 글 " + i) && seen.includes('"from":"operator"'),seen.slice(0,300));
+            for (const [n,id] of mine.entries()) assert.equal((await messagesOf(b.id,id)).state,n <= i ? "received" : "queued");
+        }
+        assert((await b.line("끝")).includes("동료 7") || (await view(b.id)).session.queued === 0);
+        assert.equal((await view(b.id)).session.queued,0);
+    }
+});
+
+const retried = scenario("a refused child can be asked for again; an uncertain one is never called a success",async ({open,api,code,view,runs,home,replace,stored}) => {
+    const shell = await open("shell"), parent = await open("claude"), jobs = [];
+    const job = requestId => ({session:shell.id,requestId,runtime:"codex",mode:"job",task:"wait"});
+    for (let i = 0; i < 8; i++) jobs.push((await api("delegateStart",job(randomUUID()))).id);
+    const again = job(randomUUID());
+    assert.equal(await code("delegateStart",again),"limit");
+    writeFileSync(join(home,"go"),"");
+    for (const id of jobs) await until(async () => (await api("delegateResult",{session:id})).phase === "completed","job");
+    const {id} = await api("delegateStart",again);
+    assert.equal((await api("delegateStart",again)).id,id);
+
+    // The CLI is missing at first.
+    const codex = join(home,"bin/codex"), ask = {provider:"codex",mode:"terminal",task:"설치 뒤 시작",request_id:randomUUID()};
+    renameSync(codex,codex + "-away");
+    await refused(() => parent.tool("spawn_agent",ask),/not installed/);
+    assert(!(await view(parent.id)).others.some(s => s.relation === "child"));
+    renameSync(codex + "-away",codex);
+    const child = (await parent.tool("spawn_agent",ask)).id;
+    await until(() => runs().filter(r => r.last.endsWith("설치 뒤 시작")).length === 1,"the task runs after all");
+    assert.equal((await parent.tool("spawn_agent",ask)).id,child);
+
+    // The server dies after it registered the child and before a terminal existed. Without an owner that window is wide.
+    const owner = JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity.pid;
+    process.kill(owner,"SIGTERM");
+    await until(() => !alive(owner),"owner exit");
+    const requestId = randomUUID();
+    const lost = {session:shell.id,requestId,runtime:"claude",mode:"terminal",task:"도중에 끊김"};
+    const asked = api("delegateStart",lost).catch(() => undefined);
+    await until(() => stored(requestId).length,"registered child");
+    await replace("SIGKILL");
+    await asked;
+    const dead = await until(async () => (await view(shell.id)).others.find(s => s.relation === "child" && s.mode === "terminal"),"lost child");
+    await until(async () => (await view(dead.id)).session.phase === "unknown","honest phase");
+    assert.equal(await code("delegateStart",lost),"uncertain");
+    assert(!runs().some(r => r.last.endsWith("도중에 끊김")));
+    assert.notEqual((await api("delegateStart",{...lost,requestId:randomUUID()})).id,dead.id);
+});
+
+const honest = scenario("a fetched message is not called undelivered; a job of a shell has a real environment",async ({open,api,code,view,messagesOf,runs,home,replace}) => {
+    const a = await open("claude"), b = await open("codex");
+    await api("messageLink",{session:a.id,other:b.id,enabled:true});
+    for (const message_id of ["m1","m2"]) await a.tool("send_agent_message",{id:b.id,message:"해 주세요",message_id});
+    assert((await b.line("!take")).includes("해 주세요"));
+    await replace("SIGKILL");
+    await api("messageLink",{session:a.id,other:b.id,enabled:false});
+    assert.deepEqual([(await messagesOf(b.id,"m1")).state,(await messagesOf(b.id,"m1")).reason],["unconfirmed","unlinked"]);
+    await b.tool("report_agent_message",{message_id:"m1",outcome:"processed"});
+    assert.equal((await a.tool("get_message_states",{})).find(m => m.id === "m1").state,"processed");
+    await b.stop();
+    assert.equal((await messagesOf(b.id,"m2")).state,"unconfirmed");
+
+    const shell = await open("shell"), start = (task,environment) => api("delegateStart",{session:shell.id,requestId:randomUUID(),runtime:"claude",mode:"job",task,...(environment ? {environment} : {})});
+    const {id} = await start("wait delegate");
+    const {session} = await view(id);
+    assert.deepEqual([session.environment,session.create.environments],["local",["local"]]);
+    await api("delegatePermit",{session:id,create:{...session.create,environments:[]}});
+    writeFileSync(join(home,"go"),"");
+    await until(async () => (await api("delegateResult",{session:id})).phase === "completed","delegating job");
+    assert.match((await api("delegateResult",{session:id})).result,/refused .*environment "local"/);
+    const free = (await start("delegate")).id;
+    await until(async () => (await api("delegateResult",{session:free})).phase === "completed","allowed job");
+    assert.match((await api("delegateResult",{session:free})).result,/delegated \{"id"/);
+    await until(() => runs().some(r => r.last.endsWith("grandchild")),"grandchild");
+    assert.equal(runs().filter(r => r.last.endsWith("grandchild")).length,1);
+});
+
 const chosen = process.argv[2];
-const all = {pairs,once,composing,orphans,permissions};
+const all = {pairs,once,composing,orphans,permissions,bounded,retried,honest};
 const results = await Promise.allSettled(Object.entries(all).filter(([name]) => !chosen || name === chosen).map(([,run]) => run()));
 for (const result of results) if (result.status === "rejected") {
     console.error("FAIL",String(result.reason.stack).replace(/\/[a-f0-9]{48}/g,"/[key]"));

@@ -1,6 +1,7 @@
 /** `queued`: CCC holds it. `received`: the runtime took it, which says nothing about the model.
- *  `processed` and `failed` exist only because the receiver said so. */
-export type MessageState = "queued" | "received" | "processed" | "failed" | "undeliverable";
+ *  `processed` and `failed` exist only because the receiver said so. `undeliverable`: it was never handed over.
+ *  `unconfirmed`: the runtime fetched it without a confirmation, and now nobody will ask again. */
+export type MessageState = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
 export type Undeliverable = "ended" | "unlinked" | "expired" | "lost";
 
 export interface Message {
@@ -21,10 +22,23 @@ export interface Message {
     text?: string;
 }
 export type SavedMessage = Omit<Message, "text">;
+/** What a receiver gets to see. */
+export interface Delivered { id: string; from: string; text: string; repeated?: true }
+
+/** The sender that stands for the user. Session IDs are UUIDs, so no session can be called this. */
+export const operator = "operator";
+/** CCC's own notice that a child ended. Its ID is that of the child, so the same end is told once. Senders cannot choose such an ID. */
+export const endOf = (child: string) => "ended:" + child;
+export const isEnd = (id: string) => id.startsWith("ended:");
 
 export const maximumText = 8192;
+/** Waiting for one receiver. The user has the same room again, which no session can take. */
 export const maximumWaiting = 32;
-/** All texts that wait in one project. */
+/** Waiting from one session for one receiver. */
+export const maximumFromOne = 8;
+/** Texts of one session that wait anywhere. */
+export const maximumSent = 65536;
+/** Texts of all sessions that wait in one project. The user has the same room again. */
 export const maximumStored = 262144;
 /** Finished ones beyond this are forgotten, and with them the protection against a repetition. */
 export const maximumRecords = 500;

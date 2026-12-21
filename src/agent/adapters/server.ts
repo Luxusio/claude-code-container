@@ -5,6 +5,7 @@ import { AgentError, type Provider, type SavedSession } from "../domain/session.
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
+import { fitsContext, promptContext } from "./native.js";
 import { agentTools, send } from "./rpc.js";
 
 const secret = () => randomBytes(32).toString("hex");
@@ -24,7 +25,7 @@ const savedState = z.object({
         job:z.boolean().optional(),lost:z.int().optional(),unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
         request:z.object({id:z.string(),meaning:z.string()}).optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
-    messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable"]),
+    messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
         reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),
     /** Terminals the user opened with `ccc agent open`. null: an older client that did not say. */
     external:z.record(z.uuid(),clientProcess.nullable()),
@@ -41,7 +42,7 @@ export interface Continuity {
 }
 
 /** What the server around a coordinator offers. */
-export interface Surroundings { terminal?(request: TerminalRequest): Promise<string>; fact?(fact: AgentFact): void }
+export interface Surroundings { terminal?(request: TerminalRequest): Promise<string>; place?(parent?: string): Promise<string>; fact?(fact: AgentFact): void }
 
 export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, around: Surroundings = {}) {
     const admin = secret();
@@ -91,8 +92,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     // Texts do not outlive their time, even if nobody asks.
     const housekeeping = setInterval(registry.expire, 600000);
     housekeeping.unref();
-    function close(id: string) {
-        registry.close(id);
+    function close(id: string, end?: "closed" | "never" | "unknown") {
+        registry.close(id, end);
         revoke(id);
         external.delete(id);
         save();
@@ -123,7 +124,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 await agentTools(registry, caller, req, res, data, save);
                 return save();
             }
-            if (caller && req.url === "/inbox") return reply(registry.inbox(caller, data?.confirm === true));
+            if (caller && req.url === "/inbox") {
+                const {messages, left} = registry.inbox(caller, data?.confirm === true, (list, provider) => fitsContext(provider, promptContext(list, 99)));
+                // The hook of an agent that an earlier version started expects only the messages.
+                return reply(data?.confirm === true ? {context: promptContext(messages, left), ids: messages.map(m => m.id)} : messages);
+            }
             if (caller && req.url === "/received") {
                 registry.received(caller, z.array(z.string()).max(64).parse(data.ids));
                 return reply({});
@@ -166,7 +171,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                         close(id);
                         return reply({closed: true});
                     }
-                    case "/spawn": return reply({id: registry.spawn(undefined, data.provider, data.text)});
+                    case "/spawn": return reply({id: await registry.adopt(undefined, {provider: data.provider, task: data.text})});
                     case "/link":
                     case "/unlink":
                         registry.link(data.id, data.peer, req.url === "/link");

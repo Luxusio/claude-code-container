@@ -32,6 +32,7 @@ if(job)(async()=>{
  if(task.startsWith("wait"))while(!fs.existsSync(HOME+"/go"))await new Promise(r=>setTimeout(r,50));
  if(task.includes("report")){const {self,sessions}=JSON.parse(await call("list_child_agents",{}));const parent=sessions.find(s=>s.id===self).parent;
   text+=" | "+await call("send_agent_message",{id:parent,message:"보고: "+self})+" | "+await call("notify_operator",{kind:"input",text:"부모가 끝났습니다. 계속할까요?"})}
+ if(task.endsWith("delegate"))text+=" | delegated "+await call("spawn_agent",{provider:"codex",task:"grandchild"});
  console.log("setup chatter");
  console.log(JSON.stringify(name==="claude"?{type:"result",result:text}:name==="codex"?{type:"item.completed",item:{type:"agent_message",text}}:{response:text}));
 })();
@@ -47,7 +48,10 @@ else{
    if(text==="!helper"){await shell(settings.hooks.SubagentStart[0].hooks[0].command,JSON.stringify({hook_event_name:"SubagentStart",agent_id:"h1",agent_type:"Explore"}));return out("helper")}
    if(text[0]==="!"){const [,tool,input]=/^!(\\w+) (.*)$/s.exec(text);return out(tool+" "+await call(tool,JSON.parse(input)))}
    const context=hook?await shell(hook):"";
-   out("prompt ["+text+"] "+(context?JSON.parse(context).hookSpecificOutput.additionalContext:"-"));
+   const shown=context?JSON.parse(context).hookSpecificOutput.additionalContext:"-";
+   // The model sees only a preview of what exceeds the limit of its CLI.
+   const cut=name==="codex"?Buffer.byteLength(shown)>10000:shown.length>10000;
+   out("prompt ["+text+"] "+(cut?"PREVIEW ONLY "+shown.slice(0,2000):shown));
   }catch(e){out("error "+e.message)}
  });
 }`;

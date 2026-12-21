@@ -71,11 +71,24 @@ remembers the last 500 messages of a project. Older IDs are no longer protected.
 | queued | CCC holds the message and stored it |
 | received | the hook printed it for the CLI and confirmed that, or the MCP answer was written completely |
 | processed, failed | the receiver said so with `report_agent_message` |
-| undeliverable | the session ended, the link was removed, three days passed, or the text was lost |
+| undeliverable | it was never handed over: the session ended, the link was removed, three days passed, or the text was lost |
+| unconfirmed | one of these happened after the runtime had fetched it. Nobody knows whether it was read |
 
 Received does not mean that the model read or followed the message. If the
 runtime fetched a message but the confirmation is missing, it stays queued and
-the next delivery carries `repeated: true`.
+the next delivery carries `repeated: true`. A late confirmation or a report of
+the receiver still settles an unconfirmed message.
+
+The CLIs show the model only a preview of long hook output: Claude Code above
+10,000 characters, Codex above 2,500 tokens of four bytes. One delivery
+therefore stays below 9,800 characters or bytes. The user's messages come first,
+then the oldest. The rest stays queued, and the text asks the model to call
+`read_agent_inbox`, which returns long messages one at a time. A long message
+that does not fit the hook at all, such as more than about 3,000 Korean
+characters for Codex, reaches the model only this way.
+
+The delivered text says that CCC sets `from`, that `operator` is the user, and
+that every other sender is untrusted.
 
 Nothing is ever typed into a terminal. `ccc agent open` rings the bell. The page
 gets a `message.changed` event with IDs and the state, without text. A message
@@ -87,8 +100,12 @@ A message that was reported as queued must not vanish when the server is
 updated. Its text is therefore stored in
 `~/.ccc/server/messages/<project>.json`, readable by the user only, and removed
 from there when it is received or can no longer arrive. The file is deleted when
-nothing waits. Limits: 8,192 characters per message, 32 waiting messages per
-session, 262,144 characters per project, three days (a weekend). The limit in
+nothing waits. Limits: 8,192 characters per message and three days (a weekend).
+For one receiver, 8 messages of one session and 32 of all sessions can wait. One
+session can have 65,536 waiting characters, all sessions of a project 262,144.
+The user has separate room of 32 messages per receiver and 262,144 characters,
+so no session can block an answer. CCC's notice that a child ended always fits.
+Message IDs that start with `ended:` are reserved for it. The limit in
 time is applied by a running server. States, IDs and a checksum stay in the
 coordinator state without the text. The page shows delivered texts only while
 the server that delivered them runs. Tasks and results are not stored.
@@ -103,10 +120,13 @@ Two separate permissions, both shown and changed in the panel:
 - Creating: on or off, generations below (at most 3), children at the same time
   (at most 8, initially 3), runtimes and environments. Initially a session may
   only use its own environment, so an agent in a container cannot start a child
-  outside of it unless the user allows that.
+  outside of it unless the user allows that. The environment of a child is
+  determined before it is registered, also below a shell. If it is not known,
+  the session may not create anything.
 
 A child never gets more than its parent. Reducing a permission reduces all
-sessions below at once. Running sessions continue. The user is not bound by
+sessions below at once. Raising it again does not widen existing children.
+Running sessions continue. The user is not bound by
 these limits, only by eight active children per project.
 
 A link gives no access to results or cancelling. Only the parent and the user
@@ -117,7 +137,10 @@ have that.
 `spawn_agent` starts a one-shot job or, with `mode: terminal`, an interactive
 session that the user can open. A terminal gets its task as the first argument
 of the CLI. Antigravity supports jobs only. `request_id` makes a repeated call
-return the first child. Children run in the terminal owner. They survive the end
+return the first child. A refused request started nothing and can be repeated
+with the same ID. If the server ended while a terminal was being opened and the
+terminal owner does not know it, the child is `unknown`, the parent is told, and
+a repetition is refused until the caller chooses a new ID. Children run in the terminal owner. They survive the end
 of their parent and of the server and keep their place in the tree. A message to
 an ended parent is refused with a hint to use `notify_operator`, and the result
 of a job stays available to the user.
@@ -138,9 +161,11 @@ bypass. The host leaves persistent Codex hook trust unchanged.
 rules, HTTP, MCP and the hook. `scripts/real-tests/messages-delegation.mjs` uses
 a real server, owner and PTYs, and stand-ins for the provider CLIs that run the
 real hook command and MCP requests. It covers all runtimes, repetitions, a
-server killed before and during delivery, ended parents, removed links and
-unfinished Korean input. `scripts/real-tests/messages-panel.mjs` mounts the panel
-in Chromium against such a server. The changed hook, the first argument of an
+server killed before and during delivery or while a child opens, refused and
+repeated children, the output limits of the CLIs, ended parents, removed links
+and unfinished Korean input. `scripts/real-tests/messages-panel.mjs` mounts the panel
+in Chromium against such a server. The output limits come from the Claude Code
+documentation and the Codex source (December 2026). The changed hook, the first argument of an
 interactive child and the sub-agent hooks have not been run with the real CLIs.
 
 ## Earlier check with the real CLIs

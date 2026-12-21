@@ -13,6 +13,8 @@ export interface AgentHost {
     id(): string;
     now(): number;
     launch(id: string, provider: Provider, prompt: string, finish: Finish, parent?: string, environment?: string): () => void;
+    /** Where work without a stated environment runs, for a parent that is not registered here, such as a shell. */
+    place?(parent?: string): Promise<string>;
     /** Follow a job that an earlier server launched. */
     resume?(id: string, provider: Provider, finish: Finish): () => void;
     /** Opens a terminal and returns its session, which is registered by then. */

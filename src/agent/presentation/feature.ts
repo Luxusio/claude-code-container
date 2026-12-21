@@ -23,6 +23,7 @@ const explained: Record<AgentError["code"],string> = {
     "not-owner":"실행 중인 작업이 아닙니다.",
     unsupported:"Antigravity는 대화형 자식으로 작업을 받을 수 없습니다. ‘한 번 실행’을 선택하세요.",
     unavailable:"메시지를 저장하지 못해 보내지 않았습니다. 디스크 공간을 확인하세요.",
+    uncertain:"지난 요청으로 자식 세션이 열렸는지 확인할 수 없습니다. 목록과 바뀐 파일을 확인하세요. 다시 만들면 새 자식이 시작됩니다.",
 };
 async function plain<T>(run: () => T | Promise<T>): Promise<T> {
     try { return await run(); }
@@ -30,7 +31,7 @@ async function plain<T>(run: () => T | Promise<T>): Promise<T> {
 }
 
 /** Messages, links, permissions and children of the sessions of one project. The user acts here, so links and limits of a session do not bind these requests. */
-export const createMessageFeature: FeatureFactory = ({services,sessions,operations}) => {
+export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
     function registry(id: string): Registry {
         const found = services.delegation?.registry(id);
         if (!found) throw new ServerError("older-server","이 프로젝트의 메시지를 맡은 서버가 없습니다. 이전 버전의 CCC 서버를 종료하거나 폴더 연결을 확인하세요.");
@@ -63,15 +64,13 @@ export const createMessageFeature: FeatureFactory = ({services,sessions,operatio
         })),
         messageLink:action(z.strictObject({...session,other:z.uuid(),enabled:z.boolean()}),({project,session:id,other,enabled}) => plain(() => { registry(project).link(id,other,enabled); })),
         delegatePermit:action(z.strictObject({...session,create:createPermission}),({project,session:id,create}) => plain(() => { registry(project).permit(id,create); })),
+        /** The registry recognises a repeated request, also after a server change. A refusal is not recorded: nothing was started, and the reason may be gone. */
         delegateStart:action(z.strictObject({...session,requestId:z.uuid(),runtime:z.enum(["claude","codex","antigravity"]),mode:z.enum(["job","terminal"]),environment:z.enum(["local","docker"]).optional(),task:text}),
-            async ({project,session:parent,requestId,runtime,mode,environment,task}) => {
+            ({project,session:parent,requestId,runtime,mode,environment,task}) => plain(async () => {
                 const agents = registry(project);
                 if (!(await sessions.list(project)).sessions.some(s => s.id === parent)) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
-                const start = {provider:runtime as Provider,task,mode,environment,request:requestId};
-                return operations.run(requestId,["delegate",project,parent,runtime,mode,environment ?? ""].join(":"),() => plain(async () => ({id:await agents.adopt(parent,start)})),
-                    // The registry recognises the request itself and returns the child it already started.
-                    async () => "not-done");
-            }),
+                return {id:await agents.adopt(parent,{provider:runtime as Provider,task,mode,environment,request:requestId})};
+            })),
         delegateResult:action(z.strictObject(session),({project,session:id}) => plain(() => { const {phase,result} = registry(project).result(undefined,id); return {phase,...(result === undefined ? {} : {result})}; })),
         delegateCancel:action(z.strictObject(session),({project,session:id}) => plain(() => { registry(project).cancel(undefined,id); })),
     }};
