@@ -4,7 +4,7 @@ import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { claimContainer, preparedContainer } from "../adapters/environments.js";
+import { claimContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
@@ -56,16 +56,15 @@ export function delegation(ports: DelegationPorts) {
             const beginning = work && begin(session);
             return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async () => {
                 const {environment,profile,checkout,cwd,folder,others,inherited} = await place(project,parent,wanted,work);
-                const named = profile === "default" ? undefined : profile;
                 if (work?.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = environment === "docker" && (inherited || work !== undefined);
-                if (joins) (ports.container ?? preparedContainer)(cwd,cwd,named);
+                const prepared = joins ? agentContainer({provider,cwd,profile},ports.container) : undefined;
                 if (environment === "docker") account = await ports.accounts()?.assign({session,profile,runtime:provider,account:work?.account});
-                const container = joins ? agentContainer({provider,cwd,profile,account},ports.container) : undefined;
+                const container = prepared === "routed" && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
                 checkouts = [checkout.id,...others.map(o => o.checkout.id)];
                 // The command would stop a container that nobody else uses.
-                if (joins) protect = pid => { (ports.claim ?? claimContainer)(cwd,named,pid,session).catch(() => undefined); };
+                if (joins) protect = pid => { (ports.claim ?? claimContainer)(cwd,profile === "default" ? undefined : profile,pid,session).catch(() => undefined); };
                 return {size:{cols:80,rows:24},label:"Task",...(request?.id ? {requestId:request.id} : {}),
                     refs:{checkouts,cwdRef:checkout.id,...(folder ? {folder} : {}),environment,profile,runtime:provider,...(parent ? {parent} : {})},
                     command:agentCommand({environment,provider,cwd,profile,port:port(),key,...(work ? {prompt:{text:task,mode:"job"}} : {task}),folders:others.map(o => o.cwd),entry,account,container})};
