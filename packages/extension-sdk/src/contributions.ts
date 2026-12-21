@@ -31,7 +31,7 @@ export interface AutomationStep {
     /** After a lost response: what really happened. Undefined means nobody can tell, so the run waits for the user. */
     reconcile?(input: unknown, context: StepContext): Promise<StepResult | "not-done" | undefined>;
     /** The user cancelled or paused the run. Take back what this step queued elsewhere, so that it does not start later.
-     *  Leave alone what has already started. May be called again, and after a pause the step runs again. */
+     *  Leave alone what has already started. May be called while `execute` still works, and again. After a pause the step runs again. */
     cancel?(input: unknown, context: StepContext): Promise<void>;
 }
 export interface AutomationTrigger {

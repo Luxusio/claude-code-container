@@ -88,6 +88,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed();
         for (const {before,after} of changes) try {
             const r = after ?? before!, key = "integration:" + r.id, project = r.plan?.project;
+            // Runs of automations that wait for this issue look again.
+            if (after && after.state !== before?.state && after.state !== "waiting" && after.state !== "starting")
+                events.publish({type:"integration.issue",...(project ? {project} : {}),data:{id:after.id,issue:after.key,state:after.state}});
             if (after && needsUser(after)) {
                 if (before?.state !== after.state || before.reason !== after.reason || before.text !== after.text)
                     services.inbox?.raise({key,kind:after.state === "failed" ? "failed" : "question",title:after.key + (after.state === "failed" ? " 시작 실패" : " 시작 대기"),

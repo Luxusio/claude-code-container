@@ -72,6 +72,8 @@ export interface Activity {
     tries: number;
     waits: number;
     wait?: Wait;
+    /** The wait for which the run gave its place away, until the step runs again. */
+    gave?: Wait;
     raised?: boolean;
     withdrawn?: boolean;
     /** Question of the limit it waits for, also while it looks again. */
@@ -145,7 +147,7 @@ function apply(run: Run, fact: Fact) {
     }
     if (!a) return;
     switch (fact.type) {
-        case "again": a.state = "started"; a.tries++; a.attempts.push({at:fact.at}); return;
+        case "again": a.state = "started"; a.tries++; a.attempts.push({at:fact.at}); a.gave = undefined; a.withdrawn = false; return;
         case "finished": a.state = "done"; a.output = fact.output; a.how = fact.how; a.note = fact.note; a.wait = undefined; a.limited = undefined; close("finished"); return;
         case "targets": a.targets = fact.targets; return;
         case "withdrawn": a.withdrawn = true; return;
@@ -161,7 +163,7 @@ function apply(run: Run, fact: Fact) {
             return;
         case "woken":
             // Somebody else may have its place now.
-            if (a.wait?.yields) run.admitted = false;
+            if (a.wait?.yields) { run.admitted = false; a.gave = a.wait; }
             a.state = "ready"; a.wait = undefined; a.withdrawn = false; return;
         case "retry":
             run.retried = true;

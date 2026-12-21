@@ -82,7 +82,8 @@ export interface IssueRecord {
     /** One mapped name that stands for several commits, and the exact names to choose from. */
     bases?: {base: string; choices: string[]};
     session?: string;
-    /** The automation that queued it was cancelled or paused. It is `dismissed` until an automation asks again. */
+    /** The automation that wanted it was cancelled or paused, or first needs a place of its own. It is `dismissed` until an automation asks again.
+     *  With `starting`: the start that is under way ends without a session. */
     withdrawn?: boolean;
 }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";

@@ -16,6 +16,8 @@ const described = (error: unknown) => {
     const text = details === undefined ? undefined : JSON.stringify(details);
     return {...(text && text.length < 4096 ? {details:JSON.parse(text) as Json} : {}),code:typeof code === "string" ? code : "failed",message:String(message ?? "알 수 없는 오류").slice(0,1000)};
 };
+/** Another step may have taken the process of the extension down. Reading once more is safe. */
+const interrupted = (error: unknown) => ["unconfirmed","crashed"].includes(described(error).code);
 const output = (value: unknown): Json => {
     let text: string;
     try { text = JSON.stringify(value ?? {}); } catch { throw new AutomationError("output","단계 결과를 저장할 수 없습니다."); }
@@ -110,13 +112,15 @@ export function createEngine(ports: EnginePorts) {
         if (!run || !(run.paused && !run.ended) && run.ended?.outcome !== "cancelled") { owed.delete(id); return; }
         try {
             for (const a of Object.values(run.activities)) {
-                // A pause keeps questions open. An answer may arrive meanwhile.
-                const waits = a.state === "waiting" ? !!run.ended || !asks(a.wait) : ready && !!run.ended && (a.state === "started" || a.state === "ready");
+                // A pause keeps questions open. An answer may arrive meanwhile. A step that is at work finishes.
+                const waits = a.state === "waiting" ? !!run.ended || !asks(a.wait) : a.state === "ready" ? !!run.ended || a.waits > 0 && !a.answer : a.state === "started" && !!run.ended;
                 const operation = waits && !a.withdrawn && !isControl(a.operation) ? ports.operation(a.operation,run.revisions) : undefined;
                 if (!operation?.cancel) continue;
                 await operation.cancel(a.input,call(run,a.path,operation,a.requestId,ports.aborter().signal));
                 // The other side may have stopped with this server. The next one asks again.
                 if (closing) return;
+                // It may still queue something before it notices, so it is asked once more when it has ended.
+                if (a.state === "started" && !ready) continue;
                 change(id,r => (r.paused || r.ended) && r.activities[a.path]?.state === a.state ? [{type:"withdrawn",path:a.path}] : undefined);
             }
             owed.delete(id);
@@ -180,8 +184,13 @@ export function createEngine(ports: EnginePorts) {
         /** What really happened under a request ID. Undefined: nobody can tell. */
         const reality = async (requestId: string) => {
             if (!operation.reconcile) return undefined;
-            try { return await interruptible(operation.reconcile(a.input,call(run,path,operation,requestId,signal,a.answer)),signal); }
-            catch (error) { if (error instanceof Suspended) throw error; ports.report(error); return undefined; }
+            for (let tries = 1;; tries++) try { return await interruptible(operation.reconcile(a.input,call(run,path,operation,requestId,signal,a.answer)),signal); }
+            catch (error) {
+                if (error instanceof Suspended) throw error;
+                if (interrupted(error) && tries < maxTries) continue;
+                ports.report(error);
+                return undefined;
+            }
         };
         const write = operation.effect === "write";
         /** A folder that only the result names is noted afterwards. It is history, so a failure to read it changes nothing. */
@@ -212,14 +221,13 @@ export function createEngine(ports: EnginePorts) {
             let result: StepOutcome;
             try { result = await interruptible(work,signal); }
             catch (error) {
-                // The user cancelled it, and it may still queue something before it notices.
                 if (signal.aborted && operation.cancel) void work.then(() => undefined,() => undefined).then(() => closing ? undefined : takeBack(id,true));
                 // While this server ends, an error may only say that its helpers ended first.
                 if (error instanceof Suspended || closing || signal.aborted) throw new Suspended();
                 // The effect of a write may exist. Look before anything is said or repeated.
                 if (operation.effect === "read") {
-                    // Nothing changed outside. Another step may have taken the process of the extension down.
-                    if (["unconfirmed","crashed"].includes(described(error).code) && a.tries < maxTries) { how = "recover"; continue; }
+                    // Nothing changed outside.
+                    if (interrupted(error) && a.tries < maxTries) { how = "recover"; continue; }
                     return fail(id,path,error,a.operation);
                 }
                 if (described(error).code !== "unconfirmed") {
@@ -426,15 +434,20 @@ export function createEngine(ports: EnginePorts) {
             if (created) { ports.changed(runs.read(id)!); admit(fact.rule); }
             return created;
         },
-        /** Something happened outside. Runs that wait for it look again. */
-        event(concerns: (wait: Wait) => boolean) {
+        /** Something happened outside. Runs that wait for it look again. A paused run does that when it goes on.
+         *  `done`: what they wait for exists already, so a run needs no place to take note of it. */
+        event(concerns: (wait: Wait) => boolean, done = false) {
             events++;
             heard.push(concerns);
             if (heard.length > maxHeard) heard.shift();
-            for (const run of runs.open()) for (const a of Object.values(run.activities))
-                if (a.state === "waiting" && (a.wait!.reason === "event" || a.wait!.reason === "limit") && concerns(a.wait!)) {
-                    proceed(change(run.id,r => r.activities[a.path].wait?.id === a.wait!.id ? [{type:"woken",path:a.path}] : undefined));
-                }
+            for (const run of runs.open()) if (!run.paused) for (const a of Object.values(run.activities)) {
+                const wait = a.state === "waiting" && !asks(a.wait) ? a.wait : done && a.state === "ready" && !run.admitted ? a.gave : undefined;
+                if (wait && concerns(wait)) proceed(change(run.id,r => {
+                    const {state,wait:now,gave} = r.activities[a.path];
+                    if (r.ended || r.paused || state !== a.state || (now ?? gave)?.id !== wait.id) return undefined;
+                    return [...(state === "waiting" ? [{type:"woken" as const,path:a.path}] : []),...(done && wait.yields ? [{type:"admitted" as const}] : [])];
+                }));
+            }
         },
         answer(id: string, wait: string, answer: {choice?: string; text?: string}) {
             found(id);

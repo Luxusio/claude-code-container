@@ -8,6 +8,8 @@ const soon = 60000, later = 5 * 60000;
 const meaning = (value: unknown) => JSON.stringify(value,(_key,v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a],[b]) => a < b ? -1 : 1)) : v);
 /** `origin/develop`, `refs/heads/develop` and `develop` name the same line of work. */
 const line = (base: string | undefined) => base && (targetBranch(base,[]) ?? base).replace(/^origin\//,"");
+/** Only an automation wants this issue, and it waits for the user. Its run let others go first, so it is started again only when the run has a place. */
+const held = (r: IssueRecord) => r.origin === "auto" && !r.watch && (r.reason === "mapping" || r.reason === "copy");
 const place = (r: PlannedRepository) => r.mode === "shared" ? "연결된 폴더" : line(r.base) ?? "";
 /** `auto` is a step of an automation. It may try a failed issue again, a watch may not. */
 interface Ask { connection: string; issue: Issue; asked?: "manual" | "auto" | "watch"; watch?: string; choice?: CopyChoice }
@@ -48,6 +50,8 @@ export function createStarter(ports: StartPorts) {
         if (changes.length) ports.changed(changes);
     }
     function save(record: IssueRecord) { write([record]); return record; }
+    /** Out of the queue until an automation asks again. Its folders stay for then. */
+    const release = ({reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,...rest}: IssueRecord) => save({...rest,state:"dismissed",withdrawn:true});
     async function mainSessions(more: string[] = []) {
         const projects = new Map<string,Awaited<ReturnType<StartPorts["sessions"]>>>();
         for (const project of new Set([...more,...records.read().flatMap(r => r.state === "started" && r.plan ? [r.plan.project] : [])])) projects.set(project,await ports.sessions(project));
@@ -64,7 +68,7 @@ export function createStarter(ports: StartPorts) {
                 if (!known) throw new IntegrationError("in-use","열린 세션을 지금 확인할 수 없습니다. 잠시 뒤 다시 시도하세요.");
                 const found = known.find(s => s.requestId === record.startId && s.state !== "ended");
                 if (!found) return undefined;
-                const {reason:_reason,text:_text,until:_until,...rest} = record;
+                const {reason:_reason,text:_text,until:_until,withdrawn:_withdrawn,...rest} = record;
                 return {...rest,state:"started" as const,session:found.id};
             },
         };
@@ -81,7 +85,11 @@ export function createStarter(ports: StartPorts) {
         const rooms = new Map<string,ReturnType<StartPorts["capacity"]>>();
         async function judge({connection,issue,asked,watch,choice:chosen}: Ask, id: string): Promise<IssueRecord> {
             const old = all.get(id);
-            if (old?.state === "starting") return old;
+            if (old?.state === "starting") {
+                // From now on the user wants it too, whatever happens to the automation.
+                const {withdrawn:_withdrawn,...mine} = old;
+                return asked === "manual" ? {...mine,origin:"manual"} : old;
+            }
             if (old && old.state !== "waiting" && asked !== "manual" && !(asked === "auto" && (old.state === "failed" || old.withdrawn))) return old;
             if (old?.state === "started" && sessions.of(old) !== "ended") return old;
             const begun = lost(old) && sessions.begun(old!);
@@ -139,34 +147,50 @@ export function createStarter(ports: StartPorts) {
         flights.set(record.id,flight);
         return flight;
     }
-    async function carryOut({reason:_reason,text:_text,until:_until,...record}: IssueRecord): Promise<IssueRecord> {
+    async function carryOut({reason,text:_text,until:_until,withdrawn:_withdrawn,...record}: IssueRecord): Promise<IssueRecord> {
         const plan = record.plan!, branch = issueBranch(record.key,record.copy);
         let current: IssueRecord = record;
+        /** The automation may take it back while this works, and the user may ask for it. Both are only in the stored record. */
+        const wanted = () => { const {origin,withdrawn}: IssueRecord = one(record.id) ?? record; return {origin,withdrawn:!!withdrawn}; };
+        function keep(next: IssueRecord) {
+            const {origin,withdrawn} = wanted();
+            if (withdrawn && (next.state === "waiting" || next.state === "failed")) return release({...next,origin});
+            return save({...next,origin,...(withdrawn && next.state === "starting" ? {withdrawn} : {})});
+        }
         try {
+            if (wanted().withdrawn && !ports.ended()) {
+                if (reason !== "unconfirmed") return keep({...current,state:"waiting"});
+                const sessions = await mainSessions([plan.project]);
+                let begun: IssueRecord | undefined;
+                try { begun = sessions.begun(current); } catch { throw Object.assign(new Error(),{code:"unconfirmed"}); }
+                if (begun || wanted().withdrawn) return keep(begun ?? {...current,state:"waiting"});
+            }
             const made = current.checkouts ?? [], missing = plan.repositories.filter(r => !made.some(c => c.repository === r.repository));
             if (ports.ended()) return current;
             if (missing.length) {
                 const all = [...made,...await ports.prepare(record.prepareId!,{...plan,repositories:missing},branch,record.existing ?? [])];
-                current = save({...current,checkouts:plan.repositories.flatMap(r => all.find(c => c.repository === r.repository) ?? [])});
+                current = keep({...current,checkouts:plan.repositories.flatMap(r => all.find(c => c.repository === r.repository) ?? [])});
             }
             if (ports.ended()) return current;
+            // Nothing may come between this and the start.
+            if (wanted().withdrawn) return keep({...current,state:"waiting"});
             const prompt = startPrompt(ports.config().mapping,plan,{key:record.key,url:issueUrl(trackers.connection(record.connection),record.key)});
             const session = await ports.open(record.startId!,plan,current.checkouts!.map(c => c.checkout),prompt);
             blocked.delete(meaning(plan));
-            return save({...current,state:"started",session});
+            return keep({...current,state:"started",session});
         } catch (error) {
             const {code,message,details} = ports.describe(error), now = ports.now();
             // Nobody knows whether it started. The same IDs find it or start it later.
             if (code === "unconfirmed" || code === "owner-unresponsive" || code === "closing")
-                return save({...current,reason:"unconfirmed",text:"세션이 열렸는지 확인하지 못했습니다. 같은 세션을 다시 찾습니다.",until:now + soon});
+                return keep({...current,reason:"unconfirmed",text:"세션이 열렸는지 확인하지 못했습니다. 같은 세션을 다시 찾습니다.",until:now + soon});
             const {startId:_start,prepareId:_prepare,existing:_existing,...queued} = current;
-            if (code === "limit") return save({...queued,state:"waiting",reason:"limit",text:"열 수 있는 터미널 수에 도달했습니다. 자리가 나면 시작합니다.",until:now + soon});
+            if (code === "limit") return keep({...queued,state:"waiting",reason:"limit",text:"열 수 있는 터미널 수에 도달했습니다. 자리가 나면 시작합니다.",until:now + soon});
             const known = obstacle(code,details,plan,branch);
             // Whoever clicked sees it at once. A queue waits until it is over.
-            if (!known || (known.reason === "environment" && record.origin === "manual")) return save({...current,state:"failed",text:known?.text ?? message});
+            if (!known || (known.reason === "environment" && record.origin === "manual")) return keep({...current,state:"failed",text:known?.text ?? message});
             const until = known.reason === "copy" ? undefined : now + (known.reason === "environment" ? soon : later);
             if (until !== undefined) blocked.set(meaning(plan),{...known,until});
-            return save({...queued,...known,state:"waiting",...(until === undefined ? {} : {until})});
+            return keep({...queued,...known,state:"waiting",...(until === undefined ? {} : {until})});
         }
     }
     /** Drops queued issues of watches that do not start issues any more. */
@@ -181,7 +205,8 @@ export function createStarter(ports: StartPorts) {
         for (const record of all.sort((a,b) => a.at - b.at)) {
             if (ports.ended()) return;
             const needsUser = record.reason === "mapping" || record.reason === "copy";
-            const due = force || (record.until === undefined ? !needsUser : record.until <= ports.now());
+            // A run looks at its own issue by itself. Changed settings are worth telling it.
+            const due = force || !held(record) && (record.until === undefined ? !needsUser : record.until <= ports.now());
             // It may have been given up while others were looked at.
             if (record.state === "starting" && record.reason === "unconfirmed" && due) background(launch(one(record.id) ?? {...record,state:"dismissed"}));
             if (record.state !== "waiting" || !due || (!needsUser && free <= 0)) continue;
@@ -191,9 +216,11 @@ export function createStarter(ports: StartPorts) {
                 // The user may have cancelled it in the meantime.
                 const waiting = one(record.id);
                 if (waiting?.state !== "waiting") return undefined;
+                if (issue && held(waiting) && decide(ports.config().mapping,issue,record.connection).state !== "waiting") return release(waiting);
                 if (issue) return (await settle([{connection:record.connection,issue}],force))[0];
                 const known = failure instanceof IntegrationError ? failure : undefined;
                 if (known?.code === "not-found") return save({...waiting,state:"failed",reason:undefined,until:undefined,bases:undefined,text:"이슈를 찾을 수 없습니다."});
+                if (held(waiting)) return undefined;
                 // Every further question would cost the same patience.
                 if (known) silent.set(record.connection,known);
                 return save({...waiting,reason:"service",bases:undefined,text:ports.describe(failure).message,until:Math.max(known?.retryAt ?? 0,ports.now() + soon)});
@@ -221,9 +248,13 @@ export function createStarter(ports: StartPorts) {
     }
     return {
         pump,prune,align,
-        async start(connection: string, key: string, asked: "manual" | "auto" = "manual", choice?: CopyChoice) {
+        /** `signal`: the automation that asks was cancelled. What it has already claimed is taken back with `withdraw`. */
+        async start(connection: string, key: string, asked: "manual" | "auto" = "manual", choice?: CopyChoice, signal?: AbortSignal) {
             const issue = await trackers.get(connection,key);
-            return launch((await serial(() => settle([{connection,issue,asked,...(choice ? {choice} : {})}])))[0]);
+            return launch((await serial(() => {
+                signal?.throwIfAborted();
+                return settle([{connection,issue,asked,...(choice ? {choice} : {})}]);
+            }))[0]);
         },
         /** Result of an enabled watch. */
         async offer(connection: string, watch: string, {issues,complete}: IssuePage) {
@@ -241,14 +272,16 @@ export function createStarter(ports: StartPorts) {
             for (const record of claimed) background(launch(record));
         },
         find: (connection: string, key: string) => one(issueId(trackers.connection(connection),key)),
-        /** Takes back what only an automation queued. The automation may ask for it again, a watch does not. */
-        withdraw: (id: string) => serial(async () => {
-            const record = one(id);
-            if (!record || record.origin !== "auto" || record.watch || flights.has(id) || record.state !== "waiting" && !(record.state === "starting" && record.reason === "unconfirmed")) return;
-            const begun = record.state === "starting" ? (await mainSessions([record.plan!.project])).begun(record) : undefined;
-            if (flights.has(id)) return;
-            const {reason:_reason,text:_text,until:_until,...rest} = record;
-            save(begun ?? {...rest,state:"dismissed",withdrawn:true});
+        /** Takes back what only an automation wants. It may ask for it again, a watch does not. */
+        withdraw: (connection: string, key: string) => serial(async () => {
+            const id = issueId(trackers.connection(connection),key), record = one(id);
+            const unclear = record?.state === "starting" && record.reason === "unconfirmed" && !flights.has(id);
+            const sessions = unclear ? await mainSessions([record.plan!.project]) : undefined, now = one(id);
+            if (!now || now.origin !== "auto" || now.watch) return;
+            // Its start reads this before it opens a session, also after a restart.
+            if (now.state === "starting" && (flights.has(id) || !sessions)) return void save({...now,withdrawn:true});
+            const begun = now.state === "starting" ? sessions!.begun(now) : undefined;
+            if (begun) save(begun); else if (now.state === "waiting" || now.state === "starting") release(now);
         }),
         /** Takes an issue out of the queue. A watch does not add it again. */
         dismiss: (id: string) => serial(async () => {

@@ -6,7 +6,7 @@ import { fileRuns, type Kept } from "../adapters/run-store.js";
 import { sandbox } from "../adapters/sandbox.js";
 import { ruleStore, sessionStore, type OpenSession } from "../adapters/state.js";
 import { builtin, builtinSteps, inProject, localRegistry } from "../adapters/steps.js";
-import { dropSecret, hasSecret, renewSecret, verifiedDelivery } from "../adapters/webhook.js";
+import { dropSecret, hasSecret, renewSecret, tellOrigin, toldOrigin, verifiedDelivery } from "../adapters/webhook.js";
 import { createEngine } from "../application/engine.js";
 import { preview } from "../application/preview.js";
 import { createRules, type Incoming } from "../application/rules.js";
@@ -145,6 +145,10 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     /** Rules whose runs are doing something right now that may have caused an event without a session. */
     const busy = (project?: string, external = false) => unique(runs.open().filter(r => !project || !r.project || r.project === project).flatMap(r => Object.values(r.activities)
         .some(a => a.state === "started" && a.operation !== "code" && !isControl(a.operation) && (!external || a.operation.split("/")[0] in r.revisions)) ? r.chain : []));
+    /** Rules whose write steps were at work since then. A step that opens a session changes no folder itself, and its session is known. */
+    const wrote = (project: string, since: number) => unique(runs.list().filter(r => !r.project || r.project === project).flatMap(r => Object.values(r.activities)
+        .some(a => a.operation && a.operation !== "code" && !isControl(a.operation) && operation(a.operation,r.revisions)?.effect !== "read" && (a.output as {session?: unknown} | null | undefined)?.session === undefined
+            && a.attempts.some(t => (t.endedAt ?? r.ended?.at ?? now()) >= since)) ? r.chain : []));
     /** Rules that led to a session, so that it does not start them again. The request ID is stored before the session exists.
      *  A session that another one started belongs to the same rules. */
     function origin(session: string, requestId?: string, parent?: string, looked = new Set<string>()): string[] {
@@ -233,24 +237,24 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
 
     /** Last known state of each folder that a rule follows. `turn`: a slower, older look does not count. */
-    const states = new Map<string,{state?: string; turn: number}>();
+    const states = new Map<string,{state?: string; at: number; turn: number}>();
     let looking = false, lookedAt = 0;
     const follows = (project: string) => rules.list().some(r => r.enabled && activeVersion(r)?.definition.trigger.settings.event === "git.changed" && (!r.project || r.project === project));
     /** `told`: CCC itself made this change. Otherwise only a difference to the last look counts. */
     async function look(project: string, checkout: string, told?: {id: string; data: JsonObject}) {
-        const known = states.get(checkout) ?? {turn:0}, turn = ++known.turn;
+        const known = states.get(checkout) ?? {at:0,turn:0}, turn = ++known.turn, at = now();
         states.set(checkout,known);
-        const before = known.state;
+        const {state:before,at:since} = known;
         if (told) known.state = undefined;
         const git = await services.git?.summary(project,checkout).catch(() => undefined);
         if (stopped) return;
         const data = git ? {head:git.head,dirty:git.dirty,...(git.branch ? {branch:git.branch} : {}),...(git.operation ? {operation:git.operation} : {})} : {}, state = JSON.stringify(data);
         const latest = known.turn === turn;
-        if (git && latest) known.state = state;
+        if (git && latest) Object.assign(known,{state,at});
         if (told) begin({id:told.id,type:"git.changed",project,data:{...told.data,...data,checkout,outside:false}},() => busy(project));
         else if (git && latest && before !== undefined && before !== state) begin({id:["git.changed",checkout,now(),state].join(":").slice(0,500),type:"git.changed",project,data:{...data,checkout,outside:true}},
-            // A session that a rule started works here. Its commits must not start the rule again.
-            () => unique([...busy(project),...open.read().filter(s => s.checkouts?.includes(checkout)).flatMap(s => origin(s.id)),...left.filter(l => l.checkouts.includes(checkout)).flatMap(l => l.chain)]));
+            // A step or a session of a rule works here. Its commits must not start the rule again.
+            () => unique([...busy(project),...wrote(project,since),...open.read().filter(s => s.checkouts?.includes(checkout)).flatMap(s => origin(s.id)),...left.filter(l => l.checkouts.includes(checkout)).flatMap(l => l.chain)]));
     }
     async function repositories() {
         left = left.filter(l => now() - l.at < 3 * gitEvery);
@@ -265,7 +269,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     function happened(e: ServerEvent) {
         if (e.type.startsWith("automation.")) return;
-        engine.event(w => w.reason === "limit" ? e.type.startsWith("account.") : [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session].includes(w.key));
+        const keys = [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session,...(typeof e.data?.id === "string" ? [(e.type + ":" + e.data.id).slice(0,200)] : [])];
+        engine.event(w => keys.includes(w.key) || w.reason === "limit" && e.type.startsWith("account."),e.type === "integration.issue" && e.data?.state === "started");
         if (internal.test(e.type)) return;
         const {project,session:id} = e, text = (name: string) => typeof e.data?.[name] === "string" ? e.data[name] : undefined;
         const once = [e.type,project,id,e.at,e.sequence].join(":");
@@ -283,6 +288,17 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         } else begin({id:once,type:e.type,...(project ? {project} : {}),data:{...e.data,...(id ? {session:id} : {})}},() => busy(project));
     }
 
+    const hookAddress = (rule: string, origin = context.origin()) => origin + "/hooks/automation/" + rule, movedKey = (rule: string) => "automation:webhook:" + rule;
+    /** The server keeps its port. When another program took it, senders would fail without a word. */
+    function addresses() {
+        for (const rule of rules.list()) if (hasSecret(rule.id)) try {
+            const told = toldOrigin(rule.id);
+            if (!told) tellOrigin(rule.id,context.origin());
+            else if (told === context.origin()) services.inbox?.close(movedKey(rule.id));
+            else if (rule.enabled && activeVersion(rule)?.definition.trigger.type === "webhook") services.inbox?.raise({key:movedKey(rule.id),kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),
+                source:{feature:"automation",id:rule.id + "|address"},text:"이전 포트를 쓸 수 없어 Webhook 주소가 바뀌었습니다. 보내는 쪽의 주소를 바꾸세요: " + hookAddress(rule.id)});
+        } catch (error) { report(error); }
+    }
     let timer: NodeJS.Timeout | undefined, unsubscribe: (() => void)[] = [], failure = "";
     function publishRules() {
         watch();
@@ -338,8 +354,13 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             return begin(event);
         },
         webhook: {
-            address: (rule: string) => ({url:context.origin() + "/hooks/automation/" + rule,ready:hasSecret(rule)}),
-            renew: (rule: string) => ({url:context.origin() + "/hooks/automation/" + rule,secret:renewSecret(rule)}),
+            address(rule: string) {
+                const told = hasSecret(rule) ? toldOrigin(rule) : undefined;
+                return {url:hookAddress(rule),ready:hasSecret(rule),...(told && told !== context.origin() ? {before:hookAddress(rule,told)} : {})};
+            },
+            renew(rule: string) { const secret = renewSecret(rule,context.origin()); services.inbox?.close(movedKey(rule)); return {url:hookAddress(rule),secret}; },
+            /** The user gave the sender the new address. */
+            moved(rule: string) { if (hasSecret(rule)) tellOrigin(rule,context.origin()); services.inbox?.close(movedKey(rule)); },
             async receive({path,headers,body}: HookRequest) {
                 const sender = verifiedDelivery(path,headers,body);
                 if (!sender) return {status:401,body:{code:"unauthorized"}};
@@ -355,7 +376,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 }
             },
         },
-        remove(rule: string) { rules.remove(rule); dropSecret(rule); publishRules(); },
+        remove(rule: string) { rules.remove(rule); dropSecret(rule); services.inbox?.close(movedKey(rule)); publishRules(); },
         async open() {
             services.inbox?.onAnswer("automation",({id,choice,text}) => {
                 const at = id.indexOf("|"), run = id.slice(0,at), wait = id.slice(at + 1);
@@ -380,6 +401,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             // The server may have ended between a run and the note about its extensions.
             for (const run of runs.list()) if (run.ended) release(run); else hold(run);
             void engine.recover();
+            addresses();
             watch();
             schedules();
             void repositories();

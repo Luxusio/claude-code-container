@@ -74,28 +74,30 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             return integration.decide(await open(c).get(issueKey(c.kind,key),wanted(c.id)),c.id);
         },
         // Looks again on every attempt. The issue itself makes the repetition harmless.
-        async execute(input,{run}) {
+        async execute(input,{signal}) {
             const {issue:key,connection:name} = stepInput.parse(input);
-            const record = await integration.starter.start(choose(name).id,key,"auto");
+            const record = await integration.starter.start(choose(name).id,key,"auto",undefined,signal);
             if (record.state === "started") return {output:started(record)};
+            // Another run that wanted the same issue was cancelled while both waited for it.
+            if (record.withdrawn) return {wait:{reason:"time",key:eventKey(record),question:"이슈를 다시 준비합니다.",until:integration.now() + 1000}};
             if (record.state === "failed" || record.state === "dismissed") throw new IntegrationError("refused",record.text ?? record.key + "의 시작을 취소했습니다.");
             const reason = record.reason === "limit" || record.reason === "account" ? "limit" as const : "time" as const;
             const cause = record.reason === "limit" ? "places" as const : record.reason === "account" ? "account" as const : record.reason === "mapping" || record.reason === "copy" ? "setup" as const : undefined;
-            return {wait:{reason,...(cause ? {cause} : {}),key:"integration:" + run + ":" + record.id,question:(record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : ""),
-                // A changed mapping starts the issue at once. This only notices it.
+            return {wait:{reason,...(cause ? {cause} : {}),key:eventKey(record),question:(record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : ""),
+                // The events of the issue wake the run at once. This is for a mapping that somebody corrected in the tracker or repository.
                 until:Math.max(record.until ?? 0,integration.now() + (cause === "setup" ? 300000 : 60000))}};
         },
         /** Without this the queue would start the issue later, although the user stopped the run. */
         async cancel(input) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);
-            const record = integration.starter.find(c.id,issueKey(c.kind,key));
-            if (record) await integration.starter.withdraw(record.id);
+            await integration.starter.withdraw(c.id,issueKey(c.kind,key));
         },
         async reconcile(input) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);
             const record = integration.starter.find(c.id,issueKey(c.kind,key));
             return record?.state === "started" ? {output:started(record)} : "not-done";
         }};
+    const eventKey = (r: IssueRecord) => "integration.issue:" + r.id;
     const started = (r: IssueRecord) => ({issue:r.key,state:"started",project:r.plan!.project,session:r.session!,
         checkouts:(r.checkouts ?? []).map(({checkout,branch,base}) => ({checkout,...(branch ? {branch} : {}),...(base ? {base} : {})}))});
     const merge: AutomationStep = {id:"merge-request.create",title:"병합 요청 만들기",effect:"write",
