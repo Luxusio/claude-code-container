@@ -1,6 +1,253 @@
-import type { PanelModule } from "../app/contract";
+import { RequestError, type PanelModule } from "../app/contract";
 
-export const mount: PanelModule["mount"] = root => {
-    root.textContent = "준비 중입니다.";
-    return {setVisible() {},dispose() { root.replaceChildren(); }};
+type Runtime = "claude" | "codex" | "antigravity";
+interface Usage { state: "ready" | "unsupported" | "failed" | "login" | "limited"; checkedAt: number; windows: {label: string; remaining: number; reset?: number}[] }
+interface Account { id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; state: "ready" | "changed" | "login"; sessions: number; limit?: {until?: number}; usage?: Usage }
+interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[] }
+interface Login { runtime: Runtime; source: string; stable: boolean; renewal: "host" | "cli"; account?: string; connected: boolean; usage?: Usage }
+interface Resume { kept: "profile" | "container"; survivesContainer: boolean; otherAccount: boolean; readsRenewedLogin: boolean }
+interface List { accounts: Account[]; logins: Login[]; profiles: Profile[]; resume: Record<Runtime, Resume> }
+interface Preview { stamp: string; effects: {fact: string; values?: string[]}[] }
+type Change = {kind: string} & Record<string, unknown>;
+
+const names: Record<Runtime, string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+const place = (source: string) => source === "mac" ? "이 Mac의 로그인" : "Profile " + source + "의 로그인";
+const states = {ready:"로그인됨",changed:"다른 계정으로 바뀜",login:"로그인 필요"};
+const renewals = {host:"이 컴퓨터에서 한 번만 갱신",cli:"컨테이너 안의 CLI가 갱신"};
+const missing = {ready:"",unsupported:"사용량 조회를 지원하지 않는 로그인",failed:"조회 실패. 한도에 도달했다는 뜻은 아닙니다",login:"다시 로그인해야 조회할 수 있음",limited:"조회 횟수 제한. 잠시 뒤 다시 확인하세요"};
+const facts: Record<string, (value: string) => string> = {
+    "same-login":v => "이미 연결한 " + v + "과(와) 같은 계정입니다. 하나로 합치고 한도와 세션 수를 함께 셉니다.",
+    "replaces-login":v => "이 자리에 있던 " + v + " 계정은 여기서 더 이상 로그인을 찾지 않습니다.",
+    "chooses-connected":v => "이제 이 Profile의 새 " + v + " 세션은 연결한 계정 중에서만 고릅니다. Profile 자체 로그인도 쓰려면 따로 연결하세요.",
+    "renewal-host":() => "로그인은 이 컴퓨터에서 갱신하고 세션에는 단기 인증만 전달합니다.",
+    "renewal-cli":() => "로그인은 컨테이너 안의 CLI가 직접 갱신합니다. 여러 세션이 동시에 만료되면 한 세션이 실패할 수 있습니다.",
+    "login-stays":() => "저장된 로그인은 지우거나 바꾸지 않습니다.",
+    "running-stay":() => "실행 중인 세션은 지금 계정을 그대로 씁니다.",
+    "own-login-again":v => "새 " + v + " 세션은 다시 이 Profile 자체 로그인을 씁니다.",
+    "home-servers-leave":v => "홈 폴더에서 복사한 MCP 서버를 이 Profile에서 뺍니다: " + v,
+    "home-servers-return":v => "홈 폴더의 MCP 서버를 이 Profile에도 다시 복사합니다: " + v,
+    "own-servers-leave":() => "이 Profile에만 등록한 Claude MCP 서버는 다음 시작 때 지워집니다.",
+    "own-folders":() => "Codex Skill 폴더와 Antigravity 폴더도 바뀝니다. 기존 폴더의 내용은 지우지 않습니다.",
+    "container-replaced":() => "이 Profile의 컨테이너는 세션을 모두 끝낸 뒤 다시 만들어야 합니다. 그 전에는 새 세션이 시작되지 않을 수 있습니다.",
+    "antigravity-separate":() => "별도 설정을 쓰는 동안에는 Antigravity에 이 Profile용으로 따로 로그인해야 합니다.",
+    "folder-created":() => "빈 Profile을 만듭니다. Plugin, Skill, MCP는 처음부터 다른 Profile과 나뉩니다. 첫 세션에서 로그인하세요.",
+};
+const codes: Record<string, string> = {
+    changed:"미리 본 뒤 상태가 바뀌었습니다. 내용을 다시 확인하세요.",
+    unconfirmed:"적용 여부를 확인하지 못했습니다. 아래 목록에서 현재 상태를 확인하세요.",
+    "account-login":"여기에 로그인이 없습니다. 먼저 로그인하세요.",
+    "account-unidentified":"어느 계정인지 아직 알 수 없습니다. 그 Profile에서 CLI를 한 번 실행한 뒤 다시 시도하세요.",
+    unsupported:"이 로그인은 컨테이너만 갱신할 수 있어 자기 Profile에서만 쓸 수 있습니다.",
+    conflict:"이미 쓰는 Profile 이름입니다.",
+    invalid:"소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다.",
+    "state-unreadable":"저장된 계정 설정이 손상되어 그대로 두었습니다.",
+};
+const style = `.accounts{padding:16px;overflow:auto;height:100%;box-sizing:border-box;line-height:1.5}
+.accounts :is(h3,h4,p){margin:0}.accounts section{border:1px solid var(--border,#414144);border-radius:8px;padding:14px;margin:12px 0}
+.accounts .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.accounts .grow{flex:1 1 170px;min-width:0;overflow-wrap:anywhere}
+.accounts small{color:var(--muted,#a5a5aa)}.accounts .account{border-top:1px solid var(--border,#414144);padding:10px 0;margin-top:10px}
+.accounts .bad{color:#ffb4a8}.accounts .window{display:grid;grid-template-columns:minmax(80px,auto) minmax(60px,180px) auto;gap:10px;align-items:center;justify-content:start}
+.accounts meter{width:100%}.accounts .preview{border-color:#8db7fb}.accounts ul{margin:8px 0;padding-left:20px}
+.accounts :is(button,input,select){font:inherit;padding:4px 10px}.accounts table{border-collapse:collapse;margin-top:8px}.accounts :is(td,th){text-align:left;padding:4px 14px 4px 0;font-weight:400}`;
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+function row(...nodes: Node[]) { const node = element("div","","row"); node.append(...nodes); return node; }
+const time = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+
+export const mount: PanelModule["mount"] = (root, app) => {
+    const css = element("style",style), page = element("div","","accounts");
+    root.append(css,page);
+    let visible = false, disposed = false, stale = true, busy = false, list: List | undefined, problem = "", controller: AbortController | undefined;
+    let pending: {change: Change; title: string; preview: Preview; requestId: string} | undefined;
+    const typed = new Map<string,string>();
+
+    const explain = (error: unknown) => error instanceof RequestError ? codes[error.code] ?? error.message : "서버에 연결하지 못했습니다.";
+    async function load(action: "accountList" | "accountUsage") {
+        controller?.abort();
+        const current = controller = new AbortController();
+        stale = false;
+        try {
+            const answer = await app.request<List>(action,{},current.signal);
+            if (current.signal.aborted) return;
+            list = answer;
+            problem = "";
+        } catch (error) {
+            if (current.signal.aborted) return;
+            problem = explain(error);
+        }
+        draw();
+    }
+    async function reload() { await load("accountList"); if (visible && !stale && list && !problem) await load("accountUsage"); }
+    async function ask(change: Change, title: string) {
+        if (busy) return;
+        busy = true;
+        try { pending = {change,title,preview:await app.request<Preview>("accountPreview",{change}),requestId:crypto.randomUUID()}; problem = ""; }
+        catch (error) { pending = undefined; problem = explain(error); }
+        finally { busy = false; }
+        draw();
+        page.querySelector<HTMLElement>(".preview button")?.focus();
+    }
+    async function apply() {
+        if (!pending || busy) return;
+        busy = true;
+        draw();
+        const {change,title,preview,requestId} = pending;
+        let failure = "";
+        try {
+            await app.request("accountApply",{change,stamp:preview.stamp,requestId});
+            pending = undefined;
+            typed.clear();
+            app.say("적용했습니다.");
+        } catch (error) {
+            failure = explain(error);
+            pending = undefined;
+            if (error instanceof RequestError && error.code === "changed") { busy = false; await ask(change,title); }
+        } finally { busy = false; }
+        await load("accountList");
+        // The list loaded, but the user still has to read why the change failed.
+        if (failure) { problem = failure; draw(); }
+    }
+    function button(text: string, run: () => void) { const node = element("button",text); node.type = "button"; node.disabled = busy; node.onclick = run; return node; }
+    function field(key: string, label: string, initial = "") {
+        const node = element("input");
+        node.setAttribute("aria-label",label);
+        node.placeholder = label;
+        node.maxLength = 64;
+        node.value = typed.get(key) ?? initial;
+        node.oninput = () => { typed.set(key,node.value); };
+        return node;
+    }
+    function usage(value: Usage | undefined) {
+        const node = element("div");
+        if (!value) { node.append(element("small","사용량을 아직 확인하지 않음")); return node; }
+        for (const {label,remaining,reset} of value.windows) {
+            const line = element("div","","window"), meter = element("meter");
+            meter.max = 100;
+            meter.value = remaining;
+            meter.setAttribute("aria-label",label + " 잔여량");
+            line.append(element("span",label),meter,element("span",remaining + "% 남음" + (reset ? " · " + time(reset) + " 초기화" : " · 초기화 시각 미제공")));
+            node.append(line);
+        }
+        if (value.state !== "ready") node.append(element("small",missing[value.state] + " · "));
+        node.append(element("small","마지막 확인 " + time(value.checkedAt)));
+        return node;
+    }
+    function accountRow(profile: Profile, account: Account, index: number) {
+        const node = element("div","","account");
+        const status = element("span",states[account.state],account.state === "ready" ? "" : "bad");
+        const title = element("div","","grow");
+        title.append(element("b",account.alias),document.createTextNode(" " + names[account.runtime] + " · "),status,document.createTextNode(" · 실행 중 " + account.sessions + "개"));
+        const actions = [];
+        if (index > 0) actions.push(button("먼저 선택",() => {
+            const accounts = [account.id,...profile.accounts.filter(id => id !== account.id)];
+            void ask({kind:"order",profile:profile.name,accounts},account.alias + "을(를) 먼저 선택");
+        }));
+        const key = "alias:" + profile.name + ":" + account.id;
+        if (typed.has(key)) {
+            const input = field(key,"계정 별칭",account.alias);
+            actions.push(input,button("이름 저장",() => { if (input.value.trim()) void ask({kind:"rename",account:account.id,alias:input.value.trim()},"별칭을 " + input.value.trim() + "(으)로 변경"); }),
+                button("취소",() => { typed.delete(key); draw(); }));
+        } else actions.push(button("이름 변경",() => { typed.set(key,account.alias); draw(); }));
+        actions.push(button("연결 해제",() => void ask({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제")));
+        if (account.limit) title.append(element("div","한도에 도달해 자동 선택에서 제외" + (account.limit.until ? " · " + time(account.limit.until) + "까지" : ""),"bad"));
+        node.append(row(title,...actions),element("small",(account.sources.map(place).join(", ") || "로그인 위치 없음") + (account.renewal ? " · " + renewals[account.renewal] : "")),usage(account.usage));
+        return node;
+    }
+    function profileCard(data: List, profile: Profile) {
+        const node = element("section"), heading = element("h3",profile.name === "default" ? "default (기본)" : profile.name,"grow");
+        node.append(row(heading,element("small",profile.separate ? "별도 설정" : "홈 폴더와 설정 공유"),
+            button(profile.separate ? "홈 폴더 설정 공유" : "설정 분리",() => void ask({kind:"separate",profile:profile.name,separate:!profile.separate},profile.name + (profile.separate ? " 설정을 홈 폴더와 공유" : " 설정 분리")))));
+        const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
+        if (!accounts.length) node.append(element("small","연결한 계정이 없습니다. 이 Profile 자체 로그인을 그대로 씁니다."));
+        accounts.forEach((account,index) => node.append(accountRow(profile,account,index)));
+        const choices = data.logins.filter(l => l.stable && !(l.account && profile.accounts.includes(l.account) && l.connected) && (l.renewal === "host" || l.source === profile.name));
+        if (choices.length) {
+            const select = element("select"), key = "connect:" + profile.name;
+            select.setAttribute("aria-label",profile.name + "에 연결할 로그인");
+            for (const login of choices) { const option = element("option",names[login.runtime] + " · " + place(login.source)); option.value = login.runtime + ":" + login.source; select.append(option); }
+            if (typed.has(key + ":login")) select.value = typed.get(key + ":login")!;
+            select.onchange = () => { typed.set(key + ":login",select.value); };
+            const alias = field(key,"계정 별칭");
+            node.append(element("p"),row(select,alias,button("계정 연결",() => {
+                const login = choices.find(l => l.runtime + ":" + l.source === select.value);
+                if (!alias.value.trim()) { alias.focus(); return app.say("구분할 별칭을 입력하세요.","error"); }
+                if (login) void ask({kind:"connect",profile:profile.name,runtime:login.runtime,source:login.source,alias:alias.value.trim()},alias.value.trim() + " 계정을 " + profile.name + "에 연결");
+            })));
+        }
+        return node;
+    }
+    function previewCard() {
+        const node = element("section","","preview"), effects = element("ul");
+        node.append(element("h3",pending!.title),element("small","아직 적용하지 않았습니다."));
+        for (const {fact,values} of pending!.preview.effects) effects.append(element("li",facts[fact]?.(values?.join(", ") ?? "") ?? fact));
+        node.append(effects,row(button("적용",() => void apply()),button("취소",() => { pending = undefined; draw(); })));
+        return node;
+    }
+    function resumeTable(data: List) {
+        const node = element("details"), table = element("table");
+        node.append(element("summary","대화를 이어갈 수 있는 범위"));
+        const line = (tag: "th" | "td", ...cells: string[]) => { const tr = element("tr"); tr.append(...cells.map(text => element(tag,text))); table.append(tr); };
+        line("th","CLI","대화 파일 위치","컨테이너를 새로 만들면","다른 계정으로 이어가기","실행 중 갱신된 로그인");
+        for (const runtime of Object.keys(names) as Runtime[]) {
+            const r = data.resume[runtime];
+            line("td",names[runtime],r.kept === "profile" ? "Profile" : "계정별 컨테이너 폴더",r.survivesContainer ? "파일이 남음" : "파일이 사라짐",r.otherAccount ? "가능" : "확인되지 않아 막음",r.readsRenewedLogin ? "읽음" : "대화 재개 필요");
+        }
+        node.append(table);
+        return node;
+    }
+    function draw() {
+        if (disposed || !visible) return;
+        const scroll = page.scrollTop, open = page.querySelector("details")?.open;
+        const head = row(element("small","Profile과 계정 선택은 Docker 세션에 적용됩니다. 이 컴퓨터에서 직접 실행하는 Agent는 컴퓨터에 로그인된 계정을 씁니다.","grow"),
+            button("사용량 확인",() => void load("accountUsage")));
+        const nodes: Node[] = [head];
+        if (problem) { const alert = element("p",problem,"bad"); alert.setAttribute("role","alert"); nodes.push(alert); }
+        if (pending) nodes.push(previewCard());
+        if (!list) nodes.push(problem ? button("다시 시도",() => void reload()) : element("p","불러오는 중…"));
+        else {
+            const data = list;
+            nodes.push(...data.profiles.map(profile => profileCard(data,profile)));
+            const name = field("create","새 Profile 이름");
+            nodes.push(row(name,button("Profile 만들기",() => { if (name.value) void ask({kind:"create",profile:name.value},name.value + " Profile 만들기"); })));
+            const free = data.logins.filter(l => !l.account);
+            if (free.length) {
+                const section = element("section");
+                section.append(element("h4","연결하지 않은 로그인"));
+                for (const login of free) {
+                    const item = element("div","","account");
+                    item.append(element("div",names[login.runtime] + " · " + place(login.source)));
+                    if (!login.stable) item.append(element("small","어느 계정인지 아직 알 수 없습니다. 그 Profile에서 CLI를 한 번 실행하세요."));
+                    item.append(usage(login.usage));
+                    section.append(item);
+                }
+                nodes.push(section);
+            }
+            nodes.push(resumeTable(data));
+        }
+        page.replaceChildren(...nodes);
+        const details = page.querySelector("details");
+        if (details && open) details.open = true;
+        page.scrollTop = scroll;
+    }
+    const off = app.onEvents(["account.changed","session.started","session.ended"],() => {
+        stale = true;
+        // Redrawing now would take the text field away from the user.
+        if (visible && !busy && !page.contains(document.activeElement)) void load("accountList");
+    });
+    return {
+        setVisible(next) {
+            if (visible === next) return;
+            visible = next;
+            if (!next) { controller?.abort(); stale = true; return; }
+            draw();
+            if (stale) void reload();
+        },
+        dirty:() => pending !== undefined || [...typed].some(([key,value]) => value.trim() !== "" && !key.endsWith(":login") && !key.startsWith("alias:")),
+        dispose() { disposed = true; controller?.abort(); off(); page.remove(); css.remove(); },
+    };
 };

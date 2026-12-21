@@ -21,6 +21,7 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 │   │   ├── claude.json    # mounted at /home/ccc/.claude.json
 │   │   └── codex/         # mounted at /home/ccc/.codex
 │   └── <name>/            # same three entries per named profile
+│       └── shared/        # .agents, .omx, .gemini of a profile with separate settings
 ├── run/                   # disposable: locks/, clipboard.port, clipboard.starting.v2,
 │                          # clipboard.<12hex>.port, clipboard.<12hex>.starting,
 │                          # clipboard-files/, bin/

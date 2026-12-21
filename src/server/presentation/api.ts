@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { createGitPanel } from "../../git/presentation/panel.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
@@ -27,11 +26,9 @@ const schemas = {
     checkoutRelink:z.strictObject({...checkout,...path}),
     checkoutDisconnect:z.strictObject(checkout),
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
-    gitStatus:z.strictObject({...project,checkout:z.uuid().optional()}),
-    gitDiff:z.strictObject({...project,checkout:z.uuid().optional(),id:z.string()}),
     sessionList:z.strictObject(project),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     sessionClaim:z.strictObject(holder),
@@ -46,13 +43,6 @@ type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 /** Requests of the web page. Paths are accepted only to connect a folder, never to run something in it. */
 export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessions: Sessions; events: Events; features?: Feature[]; changed(): Promise<void>}) {
     const {projects,owner,sessions,events,features = []} = ports;
-    const panels = new Map<string,ReturnType<typeof createGitPanel>>();
-    function git(project: string, checkout?: string) {
-        const {cwd} = projects.resolve(project,checkout);
-        const panel = panels.get(cwd) ?? createGitPanel(cwd);
-        panels.set(cwd,panel);
-        return panel;
-    }
     const known = (id: string) => {
         if (!projects.list(true).some(p => p.id === id)) throw new ProjectError("unknown-project","Select a registered project.");
     };
@@ -86,8 +76,6 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
                 throw new ProjectError("in-use","End the sessions in this folder first.");
             return published(projects.disconnect(project,checkout));
         },
-        gitStatus:({project,checkout}) => git(project,checkout)("gitStatus",{}),
-        gitDiff:({project,checkout,id}) => git(project,checkout)("gitDiff",{id}),
         sessionList:({project}) => sessions.list(project),
         sessionStart:input => sessions.start(input),
         sessionRead:input => owner.call("read",input),

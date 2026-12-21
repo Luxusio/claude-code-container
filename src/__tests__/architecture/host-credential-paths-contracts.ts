@@ -5,10 +5,12 @@ import type { CredentialMount } from "../../tooling/domain/tool-registry.js";
 import type * as facade from "../../docker.js";
 
 function contracts(ports: HostCredentialPathPorts, mount: CredentialMount, publicApi: typeof facade) {
-    type Names = "executionContext" | "claudeProfilePath" | "codexProfilePath" | "homeDirectory" | "joinHostPath" | "createDirectory" | "packageParentPath" | "packageBasename";
+    type Names = "executionContext" | "claudeProfilePath" | "codexProfilePath" | "separateProfilePath" | "homeDirectory" | "joinHostPath" | "createDirectory" | "packageParentPath" | "packageBasename";
     expectTypeOf<keyof HostCredentialPathPorts>().toEqualTypeOf<Names>();
     expectTypeOf<HostCredentialPathPorts>().toEqualTypeOf<Readonly<HostCredentialPathPorts>>();
-    expectTypeOf<HostCredentialPathPorts>().toEqualTypeOf<Required<HostCredentialPathPorts>>();
+    // Only a host with separate profiles provides this port.
+    type Always = Omit<HostCredentialPathPorts, "separateProfilePath">;
+    expectTypeOf<Always>().toEqualTypeOf<Required<Always>>();
     expectTypeOf<CredentialDirectoryOptions>().toEqualTypeOf<{ readonly recursive: true; readonly mode?: number }>();
     expectTypeOf<HostCredentialPathPorts["createDirectory"]>().toEqualTypeOf<(path: string, options: CredentialDirectoryOptions) => undefined>();
     expectTypeOf<HostCredentialPathPorts["executionContext"]>().toEqualTypeOf<() => "host" | "container">();

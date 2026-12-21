@@ -27,7 +27,7 @@ it("keeps only measured remaining quota and converts local reset timestamps", ()
     expect(windowsFrom("codex",{rate_limit:{primary_window:{used_percent:100,limit_window_seconds:604800,reset_at:123}}}))
         .toEqual([{label:"주간",remaining:0,reset:123000}]);
     expect(windowsFrom("agy",{response:"Gemini Models\tWeekly Limit Remaining\t90%\t\nprivate\tFive Hour Limit Remaining\t22%\t"}))
-        .toEqual([{label:"Gemini 주간",remaining:90,reset:undefined}]);
+        .toEqual([{label:"Gemini 주간",remaining:90,reset:undefined,models:"Gemini"}]);
     expect(windowsFrom("codex",{})).toEqual([]);
     expect(windowsFrom("claude",{seven_day:{utilization:110}})).toEqual([]);
 });
@@ -43,16 +43,21 @@ it("collects only the runtime of the session and never passes another account of
     const usage = await unknown.usage("codex");
     expect(load).toHaveBeenCalledExactlyOnceWith(["codex"]);
     expect(usage.accounts.map((a: Quota) => a.profile)).toEqual(["spare","work"]);
-    expect(usage).not.toHaveProperty("own");
+    expect(usage).not.toHaveProperty("account");
     expect(usageSummary(usage)).toBe("Codex · 사용 중인 계정 미확인");
     await expect(unknown.usage("shell")).rejects.toMatchObject({code:"unsupported"});
 
     const accountOf = () => ({account:"work",label:"회사",runtime:"codex"});
-    const known = page(load,{accounts:{accountOf,profiles:() => [],capacity:vi.fn()}});
+    const accounts = {accountOf,profiles:() => [],capacity:vi.fn(),assign:vi.fn(),usageOf:vi.fn(async (): Promise<{state: string; windows: Quota["windows"]} | undefined> => rows[1])};
+    const known = page(load,{accounts});
     expect(usageSummary(await known.usage("codex"))).toBe("Codex · 회사 · 주간 41% 남음");
-    // Its account is known, but only other accounts could be read.
-    const other = page(async () => rows.slice(0,1),{accounts:{accountOf,profiles:() => [],capacity:vi.fn()}});
-    expect(usageSummary(await other.usage("codex"))).toBe("Codex · 회사 · 잔여량 미제공");
+    expect(accounts.usageOf).toHaveBeenCalledWith("work");
+    // Its account is known but cannot be read. Other accounts are not offered instead.
+    accounts.usageOf.mockResolvedValueOnce(undefined);
+    const unread = await known.usage("codex");
+    expect(usageSummary(unread)).toBe("Codex · 회사 · 잔여량 미제공");
+    expect(unread.accounts).toEqual([]);
+    expect(load).toHaveBeenCalledOnce();
 });
 
 it("shares one read for a minute and tries again after a failure", async () => {

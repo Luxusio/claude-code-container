@@ -90,6 +90,8 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
 vi.mock("../wsl-bind-source-proof.js", () => ({
     proveWslBindSourceIdentity: (...args: unknown[]) => mockProveWslBindSourceIdentity(...args),
 }));
+// These tests replace the whole file system, so no profile state can be read.
+vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));

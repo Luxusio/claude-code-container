@@ -39,12 +39,15 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
             if (!found) throw new ServerError("not-found","Refresh the session list.");
             const {runtime} = found.refs, provider = providers[runtime];
             if (!provider) throw new ServerError("unsupported","This session has no account.");
-            const {rows,at} = await quota(provider);
             const {warningPercent} = portableSettings().usage;
-            // The profile of a session does not say which account its router chose. Only a confirmed account counts.
+            // The profile of a session does not say which account was chosen for it. Only a confirmed account counts.
             const account = services.accounts?.accountOf(session);
-            const own = account && rows.find(r => r.profile === account.account) ;
-            return {runtime,at,warningPercent,accounts:rows,...(account ? {account:account.label} : {}),...(own ? {own:own.profile} : {})};
+            if (account) {
+                const own = await services.accounts?.usageOf?.(account.account);
+                return {runtime,at:now(),warningPercent,account:account.label,accounts:own ? [{profile:account.label,state:own.state,windows:own.windows}] : []};
+            }
+            const {rows,at} = await quota(provider);
+            return {runtime,at,warningPercent,accounts:rows.map(({profile,state,windows}) => ({profile,state,windows}))};
         }),
     }};
 };

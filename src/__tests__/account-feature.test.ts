@@ -1,0 +1,235 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { nativeAccountPorts } from "../account/composition/native.js";
+import { accountFeature } from "../account/presentation/feature.js";
+import { leaseAccount, accountsInUse } from "../credentials/adapters/account-routing.js";
+import { loginIdentity } from "../credentials/adapters/login.js";
+import type { Quota } from "../credentials/domain/quota.js";
+import { parseSessionAccount } from "../credentials/domain/session-account.js";
+import { resolveCredentialHostPath } from "../docker.js";
+import { buildMcpConfig } from "../mcp-forward.js";
+import { createProfile } from "../profile.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { createEvents } from "../server/application/events.js";
+import { nativeOperations } from "../server/composition/operations.js";
+import { agentCommand } from "../server/composition/sessions.js";
+import { sessionApi } from "../server/presentation/api.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
+import type { AccountService } from "../server/presentation/services.js";
+import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+// Real state files, locks and requests. Logins, CLIs and usage answers are stand-ins.
+let home: string, logins: StandinLogins, service: AccountService, request: (action: string, input?: object) => Promise<{status: number; body: any}>;
+let usage: Record<string, Quota["windows"]>, asked: string[], events: ReturnType<typeof createEvents>;
+const hour = 3600_000;
+function serve() {
+    const ports = (changed: () => void) => nativeAccountPorts(changed,logins.host,async (provider,source,identity) => {
+        asked.push(identity);
+        const windows = usage[identity];
+        return {provider,profile:source,windows:windows ?? [],state:windows ? "ready" : "failed"};
+    });
+    const context = {events,operations:nativeOperations(),services:{}} as unknown as FeatureContext;
+    const feature = accountFeature(ports)(context);
+    service = context.services.accounts!;
+    const api = sessionApi({projects:nativeProjects(),owner:undefined as never,sessions:undefined as never,events,features:[feature],changed:async () => undefined});
+    request = (action,input = {}) => api({action,...input}) as Promise<{status: number; body: any}>;
+}
+beforeEach(async () => {
+    home = temporaryHome();
+    for (const name of ["CCC_PROFILE","CCC_CLAUDE_ACCOUNTS","CCC_CODEX_ACCOUNTS","CCC_AGY_ACCOUNTS"]) vi.stubEnv(name,"");
+    vi.stubEnv("HOME",home);
+    logins = await standinLogins(home,0);
+    usage = {}; asked = []; events = createEvents(Date.now,error => { throw error; });
+    serve();
+});
+afterEach(() => { logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+async function apply(change: object) {
+    const preview = await request("accountPreview",{change});
+    expect(preview).toMatchObject({status:200});
+    const applied = await request("accountApply",{change,stamp:preview.body.stamp,requestId:randomUUID()});
+    expect(applied).toEqual({status:200,body:{applied:true}});
+    return preview.body.effects.map((e: {fact: string}) => e.fact) as string[];
+}
+const list = async () => (await request("accountList")).body;
+/** Mac login A and the work profile's own login B, both usable in "work". */
+async function two() {
+    createProfile("work");
+    logins.codex("mac","A",Date.now() + hour);
+    logins.codex("work","B",Date.now() + hour);
+    await apply({kind:"connect",profile:"work",runtime:"codex",source:"mac",alias:"personal"});
+    await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"});
+    return Object.fromEntries((await list()).accounts.map((a: {alias: string; id: string}) => [a.alias,a.id])) as {personal: string; company: string};
+}
+const assign = (input: Partial<Parameters<AccountService["assign"]>[0]> = {}) => service.assign({session:randomUUID(),profile:"work",runtime:"codex",...input});
+
+it("previews without writing, refuses a stale preview and applies a repeated request once", async () => {
+    createProfile("work");
+    logins.codex("mac","A",Date.now() + hour);
+    const change = {kind:"connect",profile:"work",runtime:"codex",source:"mac",alias:"personal"};
+    const file = join(home,".codex/auth.json"), before = readFileSync(file,"utf8");
+    const {body:{stamp,effects}} = await request("accountPreview",{change});
+    expect(effects.map((e: {fact: string}) => e.fact)).toEqual(["chooses-connected","renewal-host","login-stays","running-stay"]);
+    expect((await list()).accounts).toEqual([]);
+    logins.codex("mac","C",Date.now() + hour);
+    expect(await request("accountApply",{change,stamp,requestId:randomUUID()})).toMatchObject({status:409,body:{code:"changed"}});
+    writeFileSync(file,before);
+    const requestId = randomUUID();
+    await request("accountApply",{change,stamp,requestId});
+    expect(await request("accountApply",{change,stamp,requestId})).toEqual({status:200,body:{applied:true}});
+    expect((await list()).accounts).toMatchObject([{alias:"personal",state:"ready",renewal:"host",sessions:0}]);
+    expect(events.since(0).events.map(e => e.type)).toEqual(["account.changed"]);
+    expect(readFileSync(file,"utf8")).toBe(before);
+});
+
+it("answers without identities, tokens or paths", async () => {
+    await two();
+    await request("accountUsage");
+    const text = JSON.stringify(await list()) + readFileSync(join(home,".ccc/server/account/connections.json"),"utf8") + JSON.stringify(events.since(0));
+    expect(text).not.toMatch(/access-|refresh-/);
+    expect(JSON.stringify(await list())).not.toContain(loginIdentity("A","A"));
+    expect(JSON.stringify(await list())).not.toContain(home);
+});
+
+it("combines aliases of one real login into one account", async () => {
+    await two();
+    createProfile("copy");
+    logins.codex("copy","A",Date.now() + hour);
+    expect(await apply({kind:"connect",profile:"copy",runtime:"codex",source:"copy",alias:"again"})).toContain("same-login");
+    const {accounts,profiles} = await list();
+    expect(accounts).toHaveLength(2);
+    expect(accounts[0]).toMatchObject({alias:"personal",sources:["mac","copy"]});
+    expect(profiles.find((p: {name: string}) => p.name === "copy").accounts).toEqual([accounts[0].id]);
+});
+
+it("chooses the explicit account, then the resumed one, then the least busy one in configured order", async () => {
+    const {personal,company} = await two();
+    const first = (await assign())!, second = (await assign())!, third = (await assign())!;
+    expect([first.label,second.label,third.label]).toEqual(["personal","company","personal"]);
+    expect((await assign({account:company}))!.account).toBe(company);
+    const session = randomUUID();
+    await assign({session,account:company});
+    expect((await assign({resumeOf:session}))!.account).toBe(company);
+    await expect(assign({resumeOf:session,account:personal})).rejects.toMatchObject({code:"unsupported"});
+    await expect(assign({resumeOf:randomUUID()})).rejects.toMatchObject({code:"unknown-account"});
+    await expect(assign({account:randomUUID()})).rejects.toMatchObject({code:"unknown-account"});
+    first.failed();
+    expect(accountsInUse("codex").filter(i => i === loginIdentity("A","A"))).toHaveLength(1);
+});
+
+it("hands the session a pinned login without any credential, and the process counts on its own", async () => {
+    await two();
+    const assigned = (await assign())!;
+    expect(parseSessionAccount(assigned.env.CCC_SESSION_ACCOUNT)).toEqual({tool:"codex",identity:loginIdentity("A","A"),sources:["mac"]});
+    expect(() => parseSessionAccount("codex:x:mac")).toThrow("Invalid session account");
+    vi.stubEnv("OPENAI_API_KEY","other-account");
+    const {env} = agentCommand({environment:"docker",provider:"codex",cwd:home,profile:"work",port:1,key:"k",entry:"/ccc.js",account:assigned});
+    expect(env).toMatchObject({CCC_PROFILE:"work",CCC_AGENT_KEY:"k"});
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    assigned.started(process.ppid);
+    expect(accountsInUse("codex")).toEqual([loginIdentity("A","A")]);
+    serve();
+    expect(accountsInUse("codex")).toEqual([loginIdentity("A","A")]);
+});
+
+it("skips used-up and signed-out accounts, waits with a time, and never takes missing usage for a limit", async () => {
+    await two();
+    const a = loginIdentity("A","A"), b = loginIdentity("B","B"), reset = Date.now() + hour;
+    expect(await service.capacity("work","codex")).toEqual({available:true});
+    usage[a] = [{label:"5시간",remaining:0,reset}];
+    serve();
+    expect((await assign())!.label).toBe("company");
+    usage[b] = [{label:"주간",remaining:0,reset:reset + 5}];
+    serve();
+    await expect(assign()).rejects.toMatchObject({code:"account-limit",details:{retryAt:reset}});
+    expect(await service.capacity("work","codex")).toEqual({available:false,reason:"limit",retryAt:reset});
+    usage = {};
+    rmSync(join(home,".codex/auth.json"));
+    serve();
+    expect((await assign())!.label).toBe("company");
+    rmSync(join(home,".ccc/profiles/work/codex/auth.json"));
+    await expect(assign()).rejects.toMatchObject({code:"account-login"});
+    expect(await service.capacity("work","codex")).toEqual({available:false,reason:"login"});
+    expect((await list()).accounts.map((x: {state: string}) => x.state)).toEqual(["login","login"]);
+});
+
+it("keeps profiles without connections as they were and reports only what it knows", async () => {
+    createProfile("plain");
+    expect(await service.assign({session:randomUUID(),profile:"plain",runtime:"claude"})).toBeUndefined();
+    expect(service.accountOf(randomUUID())).toBeUndefined();
+    expect(await service.capacity("plain","claude")).toEqual({available:false,reason:"login"});
+    expect(await service.capacity("plain","antigravity")).toEqual({available:true});
+    expect(await service.capacity("plain","shell")).toEqual({available:true});
+    await expect(service.capacity("missing","claude")).rejects.toMatchObject({code:"unknown-profile"});
+});
+
+it("a session keeps its known account after the Mac login changed, but a new one is not started with the wrong login", async () => {
+    const {personal} = await two();
+    const session = randomUUID();
+    await assign({session,account:personal});
+    logins.codex("mac","C",Date.now() + hour);
+    expect(service.accountOf(session)).toEqual({account:personal,label:"personal",runtime:"codex"});
+    expect((await list()).accounts[0].state).toBe("changed");
+    await expect(assign({account:personal})).rejects.toMatchObject({code:"account-login"});
+    serve();
+    expect(service.accountOf(session)?.account).toBe(personal);
+});
+
+it("a Claude login of a container stays in its own profile, and its account is unknown once the CLI signed in elsewhere", async () => {
+    createProfile("work"); createProfile("other");
+    logins.claudeProfile("work","A",Date.now() + hour);
+    expect(await request("accountPreview",{change:{kind:"connect",profile:"other",runtime:"claude",source:"work",alias:"x"}})).toMatchObject({status:409,body:{code:"unsupported"}});
+    expect(await apply({kind:"connect",profile:"work",runtime:"claude",source:"work",alias:"company"})).toContain("renewal-cli");
+    const session = randomUUID();
+    const assigned = await assign({session,runtime:"claude"});
+    expect(assigned!.env).toEqual({CCC_PROFILE:"work"});
+    expect(service.accountOf(session)?.label).toBe("company");
+    logins.claudeProfile("work","B",Date.now() + hour);
+    expect(service.accountOf(session)).toBeUndefined();
+});
+
+it("separates MCP servers and shared folders of one profile and leaves the others alone", async () => {
+    createProfile("company"); createProfile("personal");
+    writeFileSync(join(home,".claude.json"),JSON.stringify({mcpServers:{home:{url:"https://home.example"}}}));
+    const file = (name: string) => join(home,".ccc/profiles",name,"claude.json");
+    const servers = (name: string) => Object.keys(JSON.parse(readFileSync(file(name),"utf8")).mcpServers);
+    buildMcpConfig("company"); buildMcpConfig("personal");
+    expect(servers("company")).toContain("home");
+    const state = JSON.parse(readFileSync(file("company"),"utf8"));
+    writeFileSync(file("company"),JSON.stringify({...state,mcpServers:{...state.mcpServers,office:{url:"https://office.example"}}}));
+    const effects = await apply({kind:"separate",profile:"company",separate:true});
+    expect(effects).toContain("home-servers-leave");
+    buildMcpConfig("company"); buildMcpConfig("company"); buildMcpConfig("personal");
+    expect(servers("company")).toContain("office");
+    expect(servers("company")).not.toContain("home");
+    expect(readFileSync(join(home,".ccc/profiles/company/codex/config.toml"),"utf8")).not.toContain("home.example");
+    expect(servers("personal")).toContain("home");
+    const agents = {hostDir:".agents",containerDir:"/home/ccc/.agents"};
+    expect(resolveCredentialHostPath(agents,"company")).toBe(join(home,".ccc/profiles/company/shared/.agents"));
+    expect(resolveCredentialHostPath(agents,"personal")).toBe(join(home,".agents"));
+});
+
+it("creates separate profiles and rejects names, paths and unknown input", async () => {
+    await apply({kind:"create",profile:"client-a"});
+    expect((await list()).profiles.find((p: {name: string}) => p.name === "client-a")).toMatchObject({separate:true,accounts:[]});
+    expect(await request("accountPreview",{change:{kind:"create",profile:"mac"}})).toMatchObject({status:409,body:{code:"conflict"}});
+    for (const change of [{kind:"create",profile:"../x"},{kind:"connect",profile:"client-a",runtime:"claude",source:"/etc",alias:"x"},{kind:"delete",profile:"client-a"}])
+        expect(await request("accountPreview",{change})).toMatchObject({status:409,body:{code:"invalid"}});
+});
+
+it("refuses damaged state instead of mixing settings", () => {
+    mkdirSync(join(home,".ccc/server/account"),{recursive:true,mode:0o700});
+    writeFileSync(join(home,".ccc/server/account/connections.json"),"{",{mode:0o600});
+    expect(() => buildMcpConfig("work")).toThrow("damaged");
+});
+
+it("asks the provider once for simultaneous readers of one account", async () => {
+    await two();
+    asked.length = 0;
+    serve();
+    await Promise.all([request("accountUsage"),request("accountUsage"),service.capacity("work","codex")]);
+    expect([...asked].sort()).toEqual([loginIdentity("A","A"),loginIdentity("B","B")].sort());
+    leaseAccount("codex",loginIdentity("A","A"),process.pid).dispose();
+});

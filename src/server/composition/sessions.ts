@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments } from "../../agent/adapters/native.js";
+import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
@@ -13,6 +14,7 @@ import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { claimContainer, executable, preparedContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
+import type { AccountAssignment, AccountService } from "../presentation/services.js";
 
 export interface StartSession {
     project: string;
@@ -24,6 +26,8 @@ export interface StartSession {
     environment: "local" | "docker" | `${string}/${string}`;
     runtime: "shell" | Provider | `${string}/${string}`;
     profile?: string;
+    /** A connected account. Without it the profile chooses. */
+    account?: string;
     parent?: string;
     client: string;
     cols: number;
@@ -45,6 +49,8 @@ export interface SessionPorts {
     claim?: typeof claimContainer;
     /** Command of a runtime or environment that an extension adds. `failed` is called if no session came out of it. */
     extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}): Promise<{command: Command; failed(): void}>;
+    /** Read when a session starts, because features are created later. */
+    accounts?(): AccountService | undefined;
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
 }
@@ -61,9 +67,9 @@ function withProfile(env: Record<string,string>, profile: string) {
     return profile === "default" ? rest : {...rest,CCC_PROFILE:profile};
 }
 
-/** Turns the choice of environment and runtime into one command. Decides nothing about accounts. */
-export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; folders?: string[]; entry: string}): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,folders = [],entry} = request;
+/** Turns the choice of environment and runtime into one command. The account was decided before. */
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; folders?: string[]; entry: string; account?: AccountAssignment}): Command {
+    const {environment,provider,cwd,profile,port,key,task,prompt,folders = [],entry,account} = request;
     if (prompt !== undefined && (provider === "antigravity" || !prompt.trim() || prompt.startsWith("-"))) throw new ServerError("unsupported","This CLI cannot start with this input.");
     const first = prompt === undefined ? [] : [prompt];
     // A container sees only the folder it was created with.
@@ -78,7 +84,9 @@ export function agentCommand(request: {environment: string; provider: Provider; 
         return {file:executable(name,env),args:[...args,...first],cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
     const command = containerAgent(entry,provider,port,key,task);
-    return {...command,args:[...command.args,...first],cwd,mode,env:{...withProfile(env,profile),...command.env}};
+    const own = withProfile(env,profile);
+    // A key of the host environment would silently replace the chosen account.
+    return {...command,args:[...command.args,...first],cwd,mode,env:{...(account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own),...command.env}};
 }
 
 export function createSessions(ports: SessionPorts) {
@@ -144,16 +152,20 @@ export function createSessions(ports: SessionPorts) {
             const session = await start(id,{...dockerTerminal((ports.container ?? preparedContainer)(checkout.path,cwd,named),id,env),cwd:checkout.path,mode:"pty"} as Command);
             return session;
         }
+        if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
         const host = await ports.host(project.id);
         const {id,key} = host.coordinator.open(runtime,parent);
+        let account: AccountAssignment | undefined;
         try {
-            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,folders:others.map(o => o.cwd),...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
+            if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account});
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,folders:others.map(o => o.cwd),...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
+            account?.started(session.pid);
             host.watch(id);
             return session;
         } catch (error) {
             // Without an answer the terminal may exist. Its key stays valid until its end is seen.
             if (error instanceof TerminalError && error.code === "unconfirmed") host.watch(id);
-            else host.coordinator.close(id);
+            else { host.coordinator.close(id); account?.failed(); }
             throw error;
         }
     }
@@ -170,7 +182,8 @@ export function createSessions(ports: SessionPorts) {
                 const r = earlier.refs;
                 if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== profileId(request.profile) || r.folder !== request.folder
                     || (request.checkouts ?? []).some(c => !r.checkouts.includes(c))
-                    || (request.checkout !== undefined && r.cwdRef !== request.checkout)) throw new TerminalError("conflict","This request ID already started a different session.");
+                    || (request.checkout !== undefined && r.cwdRef !== request.checkout)
+                    || (request.account !== undefined && ports.accounts?.()?.accountOf(earlier.id)?.account !== request.account)) throw new TerminalError("conflict","This request ID already started a different session.");
                 await protect(earlier);
                 return earlier;
             })().finally(() => pending.delete(JSON.stringify(choice)));

@@ -1,7 +1,8 @@
 // Extensions, several folders and panel scopes in the real page.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-extensions.cjs
 const assert = require("node:assert/strict");
-const { mkdirSync, writeFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
 
@@ -15,6 +16,7 @@ sandbox(async t => {
         c.register("panels",{id:"board",title:"Kit 화면",place:"right",page:"board.html"});
     }`);
     writeFileSync(join(kit,"board.html"),"<!doctype html><p id=out>-</p><script>ccc.onRefresh(()=>{out.textContent='project '+(ccc.scope.project||'none')})</script>");
+    for (const cwd of [one,more]) execFileSync("/usr/bin/git",["init","-q"],{cwd,env:{HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"}});
     const server = await t.serve(one);
     const [project] = (await server.api("projectList")).projects;
     await server.api("checkoutConnect",{project:project.id,path:more});
@@ -86,6 +88,15 @@ sandbox(async t => {
     await l(`.tree [data-key="s:${session.id}"]`).click();
     await l('[data-tool="repositories"]').click();
     await l('[data-panel="repositories"]').getByText("more",{exact:false}).first().waitFor();
+    const asked = page.waitForRequest(r => /^git/.test(r.postDataJSON()?.action) && r.postDataJSON().checkout === second);
+    await l('[data-panel="repositories"]').getByRole("button",{name:"Git"}).last().click();
+    await asked;
+    assert.equal(await page.evaluate(() => document.querySelector(".tree [aria-current]").dataset.key),"s:" + session.id);
+    // Choosing another session ends the special folder of that panel.
+    const back = page.waitForRequest(r => /^git/.test(r.postDataJSON()?.action) && r.postDataJSON().checkout === project.checkouts[0].id);
+    await l(`.tree [data-key="s:${(await agents())[1].id}"]`).click();
+    await back;
+    await l(`.tree [data-key="s:${session.id}"]`).click();
     await l('[data-tool="files"]').click();
     await l('[data-panel="files"] select').selectOption(second);
     await t.until(async () => page.calls.filter(c => c === "fileList").length >= 2,"files of the other folder");

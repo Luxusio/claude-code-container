@@ -63,11 +63,16 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         }};
     }
     return {
-        launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>) {
+        launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
+            /** Gets the process, or nothing if none was started. Not called while that is unknown. */
+            opened?: (pid?: number) => void) {
             const started = prepare().then(request => owner.call("start",{...request,project,client,id},true));
             const job = handle(id,started);
-            void started.then(() => follow(id,provider,finish,job),
-                error => finish(["unconfirmed","closing"].includes(code(error) ?? "") ? undefined : false,(error as Error).message));
+            void started.then(({pid}) => { opened?.(pid); return follow(id,provider,finish,job); },error => {
+                const unclear = ["unconfirmed","closing"].includes(code(error) ?? "");
+                if (!unclear) opened?.();
+                finish(unclear ? undefined : false,(error as Error).message);
+            });
             return job.cancel;
         },
         resume(id: string, provider: Provider, finish: Finish) {
