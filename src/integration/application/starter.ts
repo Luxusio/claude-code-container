@@ -56,7 +56,7 @@ export function createStarter(ports: StartPorts) {
         });
         if (changes.length) ports.changed(changes);
     }
-    function save(record: IssueRecord) { write([record]); return record; }
+    function save(record: IssueRecord, asked = false) { write([record],[],asked); return record; }
     /** Out of the queue until an automation asks again. Its folders stay for then. */
     const release = (record: IssueRecord) => save({...settled(record),state:"dismissed",withdrawn:true});
     /** Takes issues out of the queue. Folders that were made for one stay linked to it, so a later start continues in them. */
@@ -205,15 +205,16 @@ export function createStarter(ports: StartPorts) {
         write(result,[],asks.every(a => a.asked === "auto"));
         return result;
     }
-    function launch(record: IssueRecord): Promise<IssueRecord> {
+    /** `asked`: an automation waits for the answer. */
+    function launch(record: IssueRecord, asked = false): Promise<IssueRecord> {
         if (record.state !== "starting") return Promise.resolve(record);
         const running = flights.get(record.id);
         if (running) return running;
-        const flight = carryOut(record).finally(() => flights.delete(record.id));
+        const flight = carryOut(record,asked).finally(() => flights.delete(record.id));
         flights.set(record.id,flight);
         return flight;
     }
-    async function carryOut({reason:_reason,text:_text,until:_until,withdrawn:_withdrawn,...record}: IssueRecord): Promise<IssueRecord> {
+    async function carryOut({reason:_reason,text:_text,until:_until,withdrawn:_withdrawn,...record}: IssueRecord, asked: boolean): Promise<IssueRecord> {
         const plan = record.plan!, branch = issueBranch(record.key,record.copy);
         let current: IssueRecord = record;
         const recalled = () => !!one(record.id)?.withdrawn;
@@ -221,8 +222,8 @@ export function createStarter(ports: StartPorts) {
         function keep(next: IssueRecord) {
             const {origin,earlier,withdrawn} = one(record.id) ?? next, now = {...next,origin,...(earlier ? {earlier} : {})};
             // A session that is open stays. Anything else ends here when nobody wants it any more.
-            if (!withdrawn || next.state === "started") return save(now);
-            return next.state === "starting" ? save({...now,withdrawn}) : release(now);
+            if (!withdrawn || next.state === "started") return save(now,asked);
+            return next.state === "starting" ? save({...now,withdrawn},asked) : release(now);
         }
         /** An earlier attempt may have opened a session after all. That one stays. */
         async function giveUp() {
@@ -374,7 +375,7 @@ export function createStarter(ports: StartPorts) {
             const recall = () => background(Promise.resolve().then(() => withdraw(record.id)));
             signal?.addEventListener("abort",recall,{once:true});
             if (signal?.aborted) await withdraw(record.id);
-            try { return await launch(record); } finally { signal?.removeEventListener("abort",recall); }
+            try { return await launch(record,asked === "auto"); } finally { signal?.removeEventListener("abort",recall); }
         },
         /** Result of an enabled watch. */
         async offer(connection: string, watch: string, {issues,complete}: IssuePage) {

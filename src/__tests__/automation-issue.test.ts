@@ -336,6 +336,35 @@ it("names at once what is still missing after the user corrected a part of the m
     await vi.waitFor(() => expect(shown(four)[0]).toBe("done"));
     expect(opened()).toEqual(["AB-4"]);
 },60000);
+it("names at once why the queue could not start an issue, not what it waited for before",async () => {
+    const rule = make(3), refused = async () => { throw Object.assign(new Error("away"),{code:"remote-unreachable"}); }, question = (run: string) => status(s.run(run)).wait?.question;
+    // The clock of the runs stands still. The user takes the issue over, so the queue starts it.
+    const four = await begin(rule,"AB-4"), [{id}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections;
+    await call("IssueStart",{connection:id,key:"AB-4"});
+    prepare = refused;
+    const told: unknown[] = [];
+    context.events.subscribe(e => { if (e.type === "integration.issue") told.push(e.data); });
+    await map("TMF *","Other");
+    await vi.waitFor(() => expect(question(four)).toContain("원격 저장소에 연결할 수 없습니다"));
+    expect(await record("AB-4")).toMatchObject({state:"waiting",reason:"environment"});
+    // The same result of the next attempt is no news.
+    await looks();
+    const seen = told.length, prepared = vi.fn(refused);
+    prepare = prepared;
+    await call("LimitSave",{limit:4});
+    await vi.waitFor(() => expect(prepared).toHaveBeenCalled());
+    await looks();
+    expect(told).toHaveLength(seen);
+
+    prepare = async () => undefined;
+    await call("LimitSave",{limit:1});
+    await vi.waitFor(() => expect(shown(four)[0]).toBe("done"));
+    const one = await begin(rule,"AB-1");
+    expect(shown(one)).toEqual(["limit","places"]);
+    prepare = refused;
+    await over(0);
+    await vi.waitFor(() => expect(question(one)).toContain("원격 저장소에 연결할 수 없습니다"));
+},60000);
 it("keeps the place of an equal key at another connection when only one run is cancelled",async () => {
     await call("LimitSave",{limit:1});
     const named = s.rules.create(randomUUID(),{name:"이름",draft:{trigger:{type:"manual",settings:{}},limit:5,steps:[{id:"start",type:"issue.start",input:{issue:"{{key}}",connection:"{{connection}}"}}]}});

@@ -5,6 +5,8 @@ import type { Host, View } from "./panel";
 type Draft = Omit<Watch,"id" | "status"> & {id?: string};
 const shortName = (ref: string) => ref.replace(/^refs\/heads\//,"이 컴퓨터의 ").replace(/^refs\/tags\//,"태그 ");
 const openly = (m: Mapping) => (m.solutions.length ? m.solutions : [m]).some(s => (s.environment ?? m.environment) === "local");
+/** After these the server gave no result yet, or was not asked at all. */
+const undecided: ReadonlySet<string | undefined> = new Set(["unconfirmed","offline","aborted"]);
 const minutes = (seconds: number) => String(Math.round(seconds / 6) / 10);
 
 export function issuesView(host: Host): View {
@@ -141,13 +143,16 @@ export function issuesView(host: Host): View {
         const show = (m: MergeRequest) => h("div",{},link(short + m.id,m.url)," " + names[m.state] + " · " + m.source + " → " + m.target);
         const box = h("div",{className:"ig-card"},h("b",{},l.repository ?? "저장소"),l.note && h("p",{},l.note),...(l.requests ?? []).map(show));
         if (!l.requests || l.requests.some(m => m.state === "open")) return box;
-        // One ID for one intent: sent again after a lost answer, it finds the first result.
-        let requestId = crypto.randomUUID(), title = (r.key + " " + (issue?.title ?? r.title ?? "")).trim().slice(0,255), target = l.target ?? "", body = "";
+        // One ID for one intent: sent again after a lost answer, it finds the first result. Another target is another intent.
+        const ids = new Map<string,string>();
+        let title = (r.key + " " + (issue?.title ?? r.title ?? "")).trim().slice(0,255), target = l.target ?? "", body = "";
         const text = h("textarea",{rows:3,oninput:() => { body = text.value; }});
         const make = button(l.kind === "gitlab" ? "MR 만들기" : l.kind === "github" ? "PR 만들기" : "병합 요청 만들기",() => void host.act(async () => {
             if (!title.trim() || !target.trim()) return host.say("제목과 대상 브랜치를 입력하세요.","error");
-            try { box.append(show(await host.request<MergeRequest>("integrationMergeCreate",{id:r.id,checkout:l.checkout,connection:l.connection,repository:l.repository,source:l.source,target:target.trim(),title,body,requestId}))); details.remove(); }
-            catch (error) { if ((error as {code?: string}).code !== "unconfirmed") requestId = crypto.randomUUID(); throw error; }
+            const to = target.trim(), requestId = ids.get(to) ?? crypto.randomUUID();
+            ids.set(to,requestId);
+            try { box.append(show(await host.request<MergeRequest>("integrationMergeCreate",{id:r.id,checkout:l.checkout,connection:l.connection,repository:l.repository,source:l.source,target:to,title,body,requestId}))); details.remove(); }
+            catch (error) { if (!undecided.has((error as {code?: string}).code)) ids.delete(to); throw error; }
         },make),"ig-main");
         const details = h("details",{},h("summary",{},"새로 만들기 (" + l.source + ")"),h("p",{},"작업 브랜치를 먼저 push하세요."),
             field("제목",input(title,v => { title = v; })),field("대상 브랜치",input(target,v => { target = v; })),field("설명",text),h("div",{className:"ig-row"},make));

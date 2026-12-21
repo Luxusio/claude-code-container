@@ -162,7 +162,8 @@ it("creates a merge request only in the repository that the user saw", async () 
     await expect(w.call("integrationMergeCreate",input)).rejects.toMatchObject({code:"changed",message:expect.stringContaining("other/private")});
     expect(hub.merges).toEqual([]);
     git("app","remote","set-url","origin",hub.url + "/team/app.git");
-    expect(await w.call("integrationMergeCreate",input)).toMatchObject({source:"feature/AB-1",target:"develop"});
+    // The refusal belongs to its request ID.
+    expect(await w.call("integrationMergeCreate",{...input,requestId:randomUUID()})).toMatchObject({source:"feature/AB-1",target:"develop"});
 });
 it("lets an automation go from an issue to its merge requests without naming repository or branch", {timeout:20000}, async () => {
     const w = await world([repository("app",["develop"]),repository("lib",["release/1"])],[{key:"AB-1"}]), hub = await github(token);
@@ -180,7 +181,7 @@ it("lets an automation go from an issue to its merge requests without naming rep
     // GitHub gave no answer and nobody knows. Only the user may have it sent again.
     hub.faults.push({match:"POST",status:502});
     await expect(step("issue.merge-requests").execute(input,context)).rejects.toMatchObject({code:"unconfirmed"});
-    expect(await step("issue.merge-requests").reconcile!(input,context)).toBeUndefined();
+    await expect(step("issue.merge-requests").reconcile!(input,context)).rejects.toMatchObject({code:"unconfirmed",message:expect.stringContaining("team/app (feature/AB-1 → develop)")});
     const made = await step("issue.merge-requests").execute(input,context);
     expect(made).toMatchObject({output:{requests:[{id:"1",source:"feature/AB-1",target:"develop",repository:"team/app"}],skipped:[{note:expect.stringContaining("연결")}]}});
     expect(await step("issue.merge-requests").execute(input,context)).toEqual(made);

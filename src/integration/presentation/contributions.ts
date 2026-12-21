@@ -1,8 +1,8 @@
-import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting, StepContext } from "@ccc/extension-sdk";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { translated } from "../adapters/errors.js";
 import { silence } from "../application/index.js";
-import type { Integration } from "../composition/integration.js";
+import type { Integration, Proposal } from "../composition/integration.js";
 import { IntegrationError, isExtension, issueKey, repairOf, type Connection, type ConnectionKind, type IntegrationCode, type Issue, type IssueRecord, type Repair } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
 
@@ -124,11 +124,12 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         }};
     const started = (r: IssueRecord) => ({issue:r.key,state:"started",project:r.plan!.project,session:r.session!,
         checkouts:(r.checkouts ?? []).map(({checkout,branch,base}) => ({checkout,...(branch ? {branch} : {}),...(base ? {base} : {})}))});
+    const asker = ({run,step,requestId}: StepContext) => ({by:run + "|" + step,requestId});
     const merge: AutomationStep = {id:"merge-request.create",title:"병합 요청 만들기",effect:"write",
         input:{type:"object",required:["repository","source","target","title"],properties:{repository:text("저장소",{description:"예: 그룹/이름"}),...branches,...written,connection:connectionInput}},output:mergeSchema,
-        async execute(input,{requestId}) {
+        async execute(input,context) {
             const {connection:name,...request} = mergeInput.parse(input);
-            return {output:await integration.mergeRequest(requestId,choose(name,hosts),request)};
+            return {output:await integration.mergeRequest(asker(context),choose(name,hosts),request)};
         },
         async reconcile(input) {
             const {connection:name,...request} = mergeInput.parse(input);
@@ -139,13 +140,17 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         const {connection:name,issue,...rest} = issueMergeInput.parse(input), c = choose(name,tracks), key = issueKey(c.kind,issue);
         return {c,title:rest.title ?? key,body:rest.body,all:() => integration.proposals(c,key)};
     };
+    /** Attempts of this server whose result is uncertain: what was sent without an answer, by folder. */
+    const sent = new Map<string,Map<string,Proposal>>();
     /** Repositories and branches come from the start of the issue, so a rule does not repeat the mapping. */
     const mergeAll: AutomationStep = {id:"issue.merge-requests",title:"이슈의 병합 요청 만들기",effect:"write",
         input:{type:"object",required:["issue"],properties:{issue:issueInput,...written,connection:connectionInput}},
         output:{type:"object",required:["requests","skipped"],properties:{requests:{type:"array",title:"병합 요청",items:mergeSchema},skipped:{type:"array",title:"건너뛴 폴더",items:{type:"object",required:["checkout","note"],properties:{checkout,note:text("이유")}}}}},
         preview:async input => ({repositories:(await proposed(input).all()).map(({checkout,...p}) => "note" in p ? {checkout,note:p.note} : {checkout,repository:p.repository,source:p.source,target:p.target})}),
         // An open request for the same branches is looked up first, so a repetition adds nothing.
-        async execute(input,{signal,run}) {
+        async execute(input,context) {
+            const {signal,run,requestId} = context, open = new Map<string,Proposal>();
+            sent.delete(requestId);
             const {c,title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [];
             /** What keeps a folder waiting. The others go first. */
             let held: {error: unknown; at: Connection} | undefined, off: IntegrationError | undefined, unclear: IntegrationError | undefined;
@@ -157,39 +162,48 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                     continue;
                 }
                 const {checkout,connection:at,...where} = p;
-                try { requests.push({...await integration.ensure(at,{...where,title,body},signal),repository:where.repository,checkout}); }
+                try { requests.push({...await integration.ensure(at,{...where,title,body},signal,asker(context)),repository:where.repository,checkout}); }
                 catch (error) {
                     // A repository without a pushed change must not stop the others.
-                    if (error instanceof IntegrationError && error.code === "unconfirmed") unclear ??= error;
+                    if (error instanceof IntegrationError && error.code === "unconfirmed") { unclear ??= error; open.set(checkout,p); }
                     else if (!(error instanceof IntegrationError) || !["exists","refused","not-found"].includes(error.code)) held ??= {error,at};
                     else skipped.push({checkout,note:error.message});
                 }
             }
             // First of all: a run that only waited would come back and send it again.
-            if (unclear) throw unclear;
+            if (unclear) { sent.set(requestId,open); throw unclear; }
             if (held) return later(held.error,run,held.at);
             // It may have nothing to do with this issue, so it is only waited for when nothing else could be done.
             if (!requests.length && off) return later(off,run,c);
             if (!requests.length) throw new IntegrationError("refused","병합 요청을 만들지 못했습니다. " + [...new Set(skipped.map(s => s.note))].join(" "));
             return {output:{requests,skipped}};
         },
-        async reconcile(input) {
-            const {title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [];
+        async reconcile(input,{requestId}) {
+            const {title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [], unknown: string[] = [];
+            // After a restart nobody knows what was sent. Then every folder without a clear answer counts.
+            const open = sent.get(requestId);
             let missing = false;
-            for (const p of await all()) {
+            for (const now of await all()) {
+                const p = open?.get(now.checkout) ?? now;
                 if ("note" in p) {
-                    if (p.error) throw p.error;
                     // The request may have gone through this connection.
-                    if (p.off) return undefined;
-                    skipped.push({checkout:p.checkout,note:p.note});
+                    if (!open && (p.error || p.off)) unknown.push(p.note);
+                    else if (p.error) missing = true; else skipped.push({checkout:p.checkout,note:p.note});
                     continue;
                 }
-                const {checkout,connection:at,...where} = p, found = await integration.findCreated(at,{...where,title,body});
-                // One unclear folder is enough: running the step again would send its request again.
-                if (found === undefined) return undefined;
-                if (found === "not-done") missing = true; else requests.push({...found.result,repository:where.repository,checkout});
+                const {checkout,connection:at,...where} = p;
+                let found: Awaited<ReturnType<typeof integration.findCreated>>, reason = "";
+                try { found = await integration.findCreated(at,{...where,title,body}); }
+                catch (error) { if (!(error instanceof IntegrationError)) throw error; reason = " " + error.message; }
+                if (typeof found === "object") requests.push({...found.result,repository:where.repository,checkout});
+                else if (open ? open.has(checkout) : found === undefined) unknown.push(where.repository + " (" + where.source + " → " + where.target + ")" + reason);
+                else missing = true;
             }
-            return requests.length && !missing ? {output:{requests,skipped}} : "not-done";
+            // One is enough: running the step again would send its request again.
+            if (unknown.length) throw new IntegrationError("unconfirmed","결과를 모르는 병합 요청: " + unknown.join(", "));
+            if (!requests.length || missing) return "not-done";
+            sent.delete(requestId);
+            return {output:{requests,skipped}};
         }};
     const git = ["github","gitlab"] as const, titles = {github:"GitHub",gitlab:"GitLab"};
     const offered = new Map<string,{names: string; remove(): void}>();

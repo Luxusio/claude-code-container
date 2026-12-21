@@ -131,8 +131,8 @@ export function createEngine(ports: EnginePorts) {
             owedAt = ports.now() + noticeAgain;
         }
     }
-    const unclear = (id: string, path: string) => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",
-        question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + path,
+    const unclear = (id: string, path: string, about = "") => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",
+        question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + path + (about && ". " + about),
         choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
     function fail(id: string, path: string, error: unknown, operation: string) {
         const {code,message,details} = described(error), limited = runs.read(id)?.activities[path]?.limited;
@@ -181,12 +181,16 @@ export function createEngine(ports: EnginePorts) {
             const missing = "단계를 제공하던 Extension을 찾을 수 없습니다: " + a.operation;
             return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing),a.operation);
         }
+        /** What the step says about an outcome that nobody can tell. */
+        let about = "";
         /** What really happened under a request ID. Undefined: nobody can tell. */
         const reality = async (requestId: string) => {
             if (!operation.reconcile) return undefined;
             for (let tries = 1;; tries++) try { return await interruptible(operation.reconcile(a.input,call(run,path,operation,requestId,signal,a.answer)),signal); }
             catch (error) {
                 if (error instanceof Suspended) throw error;
+                const {code,message} = described(error);
+                if (code === "unconfirmed") { about = message; return undefined; }
                 if (interrupted(error) && tries < maxTries) continue;
                 ports.report(error);
                 return undefined;
@@ -204,7 +208,7 @@ export function createEngine(ports: EnginePorts) {
         for (;;) {
             if (operation.effect === "write" && how === "recover") {
                 const found = await reality(a.requestId);
-                if (found === undefined || found === "not-done" && a.tries >= maxTries) return unclear(id,path);
+                if (found === undefined || found === "not-done" && a.tries >= maxTries) return unclear(id,path,about);
                 if (found !== "not-done") return conclude(found,"reconciled");
             } else if (operation.effect === "write" && a.earlier && a.tries === 0) {
                 // The user asked for a new attempt. A late result of the earlier one still counts.

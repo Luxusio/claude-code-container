@@ -15,6 +15,8 @@ import type { RecordChange } from "../ports/index.js";
 
 export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
+/** `by` stays the same when a run or the page asks again. A new `requestId` is a new attempt that the user wanted. */
+export interface Asker { by: string; requestId: string }
 export type Proposal = {checkout: string} & ({connection: Connection; repository: string; source: string; target: string} | {note: string; error?: IntegrationError; off?: IntegrationError});
 
 /** Connects trackers, mapping and the services of this server. Idle until the user configures something. */
@@ -97,6 +99,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const needsUser = (r: IssueRecord | undefined) => r?.state === "failed" || r?.reason === "mapping" || r?.reason === "copy" || r?.reason === "unconfirmed";
     /** What the user was told last. A new attempt with the same result is no news. */
     const told = new Map<string,string>(), notReady = new Map<string,Set<string>>();
+    /** What an issue waited for before it was tried. Runs that wait for it still say so. */
+    const waited = new Map<string,string>(), waits = (r: IssueRecord | undefined) => r?.state === "waiting" || r?.state === "starting" && r.reason !== undefined;
     const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]), limited = accountText("limit");
     const repairKey = (c: string, repair: Repair) => "integration:connection:" + c + ":" + repair;
     /** Issues that wait for the same connection, or for the same thing in a project, share a notice. An automation tells about the account and connection of its own issues itself. */
@@ -131,7 +135,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             // Runs of automations that wait for this issue look again. A moved one goes on under another ID.
             const moved = !after && changes.some(c => c.after?.connection === r.connection && [c.after.key,...(c.after.earlier ?? [])].includes(r.key));
             // Also when it waits for something else now. What a run found out itself is no news for runs.
-            const other = before?.state === "waiting" && after?.state === "waiting" && !asked && said(before) !== said(after);
+            if (before && waits(before)) waited.set(r.id,said(before));
+            const other = before && after && waits(after) && !asked && waited.get(r.id) !== said(after);
+            if (after?.state !== "waiting" && after?.state !== "starting") waited.delete(r.id);
             if (moved || other || after && after.state !== before?.state && after.state !== "waiting" && after.state !== "starting")
                 events.publish({type:"integration.issue",...(project ? {project} : {}),data:{id:r.id,issue:r.key,state:moved ? "moved" : r.state}});
             // Being tried again. The outcome says what has changed.
@@ -289,31 +295,59 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         return found;
     };
     const branches = (c: Connection, {repository,source,target}: NewMergeRequest) => JSON.stringify(["merge-request",c.baseUrl,repository,source,target]);
-    /** Creations of this server without a clear answer. */
-    const unclear = new Set<string>();
-    async function ensure(c: Connection, request: NewMergeRequest, wait: (milliseconds: number) => Promise<void>, signal?: AbortSignal) {
+    /** Creations of this server without a clear answer: who was told so, and under which request ID. */
+    const unclear = new Map<string,Map<string,string>>(), turns = new Map<string,Promise<unknown>>();
+    async function attempt(c: Connection, request: NewMergeRequest, asker: Asker | undefined, wait: (milliseconds: number) => Promise<void>, signal?: AbortSignal) {
+        signal?.throwIfAborted();
+        const key = branches(c,request), told = unclear.get(key), before = asker && told?.get(asker.by);
+        // Who was told and comes with a new request ID decided to send it again.
+        if (before !== undefined && before !== asker!.requestId) unclear.delete(key);
+        // GitHub and GitLab refuse a second open request themselves.
+        else if (told && isExtension(c.kind)) {
+            const found = await created(c,request);
+            if (typeof found === "object") return found.result;
+            if (asker) told.set(asker.by,asker.requestId);
+            throw new IntegrationError("unconfirmed","같은 병합 요청을 이미 보냈고 결과를 아직 알 수 없습니다. 원격 저장소를 확인하세요.");
+        }
         try {
             const made = await ensureMergeRequest(forge(c,signal),request,wait);
-            unclear.delete(branches(c,request));
+            unclear.delete(key);
             return made;
         } catch (error) {
-            if (error instanceof IntegrationError && error.code === "unconfirmed") unclear.add(branches(c,request));
+            if (error instanceof IntegrationError && error.code === "unconfirmed") unclear.set(key,new Map(asker ? [[asker.by,asker.requestId]] : []));
             throw error;
         }
     }
+    /** One after the other for the same branches. Two at once would both find nothing and both create. */
+    function ensure(c: Connection, request: NewMergeRequest, asker: Asker | undefined, wait: (milliseconds: number) => Promise<void>, signal?: AbortSignal) {
+        const key = branches(c,request), made = (turns.get(key) ?? Promise.resolve()).then(() => attempt(c,request,asker,wait,signal));
+        const turn = made.then(() => undefined,() => undefined).then(() => { if (turns.get(key) === turn) turns.delete(key); });
+        turns.set(key,turn);
+        return made;
+    }
     /** GitHub and GitLab refuse a second open request themselves, so after a restart theirs may be sent again. Nobody knows that of an extension. */
-    const created = (c: Connection, request: NewMergeRequest) => findCreated(forge(c),request,!isExtension(c.kind) && !unclear.has(branches(c,request)));
-    /** The store of operations understands only translated errors. It keeps an unclear outcome open and looks again under the same ID. */
-    const mergeRequest = (requestId: string, c: Connection, request: NewMergeRequest) => operations.run(requestId,branches(c,request),() => translated(() => ensure(c,request,ms => delay(ms))),
+    async function created(c: Connection, request: NewMergeRequest) {
+        const key = branches(c,request), found = await findCreated(forge(c),request,!isExtension(c.kind) && !unclear.has(key));
+        if (typeof found === "object") unclear.delete(key);
+        return found;
+    }
+    /** The store of operations understands only translated errors. It keeps an unclear outcome open and looks again under the same ID.
+     *  `check` runs before anything is sent. It says nothing about an earlier attempt, so that one is looked up first. */
+    const mergeRequest = ({requestId,by}: Asker, c: Connection, request: NewMergeRequest, check?: () => Promise<void>) => operations.run(requestId,branches(c,request),
+        () => translated(async () => { await check?.(); return ensure(c,request,{requestId,by},ms => delay(ms)); }),
         () => translated(async () => {
-            const found = await created(c,request);
-            if (!found) throw new IntegrationError("unconfirmed","병합 요청이 만들어졌는지 아직 알 수 없습니다. 원격 저장소에 없으면 이 이슈의 병합 요청을 닫았다가 다시 열어 새로 만드세요.");
+            const unknown = "병합 요청이 만들어졌는지 아직 알 수 없습니다. ";
+            const found = await created(c,request).catch((error: unknown) => {
+                if (!(error instanceof IntegrationError)) report(error);
+                throw new IntegrationError("unconfirmed",unknown + (error instanceof IntegrationError ? error.message : "원격 저장소를 확인하지 못했습니다."));
+            });
+            if (!found) throw new IntegrationError("unconfirmed",unknown + "원격 저장소에 없으면 이 이슈의 병합 요청을 닫았다가 다시 열어 새로 만드세요.");
             return found;
         }));
 
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
-        ensure:(c: Connection, request: NewMergeRequest, signal: AbortSignal) => ensure(c,request,ms => pause(ms,signal),signal),findCreated:created,
+        ensure:(c: Connection, request: NewMergeRequest, signal: AbortSignal, asker?: Asker) => ensure(c,request,asker,ms => pause(ms,signal),signal),findCreated:created,
         config:() => settings.read(),
         eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
         assignments,report,now:Date.now,
@@ -426,13 +460,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         async createMerge(input: {id: string; checkout: string; connection: string; repository: string; source: string; target: string; title: string; body: string; requestId: string}) {
             const record = recordOf(input.id);
             if (!record.checkouts?.some(c => c.checkout === input.checkout)) throw new IntegrationError("not-found","이 이슈의 작업 폴더가 아닙니다.");
-            const {branch,connection:at,repository,off} = await hosted(record.plan!.project,input.checkout);
-            if (!at) throw off ?? new IntegrationError("not-configured",missing);
-            if (branch !== input.source) throw new IntegrationError("changed","작업 폴더의 브랜치가 바뀌었습니다. 다시 확인하세요.");
-            // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
-            if (at.id !== input.connection || repository !== input.repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + repository + "(으)로 바뀌었습니다. 다시 확인하세요.");
-            const {source,target,title,body} = input;
-            return mergeRequest(input.requestId,at,{repository,source,target,title,body});
+            const {requestId,repository,source,target,title,body} = input;
+            return mergeRequest({requestId,by:"page"},connection(input.connection),{repository,source,target,title,body},async () => {
+                const {branch,connection:at,repository:now,off} = await hosted(record.plan!.project,input.checkout);
+                if (!at) throw off ?? new IntegrationError("not-configured",missing);
+                if (branch !== source) throw new IntegrationError("changed","작업 폴더의 브랜치가 바뀌었습니다. 다시 확인하세요.");
+                // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
+                if (at.id !== input.connection || now !== repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + now + "(으)로 바뀌었습니다. 다시 확인하세요.");
+            });
         },
         /** What a finished issue can propose for merging, folder by folder. `note` says why one is left out, `error` why nobody can tell now.
          *  `off`: a connection that cannot be used now could still be the missing one. */

@@ -289,6 +289,28 @@ async function page({connection,project,close}) {
         await make.click();
         await said(/만들어졌는지 아직 알 수 없습니다/);
         await shot("merge-unclear");
+        // The service is away for the next look. The button goes on with the same creation afterwards.
+        lab.faults.push({match:"GET /api/v4/projects/group%2Fsub%2Fapp/merge_requests",status:503});
+        const looked = lab.requests.length;
+        await make.click();
+        await until(() => lab.requests.length > looked && !lab.faults.length,"look at the silent service");
+        await make.and(panel.locator(":enabled")).waitFor();
+        await make.click();
+        await said(/만들어졌는지 아직 알 수 없습니다. 원격 저장소에 없으면/);
+        assert.equal(sent(),before + 1);
+        // The page loses the server for the next click, which is not carried out.
+        await p.route("**/api",route => route.request().postData()?.includes("integrationMergeCreate") ? route.fulfill({status:404,body:""}) : route.continue());
+        const dropped = p.waitForResponse(r => r.status() === 404);
+        await make.click();
+        await dropped;
+        await p.unroute("**/api");
+        await make.and(panel.locator(":enabled")).waitFor();
+        await delay(1500);
+        const answer = p.waitForResponse(r => r.request().postData()?.includes("integrationMergeCreate") ?? false);
+        await make.click();
+        assert.equal((await (await answer).json()).code,"unconfirmed");
+        errors.splice(0,errors.length,...errors.filter(e => !/404/.test(e)));
+        assert.equal(sent(),before + 1);
         lab.merges.push({iid:7,state:"opened",source:"feature/AB-31-2",target:"hotfix",title:"t"});
         await make.click();
         await panel.getByRole("link",{name:"MR !7"}).waitFor();
