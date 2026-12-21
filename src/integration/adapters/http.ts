@@ -22,7 +22,14 @@ export interface Call {
     write?: boolean;
     signal?: AbortSignal;
 }
-export interface HttpOptions { timeoutMs?: number; now?: () => number; shortWaitMs?: number }
+export interface HttpOptions { timeoutMs?: number; /** For all pages of one search. */ searchMs?: number; now?: () => number; shortWaitMs?: number; /** Ends all calls, also between two attempts. */ signal?: AbortSignal }
+/** A service may announce pages without end. */
+export const maxPages = 20;
+/** One unreadable entry must not hide the others. */
+export function readable<T>(read: () => T): T[] {
+    try { return [read()]; }
+    catch (error) { if (error instanceof IntegrationError && error.code === "invalid") return []; throw error; }
+}
 const maxBytes = 8 * 1024 * 1024;
 
 /** Untrusted text for display: no control or direction characters, limited length. */
@@ -62,7 +69,10 @@ export function httpClient(connection: Connection, api: string, headers: () => R
     const root = serviceAddress(api);
     let blockedUntil = 0;
     async function once(call: Call): Promise<{value: unknown; headers: Headers}> {
-        const {path,segments = [],query = {},body,write,signal} = call;
+        const {path,segments = [],query = {},body,write} = call;
+        const signals = [call.signal,options.signal].filter(s => s !== undefined);
+        const stopped = () => options.signal?.aborted ? new IntegrationError("changed",connection.name + "의 연결 설정이 바뀌어 요청을 중단했습니다.") : undefined;
+        if (stopped()) throw stopped();
         if (segments.some(s => !s || s === "." || s === "..")) throw new IntegrationError("invalid","잘못된 이름입니다.");
         const url = new URL(root + path.replace(/\{(\d)\}/g,(_all,n: string) => encodeURIComponent(segments[Number(n)])));
         if (url.href !== root && !url.href.startsWith(root + "/")) throw new IntegrationError("invalid","설정한 주소 밖으로 요청할 수 없습니다.");
@@ -72,14 +82,15 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         const timeout = AbortSignal.timeout(timeoutMs);
         let response: Response, content: string;
         try {
-            response = await fetch(url,{method:body === undefined ? "GET" : "POST",redirect:"manual",signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
+            response = await fetch(url,{method:body === undefined ? "GET" : "POST",redirect:"manual",signal:AbortSignal.any([...signals,timeout]),
                 headers:{Accept:"application/json","User-Agent":"ccc",...(body === undefined ? {} : {"Content-Type":"application/json"}),...authorization},
                 ...(body === undefined ? {} : {body:JSON.stringify(body)})});
             content = await text(response);
         } catch (error) {
             if (error instanceof IntegrationError && !write) throw error;
             if (write) throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
-            throw new IntegrationError("unreachable",timeout.aborted ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다.");
+            if (stopped()) throw stopped();
+            throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다.");
         }
         const {status} = response;
         if (status >= 300 && status < 400) throw new IntegrationError("redirected",connection.name + "이 다른 주소로 이동시킵니다. 연결 주소를 확인하세요.");
@@ -101,7 +112,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
             // A short pause that the service asked for. A 429 means that nothing was done, so a write may repeat too.
             const pause = error instanceof IntegrationError && error.code === "limited" ? error.retryAt! - now() : Infinity;
             if (attempt >= 2 || pause > shortWaitMs) throw error;
-            await delay(Math.max(pause,0) + 20,undefined,call.signal ? {signal:call.signal} : {});
+            await delay(Math.max(pause,0) + 20,undefined,{signal:AbortSignal.any([call.signal,options.signal].filter(s => s !== undefined))}).catch(() => { throw error; });
         }
     };
 }

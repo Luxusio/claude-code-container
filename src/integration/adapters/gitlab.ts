@@ -1,5 +1,5 @@
 import { IntegrationError, issueKey, issueUrl, validRepository, type Connection, type Issue, type MergeRequest } from "../domain/index.js";
-import { httpClient, plain, type HttpOptions } from "./http.js";
+import { httpClient, maxPages, plain, readable, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
 interface RawIssue { iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {username?: unknown}[] }
@@ -45,12 +45,13 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
         },
         async search(query, _fields, max, signal) {
             const wanted = parse(query), issues = new Map<string,Issue>();
-            for (let page = "1";;) {
+            for (let page = "1", count = 1;; count++) {
                 const {value,headers} = await call({path:"/issues",query:{...wanted,per_page:"100",page},signal});
-                for (const raw of list<RawIssue>(value)) { const i = issue(raw); issues.set(i.key,i); }
+                const before = issues.size;
+                for (const i of list<RawIssue>(value).flatMap(raw => readable(() => issue(raw)))) issues.set(i.key,i);
                 // The total is missing for large lists, the next page is always given.
                 const next = headers.get("x-next-page") ?? "", more = /^\d+$/.test(next) && Number(next) > Number(page);
-                if (!more || issues.size >= max) return {issues:[...issues.values()].slice(0,max),complete:!more && issues.size <= max};
+                if (!more || issues.size >= max || issues.size === before || count >= maxPages) return {issues:[...issues.values()].slice(0,max),complete:!more && issues.size <= max};
                 page = next;
             }
         },

@@ -1,4 +1,4 @@
-import type { Connection, Issue, IssueRecord, MainSession, PreparedCheckout, StartPlan } from "../domain/issue.js";
+import type { Connection, Issue, IssueRecord, MainSession, PreparedCheckout, StartPlan, Watch } from "../domain/issue.js";
 import type { Mapping } from "../domain/mapping.js";
 import type { MergeRequest, NewMergeRequest } from "../domain/remote.js";
 
@@ -8,19 +8,28 @@ export interface Trackers {
     get(connection: string, key: string): Promise<Issue>;
 }
 export interface RecordStore { read(): IssueRecord[]; update<T>(change: (records: IssueRecord[]) => T): T }
+/** Without `after` the record was removed. */
+export interface RecordChange { before?: IssueRecord; after?: IssueRecord }
 export interface StartPorts {
     trackers: Trackers;
     records: RecordStore;
-    config(): {mapping: Mapping; limit: number};
-    /** Main sessions of a project by session ID. Undefined when nobody can tell now. */
-    sessions(project: string): Promise<Map<string,MainSession> | undefined>;
-    /** Both calls are safe to repeat with the same ID. */
-    prepare(id: string, plan: StartPlan, branch: string): Promise<PreparedCheckout[]>;
-    open(id: string, plan: StartPlan, checkout: string, prompt?: string): Promise<string>;
+    config(): {mapping: Mapping; limit: number; watches: Pick<Watch,"id" | "enabled" | "autoStart">[]};
+    /** Sessions of a project. Undefined when nobody can tell now. */
+    sessions(project: string): Promise<{id: string; requestId?: string; state: MainSession}[] | undefined>;
+    /** Whether this folder still belongs to the project and can be used. */
+    connected(project: string, checkout: string): boolean;
+    /** Repositories of the plan that already have this branch. */
+    continued(plan: StartPlan, branch: string): Promise<string[]>;
+    /** Both calls are safe to repeat with the same ID. `existing`: repositories that continue their branch without a base. */
+    prepare(id: string, plan: StartPlan, branch: string, existing: string[]): Promise<PreparedCheckout[]>;
+    /** The session starts in the first folder and may use the others. */
+    open(id: string, plan: StartPlan, checkouts: string[], prompt?: string): Promise<string>;
     capacity(plan: StartPlan): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
-    /** Code of an expected refusal and a message for the user. */
-    describe(error: unknown): {code?: string; message: string};
-    changed(record: IssueRecord): void;
+    /** Code and details of an expected refusal and a message for the user. */
+    describe(error: unknown): {code?: string; message: string; details?: unknown};
+    changed(changes: RecordChange[]): void;
+    /** This server ends. Another one may already continue the work, so nothing is written any more. */
+    ended(): boolean;
     report(error: unknown): void;
     now(): number;
     id(): string;

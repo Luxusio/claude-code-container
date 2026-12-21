@@ -1,9 +1,8 @@
 import type { ZodType } from "zod";
-import { ServerError } from "../../server/adapters/errors.js";
 import { action, type Feature, type FeatureContext } from "../../server/presentation/feature.js";
 import { createIntegration, type IntegrationOptions } from "../composition/integration.js";
-import { checkMapping, decide, IntegrationError, issueId, type Issue } from "../domain/index.js";
-import { localRegistry, register } from "./contributions.js";
+import { checkMapping, decide, issueId, type Issue } from "../domain/index.js";
+import { localRegistry, register, translated } from "./contributions.js";
 import * as input from "./schemas.js";
 
 /** A page request must not hang while a repository is cloned. Progress arrives as an event. */
@@ -13,17 +12,11 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
     const integration = createIntegration(context,options);
     const {starter} = integration;
     const unregister = register(context.services.extensions ?? localRegistry(),integration);
-    const guarded = <T>(schema: ZodType<T>, run: (value: T) => unknown) => action(schema,async (value: T) => {
-        try { return await run(value); }
-        catch (error) {
-            if (error instanceof IntegrationError) throw new ServerError(error.code,error.message,error.retryAt === undefined ? undefined : {retryAt:error.retryAt});
-            throw error;
-        }
-    });
+    const guarded = <T>(schema: ZodType<T>, run: (value: T) => unknown) => action(schema,(value: T) => translated(() => run(value)));
     async function find(connection: string, query: string, mapping = integration.config().mapping) {
         const c = integration.connection(connection);
-        const page = await integration.open(c).search(query,integration.wanted(mapping),200);
-        return {complete:page.complete,issues:page.issues.map((issue: Issue) => ({...issue,id:issueId(c,issue.key),decision:decide(mapping,issue)}))};
+        const page = await integration.open(c).search(query,integration.wanted(c.id,mapping),200);
+        return {complete:page.complete,issues:page.issues.map((issue: Issue) => ({...issue,id:issueId(c,issue.key),decision:decide(mapping,issue,c.id)}))};
     }
     return {
         actions:{
@@ -31,7 +24,7 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
             integrationConnectionSave:guarded(input.connectionSave,value => integration.saveConnection(value)),
             integrationConnectionRemove:guarded(input.byId,({id}) => integration.removeConnection(id)),
             integrationConnectionTest:guarded(input.byId,async ({id}) => ({account:(await integration.open(integration.connection(id)).me()).name})),
-            integrationTokenSet:guarded(input.tokenSet,({id,token}) => integration.setToken(id,token)),
+            integrationTokenSet:guarded(input.tokenSet,({id,token,baseUrl}) => integration.setToken(id,token,baseUrl)),
             integrationWatchSave:guarded(input.watchSave,value => integration.saveWatch(value)),
             integrationWatchRemove:guarded(input.byId,({id}) => integration.removeWatch(id)),
             integrationMappingSave:guarded(input.mappingSave,({mapping,revision}) => integration.saveMapping(mapping,revision)),
@@ -45,8 +38,8 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
             }),
             integrationIssues:guarded(input.search,({connection,query}) => find(connection,query)),
             /** The issue record makes a repetition return the same session, so no request ID is needed. */
-            integrationIssueStart:guarded(input.start,async ({connection,key}) => {
-                const task = starter.start(connection,key);
+            integrationIssueStart:guarded(input.start,async ({connection,key,copy}) => {
+                const task = starter.start(connection,key,"manual",copy);
                 let timer: NodeJS.Timeout | undefined;
                 const record = await Promise.race([task,new Promise<undefined>(done => { timer = setTimeout(() => done(undefined),answerMs); })]).finally(() => clearTimeout(timer));
                 if (!record) task.catch(context.report);
