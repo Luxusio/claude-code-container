@@ -62,6 +62,13 @@ sandbox(async t => {
     assert.equal(await offered("docker"),true);
     await dialog.getByRole("button",{name:"시작"}).click();
     await t.sees(page,"kit-hello");
+    // Its session has an icon in the tree, and the graph calls it by its title.
+    assert.notEqual(await l(".tree .session .logo").last().evaluate(e => getComputedStyle(e,"::after").content),"none");
+    await l('[data-key="v:graph"]').click();
+    const nodes = l('[data-page="graph"] .node.session');
+    await nodes.filter({hasText:"Hello 도구"}).waitFor();
+    assert.doesNotMatch((await nodes.allTextContents()).join(" "),/test\.kit/);
+    await l(".tree .session").last().click();
     await l(center + " .badge").getByText("test.kit/wrap").waitFor();
     assert.equal(await l("#usage").isVisible(),false);
     await open();

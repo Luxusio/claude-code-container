@@ -84,7 +84,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("dl",{},h("dt",{},"저장소"),h("dd",{},checkout.repository ?? "확인되지 않음")),related("이 폴더를 쓰는 세션",pick("uses","to")) || "");
         if (!session) return;
         const target = {project:session.project,session:session.id};
-        side.replaceChildren(h("h3",{},session.title),h("dl",{},h("dt",{},"상태"),h("dd",{},stateOf(session).label),h("dt",{},"런타임"),h("dd",{},runtimes[session.runtime] ?? session.runtime),
+        side.replaceChildren(h("h3",{},session.title),h("dl",{},h("dt",{},"상태"),h("dd",{},stateOf(session).label),h("dt",{},"런타임"),h("dd",{},runtimes[session.runtime] ?? "Extension · " + session.runtime),
             h("dt",{},"프로젝트"),h("dd",{},projects.get(session.project) ?? "")),
             session.external ? h("p",{class:"dash-quiet"},"다른 터미널에서 연 세션입니다. 화면은 그 터미널에만 있습니다.") : button("세션 열기",() => app.select(target),"dash-button main"),
             related("만든 세션",pick("created","to")) || "",related("여기서 만든 세션",pick("created","from")) || "",
