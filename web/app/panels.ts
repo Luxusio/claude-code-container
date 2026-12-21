@@ -11,4 +11,7 @@ export const panels: PanelEntry[] = [
     {id:"extensions",title:"Extension",place:"settings",entry:"settings",load:() => import("../extensions/panel")},
     {id:"accounts",title:"프로필과 계정",place:"settings",entry:"settings",load:() => import("../accounts/panel")},
     {id:"integrations",title:"연동",place:"settings",entry:"settings",load:() => import("../integrations/panel")},
+    {id:"messages",title:"메시지",place:"right",entry:"session",load:() => import("../messages/panel")},
+    {id:"environments",title:"실행 환경",place:"settings",entry:"settings",load:() => import("../environments/panel")},
+    {id:"system",title:"서버",place:"settings",entry:"settings",load:() => import("../system/panel")},
 ];
