@@ -31,7 +31,7 @@ const schemas = {
     gitDiff:z.strictObject({...project,checkout:z.uuid().optional(),id:z.string()}),
     sessionList:z.strictObject(project),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     sessionClaim:z.strictObject(holder),

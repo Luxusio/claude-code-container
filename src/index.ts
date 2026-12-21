@@ -2,8 +2,8 @@
 
 import { createHash } from "node:crypto";
 import { reserveAccount } from "./credentials/adapters/account-routing.js";
-import { readMacLogin } from "./credentials/adapters/mac-login.js";
-import { sessionPool } from "./credentials/domain/session-account.js";
+import { readLogin } from "./credentials/adapters/login.js";
+import { parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
@@ -371,9 +371,20 @@ const containerExec = createContainerExec(createNativeContainerExecPorts({
 
 async function exec(projectPath: string, cmd: string[], options: ContainerExecOptions = {}, profile?: string): Promise<void> {
     const invocation = getRuntimeInvocation();
-    const selection = options.tool && cmd !== options.tool.updateCommand
+    // The CCC server already chose and counts the account of this session.
+    const chosen = parseSessionAccount(process.env[sessionAccountVariable]);
+    delete process.env[sessionAccountVariable];
+    if (chosen) {
+        if (options.tool?.name !== chosen.tool) throw new Error("The chosen account belongs to another CLI. Start the session again.");
+        options.macLogin = { ...chosen, shared: true, profile };
+        options.routed = true;
+    }
+    const selection = !chosen && options.tool && cmd !== options.tool.updateCommand
         ? sessionPool(options.tool.name, cmd.slice(1), process.env) : undefined;
-    const lease = selection && reserveAccount(selection.tool, selection.pool, () => readMacLogin(selection.tool));
+    const lease = selection && await reserveAccount(selection.tool, selection.pool, async () => {
+        const mac = await readLogin(selection.tool);
+        return mac.state === "ready" ? mac.login : undefined;
+    });
     let status: number;
     try {
         if (lease && selection) {

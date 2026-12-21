@@ -27,11 +27,15 @@ export interface ExtensionService {
 }
 
 export interface UsageRow { provider: string; profile: string; state: string; windows: {label: string; remaining: number; reset?: number}[] }
+export interface AccountAssignment { account: string; label: string; env: Record<string, string>; started(pid: number): void; failed(): void }
 /** src/account */
 export interface AccountService {
     profiles(): {id: string; name: string}[];
     /** Undefined unless the account of this session is really known. Never a guess. */
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
+    /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
+     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login` or `account-limit`. */
+    assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string}): Promise<AccountAssignment | undefined>;
     /** Room for one more session, or why work has to wait. Never calls a model. */
     capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
     /** Remaining limits for the usage widget. Never calls a model. Without it the widget reads the default profiles. */

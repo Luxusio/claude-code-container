@@ -1,7 +1,7 @@
 import { isAbsolute, join } from "node:path";
 import type { Command } from "../ports/host.js";
 
-const inherited = ["TMUX","TMUX_PANE","STY","WINDOW","WINDOWID","TERMCAP","COLUMNS","LINES","CCC_AGENT_KEY","CCC_AGENT_URL"];
+const inherited = ["TMUX","TMUX_PANE","STY","WINDOW","WINDOWID","TERMCAP","COLUMNS","LINES","CCC_AGENT_KEY","CCC_AGENT_URL","CCC_SESSION_ACCOUNT"];
 
 /** The user's environment, minus the terminal and agent identity of the server. */
 export function terminalEnvironment(cwd: string, source: NodeJS.ProcessEnv = process.env) {

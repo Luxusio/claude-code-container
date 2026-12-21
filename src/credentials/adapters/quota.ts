@@ -1,36 +1,39 @@
-import { execFile } from "node:child_process";
-import { userInfo } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
-import { readProfileJson } from "./account-routing.js";
-import { readMacSnapshot } from "./mac-login.js";
-import { windowsFrom } from "./quota-response.js";
 import type { Quota, Provider } from "../domain/quota.js";
+import { profileLogin } from "./account-routing.js";
+import { nativeLoginHost, readAntigravityUsage, readLogin, type LoginHost } from "./login.js";
+import { readProfileJson } from "./private-file.js";
+import { windowsFrom } from "./quota-response.js";
 
-async function quota(provider: Provider, profile: string): Promise<Quota> {
+const services = {claude:"https://api.anthropic.com/api/oauth/usage",codex:"https://chatgpt.com/backend-api/wham/usage"};
+
+/** Asks the provider for the remaining quota of one login. Never starts a model. */
+export async function quota(provider: Provider, profile: string, host: LoginHost = nativeLoginHost(), urls = services, expected?: string): Promise<Quota> {
     const row: Quota = { provider, profile, windows: [], state: "failed" };
     try {
         let data: unknown;
-        if (provider === "agy") {
-            if (profile !== "mac") return { ...row, state: "unsupported" };
-            const { homedir, username } = userInfo();
-            const { stdout } = await promisify(execFile)(join(homedir, ".local/bin/agy"), ["--no-server","usage","--json"], {
-                cwd: homedir, timeout: 18000, env: { HOME: homedir, USER: username, PATH: "/usr/bin:/bin:/opt/homebrew/bin" },
-            });
-            data = JSON.parse(stdout);
-        } else {
+        if (provider === "agy" && profile !== "mac") return { ...row, state: "unsupported" };
+        let payload;
+        if (profile === "mac") {
+            // An expired token is not a missing login. Renew it like a session would.
+            const mac = await readLogin(provider, expected, ["mac"], host);
+            if (mac.state !== "ready") return { ...row, state: mac.state === "expired" ? "failed" : "login" };
+            payload = JSON.parse(mac.login.payload);
+        }
+        // The CLI in the container renews this login when it is used next. Until then its usage is unknown.
+        else if ((profileLogin(provider, profile)?.expiresAt ?? Infinity) <= Date.now()) return row;
+        if (provider === "agy") data = await readAntigravityUsage(host);
+        else {
             const claude = provider === "claude";
-            const auth = profile === "mac" ? JSON.parse(readMacSnapshot(provider).payload)
-                : readProfileJson(claude ? join(profileClaudeDir(profile), ".credentials.json") : join(profileCodexDir(profile), "auth.json"));
+            const auth = payload ?? readProfileJson(claude ? join(profileClaudeDir(profile), ".credentials.json") : join(profileCodexDir(profile), "auth.json"));
             const token = claude ? auth?.claudeAiOauth?.accessToken : auth?.tokens?.access_token;
             if (typeof token !== "string" || !token) return { ...row, state: "login" };
             const headers: Record<string,string> = { Authorization: "Bearer " + token, Accept: "application/json" };
             if (claude) headers["anthropic-beta"] = "oauth-2025-04-20";
             else if (auth.tokens.account_id) headers["ChatGPT-Account-Id"] = auth.tokens.account_id;
-            const response = await fetch(claude ? "https://api.anthropic.com/api/oauth/usage" : "https://chatgpt.com/backend-api/wham/usage",
-                { headers, redirect: "error", signal: AbortSignal.timeout(10000) });
+            const response = await fetch(urls[provider], { headers, redirect: "error", signal: AbortSignal.timeout(10000) });
             if (response.status === 401) return { ...row, state: "login" };
             if (response.status === 429) return { ...row, state: "limited" };
             if (!response.ok) return row;

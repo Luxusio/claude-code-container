@@ -9,7 +9,7 @@ it("keeps only measured remaining quota and converts local reset timestamps", ()
     expect(windowsFrom("codex",{rate_limit:{primary_window:{used_percent:100,limit_window_seconds:604800,reset_at:123}}}))
         .toEqual([{label:"주간",remaining:0,reset:123000}]);
     expect(windowsFrom("agy",{response:"Gemini Models\tWeekly Limit Remaining\t90%\t\nprivate\tFive Hour Limit Remaining\t22%\t"}))
-        .toEqual([{label:"Gemini 주간",remaining:90,reset:undefined}]);
+        .toEqual([{label:"Gemini 주간",remaining:90,reset:undefined,models:"Gemini"}]);
     expect(windowsFrom("codex",{})).toEqual([]);
     expect(windowsFrom("claude",{seven_day:{utilization:110}})).toEqual([]);
 });

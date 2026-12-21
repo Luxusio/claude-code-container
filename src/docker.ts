@@ -80,6 +80,7 @@ import { codexConfigFileAclScript, codexConfigDirectoryAclScript } from "./codex
 import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
+import { separateFolder } from "./account/adapters/profile-settings.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 export { gitSigningKeyRewriteShell, sshCredentialCopyShell } from "./credentials/adapters/ssh-material.js";
@@ -668,6 +669,7 @@ const hostCredentialPaths = createHostCredentialPaths({
     executionContext: () => process.env.container === CONTAINER_ENV_VALUE ? "container" : "host",
     claudeProfilePath: (profile) => getClaudeDir(profile),
     codexProfilePath: (profile) => getCodexDir(profile),
+    separateProfilePath: (hostDir, profile) => separateFolder(hostDir, profile),
     homeDirectory: () => homedir(),
     joinHostPath: (base, relative) => join(base, relative),
     createDirectory: (path, options) => {
