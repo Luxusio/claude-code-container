@@ -43,6 +43,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         // Checked before anything is recorded. Reading asks for it in the worker.
         once:(id,meaning,write,reconcile) => operations.run(id,meaning,async () => { await requireHelper("environment"); return write(); },reconcile),
         refuse:(code,message,details) => new ServerError(code,message,details),
+        ending:(project,sessions) => events.publish({type:"environment.ending",project,data:{sessions}}),
         changed:({project,checkout,profile,action,state}) => events.publish({type:"environment.changed",project,data:{checkout,profile,action,state}}),
         report,now:Date.now,
         later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },

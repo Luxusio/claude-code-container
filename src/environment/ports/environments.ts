@@ -3,6 +3,8 @@ import type { Files, Job, Observation, Operation, PageSession, Place, Settings }
 export interface Store<T> { read(): T; update<R>(change: (content: T) => R): R }
 
 export interface EnvironmentPorts {
+    /** The user agreed that these page sessions end now, together with their container. */
+    ending(project: string, sessions: string[]): void;
     settings: Store<Settings>;
     operations: Store<Operation[]>;
     projects(): string[];

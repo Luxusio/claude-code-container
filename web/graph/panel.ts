@@ -86,7 +86,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const target = {project:session.project,session:session.id};
         side.replaceChildren(h("h3",{},session.title),h("dl",{},h("dt",{},"상태"),h("dd",{},stateOf(session).label),h("dt",{},"런타임"),h("dd",{},runtimes[session.runtime] ?? "Extension · " + session.runtime),
             h("dt",{},"프로젝트"),h("dd",{},projects.get(session.project) ?? "")),
-            session.external ? h("p",{class:"dash-quiet"},"다른 터미널에서 연 세션입니다. 화면은 그 터미널에만 있습니다.") : button("세션 열기",() => app.select(target),"dash-button main"),
+            session.external ? h("p",{class:"dash-quiet"},session.state === "running" ? "다른 터미널에서 연 세션입니다. 화면은 그 터미널에만 있습니다." : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다.") : button("세션 열기",() => app.select(target),"dash-button main"),
             related("만든 세션",pick("created","to")) || "",related("여기서 만든 세션",pick("created","from")) || "",
             related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]) || "",related("메시지 연결됨 (주고받은 기록 없음)",[...pick("talks","from",true),...pick("talks","to",true)]) || "",related("작업 사본",pick("uses","from")) || "",
             session.subagents?.length ? h("div",{},h("h3",{class:"dash-quiet"},"CLI가 알린 보조 에이전트"),...session.subagents.map(a => h("div",{class:"dash-row"},h("i",{class:"dash-dot " + a.state}),h("span",{class:"dash-clip"},a.type || "보조 에이전트"),h("span",{class:"dash-quiet"},a.state === "running" ? "실행 중" : "끝남")))) : "");

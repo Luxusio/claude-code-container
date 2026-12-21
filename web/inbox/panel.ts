@@ -54,7 +54,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         if (send) send.disabled = busy || !drafts.has(n.id);
         const element = h("article",{class:"dash-card" + (n.attention ? "" : " settled"),data:{id:n.id}},
             h("header",{},h("i",{class:"dash-dot " + (n.state === "open" ? n.kind : n.state)}),h("h3",{class:"dash-clip"},n.title),h("span",{class:"dash-quiet"},kinds[n.kind] + " · " + when(n.at))),
-            h("div",{class:"dash-quiet"},[n.project ? projects.get(n.project) ?? "" : "",n.session ? n.session.slice(0,7) : ""].filter(Boolean).join(" · ")),
+            h("div",{class:"dash-quiet"},[n.project ? projects.get(n.project) ?? "" : "",n.session ? (n.project && app.sessionName?.(n.project,n.session)) || n.session.slice(0,7) : ""].filter(Boolean).join(" · ")),
             n.text && h("p",{class:"dash-text"},n.text),
             states[n.state] && h("p",{class:n.state === "unconfirmed" || n.state === "undelivered" ? "dash-warning" : "dash-quiet"},states[n.state]),
             text,result,

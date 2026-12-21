@@ -145,7 +145,7 @@ it("reports a process that died as unknown instead of repeating its work", async
 },15000);
 
 it("stops and replaces only what the user has seen", async () => {
-    const {ask} = server(), checkout = nativeProjects().list()[0].checkouts[0].id, session = randomUUID();
+    const {ask,published} = server(), checkout = nativeProjects().list()[0].checkouts[0].id, session = randomUUID();
     const refs = {environment:"docker",cwdRef:checkout,profile:"default",runtime:"shell"};
     pageSessions = [{id:session,source:"ccc",state:"running",title:"Shell",pid:5,refs},{id:randomUUID(),source:"ccc",state:"running",title:"Shell",pid:6,refs:{...refs,environment:"local"}},
         {id:randomUUID(),source:"ccc",state:"running",title:"Shell",pid:7,refs:{...refs,profile:"work"}}];
@@ -166,6 +166,8 @@ it("stops and replaces only what the user has seen", async () => {
     expect((await ask("environmentReplace",{project,requestId,container:id,accepted:[session,"late","ended"]})).operation).toBe(requestId);
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
     expect(jobs()[0]).toMatchObject({action:"replace",expected:id,accepted:["web","own","late"]});
+    // Said once, before the process starts, and not for a request that was refused.
+    expect(published.mock.calls.map(([e]) => e).filter(e => e.type === "environment.ending")).toEqual([expect.objectContaining({project,data:{sessions:[session]}})]);
 
     container({state:"unavailable",reason:"engine-missing",claims:[]});
     expect((await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("engine-missing");

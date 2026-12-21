@@ -18,6 +18,8 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
     const running = jsonStore<{project: string; id: string}[]>({file:"inbox/sessions.json",version:1,schema:z.array(z.object({project:z.string(),id:z.string()})),initial:() => []});
     const hosted = async (project: string) => (await sessions.list(project)).sessions.filter((s): s is Hosted => s.source === "ccc");
 
+    /** The user agreed to end these together with their container. That is no failure. */
+    const agreed = new Set<string>();
     /** Ends that could not be judged yet. */
     const undecided = new Map<string,() => void>();
     const forget = (id: string) => running.update(list => { const at = list.findIndex(s => s.id === id); if (at >= 0) list.splice(at,1); });
@@ -46,8 +48,12 @@ export function sessionNotices(inbox: Inbox, context: FeatureContext, active: ()
     }
     return {
         event({type,project,session,data}: ServerEvent) {
+            if (type === "environment.ending" && Array.isArray(data?.sessions)) for (const id of data.sessions) agreed.add(String(id));
+            // The container and its sessions go on. From now on their end is news again.
+            if (type === "environment.changed" && data?.state === "failed") agreed.clear();
             if (!session || type !== "session.started" && type !== "session.ended") return;
             if (type === "session.started") { if (project) running.update(list => { if (!list.some(s => s.id === session)) list.push({project,id:session}); }); return; }
+            if (agreed.delete(session)) return forget(session);
             const judge = () => void ended(project,session,data?.known !== false,Boolean(data?.exitCode)).then(() => { undecided.delete(session); },
                 error => { if (!undecided.has(session)) report(error); undecided.set(session,judge); });
             judge();

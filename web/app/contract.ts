@@ -20,6 +20,8 @@ export interface App {
     open(panel: string, scope?: Scope): void;
     /** Selects a session in the sidebar and shows its terminal. */
     select(scope: Scope): void;
+    /** The name a session has in the sidebar, if it is listed there. */
+    sessionName?(project: string, session: string): string | undefined;
     say(text: string, kind?: "info" | "error"): void;
     confirm(question: {title: string; text: string; action: string; danger?: boolean}): Promise<boolean>;
 }

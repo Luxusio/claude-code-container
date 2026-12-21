@@ -53,6 +53,7 @@ const app: App = {
         quiet = window.setTimeout(() => { setText(target,""); alert.hidden = true; },kind === "error" ? 12000 : 6000);
     },
     confirm,
+    sessionName:(project,session) => store.session(project,session)?.title,
 };
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));

@@ -314,16 +314,26 @@ it("a session that broke down or got lost is told once, also after a restart, an
     const listed = [crashed,stopped,shell,job,left,quit], more = {projects:{list:() => [{id:project,checkouts:[]}]},sessions:{list:async () => ({sessions:structuredClone(listed)})}};
     const first = await server(undefined,undefined,more), end = (s: S, exitCode: number, known = true) => { Object.assign(s,{state:"exited",exitCode}); first.events.publish({type:"session.ended",project,session:s.id,data:{known,exitCode}}); };
     listed.splice(listed.indexOf(stopped),1); end(stopped,143);
+    // Ended together with its container, as the user agreed.
+    const agreed = make("Codex 8"); listed.push(agreed);
+    first.events.publish({type:"environment.ending",project,data:{sessions:[agreed.id]}}); end(agreed,137);
+    // The container could not be stopped after all, and the session broke down later.
+    const spared = make("Codex 9"); listed.push(spared);
+    first.events.publish({type:"environment.ending",project,data:{sessions:[spared.id]}});
+    first.events.publish({type:"environment.changed",project,data:{state:"failed"}}); end(spared,4);
+    const more9 = "Codex 9 세션이 오류로 끝났습니다 (종료 코드 4)";
+    await vi.waitFor(async () => expect((await first.list()).map(r => r.title)).toEqual([more9]));
     end(crashed,3); end(shell,1); end(job,1); end(quit,130);
     const removed = randomUUID(); first.events.publish({type:"session.ended",project,session:removed,data:{known:false}});
-    await vi.waitFor(async () => expect((await first.list()).map(r => r.title)).toEqual(["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)"]));
+    await vi.waitFor(async () => expect((await first.list()).map(r => r.title)).toEqual(expect.arrayContaining(["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)",more9])));
+    expect(await first.list()).toHaveLength(2);
     const late = make("Claude 7"); listed.push(late);
     first.events.publish({type:"session.started",project,session:late.id});
     await first.feature.stop!();
     // The computer was restarted: no server saw this.
     Object.assign(left,{state:"lost"}); Object.assign(late,{state:"exited",exitCode:9});
     const second = await server(undefined,undefined,more), titles = async () => (await second.list()).map(r => r.title).sort();
-    const all = ["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)","Claude 7 세션이 오류로 끝났습니다 (종료 코드 9)","세션의 종료 상태를 확인하지 못했습니다"];
+    const all = ["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)","Claude 7 세션이 오류로 끝났습니다 (종료 코드 9)",more9,"세션의 종료 상태를 확인하지 못했습니다"];
     expect(await titles()).toEqual(all);
     await second.feature.stop!();
     const third = await server(undefined,undefined,more);
