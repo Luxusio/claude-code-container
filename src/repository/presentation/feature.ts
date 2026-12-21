@@ -33,9 +33,9 @@ export const createRepositoryFeature: FeatureFactory = context => {
     return {actions:{
         repositoryList:action(z.strictObject(project),({project}) => answer(() => repositories.overview(project))),
         repositoryAdd:action(z.strictObject({...project,...requestId,url:z.string().min(1).max(2048)}),input => answer(() => repositories.add(input))),
-        repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:name.optional(),branch:name.optional()}),({project,requestId,...item}) =>
-            answer(async () => (await repositories.prepare({requestId,project,repositories:[{...item,mode:"fork"}]})).checkouts[0])),
-        repositoryTarget:action(z.strictObject({...checkout,...requestId}),input => answer(() => repositories.target(input))),
+        repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:name.optional(),branch:name.optional(),offline:z.boolean().optional()}),({project,requestId,offline,...item}) =>
+            answer(async () => (await repositories.prepare({requestId,project,offline,repositories:[{...item,mode:"fork"}]})).checkouts[0])),
+        repositoryTarget:action(z.strictObject({...checkout,...requestId,create:z.boolean().optional()}),input => answer(() => repositories.target(input))),
         repositoryInspect:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.inspect(project,copy))),
         repositoryResume:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.resume(project,copy))),
         repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional()}),input => answer(() => repositories.clean(input))),
