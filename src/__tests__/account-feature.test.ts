@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeAccountPorts } from "../account/composition/native.js";
@@ -10,7 +10,7 @@ import type { Quota } from "../credentials/domain/quota.js";
 import { parseSessionAccount } from "../credentials/domain/session-account.js";
 import { resolveCredentialHostPath } from "../docker.js";
 import { buildMcpConfig } from "../mcp-forward.js";
-import { createProfile } from "../profile.js";
+import { createProfile, removeProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
@@ -45,7 +45,7 @@ beforeEach(async () => {
     usage = {}; asked = []; events = createEvents(Date.now,error => { throw error; });
     serve();
 });
-afterEach(() => { logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+afterEach(() => { vi.useRealTimers(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 async function apply(change: object) {
     const preview = await request("accountPreview",{change});
     expect(preview).toMatchObject({status:200});
@@ -149,7 +149,7 @@ it("skips used-up and signed-out accounts, waits with a time, and never takes mi
     rmSync(join(home,".codex/auth.json"));
     serve();
     expect((await assign())!.label).toBe("company");
-    rmSync(join(home,".ccc/profiles/work/codex/auth.json"));
+    rmSync(join(home,".ccc/server/account/logins/work/auth.json"));
     await expect(assign()).rejects.toMatchObject({code:"account-login"});
     expect(await service.capacity("work","codex")).toEqual({available:false,reason:"login"});
     expect((await list()).accounts.map((x: {state: string}) => x.state)).toEqual(["login","login"]);
@@ -217,6 +217,160 @@ it("creates separate profiles and rejects names, paths and unknown input", async
     expect(await request("accountPreview",{change:{kind:"create",profile:"mac"}})).toMatchObject({status:409,body:{code:"conflict"}});
     for (const change of [{kind:"create",profile:"../x"},{kind:"connect",profile:"client-a",runtime:"claude",source:"/etc",alias:"x"},{kind:"delete",profile:"client-a"}])
         expect(await request("accountPreview",{change})).toMatchObject({status:409,body:{code:"invalid"}});
+});
+
+const later = (milliseconds: number) => { const now = Date.now(); vi.useFakeTimers({toFake:["Date"]}); vi.setSystemTime(now + milliseconds); };
+
+it("tells a failed renewal from a missing login, on the page and to those who wait", async () => {
+    const {company} = await two();
+    logins.fail(true);
+    logins.codex("mac","A",Date.now() - 1000);
+    await expect(assign({account:company})).resolves.toMatchObject({label:"company"});
+    const account = async () => (await list()).accounts[0];
+    expect(await account()).toMatchObject({state:"ready",expired:true});
+    expect((await account()).renewalFailedAt).toBeUndefined();
+    await apply({kind:"disconnect",profile:"work",account:company});
+    await expect(assign()).rejects.toMatchObject({code:"account-renewal"});
+    expect(await account()).toMatchObject({state:"ready",expired:true,renewalFailedAt:expect.any(Number)});
+    const room = await service.capacity("work","codex");
+    expect(room).toMatchObject({available:false,reason:"login"});
+    expect("retryAt" in room && room.retryAt).toBeGreaterThan(Date.now());
+    rmSync(join(home,".codex/auth.json"));
+    await expect(assign()).rejects.toMatchObject({code:"account-login"});
+    expect(await service.capacity("work","codex")).toEqual({available:false,reason:"login"});
+});
+
+it("keeps a known limit until its reset, also when later lookups fail", async () => {
+    await two();
+    const a = loginIdentity("A","A"), reset = Date.now() + hour / 2;
+    usage[a] = [{label:"5시간",remaining:0,reset}]; usage[loginIdentity("B","B")] = [{label:"5시간",remaining:50}];
+    expect((await assign())!.label).toBe("company");
+    usage = {};
+    later(61_000);
+    expect((await assign())!.label).toBe("company");
+    expect((await request("accountUsage")).body.accounts[0]).toMatchObject({limit:{until:reset},usage:{state:"failed",windows:[{remaining:0}],measuredAt:expect.any(Number)}});
+    expect((await service.usageOf!((await list()).accounts[0].id))).toEqual({state:"failed",windows:[{label:"5시간",remaining:0,reset}]});
+    later(hour / 2);
+    expect((await list()).accounts[0].limit).toBeUndefined();
+});
+
+it("offers the usage of connected accounts by ID and of other logins by place", async () => {
+    const {personal,company} = await two();
+    createProfile("plain");
+    logins.claudeProfile("plain","P",Date.now() + hour);
+    usage[loginIdentity("A","A")] = [{label:"주간",remaining:40}];
+    const rows = await service.usage!();
+    expect(rows).toEqual(expect.arrayContaining([
+        {provider:"codex",profile:"personal",account:personal,state:"ready",windows:[{label:"주간",remaining:40}]},
+        {provider:"codex",profile:"company",account:company,state:"failed",windows:[]},
+        {provider:"claude",profile:"plain",state:"failed",windows:[]}]));
+    expect(rows).toHaveLength(3);
+});
+
+it("does not hold up a start with one account for the renewal of another", async () => {
+    const {personal} = await two();
+    logins.slow(6000);
+    logins.codex("work","B",Date.now() - 1000);
+    await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"});
+    let started = Date.now();
+    expect((await assign({account:personal}))!.label).toBe("personal");
+    expect(logins.refreshes).toEqual([]);
+    expect((await assign())!.label).toBe("personal");
+    expect(Date.now() - started).toBeLessThan(5000);
+    // The renewal goes on for the next start.
+    await vi.waitFor(async () => expect((await list()).accounts[1].expired).toBeUndefined(),{timeout:12000});
+    expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
+}, 30000);
+
+it("lets the user sign in to the profile again and uses the new login only after a look at it", async () => {
+    const {company} = await two(), mounted = join(home,".ccc/profiles/work/codex/auth.json");
+    expect(existsSync(mounted)).toBe(false);
+    rmSync(join(home,".ccc/server/account/logins/work/auth.json"));
+    await expect(assign({account:company})).rejects.toMatchObject({code:"account-login"});
+    const own = (await assign({signIn:true}))!;
+    expect(own.env).toEqual({CCC_PROFILE:"work",CCC_SESSION_ACCOUNT:"own"});
+    expect(accountsInUse("codex")).toEqual([]);
+    logins.codex("work","B",Date.now() + hour);
+    await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"});
+    expect((await assign({account:company}))!.account).toBe(company);
+    // Another sign-in while CCC holds a working login: shown, not used.
+    logins.codex("work","D",Date.now() + hour);
+    const {accounts,logins:places} = await list();
+    expect(accounts[1]).toMatchObject({alias:"company",state:"ready"});
+    expect(places.find((l: {source: string}) => l.source === "work")).toMatchObject({connected:false});
+    expect((await assign({account:company}))!.account).toBe(company);
+    expect(await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"new"})).toContain("replaces-login");
+    expect(existsSync(mounted)).toBe(false);
+    await expect(assign({account:company})).rejects.toMatchObject({code:"account-login"});
+});
+
+it("says before connecting that the login of a profile moves to this computer", async () => {
+    createProfile("work"); createProfile("other");
+    logins.codex("work","B",Date.now() + hour);
+    const {body} = await request("accountPreview",{change:{kind:"connect",profile:"other",runtime:"codex",source:"work",alias:"company"}});
+    expect(body.effects).toContainEqual({fact:"login-moves",values:["work"]});
+    expect(body.effects.map((e: {fact: string}) => e.fact)).not.toContain("login-stays");
+    expect(existsSync(join(home,".ccc/profiles/work/codex/auth.json"))).toBe(true);
+});
+
+it("a new profile inherits nothing from a removed one of the same name", async () => {
+    await two();
+    // As `rm -rf` or an earlier version would leave it.
+    removeProfile("work");
+    const before = await list();
+    expect(before.accounts).toEqual([]);
+    expect(before.logins).toMatchObject([{source:"mac",connected:false}]);
+    await apply({kind:"create",profile:"work"});
+    expect((await list()).profiles.find((p: {name: string}) => p.name === "work")).toMatchObject({accounts:[],separate:true});
+    expect(await assign()).toBeUndefined();
+    expect(existsSync(join(home,".ccc/server/account/logins/work"))).toBe(false);
+});
+
+it("shows the current alias of an account for sessions that already run", async () => {
+    const {personal} = await two(), session = randomUUID();
+    await assign({session,account:personal});
+    await apply({kind:"rename",account:personal,alias:"renamed"});
+    expect(service.accountOf(session)?.label).toBe("renamed");
+});
+
+it("names the pool variable that chooses for a profile without connections", async () => {
+    await two();
+    vi.stubEnv("CCC_CODEX_ACCOUNTS","default,work");
+    const {profiles} = await list();
+    expect(profiles.map((p: {name: string; routed: string[]}) => [p.name,p.routed])).toEqual([["default",["codex"]],["work",[]]]);
+});
+
+it("does not count another process that got the number of an ended session", async () => {
+    const lease = leaseAccount("codex",loginIdentity("A","A"),process.pid,randomUUID()), folder = join(home,".ccc/run/accounts-codex");
+    expect(accountsInUse("codex")).toHaveLength(1);
+    // Written long before this process started.
+    utimesSync(join(folder,readdirSync(folder).find(n => n.endsWith(".lease"))!),1000,1000);
+    expect(accountsInUse("codex")).toEqual([]);
+    lease.dispose();
+});
+
+it("a separate profile keeps every server of its own and loses each copy, also of a server that is gone at home", async () => {
+    createProfile("company");
+    const file = join(home,".ccc/profiles/company/claude.json"), at = (servers: string[]) => writeFileSync(join(home,".claude.json"),JSON.stringify({mcpServers:Object.fromEntries(servers.map(s => [s,{url:"https://" + s + ".example",headers:{Authorization:"Bearer private-" + s}}]))}));
+    const servers = () => Object.keys(JSON.parse(readFileSync(file,"utf8")).mcpServers);
+    const add = (name: string) => { const state = JSON.parse(readFileSync(file,"utf8")); state.mcpServers[name] = {command:name}; writeFileSync(file,JSON.stringify(state)); };
+    at(["notes","bank"]);
+    buildMcpConfig("company");
+    at(["notes"]);
+    add("office");
+    const change = {kind:"separate",profile:"company",separate:true};
+    const {effects} = (await request("accountPreview",{change})).body;
+    expect(effects).toContainEqual({fact:"home-servers-leave",values:["bank","notes"]});
+    expect(effects).toContainEqual({fact:"own-servers-stay",values:["office"]});
+    await apply(change);
+    expect(readFileSync(file,"utf8")).not.toContain("private-");
+    for (const name of ["playwright","lab"]) add(name);
+    buildMcpConfig("company"); buildMcpConfig("company");
+    expect(servers()).toEqual(["chrome-devtools","device-lab","office","playwright","lab"]);
+    const damaged = readFileSync(file,"utf8").slice(0,-20);
+    writeFileSync(file,damaged);
+    expect(() => buildMcpConfig("company")).toThrow("left unchanged");
+    expect(readFileSync(file,"utf8")).toBe(damaged);
 });
 
 it("refuses damaged state instead of mixing settings", () => {

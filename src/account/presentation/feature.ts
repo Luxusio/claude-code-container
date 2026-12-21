@@ -15,6 +15,8 @@ const change: z.ZodType<Change> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("separate"),profile,separate:z.boolean()}),
     z.strictObject({kind:z.literal("create"),profile}),
 ]);
+/** Names of the usage rows that the page already knows. */
+const providers = {claude:"claude",codex:"codex",antigravity:"agy"};
 const isRuntime = (value: string): value is Runtime => runtime.safeParse(value).success;
 
 /** `ports` is replaced only by tests with stand-in logins. */
@@ -31,13 +33,22 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
             // A shell needs no account.
             return isRuntime(kind) ? accounts.capacity(name,kind) : {available:true};
         },
+        assign:request => accounts.assign(request),
         async usageOf(id) {
             const found = await accounts.usageById(id);
             return found && {state:found.state,windows:found.windows};
         },
-        assign:request => accounts.assign(request),
+        usage:async () => (await accounts.usageRows()).map(({runtime,...row}) => ({provider:providers[runtime],...row})),
     };
-    return {actions:{
+    let stop: (() => void) | undefined;
+    return {async start() {
+        stop = context.events.subscribe(({type,session,data}) => { if (type === "session.ended" && session && data?.known === true) accounts.ended(session); });
+        // Sessions outlive the server that counted them.
+        for (const {id} of context.projects.list(true)) {
+            const open = await context.owner.call("list",{project:id}).catch(() => undefined);
+            if (open) accounts.recount(open.sessions.filter(s => s.state === "running"));
+        }
+    },stop() { stop?.(); },actions:{
         accountList:action(z.strictObject({}),() => accounts.list()),
         accountUsage:action(z.strictObject({}),() => accounts.refresh()),
         accountPreview:action(z.strictObject({change}),input => accounts.preview(input.change)),

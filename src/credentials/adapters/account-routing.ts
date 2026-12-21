@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
-import { cccHome, profileClaudeDir, profileClaudeJsonFile, profileCodexDir, runDir } from "../../home-layout.js";
+import { cccHome, profileClaudeDir, profileClaudeJsonFile, runDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
 import { discoverAccounts } from "../application/account-routing.js";
 import { leastBusyAccount, type AccountCandidate } from "../domain/account-routing.js";
+import { keptCodexFile, mountedCodexFile } from "./kept-login.js";
 import type { Tool } from "./login.js";
 import { ownedDirectory, readProfileJson } from "./private-file.js";
+import { processStarts, sameProcess } from "./process-start.js";
 
 type Mac = { identity: string; expiresAt: number } | undefined;
 
@@ -19,7 +21,7 @@ function present(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
 }
 
-/** Undefined unless this login can start a session. `stable` is false if the account behind it is not recorded yet. */
+/** The login that a plain session of this profile uses. Undefined unless it can start a session. `stable` is false if the account behind it is not recorded yet. */
 export function profileLogin(tool: Tool, name: string): {identity: string; stable: boolean; expiresAt: number} | undefined {
     try {
         if (tool === "agy") return;
@@ -34,7 +36,7 @@ export function profileLogin(tool: Tool, name: string): {identity: string; stabl
             const stable = present(account?.accountUuid) && present(account.organizationUuid);
             return {stable,expiresAt:login.expiresAt,identity:digest(stable ? account.accountUuid + ":" + account.organizationUuid : login.accessToken)};
         }
-        const login = readProfileJson(join(profileCodexDir(name), "auth.json"));
+        const login = mountedCodexFile(name) ?? keptCodexFile(name);
         const tokens = login?.tokens;
         if (login?.auth_mode && login.auth_mode !== "chatgpt") return;
         if (!present(tokens?.access_token) || !present(tokens.account_id) || !present(tokens.id_token)) return;
@@ -52,23 +54,22 @@ export function profileLogin(tool: Tool, name: string): {identity: string; stabl
     }
 }
 
+const leaseName = /^([1-9]\d{0,9})-([0-9a-f]{64})-([0-9a-f-]{36})\.lease$/;
 function activeAccounts(directory: string): string[] {
-    const active: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        if (!entry.isFile()) continue;
-        const name = entry.name;
-        const match = /^([1-9]\d{0,9})-([0-9a-f]{64})-[0-9a-f-]{36}\.lease$/.exec(name);
-        if (!match) continue;
-        try { process.kill(Number(match[1]), 0); }
-        catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-                unlinkSync(join(directory, name));
-                continue;
-            }
-        }
-        active.push(match[2]);
-    }
-    return active;
+    const leases = readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isFile()).flatMap(({ name }) => {
+        const match = leaseName.exec(name);
+        try { return match ? [{ name, pid: Number(match[1]), identity: match[2], at: statSync(join(directory, name)).mtimeMs }] : []; }
+        catch { return []; }
+    });
+    const starts = processStarts([...new Set(leases.map(l => l.pid))]);
+    // After a restart of the computer another process can have the number of an ended session.
+    return leases.filter(({ name, pid, at }) => sameProcess(pid, at, starts) || remove(join(directory, name))).map(l => l.identity);
+}
+/** Always false, for use in a filter. */
+function remove(file: string): false {
+    try { unlinkSync(file); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    return false;
 }
 
 function routingDirectory(tool: Tool) {
@@ -81,16 +82,19 @@ function routingDirectory(tool: Tool) {
     return directory;
 }
 export interface AccountLease { identity: string; dispose(): void }
-function lease(directory: string, identity: string, pid: number): AccountLease {
-    const file = join(directory, pid + "-" + identity + "-" + randomUUID() + ".lease");
-    writeFileSync(file, "", { flag: "wx", mode: 0o600 });
-    return { identity, dispose() {
-        try { unlinkSync(file); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    } };
+function lease(directory: string, identity: string, pid: number, id: string = randomUUID()): AccountLease {
+    const file = join(directory, pid + "-" + identity + "-" + id + ".lease");
+    try { writeFileSync(file, "", { flag: "wx", mode: 0o600 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    return { identity, dispose: () => void remove(file) };
 }
-/** Counts a session until its process ends, whoever started it. */
-export const leaseAccount = (tool: Tool, identity: string, pid: number) => lease(routingDirectory(tool), identity, pid);
+/** Counts a session until its process ends, whoever started it. Counting the same session again changes nothing. */
+export const leaseAccount = (tool: Tool, identity: string, pid: number, session?: string) => lease(routingDirectory(tool), identity, pid, session);
+/** Stops counting a session whose end is known. */
+export function releaseSession(tool: Tool, session: string) {
+    const directory = routingDirectory(tool);
+    for (const name of readdirSync(directory)) if (leaseName.exec(name)?.[3] === session) remove(join(directory, name));
+}
 /** Identities of live sessions. One entry per session. */
 export const accountsInUse = (tool: Tool) => activeAccounts(routingDirectory(tool));
 

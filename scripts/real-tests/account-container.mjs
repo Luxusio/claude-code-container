@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const image = process.argv[2] ?? "ccc:latest";
 const child = process.argv[3] === "session" ? JSON.parse(process.argv[4]) : undefined;
 const {stageLogin} = await import("../../src/credentials/adapters/mac-login.ts");
+const {takeLogin} = await import("../../src/credentials/adapters/login.ts");
 const {bindNativeRuntimeInvocation,captureNativeRuntimeInvocation} = await import("../../src/container-runtime.ts");
 const runner = () => bindNativeRuntimeInvocation(captureNativeRuntimeInvocation("docker"));
 
@@ -47,35 +48,52 @@ if (child) {
         logins.codex("mac","A",Date.now() + 3600_000);
         mkdirSync(profile,{recursive:true});
         writeFileSync(join(profile,"config.toml"),"model = \"shared\"\n");
+        writeFileSync(join(profile,"hooks.json"),"{}");
+        takeLogin("work",loginIdentity("B","B"));
         const first = start();
+        assert.equal(inside(first,"grep -rl refresh- /home/ccc/.codex || true"),"");
+        console.log("ok the refresh token of the profile login is not readable in its container");
         const [a,b] = await Promise.all([session(first,"A",["mac"]),session(first,"B",["work"])]);
         const account = folder => JSON.parse(inside(first,`cat ${folder}/auth.json`)).tokens;
         assert.deepEqual([account(a.folder).account_id,account(b.folder).account_id],["A","B"]);
         assert.deepEqual([account(a.folder).refresh_token,account(b.folder).refresh_token],["",""]);
         for (const {folder} of [a,b]) {
-            assert.equal(inside(first,`stat -c '%a' ${folder} ${folder}/auth.json | tr '\\n' ' '`).trim(),"700 600");
+            assert.equal(inside(first,`stat -c '%a' ${folder} | tr '\\n' ' '`).trim(),"700");
+            assert.equal(inside(first,`stat -Lc '%a' ${folder}/auth.json`),"600");
+            assert.equal(inside(first,`cat ${folder}/hooks.json`),"{}");
             assert.equal(inside(first,`cat ${folder}/config.toml`),"model = \"shared\"");
         }
         console.log("ok two accounts in one profile and one container, same settings, access tokens only");
         inside(first,`echo turn > ${a.folder}/sessions/conversation.jsonl; echo x > ${a.folder}/other-auth.json`);
 
         a.process.kill("SIGKILL");
-        await eventually(() => inside(first,"ls /dev/shm") === b.folder.split("/").at(-1));
+        await eventually(() => inside(first,"ls /dev/shm") === b.folder.split("/").at(-1).replace(".ccc-session-","ccc-login-"));
         console.log("ok killed session: its login is gone, the other session keeps its own");
 
         // The helper itself can be killed too. Docker then closes its input.
         const helpers = execFileSync("ps",["-axo","pid=,command="],{encoding:"utf8"}).split("\n").filter(line => line.includes(b.folder) && line.includes("echo ready"));
         assert.equal(helpers.length,1);
         process.kill(Number(helpers[0].trim().split(/\s+/)[0]),"SIGKILL");
-        await eventually(() => inside(first,"ls /dev/shm") === "");
+        await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "");
         b.process.kill("SIGKILL");
         console.log("ok killed cleanup helper: the login is removed at once");
+
+        // Everything in the container shares 64 MB of memory. A session writes its databases and logs elsewhere.
+        const busy = await session(first,"A",["mac"]);
+        assert.match(inside(first,`df ${busy.folder} | tail -1`),/overlay/);
+        inside(first,`head -c 80000000 /dev/zero > ${busy.folder}/logs.sqlite`);
+        busy.process.kill("SIGKILL");
+        await eventually(() => inside(first,"ls /dev/shm") === "");
+        inside(first,"head -c 100000000 /dev/zero > /dev/shm/hostile 2>/dev/null || true");
+        await assert.rejects(stageLogin({tool:"codex",identity:loginIdentity("A","A"),shared:true,profile:"work"},first,runner(),logins.host),/no space left/);
+        await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "hostile");
+        console.log("ok session files leave shared memory alone, and a full one is named as the reason");
 
         docker("rm","-f",first);
         const second = start(), again = await session(second,"A",["mac"]);
         assert.equal(inside(second,`cat ${again.folder}/sessions/conversation.jsonl; cat ${again.folder}/config.toml`),"turn\nmodel = \"shared\"");
         assert.deepEqual(readdirSync(profile).filter(name => name.includes("other")),[]);
-        assert.equal(JSON.parse(readFileSync(join(profile,"auth.json"),"utf8")).tokens.account_id,"B");
+        assert.ok(!readdirSync(profile).includes("auth.json"));
         again.process.kill("SIGTERM");
         await eventually(() => inside(second,"ls /dev/shm") === "");
         console.log("ok new container: settings and conversation files are back, the profile holds no other login");

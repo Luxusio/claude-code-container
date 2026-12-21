@@ -49,6 +49,8 @@ renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/100
     return {
         host,refreshes,
         fail(value: boolean) { failing = value; },
+        /** From now on the OAuth server needs this long. */
+        slow(milliseconds: number) { delay = milliseconds; },
         /** The Claude login of the stand-in Mac. */
         claude(account: string, expiresAt: number) {
             write(join(home,".claude.json"),{oauthAccount:{accountUuid:account,organizationUuid:"org"}});
@@ -59,6 +61,11 @@ renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/100
             const directory = source === "mac" ? join(home,".codex") : join(home,".ccc/profiles",source,"codex");
             const value = token(account,expiresAt,"access-of-" + account);
             write(join(directory,"auth.json"),{tokens:{account_id:account,access_token:value,id_token:value,refresh_token:start(account)}});
+        },
+        /** What a process in a container can write into its profile without knowing any login. */
+        forgedCodex(profile: string, account: string, expiresAt: number) {
+            const value = token(account,expiresAt,"forged");
+            write(join(home,".ccc/profiles",profile,"codex/auth.json"),{tokens:{account_id:account,access_token:value,id_token:value,refresh_token:"forged"}});
         },
         /** A Claude login that lives in a CCC profile. */
         claudeProfile(profile: string, account: string, expiresAt: number) {

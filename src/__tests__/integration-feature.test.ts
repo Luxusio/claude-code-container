@@ -174,6 +174,8 @@ it("a watch starts an assignment once across polls and restarts, and the trigger
     const polls = () => s.requests.filter((r: any) => r.path.endsWith("/search")).length;
     await until(() => w.list.length === 1 && polls() > 3);
     w.feature.stop!();
+    // One request may already be on its way. None may follow it.
+    await new Promise(next => setTimeout(next,150));
     const count = polls();
     await new Promise(next => setTimeout(next,150));
     expect(polls()).toBe(count);
@@ -209,7 +211,7 @@ it("removes an automatic issue from the queue when it is no longer assigned, and
     await w.call("IssueCancel",{id:waiting.id});
     await w.call("LimitSave",{limit:3});
     const from = s.requests.length;
-    await until(() => s.requests.length > from + 4);
+    await until(() => s.requests.length > from + 4 && w.list.length > 0);
     expect(w.list).toHaveLength(1);
     await expect(w.call("IssueCancel",{id:(await records()).find(r => r.key === "AB-1").id})).rejects.toMatchObject({code:"in-use"});
     expect(await w.call("IssueStart",{connection,key:"AB-3"})).toMatchObject({state:"started"});

@@ -34,6 +34,14 @@ export const profileOf = (state: Connections, name: string): Profile =>
 export const accountsOf = (state: Connections, profile: string, runtime: Runtime): Account[] =>
     profileOf(state,profile).accounts.map(id => state.accounts.find(a => a.id === id)).filter(a => a !== undefined).filter(a => a.runtime === runtime);
 
+/** Leaves out profiles that no longer exist, and accounts that no profile uses. */
+export function existing(state: Connections, names: readonly string[]): Connections {
+    const profiles = state.profiles.filter(p => names.includes(p.name));
+    return {accounts:state.accounts.filter(a => profiles.some(p => p.accounts.includes(a.id)))
+        .map(a => ({...a,sources:a.sources.filter(s => s === "mac" || names.includes(s))})),profiles};
+}
+export const withoutProfile = (state: Connections, name: string) => existing(state,state.profiles.map(p => p.name).concat(state.accounts.flatMap(a => a.sources)).filter(n => n !== name));
+
 function editable(state: Connections, name: string) {
     let profile = state.profiles.find(p => p.name === name);
     if (!profile) state.profiles.push(profile = {name,accounts:[],separate:false});
