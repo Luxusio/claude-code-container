@@ -1,56 +1,16 @@
-import { spawn } from "node:child_process";
-import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { realPath } from "../../project/adapters/folders.js";
-import { RepositoryError, type Base, type GitLink } from "../domain/index.js";
+import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
+import { explain, line, linked, output, readLink, real, run, view, type View } from "./safe-git.js";
 
-// An outer Git command must not redirect ours to another repository.
-const selectors = ["GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_COMMON_DIR","GIT_OBJECT_DIRECTORY","GIT_ALTERNATE_OBJECT_DIRECTORIES","GIT_NAMESPACE","GIT_PREFIX","GIT_CONFIG_PARAMETERS"];
-// Hooks and fsmonitor are programs. Pruning would drop registrations of folders that are only temporarily away.
-const settings = ["core.hooksPath=" + devNull,"core.fsmonitor=false","credential.interactive=false","gc.worktreePruneExpire=never","gc.auto=0","maintenance.auto=false",
-    "submodule.recurse=false","http.lowSpeedLimit=1000","http.lowSpeedTime=60"].flatMap(s => ["-c",s]);
-const outputLimit = 64 * 1024 * 1024;
-
-export interface Result { code: number | null; out: string; err: string }
-/** Never asks anything: Git uses the logins this computer already has, or fails. */
-function run(args: string[], cwd: string, timeout = 60000, extra: NodeJS.ProcessEnv = {}): Promise<Result> {
-    const env: NodeJS.ProcessEnv = {...process.env,LC_ALL:"C",GIT_TERMINAL_PROMPT:"0",GIT_ASKPASS:"",SSH_ASKPASS_REQUIRE:"never",GCM_INTERACTIVE:"never",
-        // Only a call that names its protocols may contact a remote. Git would otherwise fetch missing objects on its own.
-        GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",GIT_PAGER:"cat"};
-    for (const name of selectors) delete env[name];
-    Object.assign(env,extra);
-    return new Promise((ok,fail) => {
-        // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
-        const child = spawn("git",["--no-pager",...settings,...args],{cwd,env,shell:false,windowsHide:true,detached:process.platform !== "win32",stdio:["ignore","pipe","pipe"]});
-        const stop = () => { try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid!,"SIGKILL"); } catch { /* already ended */ } };
-        const out: Buffer[] = [];
-        let size = 0, err = "", reason: string | undefined;
-        const timer = setTimeout(() => { reason = "Git did not finish in time."; stop(); },timeout);
-        child.stdout.on("data",(chunk: Buffer) => {
-            size += chunk.length;
-            if (size > outputLimit) { reason = "Git answered with too much data."; stop(); } else out.push(chunk);
-        });
-        child.stderr.setEncoding("utf8").on("data",(chunk: string) => { err = (err + chunk).slice(-8192); });
-        child.once("error",error => { clearTimeout(timer); fail((error as NodeJS.ErrnoException).code === "ENOENT" ? new RepositoryError("git-missing","Git is not installed on this computer, or the folder is gone.") : error); });
-        child.once("close",code => {
-            clearTimeout(timer);
-            if (reason) fail(new RepositoryError("git-failed",reason)); else ok({code,out:Buffer.concat(out).toString("utf8"),err});
-        });
-    });
-}
-/** One line for the user, without control characters or a login that a redirect may contain. */
-export const explain = (err: string) => (err.split("\n").find(l => /^(fatal|error):/.test(l)) ?? "").replace(/^(fatal|error):\s*/,"")
-    .replace(/[\p{Cc}\p{Cf}]/gu,"").replace(/\/\/[^/\s@]*@/g,"//").slice(0,300);
-function output(result: Result) {
-    if (result.code !== 0) throw new RepositoryError("git-failed","Git could not do this. " + (explain(result.err) || "Check the repository with Git."));
-    return result.out;
-}
-/** Only for commands that never run a filter, a transport or another program named in the repository. */
+/** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const inside = async (common: string, args: string[]) => output(await run(["--git-dir=" + common,...args],common));
+/** Changes of refs and worktrees, which would run hooks. */
+const change = (common: string, args: string[]) => view({directory:common,common},undefined,({run}) => run(args));
 const remotes = {GIT_ALLOW_PROTOCOL:"file:http:https:ssh"};
 
 function remoteFailure(err: string) {
@@ -61,85 +21,6 @@ function remoteFailure(err: string) {
     return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
 }
 
-/** A session can put a pipe or a device where Git keeps a small file. Opening one normally would stop the whole server. */
-function text(path: string, limit = 65536) {
-    const file = openSync(path,constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    try {
-        if (!fstatSync(file).isFile()) throw new RepositoryError("git-failed","This is not a Git file: " + path);
-        const buffer = Buffer.alloc(limit + 1);
-        let size = 0;
-        for (let more = 1; more && size <= limit; size += more) more = readSync(file,buffer,size,buffer.length - size,null);
-        if (size > limit) throw new RepositoryError("git-failed","This Git file is too large: " + path);
-        return buffer.toString("utf8",0,size);
-    } finally { closeSync(file); }
-}
-const line = (path: string) => text(path).replace(/\r?\n$/,"");
-const real = (path: string) => { try { return realPath(path); } catch { return undefined; } };
-/** Reads the links between a folder and its Git directory. They are compared and never repaired. */
-export function readLink(path: string): GitLink {
-    const marker = join(path,".git");
-    let stat;
-    try { stat = lstatSync(marker); if (stat.isSymbolicLink()) stat = statSync(marker); }
-    catch { return {kind:"none"}; }
-    if (stat.isDirectory()) return existsSync(join(marker,"HEAD")) ? {kind:"repository",common:realPath(marker),directory:realPath(marker)} : {kind:"none"};
-    let target: string | undefined;
-    try { target = /^gitdir: (.+)$/.exec(line(marker))?.[1]; } catch { /* reported as broken */ }
-    const directory = target && real(resolve(path,target));
-    if (!directory) return {kind:"broken",reason:"source-missing"};
-    try {
-        // A submodule has a Git directory of its own, without a shared one.
-        if (!existsSync(join(directory,"commondir"))) return existsSync(join(directory,"HEAD")) ? {kind:"repository",common:directory,directory} : {kind:"broken",reason:"source-missing"};
-        const common = real(resolve(directory,line(join(directory,"commondir"))));
-        if (!common) return {kind:"broken",reason:"source-missing"};
-        const back = real(resolve(directory,line(join(directory,"gitdir"))));
-        return back && back === real(marker) ? {kind:"worktree",common,directory} : {kind:"broken",reason:"path-mismatch"};
-    } catch { return {kind:"broken",reason:"path-mismatch"}; }
-}
-
-/** Settings that describe a repository. Every other one could name a program, another server or another folder. */
-const harmless = /^(core\.(repositoryformatversion|filemode|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|trustctime|checkstat|longpaths|sparsecheckout|sparsecheckoutcone)|extensions\.(?!worktreeconfig$).+|branch\..+\.(remote|merge)|remote\..+\.(url|fetch|promisor|partialclonefilter))$/s;
-const escaped = (value: string) => '"' + value.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n") + '"';
-type Runner = (args: string[], timeout?: number, env?: NodeJS.ProcessEnv) => Promise<Result>;
-interface View { run: Runner; read(args: string[]): Promise<string>; filters: string[] }
-/** Sessions in a container can write the settings of a repository, also while Git runs here, and Git would run the programs
- *  they name on this computer. So Git gets a private copy of the harmless settings. Everything else is the real directory. */
-async function view<T>({directory,common}: {directory: string; common: string}, path: string | undefined, work: (view: View) => Promise<T>, remote?: string): Promise<T> {
-    const place = mkdtempSync(join(tmpdir(),"ccc-git-"));
-    try {
-        let config = "", own = false;
-        const filters = new Set<string>();
-        for (const file of [join(common,"config"),join(directory,"config.worktree")]) {
-            if (!existsSync(file) || (file.endsWith(".worktree") && !own)) continue;
-            writeFileSync(join(place,"raw"),text(file,1024 * 1024));
-            for (const entry of output(await run(["config","--file",join(place,"raw"),"--no-includes","--null","--list"],place)).split("\0").filter(Boolean)) {
-                const end = entry.indexOf("\n"), key = end < 0 ? entry : entry.slice(0,end), value = end < 0 ? "true" : entry.slice(end + 1);
-                const [,section,sub,name] = /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
-                if (section === "filter" && sub) filters.add(sub);
-                if (key === "extensions.worktreeconfig") own = value !== "false";
-                if (!section || !harmless.test(key) || (remote !== undefined && section === "remote")) continue;
-                config += "[" + section + (sub === undefined ? "" : " " + escaped(sub)) + "]\n\t" + name + " = " + escaped(value) + "\n";
-            }
-        }
-        if (remote !== undefined) config += '[remote "origin"]\n\turl = ' + escaped(remote) + "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n";
-        writeFileSync(join(place,"config"),config);
-        for (const name of ["objects","refs","reftable","packed-refs","shallow","logs","worktrees","info","lfs"]) {
-            const target = join(common,name), file = name === "packed-refs" || name === "shallow";
-            // Git may create these two later. Through the link they end up in the real directory.
-            if (!file && !existsSync(target)) continue;
-            try { symlinkSync(target,join(place,name),file ? "file" : "junction"); }
-            // Windows allows links to files only with an extra right.
-            catch (error) { if (process.platform !== "win32" || !file) throw error; if (existsSync(target)) copyFileSync(target,join(place,name)); }
-        }
-        const base = {GIT_DIR:directory,GIT_COMMON_DIR:place,...(path === undefined ? {} : {GIT_WORK_TREE:path})};
-        const runner: Runner = (args,timeout,env) => run(["--no-optional-locks",...args],path ?? common,timeout,{...base,...env});
-        return await work({run:runner,read:async args => output(await runner(args)),filters:[...filters]});
-    } finally { rmSync(place,{recursive:true,force:true,maxRetries:3}); }
-}
-function linked(path: string) {
-    const link = readLink(path);
-    if (link.kind === "none" || link.kind === "broken") throw new RepositoryError("links-broken","The Git links of this folder do not match its path.");
-    return link;
-}
 const within = <T>(path: string, work: (view: View) => Promise<T>) => view(linked(path),path,work);
 
 const operations: [file: string, name: string][] = [["rebase-merge","rebase"],["rebase-apply","rebase"],["MERGE_HEAD","merge"],["CHERRY_PICK_HEAD","cherry-pick"],["REVERT_HEAD","revert"],["BISECT_LOG","bisect"]];
@@ -258,6 +139,46 @@ async function repositoriesBelow(folder: string): Promise<string[]> {
     return found;
 }
 
+/** Compares the files themselves with a commit. A checkout that broke off has no index that Git could compare with. */
+async function foreign(git: View, path: string, commit: string) {
+    const own = new Map<string,{mode: string; sha: string}>(), folders = new Set<string>();
+    const above = (name: string) => name.split("/").slice(0,-1).map((_,i,parts) => parts.slice(0,i + 1).join("/"));
+    for (const row of (await git.read(["ls-tree","-r","-z",commit])).split("\0").filter(Boolean)) {
+        const tab = row.indexOf("\t"), name = row.slice(tab + 1), [mode,,sha] = row.slice(0,tab).split(" ");
+        own.set(name,{mode,sha});
+        for (const folder of above(name)) folders.add(folder);
+    }
+    const added: string[] = [], changed = new Set<string>(), check: string[] = [];
+    // What was only staged is work as well, also if its file is gone.
+    for (const {name,mode,sha} of await entries(git)) { const known = own.get(name); if (!known) added.push(name); else if (known.mode !== mode || known.sha !== sha) changed.add(name); }
+    for (const name of (await git.read(["ls-files","--others","-z"])).split("\0").filter(Boolean)) {
+        const plain = name.replace(/\/$/,"");
+        // Git makes room for a file of the commit and would delete what is in its place.
+        if (folders.has(plain) || above(plain).some(a => own.has(a))) changed.add(name); else if (!own.has(name)) added.push(name);
+    }
+    for (const [name,{mode,sha}] of own) {
+        let stat;
+        try { stat = lstatSync(join(path,name)); }
+        // Missing, or a file is in place of its folder, which was found above.
+        catch (error) { if (!["ENOENT","ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) changed.add(name); continue; }
+        if (mode === "160000" && stat.isDirectory()) continue;
+        if (mode === "120000" && stat.isSymbolicLink()) {
+            const target = readlinkSync(join(path,name),{encoding:"buffer"});
+            if (createHash(sha.length === 40 ? "sha1" : "sha256").update("blob " + target.length + "\0").update(target).digest("hex") !== sha) changed.add(name);
+        } else if (mode.startsWith("100") && stat.isFile()) check.push(name); else changed.add(name);
+    }
+    // As the commit has it, or as a filter or a line ending setting of the user wrote it. A filter that fails proves nothing.
+    for (let i = 0; i < check.length; i += 200) {
+        let part = check.slice(i,i + 200);
+        for (const option of [["--no-filters"],[]]) if (part.length) {
+            const {code,out} = await git.run(["hash-object",...option,"--",...part]), now = out.split("\n");
+            if (code === 0) part = part.filter((name,n) => own.get(name)!.sha !== now[n]);
+        }
+        for (const name of part) changed.add(name);
+    }
+    return {added,changed:[...changed]};
+}
+
 export const nativeGit: Git = {
     link:readLink,
     status,
@@ -282,10 +203,8 @@ export const nativeGit: Git = {
             return {unpushed,commits,ignored:ignored.slice(0,20),submodules:below.present,submoduleWork:below.work,hidden:await hiddenEdits(git,path,rows),nested};
         });
     },
-    strangers:(path, start) => within(path,async ({read}) => {
-        const own = new Set((await read(["ls-tree","-r","-z","--name-only",start])).split("\0"));
-        return (await read(["ls-files","--others","-z"])).split("\0").filter(name => name && !own.has(name));
-    }),
+    foreign:(path, commit) => within(path,git => foreign(git,path,commit)),
+    preparing:directory => existsSync(join(directory,"index.lock")),
     contains:async (path, commit) => (await run(["--no-optional-locks","cat-file","-e",commit + "^{commit}"],path)).code === 0,
     async clone(url, directory) {
         const result = await run(["clone","--quiet","--no-checkout","--no-recurse-submodules","--template=","--origin","origin","--",url,directory],dirname(directory),30 * 60000,remotes);
@@ -348,7 +267,7 @@ export const nativeGit: Git = {
             return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:real(folder) ?? folder} : {})}] : [];
         });
     },
-    async createBranch(common, name, start) { await inside(common,["branch","--no-track",name,start]); },
+    async createBranch(common, name, start) { output(await change(common,["branch","--no-track",name,start])); },
     async follow(common, name, upstream) {
         const result = await run(["--git-dir=" + common,"branch","--set-upstream-to=" + upstream,name],common);
         // A branch that is gone from the remote cannot be followed any more. The copy is complete without it.
@@ -356,15 +275,23 @@ export const nativeGit: Git = {
     },
     async deleteBranch(common, name, at) {
         if ((await nativeGit.worktrees(common)).some(w => w.branch === name)) return false;
-        if ((await run(["--git-dir=" + common,"update-ref","-d","refs/heads/" + name,at],common)).code !== 0) return false;
+        if ((await change(common,["update-ref","-d","refs/heads/" + name,at])).code !== 0) return false;
         await run(["--git-dir=" + common,"config","--remove-section","branch." + name],common); // absent without an upstream
         return true;
     },
-    async addWorktree(common, path, branch) { await inside(common,["worktree","add","--quiet","--no-checkout",path,branch]); },
+    async addWorktree(common, path, branch) {
+        mkdirSync(join(common,"worktrees"),{recursive:true}); // Git would otherwise make it beside the private settings
+        await view({directory:common,common},undefined,async ({read}) => {
+            await read(["worktree","add","--quiet","--no-checkout",path,branch]);
+            // Git before 2.48 writes the place of the settings into the new folder.
+            const marker = join(path,".git"), target = resolve(path,line(marker).replace(/^gitdir: /,"")), directory = real(target);
+            if (directory && directory !== target) writeFileSync(marker,"gitdir: " + directory + "\n");
+        });
+    },
     async complete(directory) {
         // The Git process of an ended server may still be writing files here.
         for (let waited = 0; existsSync(join(directory,"index.lock")); waited += 250) {
-            if (waited >= 15000) throw new RepositoryError("unconfirmed","Git may still be preparing this folder. If no Git runs, delete " + join(directory,"index.lock") + " and continue.");
+            if (waited >= 15000) throw new RepositoryError("unconfirmed","Git may still be preparing this folder. If no Git runs, delete " + join(directory,"index.lock") + " and continue.",{lock:join(directory,"index.lock")});
             await delay(250);
         }
         return existsSync(join(directory,"index"));
