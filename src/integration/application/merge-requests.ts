@@ -6,7 +6,8 @@ export async function ensureMergeRequest(service: MergeRequests, request: NewMer
     const {repository,source,target} = request;
     if (source === target) throw new IntegrationError("invalid","작업 브랜치와 대상 브랜치가 같습니다.");
     const before = await service.list(repository,source,target);
-    const open = before.find(m => m.state === "open");
+    const ours = (all: MergeRequest[]) => all.find(m => m.state === "open" && m.target === target);
+    const open = ours(before);
     if (open) return open;
     try { return await service.create(request); }
     catch (error) {
@@ -15,7 +16,7 @@ export async function ensureMergeRequest(service: MergeRequests, request: NewMer
         for (const pause of error.code === "exists" ? [0] : [0,1000,3000]) {
             if (pause) await wait(pause);
             const now = await service.list(repository,source,target).catch(() => []);
-            const made = now.find(m => m.state === "open") ?? now.find(m => !before.some(b => b.id === m.id));
+            const made = ours(now) ?? now.find(m => m.target === target && !before.some(b => b.id === m.id));
             if (made) return made;
         }
         if (error.code === "exists") throw error;
@@ -25,7 +26,7 @@ export async function ensureMergeRequest(service: MergeRequests, request: NewMer
 /** After a restart: what became of an unfinished creation. */
 export async function findCreated(service: MergeRequests, request: NewMergeRequest): Promise<{result: MergeRequest} | "not-done" | undefined> {
     const all = await service.list(request.repository,request.source,request.target);
-    const open = all.find(m => m.state === "open");
-    // A closed one may be older or may be ours. Only the user can tell.
+    const open = all.find(m => m.state === "open" && m.target === request.target);
+    // A closed one may be older or may be ours, and one for another target may hide ours. Only the user can tell.
     return open ? {result:open} : all.length ? undefined : "not-done";
 }
