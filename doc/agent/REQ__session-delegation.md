@@ -79,6 +79,14 @@ runtime fetched a message but the confirmation is missing, it stays queued and
 the next delivery carries `repeated: true`. A late confirmation or a report of
 the receiver still settles an unconfirmed message.
 
+An answer of the user to a question counts as delivered in the inbox at the same
+moment as the message counts as received, and this is stored first. An answer
+that was only fetched when its session ended is shown there as unclear, not as
+unread. The user can then send it again, and it carries `repeated: true`.
+
+The graph takes its lines between sessions from these stored messages, without
+those of the user and without CCC's own notices.
+
 The CLIs show the model only a preview of long hook output: Claude Code above
 10,000 characters, Codex above 2,500 tokens of four bytes. One delivery
 therefore stays below 9,800 characters or bytes. The user's messages come first,
@@ -129,6 +137,11 @@ sessions below at once. Raising it again does not widen existing children.
 Running sessions continue. The user is not bound by
 these limits, only by eight active children per project.
 
+One session can start at most 10 sessions within a minute, so that short jobs in
+a loop stop early. The refusal says that nothing was started and when to try
+again. Repeating a request ID starts nothing and does not count. The count is in
+memory and begins anew with the server.
+
 A link gives no access to results or cancelling. Only the parent and the user
 have that.
 
@@ -137,13 +150,19 @@ have that.
 `spawn_agent` starts a one-shot job or, with `mode: terminal`, an interactive
 session that the user can open. A terminal gets its task as the first argument
 of the CLI. Antigravity supports jobs only. `request_id` makes a repeated call
-return the first child. A refused request started nothing and can be repeated
+return the first child. A child works in the folders, environment and profile of its
+parent, also with several folders. In Docker it joins the container that already
+runs, or is refused. An account that was chosen for it is released if it does not
+start, also if that becomes known later. A refused request started nothing and can be repeated
 with the same ID. If the server ended while a terminal was being opened and the
 terminal owner does not know it, the child is `unknown`, the parent is told, and
 a repetition is refused until the caller chooses a new ID. Children run in the terminal owner. They survive the end
 of their parent and of the server and keep their place in the tree. A message to
 an ended parent is refused with a hint to use `notify_operator`, and the result
 of a job stays available to the user.
+
+Other parts of CCC, such as a rule, start work without a parent through
+`context.services.delegation`. See `doc/architecture/GUIDE__feature-contract.md`.
 
 ## Limits
 
@@ -163,8 +182,11 @@ a real server, owner and PTYs, and stand-ins for the provider CLIs that run the
 real hook command and MCP requests. It covers all runtimes, repetitions, a
 server killed before and during delivery or while a child opens, refused and
 repeated children, the output limits of the CLIs, ended parents, removed links
-and unfinished Korean input. `scripts/real-tests/messages-panel.mjs` mounts the panel
-in Chromium against such a server. The output limits come from the Claude Code
+and unfinished Korean input. `messages-inbox.test.ts` joins it with the inbox of the
+user. `messages-work.test.ts` runs delegated work with a real terminal owner and a
+stand-in CLI, container and account. `scripts/real-tests/messages-panel.mjs` mounts the panel
+in Chromium against such a server, and `messages-page.mjs` opens it in the page next
+to all other panels. The output limits come from the Claude Code
 documentation and the Codex source (December 2026). The changed hook, the first argument of an
 interactive child and the sub-agent hooks have not been run with the real CLIs.
 

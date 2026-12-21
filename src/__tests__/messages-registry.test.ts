@@ -338,3 +338,61 @@ it("hands over only what the CLI really shows, and says who wrote it", async () 
         }
     } finally { host.shutdown(); }
 });
+
+it("limits how many sessions one session starts within a minute, and says when it may go on", async () => {
+    const {registry,finish,clock} = setup();
+    const root = registry.open("claude",undefined,"local"), other = registry.open("codex",undefined,"local"), start = (from: string, request?: string) => registry.delegate(from,{provider:"codex",task:"x",request});
+    const request = randomUUID(), first = await start(root,request);
+    finish.at(-1)!(true,"ok");
+    for (let i = 1; i < 10; i++) { clock.now += 1000; await start(root); finish.at(-1)!(true,"ok"); }
+    await expect(start(root)).rejects.toMatchObject({code:"limit",message:expect.stringMatching(/10 sessions within one minute\. Nothing was started\. Try again in 51 seconds/)});
+    expect(finish).toHaveLength(10);
+    // Only this session, only new sessions, and never the user.
+    expect(await start(root,request)).toBe(first);
+    await start(other);
+    finish.at(-1)!(true,"ok");
+    await registry.adopt(root,{provider:"codex",task:"x"});
+    finish.at(-1)!(true,"ok");
+    clock.now += 51000;
+    await start(root);
+    finish.at(-1)!(true,"ok");
+    await expect(start(root)).rejects.toThrow(code("limit"));
+});
+
+it("derives who wrote to whom from the stored messages, without the user and without notices of CCC", async () => {
+    const {registry,finish} = setup();
+    const a = registry.open("claude",undefined,"local"), b = registry.open("codex",undefined,"local");
+    registry.link(a,b,true);
+    registry.send(undefined,a,"x");
+    const child = await registry.delegate(a,{provider:"codex",task:"x"});
+    finish[0](true,"ok");
+    expect(registry.exchanges()).toEqual([]);
+    registry.send(a,b,"x"); registry.send(b,a,"y");
+    const [from,to] = [a,b].sort(), pair = [{from,to}];
+    expect(registry.exchanges()).toEqual(pair);
+    const next = setup({resume:() => vi.fn()},registry.saved(),{records:registry.savedMessages(),texts:[]});
+    expect(next.registry.exchanges()).toEqual(pair);
+    // Nobody can write to an ended session, so it is no longer shown as linked.
+    registry.close(b);
+    expect(registry.list().find(s => s.id === a)!.peers).toEqual([]);
+    expect(registry.list().find(s => s.id === child)!.phase).toBe("completed");
+});
+
+it("sends an answer again only when the user or a lost text asks for it, and counts lost texts honestly", () => {
+    const first = setup(), a = first.registry.open("claude");
+    const [one,two] = ["one","two"].map(text => { const id = first.registry.attention(a,"input",text); first.registry.respond(id,"answer " + text); return id; });
+    first.registry.inbox(a,true);
+    first.clock.now += lifetime + 1;
+    first.registry.expire();
+    expect(first.registry.delivery(one)).toBe("unconfirmed");
+    first.registry.respond(one,"answer one");
+    expect(first.registry.inbox(a).messages).toEqual([{id:one,from:"operator",text:"answer one",repeated:true}]);
+    expect(() => first.registry.respond(one,"answer one")).toThrow(code("conflict"));
+
+    first.registry.send(undefined,a,"text","m");
+    const next = setup({},first.registry.saved(),{records:first.registry.savedMessages(),texts:[]});
+    expect(next.registry.list()[0].lost).toBe(1);
+    next.registry.send(undefined,a,"text","m");
+    expect(next.registry.list()[0]).not.toHaveProperty("lost");
+    expect(two).toBeDefined();
+});

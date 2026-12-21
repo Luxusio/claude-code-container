@@ -1,0 +1,89 @@
+// The messages panel inside the page of the built server, next to the other panels, whose styles are global.
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/messages-page.mjs [screenshot folder]
+import { strict as assert } from "node:assert";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { sandbox, terminals, until } from "./messages-support.mjs";
+
+const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
+await sandbox(async ({serve}) => {
+    const server = await serve(), project = (await server.api("projectList")).projects[0].id;
+    const {open} = terminals(() => server,project);
+    const claude = await open("claude"), codex = await open("codex"), shell = await open("shell");
+    const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
+    try {
+        const page = await browser.newPage({viewport:{width:1440,height:1000}}), errors = [];
+        page.setDefaultTimeout(15000);
+        page.on("pageerror",e => errors.push(e.message));
+        const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
+        await page.goto(server.url);
+        const select = id => page.locator(`.tree [data-key="s:${id}"]`).click();
+        const panel = page.locator(".msgs"), shows = what => until(async () => (await panel.innerText().catch(() => "")).includes(what),"panel shows " + what);
+        await select(claude.id);
+        await page.locator('[data-tool="messages"]').click();
+        await shows("주고받은 메시지가 없습니다.");
+
+        await panel.getByLabel("연결할 세션").selectOption(codex.id);
+        await panel.getByRole("button",{name:"연결",exact:true}).click();
+        await panel.getByRole("button",{name:"해제"}).waitFor();
+        await panel.getByLabel("보낼 메시지").fill("테스트를 먼저 고쳐 주세요.");
+        await panel.getByRole("button",{name:"보내기"}).click();
+        await shows("지금 1개가 기다립니다.");
+        await claude.line("다음");
+        await shows("도구가 받음");
+        await claude.tool("send_agent_message",{id:codex.id,message:"검토를 부탁합니다.\n" + "긴_이름의_파일".repeat(20)});
+        await shows("대기 중");
+        await panel.getByLabel("자식 세션이 할 일").fill("문서를 검토하세요");
+        await panel.getByLabel("도구",{exact:true}).selectOption("codex");
+        await panel.getByRole("button",{name:"자식 만들기"}).click();
+        await shows("완료");
+        await panel.getByRole("button",{name:"결과"}).click();
+        await shows("done:문서를 검토하세요");
+        await shows("CCC가 작업이 끝났다고 알렸습니다.");
+
+        // Styles of other panels stay out, and nothing of this panel leaks into them.
+        const measure = () => panel.evaluate(root => {
+            const all = [...root.querySelectorAll("*")].filter(e => e.checkVisibility()), width = root.getBoundingClientRect().right;
+            return {outside:all.filter(e => e.getBoundingClientRect().right > width + 1).map(e => e.tagName + "." + e.className),
+                foreign:[...new Set(all.flatMap(e => [...e.classList]))].filter(c => !c.startsWith("msgs")),
+                style:all.map(e => { const s = getComputedStyle(e); return [e.tagName,e.className,s.display,s.color,s.backgroundColor,s.padding,s.margin,s.fontSize,s.border].join(); }).join("\n")};
+        });
+        await page.mouse.move(700,500);
+        const alone = await measure();
+        assert.deepEqual([alone.outside,alone.foreign],[[],[]]);
+        await shot("messages-page");
+        // Every other panel, so that all styles are loaded.
+        const tools = await page.locator("[data-tool]").evaluateAll(list => list.map(b => b.dataset.tool));
+        for (const tool of tools.filter(t => t !== "messages")) if (await page.locator(`[data-tool="${tool}"]`).isVisible()) { await page.locator(`[data-tool="${tool}"]`).click(); await page.waitForTimeout(400); }
+        await page.locator("#settings").click();
+        await page.waitForTimeout(500);
+        await select(claude.id);
+        if (!await panel.isVisible()) await page.locator('[data-tool="messages"]').click();
+        await shows("완료");
+        await page.mouse.move(700,500);
+        const together = await measure();
+        assert.deepEqual([together.outside,together.foreign],[[],[]]);
+        await shot("messages-page-with-others");
+        const lines = [alone,together].map(m => m.style.split("\n"));
+        assert.deepEqual(lines[1].filter((line,i) => line !== lines[0][i]),[],"styles of other panels change this one");
+
+        // Below: links, permission. Then a shell, and a narrow window.
+        await panel.getByRole("button",{name:"권한 저장"}).scrollIntoViewIfNeeded();
+        await shot("messages-page-permission");
+        await select(shell.id);
+        await shows("Shell에는 메시지를 받을 통로가 없습니다.");
+        await shot("messages-page-shell");
+        await select(claude.id);
+        await page.setViewportSize({width:420,height:860});
+        await page.locator('.dv-default-tab[data-tab="messages"]').click();
+        await shows("완료");
+        await until(async () => await panel.isVisible() && (await measure()).outside.length === 0,"the panel fits a narrow window");
+        await shot("messages-page-narrow");
+        assert.deepEqual(errors,[]);
+        console.log("PASS messages panel inside the page (" + tools.join(", ") + ")");
+    } catch (error) {
+        const page = browser.contexts()[0]?.pages()[0];
+        if (process.argv[2]) await page?.screenshot({path:join(process.argv[2],"failed.png")}).catch(() => undefined);
+        throw error;
+    } finally { await browser.close(); }
+});
