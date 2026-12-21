@@ -4,7 +4,7 @@ import { createInstallerApplication } from "./install/application.mjs";
 import { errorCode } from "./install/domain.mjs";
 import { constants, existsSync, lstatSync, lchownSync, mkdirSync, mkdtempSync, rmdirSync, realpathSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync, chmodSync, cpSync, rmSync, readFileSync, readdirSync, openSync, fstatSync, closeSync } from "fs";
 import { createHash } from "crypto";
-import { basename, dirname, join, resolve } from "path";
+import { basename, dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import { execSync, execFileSync, spawnSync } from "child_process";
 import { homedir } from "os";
@@ -315,6 +315,58 @@ function recoverSourceBuildOwnership(uid, gid) {
     }
 }
 
+/** npm unpacks this program of node-pty without its executable bit. Without it no terminal opens.
+ *  An installation that belongs to another user, such as root, can only be corrected here.
+ *  @param {string} modules */
+function makeTerminalHelperRunnable(modules) {
+    if (process.platform !== "darwin") return;
+    const helper = join(modules, "node-pty", "prebuilds", `darwin-${process.arch}`, "spawn-helper");
+    try {
+        const stat = lstatSync(helper);
+        if (stat.isFile() && stat.nlink === 1 && (stat.mode & 0o111) !== 0o111) chmodSync(helper, (stat.mode & 0o777) | 0o111);
+    } catch (cause) { if (errorCode(cause) !== "ENOENT") throw cause; } // the server reports it when a terminal opens
+}
+
+/** @param {string} from @param {string} name @returns {{path:string, modules:string} | undefined} */
+function installedPackage(from, name) {
+    for (let directory = from; ; directory = dirname(directory)) {
+        const modules = join(directory, "node_modules"), path = join(modules, name);
+        if (existsSync(join(path, "package.json"))) return { path, modules };
+        if (directory === dirname(directory)) return undefined;
+    }
+}
+
+/** The compiled program imports these packages, so an installation without the source tree needs
+ *  them too: everything package.json depends on at run time, found the way Node.js finds it.
+ *  @param {string} sourceRoot @param {string} targetDir */
+function copyRuntimePackages(sourceRoot, targetDir) {
+    const root = realpathSync(sourceRoot), copied = new Map();
+    /** @param {string} from @param {string} base */
+    function copyDependencies(from, base) {
+        const { dependencies = {}, optionalDependencies = {} } = JSON.parse(readFileSync(join(from, "package.json"), "utf8"));
+        for (const name of Object.keys({ ...dependencies, ...optionalDependencies })) {
+            const found = installedPackage(from, name);
+            if (!found) {
+                if (name in optionalDependencies) continue;
+                throw new Error(`The dependency ${name} is not installed. Run npm install first.`);
+            }
+            // Nested packages stay below the package that needs them. All others share one folder.
+            const nested = found.modules.startsWith(from + "/") && from !== root;
+            const target = join(nested ? base : targetDir, "node_modules", name);
+            if (copied.has(target)) {
+                if (copied.get(target) !== found.path) throw new Error(`Two versions of ${name} cannot share one installation. Run npm ci first.`);
+                continue;
+            }
+            copied.set(target, found.path);
+            const source = realpathSync(found.path);
+            cpSync(source, target, { recursive: true, filter: path => relative(source, path).split("/")[0] !== "node_modules" });
+            copyDependencies(found.path, target);
+        }
+    }
+    copyDependencies(root, targetDir);
+    makeTerminalHelperRunnable(join(targetDir, "node_modules"));
+}
+
 /** @param {string} installDir */
 function manualPathHint(installDir) {
     console.log("Add it manually in PowerShell:");
@@ -472,6 +524,7 @@ function installerApplication() {
         writeUnixPackage: (sourceRoot, targetDir) => {
             const source = JSON.parse(readFileSync(join(sourceRoot, "package.json"), "utf-8"));
             writeFileSync(join(targetDir, "package.json"), JSON.stringify({ type: "module", version: source.version, imports: source.imports }, null, 2));
+            copyRuntimePackages(sourceRoot, targetDir);
         },
         unixWrapperContent,
         writeUnixLauncher: (path, targetDir) => {
@@ -520,6 +573,8 @@ if (directEntry) {
             throw new Error(`CCC installation requires Node.js >=20.19.0 (current: ${process.versions.node}). Run the installer with a supported Node.js version, for example: mise exec node@22 -- npm run install:global.`);
         }
         if (args.includes("--postinstall")) {
+            const terminal = installedPackage(projectRoot, "node-pty");
+            if (terminal) makeTerminalHelperRunnable(terminal.modules);
             installerApplication().postinstall();
         } else {
             installerApplication().install({ skipImage: args.includes("--skip-image") });

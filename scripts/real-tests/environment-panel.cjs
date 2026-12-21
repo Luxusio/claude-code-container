@@ -1,0 +1,157 @@
+// Real Chromium with the bundled environments panel. The server answers are stand-ins;
+// environment-container.mjs covers the real ones. Needs PW (playwright-core) and BIN (Chromium).
+//   PW=... BIN=... node scripts/real-tests/environment-panel.cjs [picture folder]
+const {chromium}=require(process.env.PW || "playwright-core"),assert=require("node:assert/strict"),{join}=require("node:path");
+const {build}=require("esbuild-wasm");
+const pictures=process.argv[2];
+const page1={id:"11111111-1111-4111-8111-111111111111",name:"앱",checkouts:[{id:"21111111-1111-4111-8111-111111111111",path:"/work/app",state:"ready"},{id:"22111111-1111-4111-8111-111111111111",path:"/work/api",state:"ready"}]};
+const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=window.bad=1>",checkouts:[{id:"41111111-1111-4111-8111-111111111111",path:"/work/two",state:"ready"}]};
+(async()=>{
+ const {outputFiles}=await build({stdin:{contents:`import {mount} from "./web/environments/panel";import {RequestError} from "./web/app/contract";window.panel=mount;window.RequestError=RequestError;`,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",target:"es2022"});
+ const browser=await chromium.launch({executablePath:process.env.BIN,headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:900,height:900}}),errors=[];
+  page.on("pageerror",e=>errors.push(String(e)));page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
+  // A loopback address, as for the real page. Other origins have no crypto.randomUUID.
+  await page.route("http://127.0.0.1/",route=>route.fulfill({contentType:"text/html",body:'<!doctype html><html lang="ko"><body style="margin:0;background:#19191a;color:#e2e2e5;font:14px sans-serif"><div id="root"></div></body></html>'}));
+  await page.goto("http://127.0.0.1/");
+  await page.addScriptTag({content:outputFiles[0].text});
+  await page.evaluate(({projects})=>{
+   const w=window;w.log=[];w.said=[];
+   const id="a".repeat(64);
+   w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
+   let own=null,standard={environment:"docker",profile:"default"};
+   w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},open(){},select(){},async confirm(){return true;},
+    async request(action,params={}){
+     w.log.push([action,params]);
+     const s=w.server;
+     if(w.fail){const f=w.fail;w.fail=undefined;throw new w.RequestError(...f);}
+     if(action==="projectList")return{projects};
+     if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:own??standard};
+     if(action==="environmentChoose"){if(params.project)own=params.choice;else standard=params.choice;return{};}
+     if(action==="environmentState")return structuredClone(s);
+     if(action==="environmentOperation")return{operation:structuredClone(s.operation)};
+     if(action==="environmentLeft")return{containers:structuredClone(s.left)};
+     if(action==="environmentStopLeft"){s.left[0].operation={id:params.requestId,action:"stop",state:"running",phase:"stopping",at:Date.now()};return{operation:params.requestId};}
+     if(action==="environmentReview")return structuredClone({container:s.container,sessions:s.sessions,...(params.purpose==="replace"?{files:s.files}:{})});
+     const kind=action.slice(11).toLowerCase();
+     s.operation={id:params.requestId,action:kind,state:"running",phase:"image",at:Date.now()};
+     w.complete=()=>{s.operation={...s.operation,state:"done"};s.sessions=[];s.container=kind==="stop"?{...s.container,state:"stopped",kept:false}:{state:"running",id,kept:true,socket:false,outdated:false};};
+     return{operation:params.requestId};
+    }};
+   w.view=w.panel(document.getElementById("root"),w.app,{project:projects[0].id});
+  },{projects:[page1,page2]});
+  const root=page.locator("#root"),button=name=>root.getByRole("button",{name,exact:true}),count=a=>page.evaluate(a=>window.log.filter(l=>l[0]===a).length,a);
+  const picture=async name=>{if(pictures)await page.screenshot({path:join(pictures,name+".png"),fullPage:true});};
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(()=>window.log.length),0,"a hidden panel asks nothing");
+  await page.evaluate(()=>window.view.setVisible(true));
+  await root.getByText("컨테이너 없음").waitFor();
+  assert.match(await root.innerText(),/내 계정 권한으로 그대로 실행/);
+  assert.match(await root.innerText(),/이 파일을 신뢰하거나 실행하지 않습니다/);
+  assert.equal(await page.evaluate(()=>window.bad),undefined);
+  console.log("PASS empty state, Local limits, mise note, project names as text");
+
+  await root.getByLabel("실행 환경").nth(1).selectOption("local");
+  await page.waitForFunction(()=>window.log.some(l=>l[0]==="environmentChoose"));
+  assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local",profile:"default"});
+  console.log("PASS project choice overrides the global default");
+
+  await button("준비").click();
+  await root.getByText(/이미지 준비 중/).waitFor();
+  assert(await button("새로 고침").isDisabled());
+  const states=await count("environmentState");
+  await page.waitForTimeout(2300);
+  assert((await count("environmentOperation"))>=2);
+  assert.equal(await count("environmentState"),states,"progress does not ask Docker");
+  await page.evaluate(()=>window.view.setVisible(false));
+  const quiet=await page.evaluate(()=>window.log.length);await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(()=>window.log.length),quiet,"a hidden panel does not poll");
+  await page.evaluate(()=>{window.complete();window.view.setVisible(true);});
+  await root.getByText("실행 중",{exact:true}).waitFor();
+  assert.match(await root.innerText(),/세션이 모두 끝나도 계속 실행됩니다/);
+  console.log("PASS preparation with progress; hidden panel stays silent");
+
+  await page.evaluate(()=>{window.server.sessions=[{key:"s1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"s2",tool:"claude",from:"terminal",conversation:"kept"}];window.emit([],true);});
+  await root.getByText("실행 중인 세션 2개").waitFor();
+  await button("교체").click();
+  await root.getByText("컨테이너를 교체할까요?").waitFor();
+  const text=await root.innerText();
+  for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 임시 파일 3개","/home/ccc/<b>x</b> · 2개"])assert(text.includes(part),part);
+  await picture("replace");
+  assert.equal(await count("environmentReplace"),0);
+  await button("취소").click();
+  assert.equal(await count("environmentReplace"),0);
+  await button("중지").click();
+  await page.evaluate(()=>{window.fail=["changed","x"];window.server.sessions.push({key:"s3",tool:"codex",from:"terminal",conversation:"kept"});});
+  await button("세션을 끝내고 중지").click();
+  await root.getByText("끝나는 세션 3개").waitFor();
+  await root.getByText(/확인하는 사이에/).waitFor();
+  await button("세션을 끝내고 중지").click();
+  const sent=await page.evaluate(()=>window.log.filter(l=>l[0]==="environmentStop").map(l=>l[1]));
+  assert.deepEqual(sent.map(s=>s.accepted),[["s1","s2"],["s1","s2","s3"]]);
+  assert.notEqual(sent[0].requestId,sent[1].requestId);
+  await page.evaluate(()=>window.complete());
+  await root.getByText("중지됨",{exact:true}).waitFor();
+  console.log("PASS stop and replace show the effect first and ask again after a change");
+
+  // Keyboard use. Real key presses, and background events that must not take the focus away.
+  const focused=()=>page.evaluate(()=>{const e=document.activeElement;return e===document.body?"BODY":e.dataset.key??e.tagName;});
+  await page.evaluate(()=>{window.mark=document.querySelector("[role=status]");window.view.setVisible(false);window.view.setVisible(true);});
+  await button("시작").focus();await page.keyboard.press("Enter");
+  await root.getByText(/준비 중 · /).waitFor();
+  assert.equal(await focused(),"status");
+  await page.evaluate(()=>{window.complete();window.server.sessions=[{key:"k1",title:"Shell",tool:"shell",from:"page",conversation:"lost"}];});
+  await root.getByText("실행 중인 세션 1개").waitFor();
+  assert.equal(await page.evaluate(()=>window.mark===document.querySelector("[role=status]")&&document.querySelectorAll("[role=status]").length===1),true,"one lasting status element");
+  for(const purpose of [["중지","stop"],["교체","replace"]]){
+   await button(purpose[0]).focus();await page.keyboard.press("Enter");
+   await root.getByText(/할까요\?/).waitFor();
+   assert.equal(await focused(),"question");
+   await page.keyboard.press("Tab");assert.equal(await focused(),"confirm");
+   await page.keyboard.press("Tab");await page.keyboard.press("Enter");
+   assert.equal(await focused(),purpose[1],"cancelling returns to the button");
+  }
+  await root.getByLabel("프로젝트").focus();
+  await page.evaluate(()=>{window.select=document.activeElement;window.server.sessions=[];window.emit([{type:"session.ended",project:"11111111-1111-4111-8111-111111111111"}],false);});
+  await root.getByText("실행 중인 세션 0개").waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement===window.select),true,"a selector survives a session event");
+  await button("중지").focus();
+  await page.evaluate(()=>{window.server.sessions=[{key:"k2",tool:"claude",from:"terminal",conversation:"kept"}];window.emit([{type:"session.started"}],false);});
+  await root.getByText("실행 중인 세션 1개").waitFor();
+  assert.equal(await focused(),"stop");
+  console.log("PASS the keyboard focus stays through questions, cancelling, work and background events");
+
+  await page.evaluate(()=>{window.server.left=[{name:"ccc-old",path:"/work/<b>old</b>",profile:"work",container:{state:"running",id:"c".repeat(64),kept:true},sessions:[{key:"o1",tool:"codex",from:"terminal",conversation:"kept"}],operation:null}];window.emit([{type:"environment.changed",project:"other"}],false);});
+  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+  assert.match(await root.innerText(),/\/work\/<b>old<\/b> · work/);
+  await button("중지").nth(1).click();
+  await root.getByText("끝나는 세션 1개").waitFor();
+  assert.equal(await focused(),"question");
+  await picture("left");
+  await button("세션을 끝내고 중지").click();
+  await root.getByText("중지하는 중",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>{const {requestId,...rest}=window.log.find(l=>l[0]==="environmentStopLeft")[1];return rest;}),{name:"ccc-old",container:"c".repeat(64),accepted:["o1"]});
+  await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
+  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
+  console.log("PASS a container of a disconnected folder is shown and stopped");
+
+  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:true,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
+  await root.getByText(/시작하려면 교체하세요/).waitFor();
+  assert.equal(await button("시작").count(),0);
+  assert.match(await root.innerText(),/Docker 전체를 제어할 수 있습니다/);
+  assert.equal(await root.locator("i").count(),0);
+  await picture("outdated");
+  await page.evaluate(()=>{Object.assign(window.server,{container:{state:"unavailable",reason:"engine"},operation:null});window.emit([],true);});
+  await root.getByText("Docker 사용 불가").waitFor();
+  assert.equal(await button("중지").count()+await button("준비").count()+await button("교체").count(),0);
+  await page.setViewportSize({width:360,height:800});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=360),"fits a narrow page");
+  await picture("narrow");
+  await page.evaluate(()=>window.view.dispose());
+  assert.equal(await root.innerHTML(),"");
+  assert.equal(await page.evaluate(()=>window.emit),undefined);
+  assert.deepEqual(errors,[]);
+  console.log("PASS outdated, socket, unavailable, narrow width and disposal");
+ }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exit(1);});

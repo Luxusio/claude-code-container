@@ -17,3 +17,8 @@ export function page(): Page {
     if (!current) throw new Error("The page has not started.");
     return current;
 }
+/** Loads a part of the page. While another program has the port, it is not even asked for files. */
+export async function load<T>(part: () => Promise<T>) {
+    await page().connection.reachable();
+    return part();
+}

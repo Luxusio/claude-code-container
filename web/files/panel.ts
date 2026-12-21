@@ -24,7 +24,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         target.replaceChildren(...entries.map(entry => {
             const path = folder ? folder + "/" + entry.name : entry.name;
             if (entry.kind === "link") return h("div",{class:"link",title:"링크는 열지 않습니다."},"↪ " + entry.name);
-            if (entry.kind === "file") return h("button",{type:"button",title:path,data:{path},onclick:() => { openFile({project,checkout,path}); page().open("editor"); }},entry.name);
+            if (entry.kind === "file") return h("button",{type:"button",title:path,data:{path},onclick:() => { page().open("editor"); openFile({project,checkout,path}); }},entry.name);
             const children = h("div",{hidden:true});
             const button = h("button",{type:"button",class:"folder",title:path,data:{path}},entry.name);
             button.setAttribute("aria-expanded","false");

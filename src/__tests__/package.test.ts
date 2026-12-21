@@ -123,9 +123,12 @@ describe("npm package contents", () => {
             expect(existsSync(androidStoragePath)).toBe(true);
             expect(existsSync(join(packageRoot, "dist", "device-lab-mcp", "server.mjs"))).toBe(true);
             expect(existsSync(join(packageRoot, "dist", "device-lab-mcp", "diagnostic.mjs"))).toBe(true);
-            for (const developmentPath of ["src", "device-lab-mcp/src", "node_modules"]) {
+            for (const developmentPath of ["src", "device-lab-mcp/src", "node_modules/typescript", "node_modules/@ccc"]) {
                 expect(existsSync(join(packageRoot, developmentPath)), developmentPath).toBe(false);
             }
+            // The server runs from this copy alone, so the packages it imports come along.
+            const server = execFileSync(process.execPath, [join(packageRoot, "dist", "system", "composition", "server-process.js"), "check"], { cwd: fixture.homeDir, env: fixture.env, encoding: "utf8", timeout: 20000 });
+            expect(JSON.parse(server)).toEqual({ release: fixture.version, owner: "absent", state: "readable" });
             expect(existsSync(join(packageRoot, "dist", "packages", "device-lab", "providers", "display", "x11.mjs"))).toBe(true);
             expect(existsSync(join(packageRoot, "x11-mcp"))).toBe(false);
             expect(existsSync(join(packageRoot, "dist", "x11-mcp"))).toBe(false);

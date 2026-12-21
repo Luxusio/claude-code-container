@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createDecipheriv, createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import type { Projects } from "../project/application/projects.js";
+import { savedAddress, saveAddress } from "../web/adapters/address.js";
 import { builtAssets } from "../web/adapters/assets.js";
 import { pastedImage } from "../web/presentation/images.js";
 import { startPage, type PageRoutes } from "../web/presentation/server.js";
@@ -30,7 +31,7 @@ it("serves one private address: known files, own origin, strict policy", async (
     const image = vi.fn(async () => ({status:200,body:{path:"/x.png"}}));
     const post = (path: string, headers: Record<string,string> = {}, body: BodyInit = "{\"action\":\"x\"}") =>
         fetch(page.origin + path,{method:"POST",headers:{Origin:page.origin,"Content-Type":"application/json",...headers},body});
-    const {path} = page.address;
+    const path = new URL(page.url).pathname;
     try {
         expect((await post(path + "/api")).status).toBe(404); // not ready yet
         page.serve({api,image,outside} satisfies PageRoutes);
@@ -39,13 +40,22 @@ it("serves one private address: known files, own origin, strict policy", async (
         for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","frame-src data:;","'strict-dynamic'"]) expect(policy).toContain(rule);
         expect(policy).not.toMatch(/script-src[^;]*unsafe/);
         const nonce = /'nonce-(\w+)'/.exec(policy)![1], text = await html.text();
-        expect(text).toContain(`nonce="${nonce}"`);
-        expect(text.match(/<script/g)).toHaveLength(1);
+        expect(text.match(/<script/g)).toHaveLength(2);
+        expect(text.match(new RegExp(`<script [^>]*nonce="${nonce}"`,"g"))).toHaveLength(2);
+        // The browser compares every program file with these, also those that are loaded later.
+        const digest = (name: string) => "sha256-" + createHash("sha256").update("/*" + name + "*/").digest("base64");
+        expect(JSON.parse(/<script type="importmap"[^>]*>(.*?)<\/script>/.exec(text)![1])).toEqual({integrity:{"/assets/app.js":digest("app.js"),"/assets/panel-ABC.js":digest("panel-ABC.js")}});
+        for (const name of ["app.js","app.css"]) expect(text).toContain(`"/assets/${name}" integrity="${digest(name)}"`);
+        // Loading a part of the page must not tell the private path.
+        expect(text).not.toContain(path);
         expect((await fetch(page.url)).headers.get("content-security-policy")).not.toContain(nonce);
         expect((await fetch(page.url,{headers:{Origin:"https://example.com"}})).status).toBe(404);
 
-        expect(await (await fetch(page.url + "/panel-ABC.js")).text()).toBe("/*panel-ABC.js*/");
-        for (const name of ["secret.js","manifest.json","app.js.gz","..%2fmanifest.json","../assets/secret.js",""]) expect((await fetch(page.url + "/" + name)).status,name).toBe(404);
+        expect(await (await fetch(page.origin + "/assets/panel-ABC.js")).text()).toBe("/*panel-ABC.js*/");
+        for (const name of ["secret.js","manifest.json","app.js.gz","..%2fmanifest.json","../assets/secret.js",""]) expect((await fetch(page.origin + "/assets/" + name)).status,name).toBe(404);
+        // An update of CCC on disk does not reach pages of this server.
+        writeFileSync(join(home,"assets/app.js"),"new"); writeFileSync(join(home,"assets/app.js.gz"),gzipSync("new"));
+        expect(await (await fetch(page.origin + "/assets/app.js")).text()).toBe("/*app.js*/");
         expect((await fetch(page.origin + "/app.js")).status).toBe(404);
 
         for (const target of [path + "/api",path + "/image/p/s"]) {
@@ -71,30 +81,80 @@ it("serves one private address: known files, own origin, strict policy", async (
     } finally { page.server.close(); page.server.closeAllConnections(); }
 });
 
-it("proves itself to an open page, keeps the address for the next server, and changes both parts if the port is taken", async () => {
-    const first = await startPage({assets:assets()});
-    first.serve({api:async () => ({status:200,body:{}})});
-    const challenge = "ab".repeat(32);
-    const probe = async (page: typeof first, value: unknown = challenge) => fetch(page.origin + "/probe",{method:"POST",headers:{Origin:page.origin,"Content-Type":"application/json"},body:JSON.stringify({challenge:value})});
-    const proof = createHmac("sha256",first.address.path).update(challenge).digest("hex");
-    const before = await (await probe(first)).json();
-    expect(before).toMatchObject({proof,build:"0123456789abcdef"});
-    expect(JSON.stringify(before)).not.toContain(first.address.path);
-    expect((await probe(first,"short")).status).toBe(400);
-    // The port is still in use, so its private path is not reused elsewhere either.
-    const other = await startPage({assets:assets(),address:first.address});
-    expect(other.address.port).not.toBe(first.address.port);
-    expect(other.address.path).not.toBe(first.address.path);
-    other.server.close();
-    await new Promise(done => { first.server.close(done); first.server.closeAllConnections(); });
-    await new Promise(done => setTimeout(done,50)); // fetch notices the closed connection
-    const next = await startPage({assets:assets(),address:first.address});
-    next.serve({api:async () => ({status:200,body:{}})});
-    expect(next.url).toBe(first.url);
-    const after = await (await probe(next)).json();
-    expect(after.proof).toBe(proof);
-    expect(after.instance).not.toBe(before.instance);
-    next.server.close(); next.server.closeAllConnections();
+it("keeps serving its own page after an update replaced the files", async () => {
+    const page = await startPage({assets:assets()});
+    try {
+        rmSync(join(home,"assets"),{recursive:true});
+        for (const encoding of ["gzip","identity"]) for (const name of ["app.js","app.css","panel-ABC.js"])
+            expect(await (await fetch(page.url + "/" + name,{headers:{"Accept-Encoding":encoding}})).text()).toBe("/*" + name + "*/");
+    } finally { page.server.close(); page.server.closeAllConnections(); }
+    expect(() => builtAssets(join(home,"assets"))).toThrow();
+});
+
+const stopped = async (page: {server: import("node:http").Server}) => { await new Promise(done => { page.server.close(done); page.server.closeAllConnections(); }); await new Promise(done => setTimeout(done,50)); };
+const ready = async (options: Parameters<typeof startPage>[0] = {}) => { const page = await startPage({assets:assets(),...options}); page.serve({api:async () => ({status:200,body:{}})}); return page; };
+
+it("gives every server a new private path, and only a page with the key learns it, for its own port and question", async () => {
+    const first = await ready(), challenge = "ab".repeat(32);
+    const ask = async (origin: string, value: unknown = challenge) => fetch(origin + "/probe",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({challenge:value})});
+    const unseal = (sealed: string, about: string, key = first.address.key) => {
+        const bytes = Buffer.from(sealed,"base64"), open = createDecipheriv("aes-256-gcm",Buffer.from(key,"hex"),bytes.subarray(0,12)).setAAD(Buffer.from(about)).setAuthTag(bytes.subarray(-16));
+        return JSON.parse(Buffer.concat([open.update(bytes.subarray(12,-16)),open.final()]).toString()) as {path: string; instance: string; build: string};
+    };
+    expect((await ask(first.origin,"short")).status).toBe(400);
+    const before = await (await ask(first.origin)).json(), host = first.origin.slice(7);
+    expect(Object.keys(before)).toEqual(["sealed"]);
+    const known = unseal(before.sealed,challenge + " " + host);
+    expect(known).toMatchObject({path:new URL(first.url).pathname,build:"0123456789abcdef"});
+    for (const [about,key] of [["cd".repeat(32) + " " + host],[challenge + " 127.0.0.1:1"],[challenge + " " + host,"0".repeat(64)]]) expect(() => unseal(before.sealed,about,key)).toThrow();
+    expect(JSON.stringify(first.address)).not.toContain(known.path);
+
+    // While the port was free, a browser sent the old path to whoever took it. That must be worth nothing.
+    await stopped(first);
+    const next = await ready({address:first.address});
+    expect(next.port).toBe(first.port);
+    expect(next.url).not.toBe(first.url);
+    const old = await fetch(next.origin + known.path);
+    expect(old.status).toBe(404);
+    expect(await old.text()).toMatch(/지난 링크/);
+    expect((await fetch(next.origin + known.path + "/api",{method:"POST",headers:{Origin:next.origin,"Content-Type":"application/json"},body:"{}"})).status).toBe(404);
+    const found = unseal((await (await ask(next.origin)).json()).sealed,challenge + " " + host);
+    expect(next.origin + found.path).toBe(next.url);
+    expect(found.instance).not.toBe(known.instance);
+    await stopped(next);
+});
+
+it("uses another port while the usual one is taken, and returns to it", async () => {
+    const usual = await ready(), other = await ready({address:usual.address});
+    expect(other.port).not.toBe(usual.port);
+    expect(other.address).toEqual({ports:[usual.port,other.port],key:usual.address.key});
+    await stopped(other);
+    const again = await ready({address:other.address});
+    expect(again.port).toBe(other.port);
+    await stopped(again); await stopped(usual);
+    const back = await ready({address:again.address});
+    expect(back.port).toBe(usual.port);
+    await stopped(back);
+    // Only a private file is believed.
+    mkdirSync(join(home,".ccc/server/state"),{recursive:true,mode:0o700});
+    saveAddress(back.address);
+    expect(savedAddress()).toEqual(back.address);
+    if (process.platform === "win32") return;
+    const file = join(home,".ccc/server/state/page.json");
+    chmodSync(file,0o644);
+    expect(savedAddress()).toBeUndefined();
+});
+
+it("names a size limit instead of closing the connection", async () => {
+    const page = await ready(), image = vi.fn();
+    page.serve({api:async () => { throw new Error("broken"); },image});
+    const post = (path: string, type: string, body: BodyInit) => fetch(page.url + path,{method:"POST",headers:{Origin:page.origin,"Content-Type":type},body});
+    const large = await post("/image/p/s","image/png",Buffer.alloc(20 * 1024 * 1024 + 1));
+    expect([large.status,(await large.json()).code]).toEqual([413,"image-large"]);
+    expect(image).not.toHaveBeenCalled();
+    const failed = await post("/api","application/json","{}");
+    expect([failed.status,(await failed.json()).code]).toEqual([409,"invalid"]);
+    await stopped(page);
 });
 
 it("keeps pasted images private and hands them to the environment of the session", async () => {
