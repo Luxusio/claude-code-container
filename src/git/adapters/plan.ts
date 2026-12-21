@@ -27,7 +27,7 @@ export const blocked = (code: string, message: string) => ({blocked:{code,messag
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
 export const refused = (code: string, message: string, {output,timedOut}: Written) =>
-    new ServerError(code,timedOut ? "Git needed too long and was stopped. " + message : message,{output});
+    new ServerError(code,timedOut ? "시간이 너무 오래 걸려 중단했습니다. " + message : message,{output});
 export async function must(repo: Repository, args: string[], code: string, message: string, options?: WriteOptions) {
     const written = await write(repo.cwd,args,options);
     if (written.code !== 0) throw refused(code,message,written);
@@ -39,8 +39,8 @@ export const unmerged = async (repo: Repository) => (await text(repo.cwd,["ls-fi
 export async function settle(repo: Repository, written: Written): Promise<Outcome> {
     const [active,open,head] = await Promise.all([operation(repo,""),unmerged(repo),headOf(repo)]);
     if (open) return {state:"conflict",head};
-    if (active) throw new ServerError("stopped","Git stopped before the end. Read its message, then continue or abort.",{output:written.output});
-    if (written.code !== 0) throw refused("git-refused","Git did not carry this out.",written);
+    if (active) throw new ServerError("stopped","Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
+    if (written.code !== 0) throw refused("git-refused","Git이 실행하지 못했습니다.",written);
     return {state:"done",head};
 }
 export function rowsOf(now: Snapshot, files: string[], layers: string[]): (Item | undefined)[] {
@@ -51,7 +51,7 @@ export const literal = (paths: string[]) => paths.map(path => ":(literal)" + pat
 export async function branchName(repo: Repository, name: string) {
     // Older rules of check-ref-format accept shortcuts such as @{-1}. Only a plain, new name is wanted here.
     if (name.startsWith("-") || name === "HEAD" || await maybe(repo.cwd,["check-ref-format","refs/heads/" + name]) === undefined)
-        throw new ServerError("invalid-name","Git does not allow this branch name.");
+        throw new ServerError("invalid-name","사용할 수 없는 브랜치 이름입니다.");
     return name;
 }
 export const sessionIds = (sessions?: {id: string}[]) => sessions?.map(s => s.id).sort().join(" ") ?? "unknown";

@@ -133,7 +133,7 @@ export async function commitDetail(repo: Repository, name: string, parent?: stri
     const raw = await text(repo.cwd,["log","-1","--no-show-signature","--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%s%x00%b%x00",sha,"--"],{limit:1024 * 1024});
     const [,parentText,author,email,at,committer,committedAt,subject,body] = raw.split("\0");
     const parents = parentText ? parentText.split(" ") : [];
-    if (parent && !parents.includes(parent)) throw new ServerError("invalid","Select a parent of this commit.");
+    if (parent && !parents.includes(parent)) throw new ServerError("invalid","이 커밋의 부모를 선택하세요.");
     return {sha,subject,author,email,at:Number(at),committer,committedAt:Number(committedAt),body:(body ?? "").trimEnd().slice(0,64 * 1024),parents,...await compare(repo,parent ?? parents[0],sha)};
 }
 

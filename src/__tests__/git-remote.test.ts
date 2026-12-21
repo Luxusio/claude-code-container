@@ -1,0 +1,105 @@
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { References } from "../git/domain/model.js";
+import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
+
+let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>, bare: string;
+const inBare = (...args: string[]) => execFileSync("git",args,{cwd:bare,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
+const save = (content: string) => { box.put("f",content); box.git("add","-A"); box.git("commit","-qm",content); return box.git("rev-parse","HEAD"); };
+const script = (file: string, body: string) => { writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
+const push = {kind:"push" as const,remote:"origin",target:"main"};
+beforeEach(() => {
+    box = gitSandbox(); f = box.feature(); bare = join(box.home,"원격.git"); mkdirSync(bare);
+    inBare("init","-q","--bare"); box.git("remote","add","origin",bare);
+});
+afterEach(() => box.close());
+
+it("pushes, fetches and names what a forced push would remove", async () => {
+    const first = save("1");
+    expect((await f.preview(push)).facts).toMatchObject({target:"origin/main",targetSha:"",commitCount:1});
+    await f.go({...push,upstream:true});
+    expect(inBare("rev-parse","main")).toBe(first); expect(await f.status()).toMatchObject({upstream:"origin/main",ahead:0,behind:0});
+    expect(await code(f.go(push))).toBe("up-to-date");
+    // A colleague pushes between the look and the confirmation.
+    const other = join(box.home,"other"); execFileSync("git",["clone","-q",bare,other]);
+    const mate = (...args: string[]) => execFileSync("git",args,{cwd:other,encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
+    save("2"); const {ids} = await f.preview(push);
+    mate("commit","-q","--allow-empty","-m","동료"); mate("push","-q"); const theirs = mate("rev-parse","HEAD");
+    const error = await f.run(push,ids).catch(e => e);
+    expect([error.code,error.details.differs,error.details.now.blocked.code]).toEqual(["changed",["remote"],"fetch-first"]);
+    await f.go({kind:"fetch",remote:"origin"});
+    expect(await f.status()).toMatchObject({ahead:1,behind:1});
+    expect((await f.api<References>("gitReferences")).branches[0].track).toBe("ahead 1, behind 1");
+    const look = await f.preview(push);
+    expect(look.confirm?.field).toBe("rewrite"); expect(look.facts.lost?.map(c => c.subject)).toEqual(["동료"]);
+    expect(await code(f.go(push))).toBe("confirm"); expect(inBare("rev-parse","main")).toBe(theirs);
+    // Pull is a fetch followed by a merge or rebase that the user sees first.
+    expect(await code(f.go({kind:"merge",source:"refs/remotes/origin/main",mode:"ff-only"}))).toBe("diverged");
+    await f.go({kind:"rebase",onto:"refs/remotes/origin/main"}); await f.go(push);
+    expect(inBare("log","--format=%s","main").split("\n")).toEqual(["2","동료","1"]);
+    box.git("reset","-q","--hard","HEAD^"); await f.go({...push,rewrite:true}); expect(inBare("rev-parse","main")).toBe(theirs);
+});
+
+it("shows refusals of both sides and an unreachable remote as failures that changed nothing", async () => {
+    save("1"); script(join(bare,"hooks/pre-receive"),"echo 보호된 브랜치; exit 1\n");
+    const refused = await f.go(push).catch(e => e);
+    expect(refused).toMatchObject({code:"push-refused",details:{output:expect.stringContaining("보호된 브랜치")}});
+    mkdirSync(join(box.root,".git/hooks"),{recursive:true}); script(join(box.root,".git/hooks/pre-push"),"echo 테스트 실패; exit 1\n");
+    expect(await f.go(push).catch(e => e)).toMatchObject({code:"push-refused",details:{output:expect.stringContaining("테스트 실패")}});
+    box.git("remote","set-url","origin",join(box.home,"nowhere"));
+    expect(await code(f.preview(push))).toBe("remote-unreachable");
+    expect(inBare("for-each-ref")).toBe("");
+});
+
+/** Real Git protocol over TCP, with a connection that can break after everything was sent. */
+class Line {
+    server!: Server; daemon!: ChildProcess; port = 0; writes = 0; mode: "open" | "cut" | "closed" = "open"; after: "open" | "closed" = "open";
+    async start(base: string) {
+        const free = createServer().listen(0,"127.0.0.1"); await new Promise(r => free.once("listening",r));
+        const target = (free.address() as AddressInfo).port; await new Promise(r => free.close(r));
+        this.daemon = spawn("git",["daemon","--reuseaddr","--listen=127.0.0.1","--port=" + target,"--base-path=" + base,"--export-all","--enable=receive-pack"],{stdio:"ignore",detached:true});
+        this.server = createServer(client => this.relay(client,connect(target,"127.0.0.1"))).listen(0,"127.0.0.1");
+        await new Promise(r => this.server.once("listening",r));
+        this.port = (this.server.address() as AddressInfo).port;
+        for (let i = 0; i < 100; i++) { const ok = await new Promise(r => { const s = connect(target,"127.0.0.1").once("connect",() => { s.destroy(); r(true); }).once("error",() => r(false)); }); if (ok) return; await new Promise(r => setTimeout(r,50)); }
+    }
+    relay(client: Socket, server: Socket) {
+        client.on("error",() => {}); server.on("error",() => {});
+        if (this.mode === "closed") { client.destroy(); server.destroy(); return; }
+        let writing = false, sent = 0;
+        client.on("data",d => {
+            if (d.includes("git-receive-pack")) { writing = true; this.writes++; } else sent += d.length;
+            server.write(d);
+        });
+        server.on("data",d => {
+            // The pack has arrived and the remote answers. Its answer is lost.
+            if (writing && sent > 0 && this.mode === "cut") { this.mode = this.after; client.destroy(); return; }
+            client.write(d);
+        });
+        client.on("end",() => server.end()); server.on("close",() => client.destroy());
+    }
+    stop() { this.server?.close(); if (this.daemon?.pid) try { process.kill(-this.daemon.pid,"SIGTERM"); } catch { /* gone */ } }
+}
+it("reads the remote after a lost answer and never sends twice", async () => {
+    const line = new Line();
+    try {
+        await line.start(box.home);
+        box.git("remote","set-url","origin",`git://127.0.0.1:${line.port}/원격.git`);
+        const one = save("1"); line.mode = "cut";
+        expect(await f.go(push)).toEqual({state:"done",head:one,branch:"main",note:"answer-lost"});
+        expect([inBare("rev-parse","main"),line.writes]).toEqual([one,1]);
+        // This time the remote cannot be asked either.
+        const two = save("2"), {ids} = await f.preview(push), id = randomUUID();
+        line.mode = "cut"; line.after = "closed";
+        expect(await code(f.run(push,ids,id))).toBe("unconfirmed");
+        expect(await code(f.run(push,ids,id))).toBe("unconfirmed");
+        line.mode = "open"; f = box.feature();
+        expect(await f.run(push,ids,id)).toEqual({state:"done",head:two,branch:"main"});
+        expect([inBare("rev-parse","main"),line.writes]).toEqual([two,2]);
+        expect(await code(f.go(push))).toBe("up-to-date");
+    } finally { line.stop(); }
+});

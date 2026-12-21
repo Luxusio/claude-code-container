@@ -12,7 +12,7 @@ import { indexHash, published, type Item, type Repository } from "./repository.j
 import { maybe, read, text, write } from "./run.js";
 
 const busy = (repo: Repository) => existsSync(join(repo.gitDir,"index.lock"))
-    ? "Another program is changing the staged files. Try again when it has finished." : "Git could not change the staged files.";
+    ? "다른 프로그램이 스테이징을 바꾸는 중입니다. 끝난 뒤 다시 시도하세요." : "스테이징을 바꾸지 못했습니다.";
 const bytes = (path: string) => Buffer.from(path,"utf8").toString("latin1");
 
 function tokens(files: string[], rows: (Item | undefined)[]) {
@@ -51,7 +51,7 @@ export async function lines({repo,now}: Context, request: Of<"stage-lines" | "un
         await must(repo,["apply","--cached","--whitespace=nowarn",...(forward ? [] : ["--reverse"]),"-"],"stage-failed",busy(repo),
             {input:Buffer.from(selected!,"latin1"),config:["apply.ignoreWhitespace=no"]});
         return {state:"done"};
-    },selected ? {} : blocked("whole-file","This change can only be staged as a whole file."));
+    },selected ? {} : blocked("whole-file","이 변경은 파일 전체로만 스테이징할 수 있습니다."));
 }
 
 /** Copies that a killed server left behind. A running commit is never a day old. */
@@ -79,27 +79,27 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
     const [identity,open] = await Promise.all([maybe(repo.cwd,["var","GIT_AUTHOR_IDENT"]),amend && now.head ? published(repo,now.head) : false]);
     const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? ""};
     const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),files:staged.map(({path,from,code}) => ({path,from,code}))};
-    const reason = now.conflicts ? blocked("conflicts","Resolve the conflicts first.")
-        : !identity ? blocked("no-author","Git does not know your name and email address. Set user.name and user.email.")
-        : amend && (!now.head || active) ? blocked("no-amend","There is no commit that can be changed now.")
-        : !amend && !staged.length && active?.kind !== "merge" ? blocked("nothing-staged","Stage at least one change first.") : {};
+    const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.")
+        : !identity ? blocked("no-author","Git에 이름과 이메일이 없습니다. user.name과 user.email을 설정하세요.")
+        : amend && (!now.head || active) ? blocked("no-amend","지금 고칠 수 있는 커밋이 없습니다.")
+        : !amend && !staged.length && active?.kind !== "merge" ? blocked("nothing-staged","커밋할 변경을 먼저 스테이징하세요.") : {};
     return plan(ids,facts,async (): Promise<Outcome> => {
         // Git commits this private copy, so nothing that someone else stages from now on can slip in.
         const copy = join(repo.gitDir,"ccc-index-" + randomUUID()), env = {GIT_INDEX_FILE:copy};
         try {
             await forgetCopies(repo);
             await copyFile(join(repo.gitDir,"index"),copy);
-            if (await indexHash(repo,env) !== now.index) throw new ServerError("changed","The staged files changed in this moment. Look at them again.");
+            if (await indexHash(repo,env) !== now.index) throw new ServerError("changed","방금 스테이징이 바뀌었습니다. 다시 확인하세요.");
             const tree = (await text(repo.cwd,["write-tree"],{env})).trim();
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
             const written = await write(repo.cwd,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env});
             const head = await headOf(repo);
-            if (written.code !== 0 || head === now.head) throw refused("commit-failed","Git did not commit. Your message is kept.",written);
+            if (written.code !== 0 || head === now.head) throw refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
             const parents = await parentsOf(repo,head);
             if (before.length ? parents[0] !== before[0] : parents.length) {
                 // Someone else committed in between. This commit would undo that work, so it is taken back.
                 await write(repo.cwd,["update-ref","-m","ccc: commit taken back","HEAD",parents[0],head]);
-                throw new ServerError("changed","The branch moved in this moment. Nothing was committed.");
+                throw new ServerError("changed","방금 브랜치가 이동했습니다. 커밋하지 않았습니다.");
             }
             const made = (await text(repo.cwd,["rev-parse",head + "^{tree}"])).trim();
             const altered = made === tree ? undefined : (await compare(repo,tree,made)).files;
@@ -128,23 +128,23 @@ export async function stash({repo,now}: Context, {message,untracked,files}: Of<"
         const written = await write(repo.cwd,["stash","push","--message",message || "CCC",...(untracked ? ["--include-untracked"] : []),
             ...(files ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],files ? {input:literal(paths)} : {});
         const head = await maybe(repo.cwd,["rev-parse","--verify","--quiet","refs/stash"]);
-        if (written.code !== 0 || !head || head === before) throw refused("stash-failed","Git did not put the changes aside.",written);
+        if (written.code !== 0 || !head || head === before) throw refused("stash-failed","변경을 stash에 넣지 못했습니다.",written);
         return {state:"done",head};
-    },now.conflicts ? blocked("conflicts","Resolve the conflicts first.") : !now.head ? blocked("no-commit","Make a first commit before you put changes aside.")
-        : !rows.length ? blocked("nothing","There are no changes to put aside.") : {});
+    },now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
+        : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.") : {});
 }
 export async function stashApply({repo,now}: Context, request: Of<"stash-apply" | "stash-drop">, list: {sha: string; name: string}[]): Promise<Plan> {
     const found = list.find(s => s.sha === request.stash), ids = {stash:found?.sha ?? "gone",...(request.kind === "stash-apply" ? {head:now.head,index:now.index} : {name:found?.name ?? ""})};
     if (request.kind === "stash-drop") return plan(ids,{targetSha:found?.sha},async () => {
-        await must(repo,["stash","drop","--quiet",found!.name],"stash-failed","Git did not remove the stash.");
+        await must(repo,["stash","drop","--quiet",found!.name],"stash-failed","stash를 지우지 못했습니다.");
         return {state:"done",note:found!.sha};
     });
     return plan(ids,{targetSha:found?.sha},async () => {
         const written = await write(repo.cwd,["stash","apply","--quiet",found!.sha]);
         if (written.code === 0) return {state:"done"};
         if (await unmerged(repo)) return {state:"conflict"};
-        throw refused("stash-failed","Git did not apply the stash. Your files were left as they are.",written);
-    },now.conflicts ? blocked("conflicts","Resolve the conflicts first.") : {});
+        throw refused("stash-failed","stash를 적용하지 못했습니다. 파일은 그대로입니다.",written);
+    },now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : {});
 }
 
 const sideLimit = 512 * 1024, editLimit = 90000;
@@ -153,7 +153,7 @@ async function working(repo: Repository, path: string) {
     // Parents of the file must be real folders inside the working copy.
     const full = join(repo.cwd,path), parent = dirname(full);
     const inside = async (folder: string): Promise<boolean> => { try { return relative(repo.cwd,await realpath(folder)) === relative(repo.cwd,folder); } catch { return folder !== repo.cwd && inside(dirname(folder)); } };
-    if (relative(repo.cwd,full).startsWith(".." + sep) || !await inside(parent)) throw new ServerError("outside","This file is not inside the working copy.");
+    if (relative(repo.cwd,full).startsWith(".." + sep) || !await inside(parent)) throw new ServerError("outside","작업 폴더 안의 파일이 아닙니다.");
     const stat = await lstat(full).catch(() => undefined);
     return {full,stat};
 }
@@ -172,7 +172,7 @@ function decode(data: Buffer | undefined, label: string, exists: boolean): Confl
 const kinds: Record<string,string> = {DD:"양쪽에서 삭제",AU:"현재 쪽에서 추가",UD:"가져온 쪽에서 삭제",UA:"가져온 쪽에서 추가",DU:"현재 쪽에서 삭제",AA:"양쪽에서 추가",UU:"양쪽에서 수정"};
 export async function conflict({repo,now}: Context, id: string): Promise<Conflict> {
     const [row] = rowsOf(now,[id],["conflict"]);
-    if (!row) throw new ServerError("changed","This file has no conflict any more.");
+    if (!row) throw new ServerError("changed","이 파일의 충돌은 이미 해결되었습니다.");
     const {hashes,code,modes} = row.entry, active = now.operation;
     const side = async (n: number, label: string) => {
         if (/^0*$/.test(modes[n])) return decode(undefined,label,false);
@@ -201,12 +201,12 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
     return plan({[row.id]:row.seen},{},async () => {
         const {full,stat} = await working(repo,row.path);
         if (remove) {
-            if (row.submodule || stat?.isDirectory()) throw new ServerError("whole-file","Resolve this submodule or folder in a terminal.");
+            if (row.submodule || stat?.isDirectory()) throw new ServerError("whole-file","서브모듈이나 폴더의 충돌은 터미널에서 해결하세요.");
             await rm(full,{force:true});
         } else if (choice === "ours" || choice === "theirs") {
-            await must(repo,["checkout","--" + choice,"--",":(literal)" + row.path],"resolve-failed","Git could not write this version of the file.");
+            await must(repo,["checkout","--" + choice,"--",":(literal)" + row.path],"resolve-failed","선택한 내용을 파일에 쓰지 못했습니다.");
         } else if (choice === "content") {
-            if (stat && !stat.isFile()) throw new ServerError("whole-file","This is not an ordinary file. Resolve it in a terminal.");
+            if (stat && !stat.isFile()) throw new ServerError("whole-file","일반 파일이 아닙니다. 터미널에서 해결하세요.");
             const next = join(dirname(full),"." + basename(full).slice(0,100) + ".ccc-" + randomUUID());
             // A complete new file replaces the old one, so an interruption never leaves half of it.
             try { await writeFile(next,request.content ?? "",{flag:"wx",mode:stat ? stat.mode & 0o777 : 0o644}); await rename(next,full); }

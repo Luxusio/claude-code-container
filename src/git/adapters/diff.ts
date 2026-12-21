@@ -42,7 +42,7 @@ export async function rowDiff(repo: Repository, row: Item, whitespace = true): P
 /** The two commits come from the repository. `path` only selects an entry of their trees, never a file on disk. */
 export async function commitDiff(repo: Repository, from: string | undefined, to: string, path: string, earlier?: string, whitespace = true): Promise<DiffResult> {
     const base = from ?? await maybe(repo.cwd,["hash-object","-t","tree","--stdin"],{input:""});
-    if (!base) throw new ServerError("missing","This commit no longer exists.");
+    if (!base) throw new ServerError("missing","커밋이 더 이상 없습니다.");
     const {out,truncated} = await read(repo.cwd,[...plain,"diff",...patchFormat,...(whitespace ? [] : ["--ignore-all-space"]),"--find-renames","--end-of-options",base,to,"--",...(earlier ? [earlier] : []),path],{limit:byteLimit});
     const {patch,result} = shown(out,truncated);
     return {...result,patch:patchId(patch,out),partial:false};

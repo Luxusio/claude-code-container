@@ -21,8 +21,10 @@ const conflicting = () => {
 it("holds a commit back when someone else staged more, and commits exactly the confirmed files", async () => {
     save("a","1\n"); box.put("a","2\n"); box.put("b","AI\n"); box.put("c","left\n");
     await f.stage(await f.rows("a"));
-    const seen = (await f.preview(commit("내 변경"))).ids;
+    const seen = (await f.preview(commit("내 변경"))).ids; await f.status();
     box.git("add","b"); // another program
+    await f.status();
+    expect(box.seen.map(e => [e.type,e.data?.outside ?? false])).toEqual([["git.changed",false],["git.changed",true]]);
     const error = await f.run(commit("내 변경"),seen).catch(e => e);
     expect(error.code).toBe("changed"); expect(error.details.differs).toEqual(["index"]);
     expect(error.details.now.facts.files.map((x: {path: string}) => x.path)).toEqual(["a","b"]);
@@ -32,7 +34,6 @@ it("holds a commit back when someone else staged more, and commits exactly the c
     expect(done).toEqual({state:"done",head:box.git("rev-parse","HEAD")});
     expect(box.git("show","--format=%B","--name-only")).toBe("내 변경\n\n# 본문\n\n\na");
     expect((await f.status()).changes.map(r => r.path)).toEqual(["b","c"]);
-    expect(box.seen.some(e => e.type === "git.changed" && e.data?.outside)).toBe(true);
 });
 
 it("keeps out what is staged while a hook runs, and reports what a hook changed", async () => {

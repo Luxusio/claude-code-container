@@ -40,36 +40,36 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     for (let n = 2; existsSync(path) || list.some(w => w.path === path); n++) path = base + "-" + n;
     return plan({from:from ?? "gone",branch:existing ?? "new",path},{target:name,targetSha:from,path},async () => {
         await must(repo,["worktree","add","--no-track","--no-guess-remote",...(name ? existing ? [] : ["-b",name] : ["--detach"]),"--",path,existing ? name! : from!],
-            "worktree-failed","Git did not create the working copy.");
+            "worktree-failed","작업 사본을 만들지 못했습니다.");
         const real = await realpath(path), head = await headOf(await openRepository(real)), {checkout,note} = around.connect(real);
         return {state:"done",head,branch:name,checkout,...(note ? {note} : {})};
-    },!from ? blocked("missing","The starting point no longer exists.") : user ? blocked("branch-in-use","This branch is open in " + user.path + ".")
-        : !name && !request.detach ? blocked("invalid","Enter a branch name.") : {});
+    },!from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : user ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + user.path)
+        : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
 }
 export async function changeWorktree({repo,around}: Context, request: Of<"worktree-remove" | "worktree-lock" | "worktree-connect">): Promise<Plan> {
     const found = (await around.worktrees(repo)).find(w => w.id === request.worktree);
-    if (!found) throw new ServerError("missing","This working copy is no longer registered.");
+    if (!found) throw new ServerError("missing","등록되지 않은 작업 사본입니다.");
     const {path} = found, ids: Record<string,string> = {worktree:path};
     if (request.kind === "worktree-connect") return plan(ids,{path},async () => {
         const {checkout,note} = around.connect(path);
-        if (!checkout) throw new ServerError("not-connected",note ?? "This folder could not be connected.");
+        if (!checkout) throw new ServerError("not-connected",note ?? "폴더를 연결하지 못했습니다.");
         return {state:"done",checkout};
-    },found.missing ? blocked("folder-missing","This folder does not exist on this computer.") : {});
+    },found.missing ? blocked("folder-missing","이 컴퓨터에 폴더가 없습니다.") : {});
     if (request.kind === "worktree-lock") return plan({...ids,locked:found.locked ?? "open"},{path},async () => {
-        await must(repo,request.locked ? ["worktree","lock","--reason","CCC","--",path] : ["worktree","unlock","--",path],"worktree-failed","Git did not change the lock.");
+        await must(repo,request.locked ? ["worktree","lock","--reason","CCC","--",path] : ["worktree","unlock","--",path],"worktree-failed","잠금을 바꾸지 못했습니다.");
         return {state:"done"};
-    },found.main ? blocked("invalid","The main working copy cannot be locked.") : {});
+    },found.main ? blocked("invalid","원본 작업 폴더는 잠글 수 없습니다.") : {});
 
     Object.assign(ids,{head:found.head,branch:found.branch ?? "",sessions:sessionIds(found.sessions)});
-    const reason = found.main ? blocked("main","This is the main working copy. It holds the repository itself.") : found.here ? blocked("here","Open another working copy first, then remove this one.")
-        : found.locked !== undefined ? blocked("locked","This working copy is locked. Unlock it first.")
-        : found.sessions.length ? blocked("sessions",`End the ${found.sessions.length} running sessions in this folder first.`)
-        : found.missing && found.container ? blocked("container","This working copy was registered inside a container. CCC cannot see from here whether it is still used.") : undefined;
+    const reason = found.main ? blocked("main","저장소 원본입니다. 제거할 수 없습니다.") : found.here ? blocked("here","지금 보고 있는 사본입니다. 다른 사본을 연 뒤 제거하세요.")
+        : found.locked !== undefined ? blocked("locked","잠긴 사본입니다. 먼저 잠금을 푸세요.")
+        : found.sessions.length ? blocked("sessions",`실행 중인 세션 ${found.sessions.length}개를 먼저 끝내세요.`)
+        : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
     const kept = around.keep(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
     const run = async () => {
         // Without --force Git checks once more for changes.
-        await must(repo,["worktree","remove","--",path],"worktree-failed","Git did not remove the working copy.");
+        await must(repo,["worktree","remove","--",path],"worktree-failed","작업 사본을 제거하지 못했습니다.");
         around.disconnect(path);
         return {state:"done" as const,head:found.head};
     };
@@ -80,8 +80,8 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const files = state.changes.map(({path,from,code}) => ({path,from,code}));
     return plan(ids,{...facts,files,ignored:extra.slice(0,200)},run,{
         warnings:found.container ? ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."] : [],
-        ...(state.operation ? blocked("unfinished","An unfinished " + state.operation.kind + " is in this working copy.")
-            : state.changes.length || state.truncated ? blocked("dirty",`This working copy has ${files.length} uncommitted changes. Commit or stash them first.`)
-            : !anchor ? blocked("lost-commits","No branch leads to the commits of this working copy. Create a branch there first.") : {}),
+        ...(state.operation ? blocked("unfinished","끝나지 않은 " + state.operation.kind + " 작업이 있습니다.")
+            : state.changes.length || state.truncated ? blocked("dirty",`커밋하지 않은 변경 ${files.length}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
+            : !anchor ? blocked("lost-commits","어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요.") : {}),
         ...(extra.length ? {confirm:{field:"ignored",message:`Git이 무시하는 파일 ${extra.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`}} : {})});
 }

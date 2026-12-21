@@ -154,6 +154,6 @@ it("refuses a choice that was made on an older view and writes nothing for a vie
     expect(await code(f.stage([row]))).toBe("changed");
     expect(box.git("diff","--cached","--name-only")).toBe("");
     const lock = join(box.root,".git/index.lock"); writeFileSync(lock,"");
-    await expect(f.stage(await f.rows("a"))).rejects.toMatchObject({code:"stage-failed",message:expect.stringContaining("Another program")});
+    await expect(f.stage(await f.rows("a"))).rejects.toMatchObject({code:"stage-failed",message:expect.stringContaining("다른 프로그램")});
     rmSync(lock);
 });

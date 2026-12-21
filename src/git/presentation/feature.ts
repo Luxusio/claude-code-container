@@ -70,7 +70,7 @@ export const createGitFeature: FeatureFactory = context => {
             },
             keep(path) {
                 const at = projects.find(path);
-                return at?.project.checkouts.length === 1 ? "This is the only folder of the project " + at.project.name + ". Connect another folder first." : undefined;
+                return at?.project.checkouts.length === 1 ? "프로젝트 " + at.project.name + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요." : undefined;
             },
             disconnect(path) {
                 const at = projects.find(path);
@@ -107,11 +107,11 @@ export const createGitFeature: FeatureFactory = context => {
         const {repo} = await locate({project,checkout});
         for (let tries = 0;; tries++) {
             const row = (await snapshot(repo)).changes.find(r => r.id === id);
-            if (!row) throw new ServerError("changed","This file has no such change any more.");
+            if (!row) throw new ServerError("changed","이 변경은 더 이상 없습니다. 목록을 다시 확인하세요.");
             const diff = await rowDiff(repo,row,whitespace);
             // The lines and `seen` must describe the same moment.
             if ((await snapshot(repo)).changes.find(r => r.id === id)?.seen === row.seen) return diff;
-            if (tries) throw new ServerError("changing","This file is being written right now. Try again in a moment.");
+            if (tries) throw new ServerError("changing","파일이 계속 바뀌고 있습니다. 잠시 뒤 다시 시도하세요.");
         }
     }
     async function prepare(place: Place, repo: Repository, id: string): Promise<Context> {
@@ -128,7 +128,7 @@ export const createGitFeature: FeatureFactory = context => {
         return operations.run(requestId,meaning,() => serial(locksFor(repo,request),async () => {
             const {preview,run} = await planFor(await prepare(input,repo,id),request);
             const differs = differences(preview.ids,seen);
-            if (differs.length) throw new ServerError("changed","The repository changed after you looked at it. Check the current state and confirm again.",{differs,now:preview});
+            if (differs.length) throw new ServerError("changed","확인한 뒤 저장소가 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.",{differs,now:preview});
             if (preview.blocked) throw new ServerError(preview.blocked.code,preview.blocked.message);
             if (preview.confirm && !(request as unknown as Record<string,unknown>)[preview.confirm.field])
                 throw new ServerError("confirm",preview.confirm.message,{field:preview.confirm.field});
@@ -139,7 +139,7 @@ export const createGitFeature: FeatureFactory = context => {
 
     async function gitPointAdd({project,session,requestId,note}: In<"gitPointAdd">): Promise<Point> {
         const found = (await sessions.list(project)).sessions.find(s => s.id === session);
-        if (!found) throw new ServerError("not-found","Select a session of this project.");
+        if (!found) throw new ServerError("not-found","이 프로젝트의 세션을 선택하세요.");
         const all = projects.list(true).find(p => p.id === project)!.checkouts;
         const used = "checkouts" in found.refs ? all.filter(c => (found.refs as {checkouts: string[]}).checkouts.includes(c.id)) : all.slice(0,1);
         const earlier = pointStore.read().find(p => p.id === requestId);
@@ -149,7 +149,7 @@ export const createGitFeature: FeatureFactory = context => {
         return pointStore.update(points => {
             const known = points.find(p => p.id === requestId);
             if (known) return known;
-            if (points.length >= pointLimit) throw new ServerError("limit","Remove recorded points that you no longer need.");
+            if (points.length >= pointLimit) throw new ServerError("limit","기록이 너무 많습니다. 필요 없는 기록을 지우세요.");
             points.push(point);
             return point;
         });

@@ -21,13 +21,13 @@ const rowId = (layer: Layer, path: string) => digest(layer,path);
 
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
 export async function openRepository(folder: string): Promise<Repository> {
-    const none = () => new ServerError("not-a-repository","This folder is not the top of a Git working copy.");
+    const none = () => new ServerError("not-a-repository","이 폴더는 Git 저장소의 최상위 폴더가 아닙니다.");
     const cwd = await realpath(folder);
     const marker = await lstat(join(cwd,".git")).catch(() => { throw none(); });
     if (!marker.isFile() && !marker.isDirectory()) throw none();
     const paths = await maybe(cwd,["rev-parse","--path-format=absolute","--git-dir","--git-common-dir"]);
     const [gitDir,commonDir] = paths?.split("\n") ?? [];
-    if (!commonDir) throw new ServerError("not-readable","Git cannot use this folder. Check its owner and its .git entry.");
+    if (!commonDir) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
     return {cwd,gitDir:await realpath(gitDir),commonDir:await realpath(commonDir),name:basename(cwd),common:digest(await realpath(commonDir))};
 }
 
@@ -47,7 +47,7 @@ export async function indexHash(repo: Repository, env?: NodeJS.ProcessEnv) {
     if (!env && known?.state === state) return known.hash;
     const hash = createHash("sha256");
     const {truncated} = await read(repo.cwd,["ls-files","-s","-z"],{env,limit:1024 * 1024 * 1024,timeout:60000,onData:chunk => hash.update(chunk)});
-    if (truncated) throw new ServerError("too-large","This repository is too large for the Git panel.");
+    if (truncated) throw new ServerError("too-large","저장소가 너무 커서 이 화면에서 다룰 수 없습니다.");
     const value = hash.digest("hex").slice(0,40);
     if (!env) indexes.set(repo.gitDir,{state,hash:value});
     return value;
@@ -121,7 +121,7 @@ export async function commitOf(repo: Repository, name: string) {
 }
 export async function requireCommit(repo: Repository, name: string) {
     const sha = await commitOf(repo,name);
-    if (!sha) throw new ServerError("missing","This commit or branch no longer exists. Look at the current state again.");
+    if (!sha) throw new ServerError("missing","커밋이나 브랜치가 더 이상 없습니다. 현재 상태를 다시 확인하세요.");
     return sha;
 }
 export const isAncestor = async (repo: Repository, older: string, newer: string) =>

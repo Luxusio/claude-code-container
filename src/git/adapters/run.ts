@@ -44,11 +44,11 @@ export function read(cwd: string, args: string[], options: ReadOptions = {}): Pr
             if (onData) onData(part); else chunks.push(part);
             if (part.length < chunk.length) { truncated = true; kill(child.pid,"SIGKILL"); }
         });
-        child.once("error",error => { clearTimeout(timer); fail((error as NodeJS.ErrnoException).code === "ENOENT" ? new ServerError("git-missing","Install Git and start CCC again.") : error); });
+        child.once("error",error => { clearTimeout(timer); fail((error as NodeJS.ErrnoException).code === "ENOENT" ? new ServerError("git-missing","Git을 설치한 뒤 CCC를 다시 시작하세요.") : error); });
         child.once("close",code => {
             clearTimeout(timer);
-            if (timedOut) return fail(new ServerError("git-slow","Git needed too long to answer. Try again."));
-            if (!truncated && !codes.includes(code ?? -1)) return fail(new ServerError("git-failed","Git could not read this repository."));
+            if (timedOut) return fail(new ServerError("git-slow","Git 응답이 너무 늦습니다. 다시 시도하세요."));
+            if (!truncated && !codes.includes(code ?? -1)) return fail(new ServerError("git-failed","Git이 저장소를 읽지 못했습니다."));
             ok({code,out:Buffer.concat(chunks),truncated,timedOut});
         });
     });
