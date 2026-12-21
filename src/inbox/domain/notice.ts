@@ -1,4 +1,5 @@
-export type NoticeKind = "question" | "approval" | "conflict" | "limit" | "completed" | "failed";
+/** `unknown`: something ended and nobody can tell how. It is not a failure, because its changes may be there. */
+export type NoticeKind = "question" | "approval" | "conflict" | "limit" | "completed" | "failed" | "unknown";
 /** `delivering`: the feature was called and its outcome is not stored yet. `unconfirmed`: nobody can tell what
  *  happened to the answer. `undelivered`: the receiver is gone. */
 export type NoticeState = "open" | "answered" | "delivering" | "delivered" | "unconfirmed" | "undelivered" | "closed";

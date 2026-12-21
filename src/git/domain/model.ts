@@ -124,7 +124,7 @@ export type Request =
     | {kind: "switch"; branch: string; loose?: boolean}
     | {kind: "merge"; source: string; mode: "ff" | "no-ff" | "ff-only"}
     | {kind: "rebase"; onto: string; published?: boolean}
-    | {kind: "continue" | "skip" | "abort"}
+    | {kind: "continue" | "skip" | "abort"; hidden?: boolean}
     | {kind: "resolve"; file: string; choice: "ours" | "theirs" | "file" | "content" | "delete"; content?: string; markers?: boolean}
     | {kind: "worktree-add"; from: string; branch?: string; detach?: boolean}
     | {kind: "worktree-remove"; worktree: string; ignored?: boolean; missing?: boolean}

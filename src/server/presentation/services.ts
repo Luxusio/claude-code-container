@@ -62,8 +62,9 @@ export interface RepositoryService {
 export interface GitService {
     /** Read-only facts for graphs, notices and automation history. */
     summary(project: string, checkout: string): Promise<{head: string; branch?: string; dirty: boolean; operation?: "merge" | "rebase" | "cherry-pick" | "revert"}>;
-    /** The unfinished operation of a checkout and whether files still conflict. Cheap enough to ask regularly. Undefined: nothing is unfinished. */
-    unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean} | undefined>;
+    /** The unfinished operation of a checkout, whether files still conflict, and the commit it is applying or merging.
+     *  Cheap enough to ask regularly. Undefined: nothing is unfinished. */
+    unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean; current?: string} | undefined>;
 }
 
 export interface NewNotice {

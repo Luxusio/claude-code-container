@@ -24,7 +24,7 @@ const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("switch"),branch:ref,loose:flag}),
     z.strictObject({kind:z.literal("merge"),source:point,mode:z.enum(["ff","no-ff","ff-only"])}),
     z.strictObject({kind:z.literal("rebase"),onto:point,published:flag}),
-    z.strictObject({kind:z.enum(["continue","skip","abort"])}),
+    z.strictObject({kind:z.enum(["continue","skip","abort"]),hidden:flag}),
     z.strictObject({kind:z.literal("resolve"),file:row,choice:z.enum(["ours","theirs","file","content","delete"]),content:z.string().max(100000).optional(),markers:flag}),
     z.strictObject({kind:z.literal("worktree-add"),from:sha,branch:name.optional(),detach:flag}),
     z.strictObject({kind:z.literal("worktree-remove"),worktree:row,ignored:flag,missing:flag}),
