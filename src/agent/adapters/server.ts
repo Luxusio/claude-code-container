@@ -71,8 +71,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         },
         ...(continuity ? {resume: (id: string, provider: Provider, finish: Finish) => continuity.resume(id, provider, settle(id, finish))} : {}),
     }, continuity?.saved?.sessions);
-    function close(id: string) {
+    function close(id: string, started = true) {
         registry.close(id);
+        if (!started) registry.forget(id);
         revoke(id);
         external.delete(id);
         save();

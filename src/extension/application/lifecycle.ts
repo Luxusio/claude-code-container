@@ -318,9 +318,10 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 throw new ExtensionError("permission-review","이 버전의 권한을 먼저 확인하세요.");
             }
             cancelRead(id);
-            await load(id,revision);
-            change(id,e => { e.follow = false; });
-            follow(id);
+            const stay = () => { change(id,e => { e.follow = false; }); follow(id); };
+            // The next server carries out a return that has to wait for it. The folder must not undo it.
+            await load(id,revision).catch(error => { if (messageOf(error).code === "restart-needed") stay(); throw error; });
+            stay();
         }),
         remove:(id: string) => serial(id,async () => {
             need(id);

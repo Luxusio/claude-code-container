@@ -22,6 +22,8 @@ const environment: Record<string,string> = {
     "history-full":"이 프로젝트의 세션 기록이 가득 찼습니다. 필요 없는 세션을 제거하세요.",
     busy:"다른 작업이 이 저장소를 사용 중입니다.",
     "owner-not-started":"터미널을 여는 프로그램이 시작되지 않았습니다.",
+    "owner-incompatible":"열려 있는 터미널이 이 서버와 연결할 수 없는 다른 버전의 CCC에 속합니다. 그 세션을 끝내세요.",
+    "restart-needed":"새로 설치한 CCC를 쓰려면 설정의 서버에서 서버를 다시 시작하세요.",
     undelivered:"터미널을 여는 프로그램에 연결할 수 없습니다.",
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 쓰고 있습니다. 그 서버를 끝내세요.",
 };

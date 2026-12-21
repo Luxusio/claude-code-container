@@ -126,6 +126,11 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
             for (const other of sessions) other.peers = other.peers.filter(peer => peer !== id);
             session.peers = [];
         },
+        /** Its terminal never came to be, so there is nothing to look back at. */
+        forget(id: string) {
+            const at = sessions.findIndex(s => s.id === id);
+            if (at >= 0) sessions.splice(at, 1);
+        },
         link(id: string, other: string, enabled: boolean) {
             const a = lookup(undefined, id), b = lookup(undefined, other);
             if (a === b || a.phase !== "open" || b.phase !== "open") throw new Error("Select two open terminals");

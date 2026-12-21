@@ -228,7 +228,7 @@ export function createSessions(ports: SessionPorts) {
             if (error instanceof TerminalError && error.code === "unconfirmed") {
                 host.watch(id);
                 if (account) { const {started,failed} = account; void settleStart(owner,project.id,id,pid => pid === undefined ? failed() : started(pid)); }
-            } else { host.coordinator.close(id); account?.failed(); }
+            } else { host.coordinator.close(id,false); account?.failed(); }
             throw error;
         }
     }

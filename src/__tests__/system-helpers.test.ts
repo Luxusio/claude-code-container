@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { coordinator } from "../agent/adapters/server.js";
 import { sandbox } from "../automation/adapters/sandbox.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
 import { encodePackage, readFolder } from "../extension/adapters/copies.js";
@@ -132,6 +133,32 @@ it("a version confirmed before the restart runs after it",async () => {
     } finally { await s.feature.stop?.(); }
 },60000);
 
+it("a return to an earlier version that waits for the restart is not undone by the folder",async () => {
+    const folder = writeExtension(join(home,"one"),versioned("1.0.0"));
+    const answers = async (s: ReturnType<typeof serverWith>) => (await s.call("extensionQuery",{extension:"test.one",query:"version"})).value;
+    let s = serverWith();
+    try {
+        await s.connect(folder);
+        const {active:first} = await s.find("test.one");
+        writeExtension(folder,versioned("2.0.0"),{version:"2.0.0"});
+        await until(async () => await answers(s) === "2.0.0","second version");
+        guarded.refused = ["extension"];
+        expect(await s.call("extensionRestore",{extension:"test.one",revision:first})).toMatchObject({status:409,code:"restart-needed"});
+        expect(await answers(s)).toBe("2.0.0");
+        guarded.refused = [];
+        await s.feature.stop?.();
+        s = serverWith();
+        await s.feature.start?.();
+        await until(async () => await answers(s) === "1.0.0","return");
+        await new Promise(next => setTimeout(next,2500)); // longer than the first look at the folder
+        expect(await answers(s)).toBe("1.0.0");
+        expect(await s.find("test.one")).toMatchObject({active:first,follow:false});
+        // Asked for by the user, the folder counts again.
+        await s.call("extensionReload",{extension:"test.one"});
+        expect(await answers(s)).toBe("2.0.0");
+    } finally { await s.feature.stop?.(); }
+},30000);
+
 it("the container process is not asked and nothing is recorded",async () => {
     mkdirSync(join(home,"app"));
     const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id, started = join(home,"started");
@@ -160,6 +187,26 @@ it("an agent in Docker is refused before it exists, a local one is not affected"
     await expect(start("docker")).rejects.toMatchObject({code:"restart-needed"});
     expect(host).not.toHaveBeenCalled();
     await expect(start("local")).rejects.toMatchObject({code:"older-server"});
+});
+
+it("an agent whose terminal was refused leaves no session, however often it is tried",async () => {
+    mkdirSync(join(home,"app"));
+    mkdirSync(join(home,"bin"));
+    writeFileSync(join(home,"bin/claude"),"#!/bin/sh\n",{mode:0o755});
+    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    const projects = nativeProjects(), {id} = projects.open(join(home,"app")).project, agents = coordinator(() => () => {});
+    let code: "restart-needed" | "unconfirmed" = "restart-needed";
+    const owner = {call:async (method: string) => { throw new TerminalError(method === "start" ? code : "owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
+    const hosted = {coordinator:agents,port:1,watch:vi.fn()}, sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => hosted,host:async () => hosted});
+    const start = () => sessions.start({project:id,environment:"local",runtime:"claude",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    try {
+        for (let i = 0; i < 3; i++) await expect(start()).rejects.toMatchObject({code});
+        expect((await sessions.list(id)).sessions).toEqual([]);
+        // Without an answer the terminal may exist.
+        code = "unconfirmed";
+        await expect(start()).rejects.toMatchObject({code});
+        expect((await sessions.list(id)).sessions).toMatchObject([{state:"running"}]);
+    } finally { agents.shutdown(); }
 });
 
 it("a code step uses no installed file, and says when Node.js itself was removed",async () => {
