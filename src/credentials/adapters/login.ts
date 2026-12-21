@@ -1,21 +1,17 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
-import { withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
-import { profileCodexDir, runDir } from "../../home-layout.js";
-import { readProfileJson } from "./private-file.js";
+import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
+import { runDir } from "../../home-layout.js";
+import { codexLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, required, type Login } from "./kept-login.js";
+import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "./renewal.js";
 
+export { loginIdentity, type Login } from "./kept-login.js";
 export type Tool = "claude" | "codex" | "agy";
-export interface Login {
-    /** Hash of the provider's account and tenant. The same login has the same value on every source. */
-    identity: string;
-    expiresAt: number;
-    /** Credential file for one session. Never contains a refresh token. */
-    payload: string;
-}
-export type LoginResult = {state: "ready"; login: Login} | {state: "changed" | "expired" | "unavailable"};
+export type LoginResult = {state: "ready"; login: Login} | {state: "changed" | "unavailable"}
+    /** `renewal`: a renewal failed or still runs, which can have a passing cause. Without it nobody on this computer can renew. */
+    | {state: "expired"; renewal: boolean};
 /** The official programs of this computer. Tests replace it with stand-ins. */
 export interface LoginHost { platform: string; home: string; username: string; security: string; binaries: string[] }
 
@@ -27,28 +23,16 @@ export function nativeLoginHost(): LoginHost {
         binaries:[join(home, ".local/bin"), ...(own ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] : [])]};
 }
 
-function required(value: unknown): string {
-    if (typeof value !== "string" || !value.trim()) throw new Error("Incomplete login");
-    return value;
-}
-export function loginIdentity(account: unknown, tenant: unknown): string {
-    return createHash("sha256").update(required(account) + ":" + required(tenant)).digest("hex");
-}
-function claims(token: unknown) {
-    return JSON.parse(Buffer.from(required(token).split(".")[1], "base64url").toString());
-}
-
-/** Runs one official program without the project's environment, which could redirect the login. */
-function run(host: LoginHost, file: string, args: string[], input?: string, env: Record<string, string> = {}): Promise<string> {
+/** Without the project's environment, which could redirect the login. */
+const cleanEnvironment = (host: LoginHost) => ({ HOME: host.home, USER: host.username, LOGNAME: host.username, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" });
+/** Runs one official program that only reads. */
+function run(host: LoginHost, file: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-        const child = execFile(file, args, {
-            cwd: host.home, timeout: 15000, encoding: "utf8",
-            env: { HOME: host.home, USER: host.username, LOGNAME: host.username, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", ...env },
-        // The native error object includes the output, which can be a credential.
-        }, (error, stdout) => error ? reject(new Error("Login program failed")) : resolve(stdout));
-        child.stdin?.on("error", () => { /* The program ended first. Its exit is reported above. */ });
-        child.stdin?.end(input ?? "");
+        const child = execFile(file, args, { cwd: host.home, timeout: 15000, encoding: "utf8", env: cleanEnvironment(host) },
+            // The native error object includes the output, which can be a credential.
+            (error, stdout) => error ? reject(new Error("Login program failed")) : resolve(stdout));
+        child.stdin?.end();
     });
 }
 const program = (host: LoginHost, tool: Tool) => host.binaries.map(dir => join(dir, tool)).find(file => existsSync(file));
@@ -61,17 +45,17 @@ export function renewsOnHost(tool: Tool, source: string, host = nativeLoginHost(
 
 // Only the installed CLI renews credentials. Never parse a refresh response or
 // write to Keychain/auth.json ourselves.
-async function renew(host: LoginHost, tool: Tool, source: string): Promise<void> {
-    const binary = program(host, tool);
-    if (!binary) return;
-    if (tool === "agy") { await run(host, binary, ["--no-server", "usage", "--json"]); return; }
-    if (tool === "claude") { await run(host, binary, ["auth", "status"]); return; }
+function renew(host: LoginHost, tool: Tool, source: string, file: string, expiresAt: number): Promise<Renewal | undefined> {
+    const binary = program(host, tool)!, options = { cwd: host.home, env: cleanEnvironment(host) as Record<string, string> };
+    if (tool === "agy") return startRenewal(file, expiresAt, [binary, "--no-server", "usage", "--json"], options);
+    if (tool === "claude") return startRenewal(file, expiresAt, [binary, "auth", "status"], options);
+    if (source !== "mac") options.env.CODEX_HOME = keptDirectory(source);
     const input = [
         { method: "initialize", id: 1, params: { clientInfo: { name: "ccc", title: "CCC", version: "1.0.0" } } },
         { method: "initialized", params: {} },
         { method: "account/read", id: 2, params: { refreshToken: false } },
     ].map(request => JSON.stringify(request) + "\n").join("");
-    await run(host, binary, ["app-server", "--listen", "stdio://"], input, source === "mac" ? {} : { CODEX_HOME: profileCodexDir(source) });
+    return startRenewal(file, expiresAt, [binary, "app-server", "--listen", "stdio://"], { ...options, input });
 }
 
 /** Fails with ENOENT if the Antigravity CLI is not installed. */
@@ -109,21 +93,8 @@ export async function readLoginSnapshot(tool: Tool, source: string, host = nativ
         if (!Number.isSafeInteger(expiresAt)) throw new Error("Claude expiration missing");
         return { identity, expiresAt, payload: JSON.stringify({ claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } }) };
     }
-    const { tokens } = source === "mac" ? JSON.parse(readFileSync(join(host.home, ".codex/auth.json"), "utf8"))
-        : readProfileJson(join(profileCodexDir(source), "auth.json"));
-    const { account_id, id_token, access_token } = tokens;
-    const access = claims(access_token);
-    const auth = access["https://api.openai.com/auth"];
-    const id = claims(id_token)["https://api.openai.com/auth"];
-    if (auth.chatgpt_account_id !== account_id || id.chatgpt_account_id !== account_id
-        || auth.chatgpt_user_id !== id.chatgpt_user_id || !Number.isSafeInteger(access.exp)) throw new Error("Inconsistent Codex login");
-    return {
-        identity: loginIdentity(account_id, auth.chatgpt_user_id), expiresAt: access.exp * 1000,
-        payload: JSON.stringify({
-            auth_mode: "chatgpt", tokens: { account_id, id_token, access_token, refresh_token: "" },
-            last_refresh: new Date(access.iat * 1000).toISOString(),
-        }),
-    };
+    const file = source === "mac" ? JSON.parse(readFileSync(join(host.home, ".codex/auth.json"), "utf8")) : keptCodexFile(source) ?? mountedCodexFile(source);
+    return codexLogin(file);
 }
 
 // AGY refuses an access-only token during its final five minutes.
@@ -131,6 +102,21 @@ export async function readLoginSnapshot(tool: Tool, source: string, host = nativ
 const agyExpiryMargin = 5 * 60_000;
 /** One failed renewal answers for everyone who waited for it. */
 const retryAfter = 30_000;
+/** Nobody waits longer. The CLI goes on, because stopping it could lose a used refresh token. */
+const patience = 20_000;
+
+const renewalFile = (tool: Tool, identity: string) => join(runDir(), "logins", tool + "-" + identity + ".renewal");
+/** When the last renewal of exactly this login ended without a new one. */
+export function failedRenewal(tool: Tool, { identity, expiresAt }: Pick<Login, "identity" | "expiresAt">): number | undefined {
+    const last = readRenewal(renewalFile(tool, identity));
+    return last?.expiresAt === expiresAt ? last.endedAt : undefined;
+}
+/** Moves the login of a profile to the host, unless its earlier copy is being renewed right now. */
+export function takeLogin(source: string, identity: string) {
+    const last = readRenewal(renewalFile("codex", identity));
+    if (last && isRunning(last)) throw new Error("This login is being renewed.");
+    keepLogin(source, identity);
+}
 
 /**
  * Current access of one real login, renewed at most once for all processes of this user.
@@ -139,46 +125,48 @@ const retryAfter = 30_000;
 export async function readLogin(tool: Tool, expected?: string, sources: readonly string[] = ["mac"], host = nativeLoginHost()): Promise<LoginResult> {
     const margin = tool === "agy" ? agyExpiryMargin : 0;
     const renewalWindow = tool === "agy" ? margin + 90_000 : 4 * 60_000;
+    // The user's own login first. A copy that once lay in a container must not replace it while it works.
+    const places = [...sources].sort((a, b) => Number(b === "mac") - Number(a === "mac"));
     let pinned = expected;
-    async function newest(): Promise<{login: Login; source: string} | "changed" | "unavailable"> {
-        let best: {login: Login; source: string} | undefined, other = false;
-        for (const source of sources) {
+    const due = (login: Login) => login.expiresAt <= Date.now() + renewalWindow;
+    async function current(): Promise<{login: Login; found: string[]} | "changed" | "unavailable"> {
+        const found: {login: Login; source: string}[] = [];
+        let other = false;
+        for (const source of places) {
             let login: Login;
             try { login = await readLoginSnapshot(tool, source, host); }
             catch { continue; }
             pinned ??= login.identity;
-            if (login.identity !== pinned) { other = true; continue; }
-            if (!best || login.expiresAt > best.login.expiresAt) best = {login,source};
+            if (login.identity !== pinned) other = true;
+            else found.push({login,source});
         }
-        return best ?? (other ? "changed" : "unavailable");
+        if (!found.length) return other ? "changed" : "unavailable";
+        const best = found.find(f => !due(f.login)) ?? found.reduce((a, b) => b.login.expiresAt > a.login.expiresAt ? b : a);
+        return {login:best.login,found:found.map(f => f.source)};
     }
-    const due = (login: Login) => login.expiresAt <= Date.now() + renewalWindow;
-    let current = await newest();
-    if (typeof current !== "string" && due(current.login)) {
-        const directory = join(runDir(), "logins"), file = join(directory, tool + "-" + pinned);
+    let now = await current(), renewal = false;
+    if (typeof now !== "string" && due(now.login)) {
+        const file = renewalFile(tool, pinned!);
         try {
-            mkdirSync(directory, { recursive: true, mode: 0o700 });
-            current = await withSharedMutationLockAsync(file + ".lock", async () => {
-                // Whoever held the lock before may have renewed it, or the user signed in to another account.
-                const latest = await newest();
-                if (typeof latest === "string" || !due(latest.login)) return latest;
-                const {expiresAt} = latest.login;
-                const tried = lastFailure(file + ".json");
-                if (tried?.expiresAt === expiresAt && Math.abs(Date.now() - tried.at) < retryAfter) return latest;
-                const source = [latest.source, ...sources].find(s => renewsOnHost(tool, s, host));
-                if (!source) return latest;
-                await renew(host, tool, source).catch(() => undefined);
-                const after = await newest();
-                if (typeof after !== "string" && after.login.expiresAt === expiresAt) writeJsonFileAtomically(file + ".json", { at: Date.now(), expiresAt });
-                return after;
-            }, { waitMs: 20000, staleMs: 120000 });
-        } catch { current = await newest(); }
+            mkdirSync(join(runDir(), "logins"), { recursive: true, mode: 0o700 });
+            // The lock covers the decision only. The run itself keeps others from starting a second one, also after this process ended.
+            const running = await withSharedMutationLockAsync(file + ".lock", async () => {
+                // Another process may have renewed it, or the user signed in to another account.
+                const latest = await current();
+                if (typeof latest === "string" || !due(latest.login)) return;
+                const last = readRenewal(file);
+                if (last && isRunning(last)) return last;
+                if (last?.endedAt !== undefined && last.expiresAt === latest.login.expiresAt && Math.abs(Date.now() - last.endedAt) < retryAfter) return void (renewal = true);
+                const source = latest.found.find(s => renewsOnHost(tool, s, host));
+                if (!source) return;
+                if (source !== "mac" && !keptLogin(source)) keepLogin(source, pinned!);
+                renewal = true;
+                return renew(host, tool, source, file, latest.login.expiresAt);
+            }, { waitMs: patience, staleMs: 120000 });
+            if (running) { renewal = true; await renewalEnd(running, patience); }
+        } catch { renewal = true; }
+        now = await current();
     }
-    if (typeof current === "string") return {state:current};
-    return current.login.expiresAt > Date.now() + margin ? {state:"ready",login:current.login} : {state:"expired"};
-}
-
-function lastFailure(file: string): {at: number; expiresAt: number} | undefined {
-    try { return JSON.parse(readFileSync(file, "utf8")); }
-    catch { return undefined; }
+    if (typeof now === "string") return {state:now};
+    return now.login.expiresAt > Date.now() + margin ? {state:"ready",login:now.login} : {state:"expired",renewal};
 }
