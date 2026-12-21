@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import type { ZodType } from "zod";
 import type { Registry } from "../../agent/application/registry.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -30,9 +31,13 @@ export interface FeatureContext {
     /** Reports a background problem without failing the server. */
     report(error: unknown): void;
 }
+/** A request of a program, not of the page. The feature checks who sent it. */
+export interface HookRequest { path: string; headers: IncomingHttpHeaders; body: Buffer }
 export interface Feature {
     /** Action names start with the feature's own prefix, for example `gitCommit`. */
     actions?: Record<string,Action>;
+    /** Answers `POST <origin>/hooks/<name>/<path>`. Requests of a browser never get here. */
+    hooks?: Record<string,(request: HookRequest) => Promise<{status: number; body: unknown}>>;
     /** Called once all features exist. Recover saved work here. */
     start?(): Promise<void> | void;
     /** This server ends. Sessions and external work continue. */
