@@ -33,9 +33,11 @@ const windowsIdentity = process.platform === 'win32' && ['execFile','spawn'].inc
     && JSON.stringify(args[1]) === JSON.stringify(ownIdentityArgs);
 const psArgs = args[1]?.[0] === '-ww' ? args[1].slice(1) : args[1];
 const darwinIdentity = process.platform === 'darwin' && ['execFile','spawnSync'].includes(key)
-    && args[0] === '/bin/ps' && Array.isArray(psArgs) && psArgs.length === 4
+    && args[0] === '/bin/ps' && Array.isArray(psArgs) && (psArgs.length === 4
     && psArgs[0] === '-p' && psArgs[1] === String(process.pid) && psArgs[2] === '-o'
-    && ['command=','lstart='].includes(psArgs[3]);
+    && ['command=','lstart='].includes(psArgs[3])
+    // What a lock records about its own process in a fixed locale.
+    || psArgs.join(' ') === '-p ' + process.pid + ' -o lstart= -o command= -ww');
 const ownIdentity = windowsIdentity || darwinIdentity;
 record(ownIdentity ? 'own-process-identity' : key,args.slice(0,2));return original.apply(this,args)}}
 globalThis.fetch=async()=>{record('fetch',[]);throw new Error('diagnostic fixture network unavailable')};
