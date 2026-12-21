@@ -70,11 +70,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const sibling = dock.panels.find(p => p.id !== id && known.get(p.id)?.place === "right");
         return sibling ? {referencePanel:sibling.id,direction:"within"} : {direction:"right"};
     }
+    // Activating attaches the panel again, which would take the focus from a terminal inside.
+    function activate(panel: NonNullable<ReturnType<typeof dock.getPanel>>) { if (dock.activePanel !== panel) panel.api.setActive(); }
     function open(id: string, at?: Scope) {
         if (!known.has(id)) return;
         if (at) own.set(id,at); else own.delete(id);
         const existing = dock.getPanel(id);
-        if (existing) { existing.api.setActive(); return settle(); }
+        if (existing) { activate(existing); return settle(); }
         const target = position(id);
         dock.addPanel({id,component:id,title:known.get(id)!.title,position:target,
             initialWidth:target?.direction === "right" ? Math.min(460,Math.round(root.clientWidth * .4)) : undefined,
@@ -140,12 +142,16 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             for (const id of [...parts.keys()]) if (!known.has(id)) remove(id);
         },
         dirty: () => [...parts.values()].some(p => p.host.dirty()),
-        show(next: Scope) {
+        /** `front`: the user chose a session, so bring it forward, also when a file covers it. */
+        show(next: Scope, front: boolean) {
             if (next.project !== scope.project || next.session !== scope.session) own.clear();
             scope = next;
             const first = !active;
             active = true;
             if (first) resize();
+            const session = dock.getPanel(sessionPanel.id);
+            // Before the panels learn about the choice: the terminal takes the focus last.
+            if (front && session) activate(session);
             settle();
         },
         hide() { if (active) { active = false; sync(); } },

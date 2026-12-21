@@ -1,6 +1,6 @@
 import type { App, PanelModule, Scope } from "../app/contract";
 import { field, form } from "../app/dialogs";
-import { folderName, h, iconButton } from "../app/dom";
+import { folderName, h } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
@@ -62,8 +62,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             ...(own ? [ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
                 h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
                 h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},ended ? "제거" : "종료")]
-                .filter(b => b !== false) : []),
-            iconButton("terminal","셸 열기",() => page().open("terminal")));
+                .filter(b => b !== false) : []));
     }
     function draw() {
         if (!visible) return;

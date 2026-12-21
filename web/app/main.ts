@@ -11,7 +11,7 @@ import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
 import { createStore } from "./store";
 import { createUsage } from "./usage";
-import { sessionPanel, workspacePanels } from "./workspace";
+import { workspacePanels } from "./workspace";
 
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
 const connection = createConnection(location.pathname,document.documentElement.dataset.build ?? "");
@@ -127,9 +127,9 @@ function draw() {
     if (!usable) dock?.hide();
     else if (!dock) loadDock();
     else {
-        dock.show(store.scope());
-        // A choice in the side bar brings the session to the front, also when a file covered it.
-        if (visits !== store.visits()) { visits = store.visits(); dock.open(sessionPanel.id); }
+        const front = visits !== store.visits();
+        visits = store.visits();
+        dock.show(store.scope(),front);
         for (const [id,scope] of pending.splice(0)) dock.open(id,scope && {...store.scope(),...scope});
     }
     usage.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
