@@ -597,7 +597,7 @@ it.each([["https://elsewhere.example","done"],["https://bitbucket.example","limi
 });
 const sent = () => stored().calls.filter(([call]) => call === "create").length;
 /** The merge request that the service had not answered for appears. A watch works with the other file at the same time. */
-const appears = (more: Parameters<typeof faults>[0] = {}) => faults({...more,late:[{id:"77",url:"https://forge.example/m/77",state:"open",repository:"team/app",source:"feature/team/app-1",target:"develop"}]});
+const appears = (more: Parameters<typeof faults>[0] = {}, state = "open") => faults({...more,late:[{id:"77",url:"https://forge.example/m/77",state,repository:"team/app",source:"feature/team/app-1",target:"develop"}]});
 const merging = {id:"merge",type:"merge-request.create",input:{repository:"team/app",source:"feature/team/app-1",target:"develop",title:"t",connection:"Forge"}};
 it.each([["issue.merge-requests",rule],["merge-request.create",{...rule,steps:[rule.steps[0],merging]}]])("sends a creation without an answer once, asks the user and finds the late result: %s", {timeout:60000}, async (_step,draft) => {
     change(s => { s.issues.splice(1); });
@@ -702,6 +702,57 @@ it("sends an uncertain merge request again for no other run, only when the user 
     expect([(await two())[0].status,sent()]).toEqual(["unconfirmed",1]);
     expect([await answering(w,two)("retry"),sent()]).toEqual(["done",2]);
     expect([await answering(w,one)("retry"),sent(),stored().merges.length]).toEqual(["done",2,1]);
+});
+it("ends the question about a merge request after the address of its connection was corrected", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    const connection = await connect(w);
+    await map(w);
+    faults({lost:true});
+    const runs = await activated(w), answer = answering(w,runs);
+    await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
+    const moved = "https://forge.example/new?x=" + service;
+    await w.call("integrationConnectionSave",{id:connection,kind,name:"Forge",settings:{address:moved}});
+    await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:moved});
+    faults({});
+    // The same uncertain creation, also for others: nothing is sent to the new address without asking.
+    const two = await activated(w);
+    await until(async () => (await two())[0]?.status === "unconfirmed","question of the second run");
+    appears();
+    expect([await answer("recheck"),sent()]).toEqual(["done",1]);
+});
+it.each(["merged","closed"] as const)("takes a merge request that is %s by now as the end of the question, and creates another one for later work", {timeout:60000}, async now => {
+    change(s => { s.issues.splice(1); s.merges.push({id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"}); });
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await map(w);
+    faults({lost:true});
+    const one = await activated(w), other = await activated(w);
+    await until(async () => (await one())[0]?.status === "unconfirmed" && (await other())[0]?.status === "unconfirmed","questions of both runs");
+    // An older one says nothing about this creation.
+    faults({});
+    expect(await answering(w,one)("recheck")).toBe("unconfirmed");
+    expect(await answering(w,other)("done")).toBe("done");
+    appears({},now);
+    const later = await activated(w);
+    await until(async () => (await later())[0]?.status === "done","later run");
+    expect(sent()).toBe(2);
+    expect((await w.call("automationRun",{run:(await later())[0].id})).steps[1].activity.output.requests).toMatchObject([{state:"open"}]);
+});
+it("ends the question of a run whose merge request was merged before the user looked again", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await map(w);
+    faults({lost:true});
+    const runs = await activated(w);
+    await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
+    appears({},"merged");
+    expect([await answering(w,runs)("recheck"),sent()]).toEqual(["done",1]);
+    expect((await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output.requests).toMatchObject([{id:"77",state:"merged"}]);
 });
 it("creates one merge request when two rules reach the same issue at once", {timeout:60000}, async () => {
     change(s => { s.issues.splice(1); });
