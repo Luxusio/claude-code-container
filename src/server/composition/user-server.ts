@@ -118,6 +118,8 @@ async function become(entry: string, folder: string) {
     const page = new URL(dashboard.url);
     const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services:{},origin:() => page.origin,report};
     const features = factories.map(create => create(context));
+    // A feature may have connected, moved or removed a folder.
+    events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
     /** Requests this server adds. Everything else stays with the existing page handler. */
     async function extra(req: IncomingMessage, res: ServerResponse) {
