@@ -292,6 +292,16 @@ it("keeps issues that the user queued while something is not ready, also when th
     await w.settled();
     expect(w.state.records.map(r => r.state)).toEqual(["started","started","started","started"]);
 });
+it.each([["restart-needed","다시 시작"],["owner-not-started","시작되지 않았습니다"],["owner-incompatible","세션을 끝내세요"]])("an issue waits while no terminal can be opened and starts later: %s", async (code,text) => {
+    const w = world();
+    w.open.mockRejectedValueOnce(refused(code));
+    await w.offer([w.issue(1)]);
+    expect(w.record(1)).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining(text)});
+    w.state.now += 61000;
+    await w.starter.pump();
+    await w.settled();
+    expect(w.record(1)).toMatchObject({state:"started"});
+});
 it("waits for an account that the start itself refused", async () => {
     const w = world();
     w.issue(1);

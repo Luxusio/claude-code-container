@@ -18,7 +18,7 @@ symlinkSync(process.execPath,join(bin,"node"));
 cpSync("dist",join(app,"dist"),{recursive:true});
 symlinkSync(join(process.cwd(),"node_modules"),join(app,"node_modules"));
 // CCC_PROFILE keeps the usage display away from the login of this Mac.
-const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default"};
+const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default",DOCKER_HOST:"unix:///nonexistent"};
 const json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } catch { return undefined; } };
 const owner = () => json(join(home,".ccc/server/pty/owner.json"))?.identity.pid;
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -28,10 +28,10 @@ async function until(check, what, timeout = 20000) {
 }
 /** Stands in for an installation: the same files with another version, put in place at once. */
 let current = json("package.json").version;
-function install(version, change) {
+function install(version, ...changes) {
     const replace = (path,edit) => { const file = join(app,path); writeFileSync(file + ".new",edit(readFileSync(file,"utf8"))); renameSync(file + ".new",file); };
     replace("dist/utils.js",text => text.replace('"' + current + '"','"' + version + '"'));
-    if (change) replace(...change);
+    for (const change of changes) replace(...change);
     const assets = join(app,"dist/web/assets");
     cpSync(assets,assets + ".new",{recursive:true});
     rebuildPage(assets + ".new",version);
@@ -67,11 +67,29 @@ try {
     await page.goto(url);
     await page.locator("#settings").click();
     await page.locator("[data-section=system]").click();
-    const panel = page.locator(".system"), shows = value => panel.getByText(value).first().waitFor({timeout:20000});
+    const panel = page.locator(".sys-panel"), shows = value => panel.getByText(value).first().waitFor({timeout:20000});
     await shows("9.0.1");
     await shows("1개");
     assert.equal(await panel.locator("input[type=checkbox]").isChecked(),false);
     await shot("plain");
+    /** What every element of this panel looks like. All panels share one page and stay in it after a visit. */
+    const looks = () => panel.evaluate(root => [root,...root.querySelectorAll("*")].map(e => {
+        const style = getComputedStyle(e);
+        return e.tagName + "." + e.className + " " + [...style].map(name => name + ":" + style.getPropertyValue(name)).join(";");
+    }));
+    async function visitAll() {
+        await page.locator("aside .session").first().click();
+        for (const tool of await page.locator("[data-tool]:visible").all()) { await tool.click(); await delay(400); }
+        for (const name of ["Inbox","Graph","대시보드","자동화"]) { await page.locator("aside button",{hasText:name}).first().click(); await delay(400); }
+        await page.locator("#settings").click();
+        for (const section of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await page.locator("[data-section=" + section + "]").click(); await delay(400); }
+        await page.locator("[data-section=system]").click();
+        await delay(400);
+    }
+    const alone = await looks();
+    await visitAll();
+    assert.deepEqual(await looks(),alone,"no other panel changes how this one looks");
+    await shot("visited");
     const asked = calls.filter(c => c === "systemState").length;
     await delay(1500);
     assert.equal(calls.filter(c => c === "systemState").length,asked,"an open panel does not poll");
@@ -116,7 +134,7 @@ try {
     assert(next !== url && new URL(next).origin === new URL(url).origin,"the open page finds the next server");
     assert.equal(await page.evaluate(async address => (await fetch(address + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"projectList"})})).status,next),200);
     assert(alive(session.pid));
-    assert.equal(await panel.locator(".news:visible").count(),0);
+    assert.equal(await panel.locator(".sys-news:visible").count(),0);
     await shot("restarted");
     // The open page still belongs to the earlier version. The page shell offers to load the new one.
     await Promise.all([page.waitForEvent("load"),page.getByText("새 버전으로 새로고침").click()]);
@@ -124,12 +142,17 @@ try {
     await page.locator("[data-section=system]").click();
     await panel.getByText("9.0.2",{exact:true}).waitFor();
 
-    install("9.0.3",["dist/terminal/adapters/state.js",source => source.replace("export const protocol = 1;","export const protocol = 2;")]);
+    install("9.0.3",["dist/terminal/adapters/state.js",source => source.replace("export const protocol = 1;","export const protocol = 2;")],
+        ["dist/system/domain/helpers.js",source => source.replace("environment: 1","environment: 2")]);
     await shows("CCC 9.0.3 설치됨");
     await panel.getByText("다시 시작해서 적용").click();
     await page.locator("dialog button",{hasText:"다시 시작"}).click();
     await shows("새 버전은 실행 중인 세션에 다시 연결할 수 없습니다.");
     await shot("held");
+    await page.locator("[data-section=environments]").click();
+    await page.locator(".section-panel:visible").getByText("서버를 다시 시작한 뒤 시도하세요").first().waitFor();
+    await shot("environment");
+    await page.locator("[data-section=system]").click();
     await page.setViewportSize({width:390,height:800});
     await delay(300);
     await shot("narrow");

@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, openSync, closeSync } from "node:fs";
+import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { request as send } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
@@ -35,6 +35,8 @@ const defaultLauncher = (): OwnerLauncher => ({command:process.execPath,
 export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) => new Promise<boolean>(done => {
     execFile(command,[...args,"check"],{cwd:homedir(),timeout:30000,killSignal:"SIGKILL",windowsHide:true},error => done(!error));
 });
+
+const restartNeeded = () => new TerminalError("restart-needed","Restart the CCC server to use the installed version.");
 
 function exchange(target: OwnerDescriptor, method: string, params: unknown, timeout: number, signal?: AbortSignal) {
     return new Promise<unknown>((done,fail) => {
@@ -86,14 +88,17 @@ export async function ownerStatus(directory: string): Promise<Status> {
 
 export function ownerClient(options: {launcher?: OwnerLauncher; directory?: string} = {}) {
     const directory = options.directory ?? ownerDirectory();
+    const {command,args} = options.launcher ?? defaultLauncher();
+    /** Tells the program of this server from one that an installer put in its place. */
+    const program = () => { try { const {ino,size,mtimeMs} = statSync(args.at(-1)!); return [ino,size,mtimeMs].join("."); } catch { return undefined; } };
+    const own = program();
     const closed = new AbortController();
     let launching: Promise<OwnerDescriptor> | undefined;
     let known: OwnerDescriptor | undefined;
     let replaced: string | undefined;
 
     /** An update replaces the files of a running server. An owner started from them may speak another protocol. */
-    const mismatch = (owner: OwnerDescriptor) => owner.id === replaced
-        ? new TerminalError("restart-needed","Restart the CCC server to use the installed version.")
+    const mismatch = (owner: OwnerDescriptor) => owner.id === replaced ? restartNeeded()
         : new TerminalError("owner-incompatible","The open terminals belong to an incompatible version of CCC. Close them with that version, then try again.");
 
     async function current() {
@@ -113,27 +118,37 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     }
     async function launch() {
         preparePrivateDirectory(directory);
-        const {command,args} = options.launcher ?? defaultLauncher();
-        const log = openSync(join(directory,"owner.log"),"a",0o600);
-        try {
-            // A new session and no inherited terminal: closing the server's terminal must not reach it.
-            const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",log],windowsHide:true,env:process.env});
-            child.on("error",() => { /* reported by the deadline below */ });
-            child.unref();
-        } finally { closeSync(log); }
-        // If several servers launch at once, the owner's own lock lets one win.
-        for (const deadline = Date.now() + 15000; Date.now() < deadline;) {
+        let over = true;
+        function run() {
+            const log = openSync(join(directory,"owner.log"),"a",0o600);
+            over = false;
+            try {
+                // A new session and no inherited terminal: closing the server's terminal must not reach it.
+                const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",log],windowsHide:true,env:process.env});
+                child.once("error",() => { over = true; }).once("exit",() => { over = true; });
+                child.unref();
+            } finally { closeSync(log); }
+        }
+        // If several servers launch at once, the owner's own lock lets one win and the others end.
+        // A process that still lives gets time: macOS examines newly installed programs on their first start.
+        for (let started = 0, deadline = Date.now() + 45000;;) {
             if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
+            const ended = over; // before the look, so that an owner it made way for is still seen
             const status = existsSync(directory) ? await ownerStatus(directory) : {kind:"absent" as const};
             if (status.kind === "live") return known = status.owner;
             if (status.kind === "incompatible") {
-                // There was no owner a moment ago, so this one holds nothing.
-                replaced = status.owner.id;
+                // There was no owner a moment ago, so the one started here holds nothing.
+                if (started) replaced = status.owner.id;
                 throw mismatch(status.owner);
             }
+            const missing = ended && status.kind === "absent";
+            // An update removes the files of this server, or the Node.js that runs it. The next server finds the new ones.
+            if (missing && (isAbsolute(command) && !existsSync(command) || program() === undefined)) throw restartNeeded();
+            if (Date.now() > deadline || (missing && started === 3)) throw program() !== own ? restartNeeded()
+                : new TerminalError("owner-not-started","The terminal owner did not start. See " + join(directory,"owner.log"));
+            if (missing) { preparePrivateDirectory(directory); run(); started++; }
             await new Promise(next => setTimeout(next,40));
         }
-        throw new TerminalError("owner-absent","The terminal owner did not start. See " + join(directory,"owner.log"));
     }
     async function call<K extends keyof OwnerReplies & keyof OwnerRequests>(method: K, params: OwnerRequests[K], start = false): Promise<OwnerReplies[K]> {
         const patience = Date.now() + 12000;

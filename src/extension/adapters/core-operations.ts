@@ -30,7 +30,10 @@ export function coreOperations(context: Pick<FeatureContext,"projects" | "sessio
         "projects.list":() => projects.list().map(({id,name,checkouts}) => ({id,name,checkouts:checkouts.map(c => ({id:c.id,state:c.state}))})),
         "sessions.list":async (_extension,{project}) => (await sessions.list(project)).sessions.map(s => ({id:s.id,title:s.title,state:s.state,runtime:s.refs.runtime,parent:s.parent})),
         "git.summary":(_extension,{project,checkout}) => services.git?.summary(project,checkout) ?? absent(),
-        "sessions.start":async (_extension,input) => { const {id} = await sessions.start({...input,client,cols:80,rows:24}); return {id}; },
+        "sessions.start":async (_extension,{prompt,...input}) => {
+            const {id} = await sessions.start({...input,client,cols:80,rows:24,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
+            return {id};
+        },
         // Prefixed, so an extension cannot replace or close a notice of something else.
         "notices.raise":(extension,{key,...notice}) => ({id:(services.inbox ?? absent()).raise({...notice,key:"extension:" + extension + ":" + key,source:{feature:"extension",id:extension}})}),
         "automations.start":(extension,{rule,requestId,input}) => services.automations?.start(rule,"extension:" + extension + ":" + requestId,input) ?? absent(),

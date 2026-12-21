@@ -53,10 +53,11 @@ afterEach(async () => {
 
 local("replaces a dead owner whose address is unreadable", async () => {
     const client = connect();
-    const {id} = await start(client);
+    const {id,pid} = await start(client);
     const owner = ownerPid(home)!;
     process.kill(owner,"SIGKILL");
     await gone(owner);
+    expect(await gone(pid)).toBe(true); // its shell ends a moment later
     writeFileSync(join(directory,"owner.json"),"",{mode:0o600});
     const next = await start(connect());
     expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state])).toEqual([[id,"lost"],[next.id,"running"]]);

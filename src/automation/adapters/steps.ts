@@ -50,7 +50,8 @@ export function builtinSteps({projects,sessions,services}: FeatureContext, nameO
             }
             // The user may have cancelled the run during the check.
             context.signal.throwIfAborted();
-            const session = await sessions.start({...input,project,client,cols:120,rows:32,requestId:context.requestId,title:nameOf(context.run)});
+            const {prompt,...choice} = input;
+            const session = await sessions.start({...choice,project,client,cols:120,rows:32,requestId:context.requestId,title:nameOf(context.run),...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
             return {output:result(session,input)};
         },
         /** The terminal owner keeps the request ID with the session, also when the server or its answer was lost. */

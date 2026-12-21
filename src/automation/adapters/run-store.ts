@@ -3,7 +3,7 @@ import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
-import { inspectDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
+import { inspectDeviceRuntimeProcessIdentity, ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
 import { fold, shortened, type Fact, type NewFact, type Run } from "../domain/run.js";
 import type { RunStore } from "../ports/engine.js";
@@ -27,7 +27,7 @@ export function fileRuns(now: () => number, report: (error: unknown) => void, ke
     const place = () => directory ??= featureDirectory(folder);
     const self = () => {
         if (me) return me;
-        const identity = readDeviceRuntimeProcessIdentity(process.pid);
+        const identity = ownProcessRecord();
         if (!identity) throw new Error("Unable to identify the server process.");
         return me = {instance:randomUUID(),pid:identity.pid,startToken:identity.startToken,commandHash:identity.commandHash};
     };

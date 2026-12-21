@@ -36,18 +36,18 @@ export interface SheetHost {
     /** After every attempt, whatever its result. */
     after(): void;
 }
-const list = (title: string, items: Node[], total = items.length) => el("details",{class:"g-facts"},el("summary",{},`${title} ${total}`),el("ul",{},...items.map(i => el("li",{},i))));
+const list = (title: string, items: Node[], total = items.length) => el("details",{class:"git-facts"},el("summary",{},`${title} ${total}`),el("ul",{},...items.map(i => el("li",{},i))));
 const shownFiles = 2000;
 const fileText = (f: FileChange) => `${f.code}  ${f.from ? f.from + " → " : ""}${f.path}`;
 
 function shape(request: Request, {facts}: Preview): Node | undefined {
     if (request.kind !== "rebase" || !facts.commitCount) return;
     const own = facts.branch || "현재", n = facts.commitCount, base = facts.base?.slice(0,8) ?? "";
-    return el("pre",{class:"g-shape","aria-label":"rebase 전후"},`지금    ${base} ─ (${n}개 커밋) ─ ${own}\n실행 후 ${facts.target?.slice(0,30)} ─ (${n}개 커밋 다시 적용) ─ ${own}`);
+    return el("pre",{class:"git-shape","aria-label":"rebase 전후"},`지금    ${base} ─ (${n}개 커밋) ─ ${own}\n실행 후 ${facts.target?.slice(0,30)} ─ (${n}개 커밋 다시 적용) ─ ${own}`);
 }
 function facts(request: Request, preview: Preview): Node[] {
     const f = preview.facts, rows: Node[] = [];
-    const row = (name: string, value?: string) => { if (value) rows.push(el("div",{class:"g-fact"},el("span",{},name),el("b",{title:value},value))); };
+    const row = (name: string, value?: string) => { if (value) rows.push(el("div",{class:"git-fact"},el("span",{},name),el("b",{title:value},value))); };
     if (request.kind === "merge") { row("현재 브랜치",f.branch); row("가져올 쪽",`${f.target} (${f.targetSha?.slice(0,8)})`); row("공통 조상",f.base?.slice(0,8)); row("방식",f.fastForward && request.mode !== "no-ff" ? "빨리 감기 (새 커밋 없음)" : "병합 커밋 생성"); }
     else if (request.kind === "push") { row("보낼 브랜치",f.branch); row("원격",f.target); row("원격의 현재 커밋",f.targetSha?.slice(0,8) || "없음 (새 브랜치)"); row("주소",f.remoteUrl); }
     else if (request.kind === "commit") { row("브랜치",f.branch || "분리된 HEAD"); row("작성자",f.author); if (request.amend) row("바뀔 커밋",f.head?.slice(0,8)); row("실행할 훅",f.hooks?.join(", ")); }
@@ -56,7 +56,7 @@ function facts(request: Request, preview: Preview): Node[] {
     if (drawing) rows.push(drawing);
     if (f.lost?.length) { const lost = list(request.kind === "switch" || request.kind === "branch-create" ? "브랜치 없이 남는 커밋" : "사라지는 커밋",f.lost.map(c => el("span",{},c.sha.slice(0,8) + "  " + c.subject)),f.lost.length); lost.open = true; lost.classList.add("bad"); rows.push(lost); }
     if (f.conflicts) rows.push(f.conflicts.length ? el("p",{class:"bad"},"충돌이 예상되는 파일: " + f.conflicts.slice(0,10).join(", ")) : el("p",{class:"good"},"예상되는 충돌이 없습니다."));
-    if (f.commits?.length) rows.push(list(request.kind === "push" ? "보낼 커밋" : request.kind === "rebase" ? "다시 적용할 커밋" : "커밋",f.commits.map(c => el("span",{},c.sha.slice(0,8) + "  " + c.subject)),f.commitCount));
+    if (f.commits?.length) rows.push(list(request.kind === "push" ? "보낼 커밋" : request.kind === "rebase" ? "다시 적용할 커밋" : request.kind === "continue" || request.kind === "skip" ? "이어서 처리할 커밋" : "커밋",f.commits.map(c => el("span",{},c.sha.slice(0,8) + "  " + c.subject)),f.commitCount));
     if (f.files?.length) { const files = list(request.kind === "commit" || request.kind === "continue" ? "커밋할 파일" : request.kind === "stash" ? "stash에 넣을 변경" : request.kind === "abort" || request.kind === "skip" ? "되돌아가는 파일" : "바뀌는 파일",f.files.slice(0,shownFiles).map(x => el("span",{},fileText(x))),f.fileCount ?? f.files.length); files.open = request.kind === "commit" || request.kind === "stash" || request.kind === "abort" || request.kind === "skip"; rows.push(files);
         const more = (f.fileCount ?? f.files.length) - Math.min(f.files.length,shownFiles);
         if (more > 0) rows.push(el("p",{class:"warn"},`목록이 길어 ${more}개는 표시하지 않습니다. 표시하지 않은 파일도 모두 포함됩니다.`)); }
@@ -72,15 +72,15 @@ function news(before: Seen, now: Preview, differs?: string[]): {note: HTMLElemen
     // The same name with another content is as new as another file. Rows of one path are told apart by their ID.
     const known = new Map(earlier.map(f => [f.id,f.seen])), edited = files.filter(f => old.has(fileText(f)) && f.id && f.seen && known.get(f.id) !== undefined && known.get(f.id) !== f.seen);
     if (!names.size && !added.length && !gone.length && !edited.length) return undefined;
-    return {read:[...edited,...added],note:el("div",{class:"g-news",role:"alert"},el("b",{},"확인한 뒤 바뀐 내용이 있습니다" + (names.size ? ": " + [...names].join(", ") : "")),
+    return {read:[...edited,...added],note:el("div",{class:"git-news",role:"alert"},el("b",{},"확인한 뒤 바뀐 내용이 있습니다" + (names.size ? ": " + [...names].join(", ") : "")),
         ...added.slice(0,20).map(f => el("div",{},"새로 포함됨  " + fileText(f))),...gone.slice(0,20).map(f => el("div",{},"빠짐  " + fileText(f))),...edited.slice(0,20).map(f => el("div",{},"내용이 바뀜  " + fileText(f))),el("div",{},"내용을 확인하고 다시 실행하세요."))};
 }
 
 /** One confirmation: show what will happen, run exactly that, and show again if anything moved. */
 export function openSheet(root: HTMLElement, host: SheetHost, options: SheetOptions) {
-    root.querySelector(".g-sheet")?.remove();
+    root.querySelector(".git-sheet")?.remove();
     const before = document.activeElement as HTMLElement | null;
-    const body = el("div",{class:"g-sheet-body"}), message = el("div",{class:"g-message",role:"alert"});
+    const body = el("div",{class:"git-sheet-body"}), message = el("div",{class:"git-message",role:"alert"});
     const go = button(options.action,() => void run(),{class:options.danger ? "danger" : "primary",disabled:true});
     const cancel = button("닫기",() => close());
     let preview: Preview | undefined, generation = 0, busy = false, reading = false;
@@ -95,7 +95,7 @@ export function openSheet(root: HTMLElement, host: SheetHost, options: SheetOpti
         for (const file of files.slice(0,20)) {
             const lines = await host.diff(file).catch(() => ["(내용을 읽지 못했습니다. 이 창을 닫고 변경 목록에서 확인하세요.)"]);
             if (mine !== generation) return;
-            place.append(el("details",{class:"g-facts g-change"},el("summary",{},fileText(file)),el("pre",{tabIndex:0},...lines.slice(0,400).map(line => el("span",{class:line[0] === "+" ? "plus" : line[0] === "-" ? "minus" : ""},line + "\n")),...(lines.length > 400 ? ["…"] : []))));
+            place.append(el("details",{class:"git-facts git-change"},el("summary",{},fileText(file)),el("pre",{tabIndex:0},...lines.slice(0,400).map(line => el("span",{class:line[0] === "+" ? "plus" : line[0] === "-" ? "minus" : ""},line + "\n")),...(lines.length > 400 ? ["…"] : []))));
             (place.lastElementChild as HTMLDetailsElement).open = true;
         }
         if (files.length > 20) place.append(el("p",{class:"warn"},`바뀐 파일이 ${files.length - 20}개 더 있습니다. 변경 목록에서 확인하세요.`));
@@ -108,7 +108,7 @@ export function openSheet(root: HTMLElement, host: SheetHost, options: SheetOpti
         body.replaceChildren(...(changed ? [changed.note,diffs] : []),...(request ? facts(request,preview) : []));
         if (changed && request?.kind === "commit" && changed.read.length) void show(changed.read,diffs);
         if (preview.blocked) body.append(el("p",{class:"bad"},preview.blocked.message));
-        else if (preview.confirm) body.append(el("label",{class:"g-confirm"},check,preview.confirm.message + " 확인했습니다."));
+        else if (preview.confirm) body.append(el("label",{class:"git-confirm"},check,preview.confirm.message + " 확인했습니다."));
         allow();
     }
     let timer = 0;
@@ -148,8 +148,8 @@ export function openSheet(root: HTMLElement, host: SheetHost, options: SheetOpti
             } else { preview = undefined; fail(error); allow(); cancel.focus(); }
         } finally { host.after(); }
     }
-    const sheet = el("div",{class:"g-sheet",role:"dialog","aria-modal":"true","aria-label":options.title},
-        el("form",{},el("h3",{},options.title),...(options.fields?.(change) ?? []),body,message,el("div",{class:"g-line end"},cancel,go)));
+    const sheet = el("div",{class:"git-sheet",role:"dialog","aria-modal":"true","aria-label":options.title},
+        el("form",{},el("h3",{},options.title),...(options.fields?.(change) ?? []),body,message,el("div",{class:"git-line end"},cancel,go)));
     sheet.firstElementChild!.addEventListener("submit",e => { e.preventDefault(); if (!go.disabled) void run(); });
     sheet.addEventListener("keydown",e => {
         e.stopPropagation();

@@ -146,6 +146,8 @@ export type RefreshedRuntimeProcessRecord<Runtime> = Runtime extends object
 
 export function readProcessIdentity(pid: unknown, options?: ProcessIdentityBudgetOptions): ProcessIdentity | null;
 export function readProcessIdentityAsync(pid: unknown, options?: ProcessIdentityBudgetOptions): Promise<ProcessIdentity | null>;
+export function withOwnFacts(identity: ProcessIdentity | null, remainingMs?: () => number): ProcessIdentity | null;
+export function withOwnFactsAsync(identity: ProcessIdentity | null, remainingMs?: () => number): Promise<ProcessIdentity | null>;
 export function waitForProcessIdentity(pid: unknown, timeoutMs?: unknown): Promise<ProcessIdentity | null>;
 export function waitForProcessIdentity<Pid>(pid: Pid, timeoutMs?: unknown, options?: ProcessIdentityWaitOptions<Pid>): Promise<ProcessIdentity | null | undefined>;
 export function processIdentityMatches(expected: unknown, current: unknown): boolean;

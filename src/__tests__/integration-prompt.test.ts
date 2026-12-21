@@ -12,12 +12,12 @@ it("passes a first input as one argument of an interactive session", () => {
     writeFileSync(join(home,"bin/claude"),"",{mode:0o755});
     vi.stubEnv("PATH",join(home,"bin"));
     const base = {provider:"claude" as const,cwd:home,profile:"default",port:4321,key:"k",entry:"/ccc/index.js"};
-    const prompt = "/talos:develop AB-1; $(x)";
+    const text = "/talos:develop AB-1; $(x)", prompt = {text,mode:"terminal" as const};
     const here = agentCommand({...base,environment:"local",prompt});
     expect(here).toMatchObject({mode:"pty"});
-    expect(here.args.at(-1)).toBe(prompt);
+    expect(here.args.at(-1)).toBe(text);
     expect(here.args).not.toContain("-p");
-    expect(agentCommand({...base,environment:"docker",prompt}).args.at(-1)).toBe(prompt);
-    expect(() => agentCommand({...base,environment:"docker",prompt:"--help"})).toThrow(expect.objectContaining({code:"unsupported"}));
+    expect(agentCommand({...base,environment:"docker",prompt}).args.at(-1)).toBe(text);
+    expect(() => agentCommand({...base,environment:"docker",prompt:{text:"--help",mode:"terminal"}})).toThrow(expect.objectContaining({code:"unsupported"}));
     expect(() => agentCommand({...base,provider:"antigravity",environment:"docker",prompt})).toThrow(expect.objectContaining({code:"unsupported"}));
 });

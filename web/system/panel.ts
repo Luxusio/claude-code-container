@@ -19,17 +19,18 @@ const logins: Record<State["login"], string> = {
     unknown:"현재 설정을 읽지 못했습니다.",
     unsupported:"이 운영체제에서는 아직 지원하지 않습니다.",
 };
-const style = `.system{height:100%;overflow:auto;padding:24px clamp(16px,3vw,48px);box-sizing:border-box;line-height:1.55}
-.system>*{max-width:690px}.system :is(h2,p,dl,dd,ul){margin:0}.system h2{font-size:15px}
-.system section{padding:16px 0;border-bottom:1px solid var(--border,#38383b)}
-.system dl{display:grid;grid-template-columns:minmax(90px,140px) minmax(0,1fr);gap:7px 14px;margin-top:10px}
-.system dt,.system small{color:var(--muted,#a2a2a7)}.system small{font-size:12px}.system dd{overflow-wrap:anywhere}
-.system .line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.system .grow{flex:1 1 220px;min-width:0}
-.system ul{padding:8px 0 0;list-style:none}.system li button{padding:3px 0;color:inherit;background:none;border:0;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.system .actions{padding-top:14px}.system .news{padding:12px 14px;margin-top:12px;border:1px solid var(--border,#48484d);border-radius:8px}
-.system [hidden]{display:none}.system [aria-disabled=true]{opacity:.5;cursor:default}
-.system .status:not(:empty){padding-top:12px}.system .bad{color:var(--red,#ff9185)}
-.system input[type=checkbox]{width:17px;height:17px;accent-color:#bbb}`;
+// Style sheets of all panels share one page, so every name starts with `sys-`. `plain` and `primary` belong to the page.
+const style = `.sys-panel{height:100%;overflow:auto;padding:24px clamp(16px,3vw,48px);box-sizing:border-box;line-height:1.55}
+.sys-panel>*{max-width:690px}.sys-panel :is(h2,p,dl,dd,ul){margin:0}.sys-panel h2{font-size:15px}
+.sys-panel section{padding:16px 0;border-bottom:1px solid var(--border,#38383b)}
+.sys-panel dl{display:grid;grid-template-columns:minmax(90px,140px) minmax(0,1fr);gap:7px 14px;align-items:baseline;margin-top:10px}
+.sys-panel dt,.sys-panel small{color:var(--muted,#a2a2a7)}.sys-panel small{font-size:12px}.sys-panel dd{overflow-wrap:anywhere}
+.sys-panel .sys-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.sys-panel .sys-grow{flex:1 1 220px;min-width:0}
+.sys-panel ul{padding:8px 0 0;list-style:none}.sys-panel li button{padding:3px 0;color:inherit;background:none;border:0;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.sys-panel .sys-actions{padding-top:14px}.sys-panel .sys-news{padding:12px 14px;margin-top:12px;border:1px solid var(--border,#48484d);border-radius:8px}
+.sys-panel [hidden]{display:none}.sys-panel [aria-disabled=true]{opacity:.5;cursor:default}
+.sys-panel .sys-status:not(:empty){padding-top:12px}.sys-panel .sys-bad{color:var(--red,#ff9185)}
+.sys-panel input[type=checkbox]{width:17px;height:17px;accent-color:#bbb}`;
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, name = "", ...children: (Node | string)[]) {
     const element = document.createElement(tag);
@@ -54,7 +55,7 @@ const pause = (milliseconds: number) => new Promise(done => setTimeout(done,mill
 const lost = (error: unknown) => !(error instanceof RequestError) || ["offline","unconfirmed"].includes(error.code);
 
 export const mount: PanelModule["mount"] = (root, app) => {
-    const page = make("div","system");
+    const page = make("div","sys-panel");
     root.append(make("style","",style),page);
     let visible = false, disposed = false, busy = false, turn = 0;
     let state: State | undefined, message = "", bad = false, blocking: Live[] = [];
@@ -79,12 +80,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
     }
     function facts(...rows: [string, Node][]) { return make("dl","",...rows.flatMap(([name,value]) => [make("dt","",name),make("dd","",value)])); }
 
-    const status = make("p","status");
+    const status = make("p","sys-status");
     status.setAttribute("role","status");
     const blocked = sessionList(), running = sessionList();
     const again = button("다시 확인",() => load());
     const news = make("strong"), apply = button("다시 시작해서 적용",() => restart(),"primary");
-    const notice = make("div","news line",make("div","grow",news,make("p","","서버를 다시 시작하면 적용됩니다.")),apply);
+    const notice = make("div","sys-news sys-line",make("div","sys-grow",news,make("p","","서버를 다시 시작하면 적용됩니다.")),apply);
     const version = make("span"), uptime = make("span"), environment = make("span"), terminals = make("span"), count = make("span"), login = make("small");
     const plain = button("다시 시작",() => restart()), off = button("서버 끄기",() => stopServer());
     const copy = button("링크 복사",async () => {
@@ -95,16 +96,16 @@ export const mount: PanelModule["mount"] = (root, app) => {
     toggle.type = "checkbox";
     toggle.onchange = () => void setLogin(toggle.checked);
     const details = make("div","",
-        make("section","",facts(["버전",version],["주소",make("span","line",location.origin,copy)],["실행 시간",uptime],["환경",environment]),
-            make("p","line actions",plain,off,make("small","","실행 중인 세션은 끝나지 않습니다."))),
+        make("section","",facts(["버전",version],["주소",make("span","sys-line",location.origin,copy)],["실행 시간",uptime],["환경",environment]),
+            make("p","sys-line sys-actions",plain,off,make("small","","실행 중인 세션은 끝나지 않습니다."))),
         make("section","",make("h2","","터미널 관리"),make("p","",make("small","","서버와 따로 실행되어 서버를 다시 시작해도 세션을 유지합니다.")),
             facts(["상태",terminals],["실행 중인 세션",count]),running.root),
-        make("section","",make("label","line",toggle,make("strong","","로그인할 때 시작")),make("p","",login)));
+        make("section","",make("label","sys-line",toggle,make("strong","","로그인할 때 시작")),make("p","",login)));
     page.append(make("h2","","서버"),notice,status,blocked.root,again,details);
 
     function draw() {
         if (disposed) return;
-        status.classList.toggle("bad",bad);
+        status.classList.toggle("sys-bad",bad);
         put(status,message);
         blocked.show(blocking);
         again.hidden = Boolean(state) || !message;

@@ -25,6 +25,8 @@ export interface Operation {
     step?: number;
     steps?: number;
     original?: string;
+    /** A series of commits between two of them. `current` is the next one, and nothing is being applied. */
+    waiting?: boolean;
 }
 export interface Status {
     repository: string;

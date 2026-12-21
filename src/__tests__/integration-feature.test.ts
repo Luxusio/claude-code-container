@@ -99,7 +99,7 @@ it("starts one main session per issue and lets the fourth wait for a place", asy
     const [a,b] = await Promise.all([w.call("IssueStart",{connection,key:"ab-1"}),w.call("IssueStart",{connection,key:"AB-1"})]);
     expect(a).toMatchObject({state:"started",session:b.session,checkouts:[{checkout,base:"develop"}]});
     expect(w.starts).toHaveLength(1);
-    expect(w.starts[0]).toMatchObject({project,checkout,runtime:"claude",environment:"local",prompt:"/talos:develop AB-1"});
+    expect(w.starts[0]).toMatchObject({project,checkout,runtime:"claude",environment:"local",prompt:{text:"/talos:develop AB-1",mode:"terminal"}});
     await Promise.all([2,3].map(n => w.call("IssueStart",{connection,key:"AB-" + n})));
     expect(await w.call("IssueStart",{connection,key:"AB-4"})).toMatchObject({state:"waiting",reason:"limit"});
     expect(await w.call("IssueStart",{connection,key:"AB-5"})).toMatchObject({state:"waiting",reason:"limit"});

@@ -43,11 +43,11 @@ beforeEach(async () => {
     context = {projects,owner:{},events,operations:nativeOperations(),report,origin:() => "",services:{extensions:localRegistry(),accounts:{capacity:() => capacity()},
         repositories:{list:() => [{id:checkout,name:"app",checkouts:[checkout]}],prepare:async () => { await prepare(); return {checkouts:[{repository:checkout,checkout,path:"",branch:"",base:""}]}; }}},sessions:{
         async list() { if (owner !== "well") throw silence(); return {sessions}; },
-        async start({requestId,prompt}: {requestId: string; prompt?: string}) {
+        async start({requestId,prompt}: {requestId: string; prompt?: {text: string}}) {
             if (owner === "silent") throw silence();
             const known = sessions.find(x => x.requestId === requestId);
             if (known) return known;
-            const made = {id:randomUUID(),project,state:"running",completed:false,requestId,prompt,refs:{runtime:"claude",cwdRef:checkout,checkouts:[checkout]}};
+            const made = {id:randomUUID(),project,state:"running",completed:false,requestId,prompt:prompt?.text,refs:{runtime:"claude",cwdRef:checkout,checkouts:[checkout]}};
             sessions.push(made);
             if (owner === "lost") throw silence();
             return made;

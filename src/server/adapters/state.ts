@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync, wri
 import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
-import { inspectDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
+import { inspectDeviceRuntimeProcessIdentity, ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { endpoint } from "../../agent/adapters/endpoint.js";
 import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
 import { endLife, showLife, showsLife } from "../../terminal/adapters/state.js";
@@ -63,7 +63,7 @@ export async function runningServer(): Promise<ServerDescriptor | undefined> {
 export const openFolder = (server: ServerDescriptor, path: string) => control(server,"open",{path});
 
 export function publishServer(value: Omit<ServerDescriptor,"version" | "identity">) {
-    const identity = readDeviceRuntimeProcessIdentity(process.pid);
+    const identity = ownProcessRecord();
     if (!identity) throw new Error("Unable to identify the server process.");
     writeJsonFileAtomically(file(),descriptor.parse({version:1,identity,...value}));
     showLife("server",identity);

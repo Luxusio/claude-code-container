@@ -35,7 +35,7 @@ export interface SessionRecord {
 }
 
 export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "input-order" | "exited"
-    | "limit" | "history-full" | "busy" | "conflict" | "closing" | "owner-absent" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "undelivered" | "unconfirmed" | "invalid";
+    | "limit" | "history-full" | "busy" | "conflict" | "closing" | "owner-absent" | "owner-not-started" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "undelivered" | "unconfirmed" | "invalid";
 
 export class TerminalError extends Error {
     constructor(readonly code: TerminalErrorCode, message: string) {
