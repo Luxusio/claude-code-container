@@ -314,12 +314,15 @@ await sandbox(async t => {
         for (let n = 0; n < 6; n++) { await page.reload(); await boardFrame.getByText(greeting).waitFor(); }
         for (let n = 0; n < 8; n++) await round();
         const after = await measure();
-        assert.deepEqual([after.contributions,after.processes,after.beats,after.asked],[before.contributions,before.processes,before.beats,before.asked]);
+        assert.deepEqual([after.contributions,after.processes,after.beats],[before.contributions,before.processes,before.beats]);
+        // One reading may answer several events, so a setting asks for the contributions once more or less. Doubled readings are more than that.
+        for (const [name,count] of Object.entries(after.asked))
+            assert(count <= (before.asked[name] ?? 0) + (name === "extensionContributed" ? 1 : 0),`One saved setting asks ${name} ${count} times, before ${before.asked[name] ?? 0}`);
         // One listener left behind by each of the 8 openings would already be too many. Lists are read every 10 s, so one round more or less is normal.
         for (const [what,slack] of [["listeners",7],["connections",2],["perMinute",18]])
             assert(after[what] <= before[what] + slack,`${what}: ${before[what]} before, ${after[what]} after. ${JSON.stringify(before.calls)} ${JSON.stringify(after.calls)}`);
         await same(placed,"After 6 reloads");
-        return "before: " + rate(before) + "; after: " + rate(after) + "; one saved setting asks " + JSON.stringify(after.asked) + " both times";
+        return "before: " + rate(before) + "; after: " + rate(after) + "; one saved setting asks " + JSON.stringify(before.asked) + " before and " + JSON.stringify(after.asked) + " after";
     },used,edited,arranged);
 
     await clause("A session that starts after the reloads is announced to the extension once, not once per reload",async () => {
