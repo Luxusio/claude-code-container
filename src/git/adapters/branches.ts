@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, blocked, branchName, headOf, listed, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
-import { commitOf, digest, fileState, identify, isAncestor, series, snapshot, staged as stagedFiles, type Repository, type Snapshot } from "./repository.js";
-import { maybe, read, text, write } from "./run.js";
+import { aftermath, blocked, branchName, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
+import { commitOf, digest, fileState, identify, isAncestor, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
+import { maybe, text, write } from "./run.js";
 import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
@@ -79,18 +77,9 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
         ...(only.total ? {confirm:{field:"unmerged",message:`이 브랜치에만 있는 커밋 ${only.total}개를 더 이상 브랜치로 찾을 수 없게 됩니다.`}} : {})});
 }
 
-/** Merges in memory to name likely conflicts and the files that will be written. New objects go to a folder that is deleted afterwards. */
-async function predicted(repo: Repository, ours: string, theirs: string) {
-    const folder = await mkdtemp(join(tmpdir(),"ccc-merge-"));
-    try {
-        const env = {GIT_OBJECT_DIRECTORY:folder,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(repo.commonDir,"objects")};
-        const {code,out} = await read(repo.cwd,["merge-tree","--write-tree","--name-only","--no-messages","-z",ours,theirs],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
-        if (code !== 0 && code !== 1) return undefined;
-        const [tree,...conflicts] = out.toString("utf8").split("\0").filter(Boolean);
-        return {conflicts,writes:await files(repo,ours,tree,env)};
-    } catch { return undefined; } // Only a forecast. The merge itself decides.
-    finally { await rm(folder,{recursive:true,force:true}); }
-}
+/** Likely conflicts and the files that will be written. Only a forecast: the merge itself decides. */
+const predicted = (repo: Repository, ours: string, theirs: string) =>
+    merged(repo,[ours,theirs],async (tree,conflicts,env) => ({conflicts,writes:await files(repo,ours,tree,env)}));
 export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,source),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
@@ -134,47 +123,59 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
         warnings:[...sessionWarning(sessions),...(Number(merges) ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]});
 }
 const unnamed = ({unlisted}: Snapshot) => unlisted ? [`이름을 표시할 수 없는 변경 ${unlisted}개는 목록에 없습니다.`] : [];
-const stateOf = ({operation:o}: Snapshot) => o ? [o.kind,o.other ?? "",o.step ?? "",o.current?.sha ?? "",o.waiting ?? ""].join(" ") : "none";
+const stateOf = ({operation:o}: Snapshot) => o ? [o.kind,o.other ?? "",o.step ?? "",o.current?.sha ?? "",o.waiting ?? "",o.unsure ?? ""].join(" ") : "none";
 export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip" | "abort">): Promise<Plan> {
     const active = now.operation;
     // Rebase puts back every tracked file. The others only touch what belongs to them, and Git keeps further edits.
     const all = active?.kind === "rebase" || active?.kind === "am", single = active?.kind === "cherry-pick" || active?.kind === "revert";
     // Only these have a list. One that an earlier series left behind says nothing about a merge.
     const queue = single ? await series(repo) : undefined, waiting = active?.waiting === true, committed = waiting && queue?.moved === true;
+    const coming = waiting && queue ? await upcoming(repo,queue) : undefined, done = coming?.at === 1;
     // Git would leave out a commit that it could not begin, so that one is applied on its own first.
-    const retry = kind === "continue" && waiting && !committed;
+    const retry = kind === "continue" && waiting && !done, options = retry ? await repeated(repo) : [];
+    const ofMerge = retry && !!coming?.first && !!await commitOf(repo,coming.first + "^2");
     const left = queue && queue.kind === active?.kind ? queue.todo.slice(retry ? 0 : 1) : [], began = all ? active?.original : queue?.moved ? undefined : queue?.began;
     const back = kind === "continue" || committed ? [] : await identify(repo,now.all.filter(row => row.layer !== "untracked" && (all || row.layer !== "unstaged")));
     const quiet = kind !== "continue" && all ? await hidden(repo.cwd,"reset") : [];
     const ids: Preview["ids"] = {operation:stateOf(now),head:now.head,index:now.index};
     // Abort and skip put tracked files back. Everything that would be lost is part of what the user confirms.
     if (kind !== "continue") ids.files = digest(...back.map(row => row.id + row.seen),...quiet,...await Promise.all(quiet.map(path => fileState(repo.cwd,path))));
-    const facts = {...(quiet.length ? {ignored:quiet} : {}),branch:active?.branch,head:now.head,targetSha:active?.other,...listed(kind === "continue" && !now.conflicts ? await stagedFiles(repo,now.head) : back)};
+    const target = (kind === "abort" && began) || now.head;
+    const facts = {...(quiet.length ? {ignored:quiet} : {}),branch:active?.branch,head:now.head,targetSha:kind === "abort" ? target : active?.other,...listed(kind === "continue" && !now.conflicts ? await stagedFiles(repo,now.head) : back)};
     if (left.length && kind !== "abort") { const {commits:next,total} = await commits(repo,["--no-walk=unsorted",...left]); Object.assign(facts,{commits:next,commitCount:total}); }
     // Also what somebody committed in between, since a stop later in the series lets Git go back over it.
     if (queue && began && kind === "abort") { const {commits:lost,total} = await commits(repo,[now.head,"--not",began]); Object.assign(facts,{lost,commitCount:total}); }
     const remains = left.length ? ["-m","--first-parent","--no-walk=unsorted",...(active?.kind === "revert" ? ["-R"] : []),...left]
         : active?.kind === "rebase" && active.original && active.other ? [active.original,"--not",active.other] : undefined;
-    const target = (kind === "abort" && began) || now.head, own = new Set(now.all.flatMap(row => row.layer === "unstaged" ? [] : [row.path]));
+    const own = new Set(now.all.flatMap(row => row.layer === "unstaged" ? [] : [row.path]));
     const unsafe = active && await protect(repo,[...(kind === "continue" || committed || !target ? [] : [...await absent(repo,target),...displaced(now).filter(({path}) => all || own.has(path))]),
         ...(kind !== "abort" && remains ? await applied(repo,remains) : [])]);
+    const name = (active?.current?.sha ?? (waiting ? queue?.todo[0] : undefined))?.slice(0,8) ?? "", title = [name,active?.current?.subject].filter(Boolean).join(" ");
     const others = all ? "" : " 이 작업과 관계없는 수정은 그대로 둡니다.";
     const confirm = quiet.length ? {confirm:{field:"hidden",message:`Git에 숨긴 수정(assume-unchanged) ${quiet.length}개도 함께 사라지고 되돌릴 수 없습니다: ${names(quiet)}.`}} : {};
     return plan(ids,facts,async () => {
-        let written = await write(repo.cwd,[active!.kind,...(retry ? [queue!.todo[0]] : ["--" + kind])],apart);
+        // After another commit Git refuses to skip. Its --continue leaves the first commit of the list out as well.
+        let written = await write(repo.cwd,[active!.kind,...(retry ? [...options!,coming!.first!] : ["--" + (kind === "skip" && committed ? "continue" : kind)])],apart);
         if (retry && written.code === 0 && await series(repo)) written = await write(repo.cwd,[active!.kind,"--continue"],apart);
-        if (kind !== "abort") return settle(repo,written);
+        if (kind !== "abort") return settle(repo,written,kind === "continue" && single ? now.head : undefined);
         const gone = !["rebase-merge","rebase-apply","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD",...(single ? ["sequencer"] : [])].some(name => existsSync(join(repo.gitDir,name)));
         if (!gone) throw refused("abort-failed","중단하지 못했습니다. 다른 작업은 하지 않았습니다.",written);
         return {state:"done",head:await headOf(repo)};
     },!active ? blocked("no-operation","진행 중인 Git 작업이 없습니다.") : kind === "continue" && now.conflicts ? blocked("conflicts","모든 충돌을 먼저 해결하세요.")
         : kind === "skip" && active.kind === "merge" ? blocked("invalid","병합은 건너뛸 수 없습니다. 중단하세요.")
-        : kind === "skip" && committed ? blocked("invalid","멈췄던 커밋은 이미 처리했습니다. 계속하거나 중단하세요.")
-        : kind === "continue" && waiting && now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")
-        : retry && queue?.options ? blocked("options","추가 옵션으로 시작한 작업이라 여기서는 이 커밋을 다시 적용할 수 없습니다. 건너뛰거나 중단하거나, 시작한 터미널에서 이 커밋을 적용한 뒤 계속하세요.")
+        : kind === "skip" && done ? blocked("invalid","멈췄던 커밋은 이미 처리했습니다. 계속하거나 중단하세요.")
+        : (kind === "continue" || kind === "skip" && committed) && waiting && now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")
+        : retry && !coming!.first ? blocked("missing",`다음 커밋을 찾을 수 없습니다. 터미널에서 git ${active.kind} --continue나 --abort로 끝내세요.`)
+        : retry && !options ? blocked("options",`추가 옵션(-x 등)으로 시작한 작업이라 여기서는 이 커밋을 적용할 수 없습니다. 터미널에서 git ${active.kind} <옵션> ${name}으로 적용하고, 이어서 git ${active.kind} --continue를 실행하세요.${ofMerge ? " 병합 커밋이라 -m 옵션도 있어야 합니다." : ""} 빼려면 건너뛰기를 누르세요.`)
+        : ofMerge ? blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 해서 여기서는 적용할 수 없습니다: ${title}. 터미널에서 git ${active.kind} -m 1 ${name}을 실행하고, 이어서 git ${active.kind} --continue를 실행하세요. 빼거나 이미 적용했다면 건너뛰기를 누르세요.`)
         : unsafe ?? (kind === "abort" && committed ? {warnings:["남은 커밋을 적용하지 않고 끝냅니다. 이미 만든 커밋과 작업 파일은 그대로 둡니다."]}
-        : kind === "abort" ? {...confirm,warnings:["작업을 시작하기 전 커밋으로 돌아갑니다. 아래 파일에서 커밋하지 않은 해결 내용과 수정은 사라집니다." + others,...unnamed(now)]}
-        : kind === "skip" ? {...confirm,warnings:["지금 적용하던 커밋을 빼고 계속합니다. 이 커밋에서 해결하던 내용은 사라집니다." + others,...unnamed(now)]} : {}));
+        : kind === "abort" ? {...confirm,warnings:["작업을 시작하기 전 커밋으로 돌아갑니다. 되돌아가는 파일에서 커밋하지 않은 해결 내용과 수정은 사라집니다." + others,...unnamed(now)]}
+        : kind === "skip" && committed ? {warnings:["이 커밋을 적용하지 않고 계속합니다: " + title]}
+        // Nothing of it was begun, but Git also takes staged edits back.
+        : kind === "skip" && waiting ? {warnings:["이 커밋을 적용하지 않고 계속합니다: " + title,...(back.length ? ["되돌아가는 파일의 커밋하지 않은 변경은 사라집니다." + others] : []),...unnamed(now)]}
+        : kind === "skip" ? {...confirm,warnings:["지금 적용하던 커밋을 빼고 계속합니다" + (title ? ": " + title : "") + ". 이 커밋에서 해결하던 내용은 사라집니다." + others,...unnamed(now)]}
+        : retry && active.unsure ? {warnings:[`이 커밋을 이미 적용했는지 확인할 수 없습니다: ${title}. '계속'은 이 커밋부터 적용합니다. 이미 적용했다면 '건너뛰기'를 누르거나 터미널에서 git ${active.kind} --continue를 실행하세요.`]}
+        : done && coming.first ? {warnings:["이미 적용한 커밋이라 다시 적용하지 않습니다: " + coming.first.slice(0,8)]} : {}));
 }
 
 /** After a lost answer: what the repository says about a merge, rebase or new branch. */

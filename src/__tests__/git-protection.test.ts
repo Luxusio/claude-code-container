@@ -168,7 +168,9 @@ it("sees a folder in the place of a file that is like the one with a conflict", 
 
 /** main and side change f. The other commits of side, b and c, each write a file of that name. */
 const series = (...options: string[]) => {
-    save("f","1\n"); save("b","1\n"); box.git("switch","-qc","side"); for (const name of ["f","b","c"]) save(name,"side\n"); box.git("switch","-q","main"); const head = save("f","main\n");
+    save("f","1\n"); save("b","1\n"); box.git("switch","-qc","side");
+    for (const [i,name] of ["f","b","c"].entries()) { save(name,"side\n"); box.git("commit","-q","--amend","--no-edit","--date=2024-01-0" + (i + 1) + "T09:00:00Z"); }
+    box.git("switch","-q","main"); const head = save("f","main\n");
     expect(() => box.git("cherry-pick",...options,"main..side")).toThrow(); return head;
 };
 const subjects = () => box.git("log","--format=%s").split("\n"), next: Request = {kind:"continue"};
@@ -176,8 +178,9 @@ const record = (message: string) => f.go({kind:"commit",message});
 
 it("keeps a series open after a commit in the middle of it", async () => {
     const start = series(); await settle(); expect((await f.preview({kind:"commit",message:"x"})).warnings.join()).toContain("2개 더 남아");
-    const {head} = await record("f by hand"); const {operation} = await f.status(); expect(operation).toMatchObject({kind:"cherry-pick",waiting:true,current:{subject:"b"}});
-    for (const request of [to("side"),merge("side"),keep]) expect((await blocked(request))?.code).toBe("unfinished"); expect((await blocked(skip))?.code).toBe("invalid");
+    const {head} = await record("f by hand"); const {operation} = await f.status(); expect(operation).toMatchObject({kind:"cherry-pick",waiting:true,current:{subject:"b"}}); expect(operation?.unsure).toBeUndefined();
+    expect((await f.api<{entries: {action: string}[]}>("gitReflog")).entries[0].action).toBe("commit: f by hand");
+    for (const request of [to("side"),merge("side")]) expect((await blocked(request))?.code).toBe("unfinished"); expect((await blocked(skip))?.code).toBe("invalid");
     // Git leaves HEAD where it is now, and touches no file.
     box.put("b","MINE"); await f.stage(await f.rows("b")); expect((await blocked(next))?.code).toBe("staged"); const look = await f.preview(abort); expect([look.facts.files,look.warnings.join()]).toEqual([[],expect.stringContaining("그대로")]);
     await f.go(abort); expect([box.get("b"),box.git("rev-parse","HEAD"),(await f.status()).operation]).toEqual(["MINE",head,undefined]);
@@ -200,7 +203,7 @@ it.each(["continue","skip"] as const)("does not leave out the next commit of a s
 
 it("stops at a conflict of the commit that it applies again, and names what an own commit or an option changes", async () => {
     series(); box.git("cherry-pick","--abort"); save("b","main\n","own b"); expect(() => box.git("cherry-pick","main..side")).toThrow(); box.put("b","MINE\n"); expect(await code(f.go(skip))).toBe("stopped"); await f.stage(await f.rows("b"));
-    expect((await f.preview({kind:"commit",message:"x"})).warnings.join()).toMatch(/이미 처리한 것으로.*: [0-9a-f]{8} b/); box.git("reset","-q"); box.git("checkout","-q","b");
+    expect((await f.preview({kind:"commit",message:"x"})).warnings.join()).toMatch(/--continue를 실행하면.*: [0-9a-f]{8} b/); box.git("reset","-q"); box.git("checkout","-q","b");
     expect((await f.go(next)).state).toBe("conflict"); const {operation} = await f.status(); expect(operation).toMatchObject({current:{subject:"b"}}); expect(operation?.waiting).toBeUndefined();
     await settle(); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,3)).toEqual(["c","b","own b"]);
     box.git("switch","-q","-C","main","side~3"); save("f","main\n"); expect(() => box.git("cherry-pick","-x","main..side")).toThrow(); await settle("ours"); box.put("b","MINE\n"); expect(await code(f.go(skip))).toBe("stopped"); box.git("checkout","-q","b");
@@ -209,8 +212,142 @@ it("stops at a conflict of the commit that it applies again, and names what an o
 
 it("keeps a series of reverts open as well", async () => {
     save("f","1\n"); save("b","1\n"); save("b","2\n","two"); save("f","2\n","change"); save("f","3\n","last"); expect(() => box.git("revert","HEAD~1","HEAD~2")).toThrow();
-    await settle("ours"); box.put("f","3, by hand\n"); await f.stage(await f.rows("f")); await record("by hand"); expect((await f.status()).operation).toMatchObject({kind:"revert",waiting:true,current:{subject:"two"}});
+    await settle("ours"); box.put("f","3, by hand\n"); await f.stage(await f.rows("f")); await record("by hand"); expect((await f.status()).operation).toMatchObject({kind:"revert",waiting:true,current:{subject:"two"}}); const by = box.git("rev-parse","HEAD");
     expect((await f.go(next)).state).toBe("done"); expect([box.get("b"),box.get("f")]).toEqual(["1\n","3, by hand\n"]);
+    // Somebody else has already undone it in other words. Git has nothing to commit then, and says so without a commit in progress.
+    box.git("reset","-q","--hard",by); save("b","1\n","undone"); expect(() => box.git("revert","HEAD~3","HEAD~4")).toThrow(); await settle("ours"); expect(await f.go(skip).catch(e => e)).toMatchObject({code:"stopped",message:expect.stringContaining("'건너뛰기'")});
+    expect((await f.go(skip)).state).toBe("done"); expect([subjects()[0],(await f.status()).operation]).toEqual(["undone",undefined]);
+});
+
+it("lets the user put an edit aside that is in the way of the next commit, without losing that commit", async () => {
+    const start = series(); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); const {head} = await f.go(keep); expect([box.get("b"),box.git("show",head + ":b")]).toEqual(["1\n","MINE"]);
+    expect((await f.status()).operation).toMatchObject({waiting:true,current:{subject:"b"}}); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","f","f"]);
+    // Two reasons why b could not begin are left: committed outside of the panel, or in it.
+    for (const outside of [true,false]) for (const kind of ["continue","skip"] as const) {
+        box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.put("b","1\nMINE\n"); expect(await code(f.go(next))).toBe("stopped"); await f.stage(await f.rows("b"));
+        if (outside) box.git("commit","-qm","my edit"); else await record("my edit");
+        expect((await f.status()).operation).toMatchObject({waiting:true,unsure:true,current:{subject:"b"}}); const look = await f.preview({kind}); expect(look.warnings.join()).toMatch(kind === "continue" ? /확인할 수 없습니다: [0-9a-f]{8} b\..*cherry-pick --continue/ : /적용하지 않고 계속합니다: [0-9a-f]{8} b/);
+        expect(look.facts.commits?.map(c => c.subject)).toEqual(kind === "continue" ? ["b","c"] : ["c"]);
+        if (kind === "continue") { expect((await f.go(next)).state).toBe("conflict"); await settle(); expect((await f.go(next)).state).toBe("done"); } else expect((await f.go(skip)).state).toBe("done");
+        expect(subjects().slice(0,4)).toEqual(kind === "continue" ? ["c","b","my edit","f"] : ["c","my edit","f","f"]);
+    }
+});
+
+it("sees that the next commit was applied outside of the panel", async () => {
+    // With the option of the series, which names the commit, and without it.
+    for (const option of ["-x",""]) {
+        const start = series(...option ? [option] : []); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); box.git("checkout","-q","b");
+        if (option) expect(await blocked(next)).toMatchObject({code:"options",message:expect.stringMatching(/git cherry-pick <옵션> [0-9a-f]{8}으로.*git cherry-pick --continue/)});
+        box.git("cherry-pick",...option ? [option] : [],"side~1"); expect((await f.status()).operation).toMatchObject({waiting:true,current:{subject:"c"}}); expect((await blocked(skip))?.code).toBe("invalid");
+        expect((await f.preview(next)).facts.commits?.map(c => c.subject)).toEqual(["c"]); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","f","f"]);
+        // The last one of the list.
+        box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side~1")).toThrow(); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); box.git("checkout","-q","b"); box.git("cherry-pick","side~1");
+        const {operation} = await f.status(); expect([operation?.waiting,operation?.current]).toEqual([true,undefined]); expect((await f.go(next)).state).toBe("done"); expect([subjects()[0],(await f.status()).operation]).toEqual(["b",undefined]);
+        box.git("switch","-q","--detach"); box.git("branch","-D","main","side"); box.git("switch","-q","--orphan","main");
+    }
+});
+
+it("does not go back to a settled commit when another one is picked in between", async () => {
+    const start = series(); const other = () => { box.git("branch","-f","other",start); const copy = join(box.home,"copy"); box.git("worktree","add","-q",copy,"other"); writeFileSync(join(copy,"fix"),"1\n"); box.git("-C",copy,"add","fix"); box.git("-C",copy,"commit","-qm","fix"); };
+    other(); await settle(); await record("f by hand"); box.git("cherry-pick","other"); expect((await f.status()).operation).toMatchObject({waiting:true,current:{subject:"b"}});
+    expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","fix","f by hand"]);
+    // Committed in a terminal with other words only the author tells. That is no proof, so the panel says so and leaves the choice.
+    box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.git("commit","-qm","other words"); expect((await f.status()).operation).toMatchObject({current:{subject:"b"}});
+    // Applied once more it has nothing new, and leaving it out then leads to the rest of the series.
+    box.git("cherry-pick","other"); expect((await f.status()).operation).toMatchObject({unsure:true,current:{subject:"f"}}); for (const again of [false,true]) {
+        if (again) { box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.git("commit","-qm","other words"); box.git("cherry-pick","other"); expect(await f.go(next).catch(e => e)).toMatchObject({code:"stopped",message:expect.stringContaining("'건너뛰기'")}); }
+        expect((await f.go(skip)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","fix","other words"]);
+    }
+});
+
+it("is sure about a commit that could not begin, also if the commits of a script share their second", async () => {
+    for (const name of ["a","b"]) save(name,"1\n"); box.git("switch","-qc","side"); for (const name of ["a","b"]) { save(name,"side\n","change " + name); box.git("commit","-q","--amend","--no-edit","--date=2024-01-01T09:00:00Z"); } box.git("switch","-q","main"); box.put("b","MINE\n"); expect(() => box.git("cherry-pick","main..side")).toThrow();
+    const sure = async () => { const {operation} = await f.status(); expect(operation).toMatchObject({waiting:true,current:{subject:"change b"}}); expect(operation?.unsure).toBeUndefined(); }; await sure();
+    // Also after a conflict that the panel committed in other words.
+    box.git("cherry-pick","--abort"); box.git("checkout","-q","b"); save("a","main\n"); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); await record("by hand"); await sure(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); await sure();
+});
+
+it("does not take a commit for applied because another one of the series looks like it", async () => {
+    save("a","1\n"); save("b","1\n"); save("c","1\n"); box.git("switch","-qc","side"); for (const name of ["a","b","c"]) { box.put(name,"side\n"); box.git("add","."); box.git("commit","-qm","wip","--date=2024-01-01T09:00:00Z"); } box.git("switch","-q","main"); box.put("b","MINE\n");
+    expect(() => box.git("cherry-pick","main..side")).toThrow(); expect((await f.status()).operation).toMatchObject({waiting:true,unsure:true,current:{sha:box.git("rev-parse","side~1")}});
+    // Also not if that other one is committed again.
+    for (const subject of ["wip","other"]) { box.git("commit","-q","--amend","-m",subject); expect((await f.status()).operation,subject).toMatchObject({unsure:true,current:{sha:box.git("rev-parse","side~1")}}); }
+    box.git("checkout","-q","b"); expect((await f.go(next)).state).toBe("done"); expect(["a","b","c"].map(box.get)).toEqual(["side\n","side\n","side\n"]);
+});
+
+it("applies a commit again with the signature that the user has set", async () => {
+    const start = series(), log = join(box.home,"keys"), gpg = join(box.home,"gpg"); writeFileSync(gpg,`#!/bin/sh\necho "$@" >> ${log}; cat > /dev/null; echo "[GNUPG:] SIG_CREATED D" >&2; echo SIGNATURE\n`); chmodSync(gpg,0o755);
+    box.git("cherry-pick","--abort"); box.git("config","gpg.program",gpg); box.git("config","commit.gpgsign","true");
+    for (const [options,key] of [[[],"test@example.org"],[["-SOTHER"],"OTHER"]] as const) {
+        box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick",...options,"main..side")).toThrow(); expect(existsSync(join(box.root,".git/sequencer/opts"))).toBe(true); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); box.git("checkout","-q","b"); rmSync(log);
+        expect(await blocked(next)).toBeUndefined(); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,3)).toEqual(["c","b","f"]);
+        const signed = box.get("../keys").trim().split("\n"); expect(signed).toHaveLength(2); expect(signed.every(args => args.includes(key))).toBe(true); expect(box.git("cat-file","-p","HEAD")).toContain("SIGNATURE");
+    }
+});
+
+it("applies a revert again that was started without an editor", async () => {
+    for (const name of ["a","b","c"]) save(name,"1\n"); const start = box.git("rev-parse","HEAD");
+    for (const edit of ["--no-edit","--edit"]) {
+        box.git("reset","-q","--hard",start); box.put("b","MINE\n"); expect(() => box.git("-c","core.editor=true","revert",edit,"HEAD","HEAD~1","HEAD~2")).toThrow(); expect(box.get(".git/sequencer/opts")).toContain("edit = " + (edit === "--edit"));
+        box.git("checkout","-q","b"); expect(await blocked(next)).toBeUndefined(); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,3)).toEqual(['Revert "a"','Revert "b"','Revert "c"']);
+    }
+});
+
+/** Side has the commits a, a merge of n, c and d. Main has none of them. */
+const withMerge = () => {
+    save("base","1\n"); box.git("switch","-qc","side"); save("a","1\n"); box.git("switch","-qc","topic","main"); save("n","1\n"); box.git("switch","-q","side"); box.git("merge","-q","--no-ff","-m","M","topic"); save("c","1\n"); save("d","1\n"); box.git("switch","-q","main");
+};
+it.each(["cherry-pick","revert"])("does not call a merge commit in a %s empty, and names the command for it", async command => {
+    withMerge(); const pick = command === "cherry-pick", [d,c,M] = ["side","side~1","side~2"].map(name => box.git("rev-parse",name)); if (!pick) box.git("switch","-q","side");
+    const start = box.git("rev-parse","HEAD"), all = pick ? [c,M,d] : [d,M,c], way = new RegExp(`git ${command} -m 1 ${M.slice(0,8)}을 .*git ${command} --continue`);
+    for (const parent of ["1","2"]) {
+        box.git("reset","-q","--hard",start); expect(() => box.git(command,...all)).toThrow();
+        expect((await f.status()).operation).toMatchObject({kind:command,waiting:true,current:{subject:"M"}}); expect(await blocked(next)).toMatchObject({code:"merge-commit",message:expect.stringMatching(way)});
+        const look = await f.preview(skip); expect([look.blocked,look.warnings]).toEqual([undefined,[`이 커밋을 적용하지 않고 계속합니다: ${M.slice(0,8)} M`]]);
+        // Applied in a terminal: the panel goes on, or at least leaves the way to go on.
+        box.git(command,"-m",parent,...(pick ? [] : ["--no-edit"]),M); if (parent === "1" || !pick) expect((await f.go(next)).state).toBe("done");
+        else { expect((await f.status()).operation).toMatchObject({unsure:true,current:{subject:"M"}}); expect((await blocked(next))?.message).toContain("이미 적용했다면 건너뛰기"); expect((await f.go(skip)).state).toBe("done"); }
+        expect((await f.status()).operation).toBeUndefined(); expect(box.git("log","--format=%s",start + "..").split("\n")).toHaveLength(3); expect(existsSync(join(box.root,"n"))).toBe(pick === (parent === "1"));
+    }
+    // It is only the next one after a commit that the panel applies again.
+    box.git("reset","-q","--hard",start); if (!pick) return; box.put("c","MINE"); expect(() => box.git(command,...all)).toThrow(); rmSync(join(box.root,"c"));
+    const error = await f.go(next).catch(e => e); expect(error).toMatchObject({code:"stopped",details:{output:expect.stringContaining("is a merge")}}); expect(error.message).not.toContain("건너뛰기");
+    // With another option the text does not promise that this command is enough.
+    box.git(command,"--abort"); box.git("reset","-q","--hard",start); expect(() => box.git(command,"-x",...all)).toThrow(); expect(await blocked(next)).toMatchObject({code:"options",message:expect.stringContaining("-m 옵션도")});
+});
+
+it("calls the next commit empty only if its content is there, not when something else is in its way", async () => {
+    const start = series(), stuck = async () => { const error = await f.go(next).catch(e => e); expect(error.code).toBe("stopped"); return error as {message: string; details: {output: string}}; };
+    // The lock of another Git process that comes between two commits of the series.
+    await settle(); const lock = join(box.root,".git/index.lock"); hook("post-commit",`: > '${lock}'\n`);
+    const locked = await stuck(); expect(locked.details.output).toContain("index.lock"); expect(locked.message).not.toContain("건너뛰기"); rmSync(lock); rmSync(join(box.root,".git/hooks/post-commit"));
+    expect((await f.status()).operation).toMatchObject({waiting:true,current:{subject:"b"}}); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,3)).toEqual(["c","b","f"]);
+    // An edit that Git was told not to look at.
+    box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.put("b","MINE\n"); box.git("update-index","--assume-unchanged","b");
+    const covered = await stuck(); expect(covered.details.output).toContain("overwritten"); expect(covered.message).not.toContain("건너뛰기"); expect(box.get("b")).toBe("MINE\n"); box.git("update-index","--no-assume-unchanged","b"); box.git("checkout","-q","b");
+    // An unrelated edit does not hide that a revert has nothing to do.
+    box.git("cherry-pick","--abort"); box.git("reset","-q","--hard",start); save("g","1\n"); save("b","2\n","two"); save("f","3\n","last"); save("b","1\n","undone"); box.put("g","MINE\n");
+    expect(() => box.git("revert","--no-edit","HEAD~1","HEAD~2")).toThrow(); expect((await f.status()).operation).toMatchObject({kind:"revert",waiting:true,current:{subject:"two"}});
+    expect((await stuck().catch(e => e)).message).toContain("'건너뛰기'"); expect(box.get("g")).toBe("MINE\n");
+});
+
+it("names the commit that is left out, and the staged edits that go with it", async () => {
+    series(); expect((await f.preview(skip)).warnings.join()).toMatch(/빼고 계속합니다: [0-9a-f]{8} f\. 이 커밋에서 해결하던 내용은 사라집니다/); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped");
+    const look = await f.preview(skip); expect([look.warnings,look.facts.files]).toEqual([[expect.stringMatching(/적용하지 않고 계속합니다: [0-9a-f]{8} b$/)],[]]);
+    await f.stage(await f.rows("b")); const staged = await f.preview(skip); expect([staged.warnings.join(),staged.facts.files?.map(row => row.path)]).toEqual([expect.stringMatching(/: [0-9a-f]{8} b,되돌아가는 파일의 커밋하지 않은 변경은 사라집니다/),["b"]]);
+});
+
+it.each(["cherry-pick","revert"])("knows the last commit of a %s although Git complains afterwards about a file that was only announced", async command => {
+    if (command === "revert") { save("f","1\n"); save("f","2\n"); save("f","3\n"); expect(() => box.git("revert","HEAD~1")).toThrow(); await settle("ours"); box.put("f","4\n"); await f.stage(await f.rows("f")); }
+    else { series(); box.git("cherry-pick","--abort"); save("c","main\n"); expect(() => box.git("cherry-pick","side~2","side")).toThrow(); await settle(); expect((await f.go(next)).state).toBe("conflict"); await settle(); }
+    const before = box.git("rev-parse","HEAD"); box.put("new","1\n"); box.git("add","-N","new"); const done = await f.go(next);
+    expect(done).toMatchObject({state:"done",head:box.git("rev-parse","HEAD")}); if (command === "cherry-pick") expect(done.note).toContain("마지막 커밋까지 만들었습니다"); expect([box.git("rev-parse","HEAD~1"),box.get("new"),(await f.status()).operation]).toEqual([before,"1\n",undefined]);
+});
+
+it("names the commit that an abort goes back to", async () => {
+    diverged(); const tip = box.git("rev-parse","HEAD"); expect((await f.go(onto("main"))).state).toBe("conflict"); expect((await f.preview(abort)).facts.targetSha).toBe(tip); expect((await f.go(abort)).head).toBe(tip);
+    box.git("switch","-q","--detach"); box.git("branch","-D","main","side"); box.git("switch","-q","--orphan","main");
+    const start = series(); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); expect((await f.preview(abort)).facts.targetSha).toBe(start);
 });
 
 it("does not measure a merge by a series that was left open", async () => {

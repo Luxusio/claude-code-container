@@ -1,7 +1,10 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
-import type { FileChange, Outcome, Preview, Request, Worktree } from "../domain/model.js";
+import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
-import { maybe, text, write, type WriteOptions, type Written } from "./run.js";
+import { maybe, read, text, write, type WriteOptions, type Written } from "./run.js";
 
 /** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`. */
 export interface Plan {
@@ -51,12 +54,38 @@ export async function must(repo: Repository, args: string[], code: string, messa
 }
 export const headOf = async (repo: Repository) => await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"]) ?? "";
 export const unmerged = async (repo: Repository) => (await text(repo.cwd,["ls-files","-u","-z"],{limit:16 * 1024 * 1024})) !== "";
-/** Merge, rebase and the like: the state of the repository decides, not the exit code. */
-export async function settle(repo: Repository, written: Written): Promise<Outcome> {
+/** Merges in memory. New objects go to a folder that is deleted afterwards. Undefined if Git cannot tell. */
+export async function merged<T>(repo: Repository, args: string[], use: (tree: string, conflicts: string[], env: NodeJS.ProcessEnv) => Promise<T>): Promise<T | undefined> {
+    const folder = await mkdtemp(join(tmpdir(),"ccc-merge-"));
+    try {
+        const env = {GIT_OBJECT_DIRECTORY:folder,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(repo.commonDir,"objects")};
+        const {code,out} = await read(repo.cwd,["merge-tree","--write-tree","--name-only","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
+        if (code !== 0 && code !== 1) return undefined;
+        const [tree,...conflicts] = out.toString("utf8").split("\0").filter(Boolean);
+        return await use(tree,conflicts,env);
+    } catch { return undefined; }
+    finally { await rm(folder,{recursive:true,force:true}); }
+}
+/** Whether applying the next commit of a series would change nothing. Git has many other reasons not to begin it. */
+async function contained(repo: Repository, {kind,other}: Operation, head: string) {
+    const [parent,second,tree] = await Promise.all([other + "^",other + "^2",head + "^{tree}"].map(name => maybe(repo.cwd,["rev-parse","--verify","--quiet",name])));
+    if (!other || !parent || second) return false;
+    return await merged(repo,kind === "revert" ? ["--merge-base=" + other,head,parent] : ["--merge-base=" + parent,head,other],async (after,conflicts) => !conflicts.length && after === tree) ?? false;
+}
+/** Merge, rebase and the like: the state of the repository decides, not the exit code. `before`: HEAD until then, if the
+ *  only thing left to do was a commit. */
+export async function settle(repo: Repository, written: Written, before?: string): Promise<Outcome> {
     const [active,open,head] = await Promise.all([operation(repo,""),unmerged(repo),headOf(repo)]);
     if (open) return {state:"conflict",head};
     // An older series may still be open after another operation has ended.
-    if (active && !(active.waiting && written.code === 0)) throw new ServerError("stopped","Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
+    if (active && !(active.waiting && written.code === 0)) {
+        // An empty revert leaves no commit in progress, just like a commit that Git could not begin.
+        const empty = ["cherry-pick","revert"].includes(active.kind) && (active.waiting ? await contained(repo,active,head)
+            : (await read(repo.cwd,["diff","--cached","--quiet","--ignore-submodules=dirty","--no-ext-diff","HEAD","--"],{codes:[0,1]})).code === 0);
+        throw new ServerError("stopped",empty ? "지금 커밋의 내용은 이미 들어 있어 새로 커밋할 것이 없습니다. '건너뛰기'를 누르면 다음으로 넘어갑니다." : "Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
+    }
+    // Git makes the last commit of a cherry-pick and may then complain about the index, for example after `git add -N`.
+    if (written.code !== 0 && before !== undefined && !active && head !== before) return {state:"done",head,note:"마지막 커밋까지 만들었습니다. 그 뒤 Git이 마무리하다 오류를 알렸습니다. 변경 목록을 확인하세요."};
     if (written.code !== 0) throw refused("git-refused","Git이 실행하지 못했습니다.",written);
     return {state:"done",head};
 }

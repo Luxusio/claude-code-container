@@ -39,9 +39,18 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   and skip against the commits that are still to come. A list that an older series left behind says nothing about a merge.
 - Between two of these commits Git only has its list in `.git/sequencer`: after a commit by hand, or when the next commit
   could not begin because of a local edit. The panel then shows the series with `waiting` and its next commit, and the
-  sheets name what follows. A plain `git cherry-pick --continue` would leave out the commit that could not begin, so
-  the panel applies that one first. It does not do so if the series was started with options, such as `-x`. After a
-  commit by hand Git takes the stopped commit as done, and abort only drops the rest of the list.
+  sheets name what follows. A plain `git cherry-pick --continue` leaves out the first commit of the list, applied or not,
+  so the panel first looks whether it is in the branch: by the ID that `-x`, a revert or the panel's own record of HEAD
+  names, by author and time, or by the same change. If it is not, the panel applies it before the others.
+  If the traces do not settle it (`unsure`), for example after a commit in a terminal, the panel says so. Continue then
+  applies that commit, skip leaves it out, and the text names the command for the terminal.
+  A series with options such as `-x` is not repeated here. The text names the commands. Signing and `--no-edit` are repeated.
+- Git has many reasons not to begin the next commit: an edit, a hidden edit, the lock of another process, a merge without
+  `-m`. The panel advises to leave a commit out only if applying it to HEAD in memory changes nothing (Git 2.40 or later),
+  and otherwise shows Git's own words. A merge commit is not applied here, because the user has to choose its parent. The
+  text names `git cherry-pick -m 1 <commit>` for the terminal. Skip always names the commit that it leaves out.
+- Stash works between two commits of a series, because a local edit is often what is in the way. After any commit since
+  the last stop, abort only drops the rest of the list, because Git then leaves HEAD where it is.
 - While there are conflicts, the status is read without the search for renames. Git would take a deleted file for the
   source of a similar file with a conflict, and list the deletion nowhere.
 - Switch, continue, abort and skip never enter a submodule, also if the user has set `submodule.recurse`. Git would reset
@@ -62,6 +71,9 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   of its kind, so a dead network holds up nothing. A fetch that prints nothing for two minutes is stopped.
 - Git goes on when the server ends. Its process is noted next to the lock, and the lock counts as held until it has
   ended. Until then the panel shows that Git is running and offers no change of that folder.
+- After a lost answer nothing is sent again. The panel reads the state, and if HEAD is the commit that was asked for, it
+  says so and clears the message.
+- A diff on the screen counts as seen: staging refers to it, also if the list is still older.
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
   containers, a lock, or commits on no branch is not removed, also if its folder is missing. Ignored files, edits hidden
   with skip-worktree or assume-unchanged, and a missing folder need an extra confirmation.

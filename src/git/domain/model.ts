@@ -27,6 +27,8 @@ export interface Operation {
     original?: string;
     /** A series of commits between two of them. `current` is the next one, and nothing is being applied. */
     waiting?: boolean;
+    /** Nobody can tell whether `current` was applied: another program committed since Git stopped there. */
+    unsure?: boolean;
 }
 export interface Status {
     repository: string;

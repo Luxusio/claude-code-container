@@ -23,6 +23,10 @@ export function createConnection({key,build}: {key: string; build: string}) {
     /** Every server has another private path. Reloading this page has to ask the present one. */
     function address() { if (location.pathname !== path) history.replaceState(history.state,"",path + location.hash); }
     window.addEventListener("popstate",address);
+    // What a panel still saves while the page is left must arrive although nobody reads the answer.
+    let leaving = false;
+    window.addEventListener("pagehide",() => { leaving = true; });
+    window.addEventListener("pageshow",() => { leaving = false; });
 
     /** Someone else could have taken the port of a stopped server. Only a CCC server of this user can seal its
      *  path for this page, this port and this question. Until then nothing private is sent. */
@@ -84,7 +88,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         let response: Response, value: unknown;
         open++;
         try {
-            response = await fetch(path + address,{method:"POST",headers:{"Content-Type":type},body,signal});
+            response = await fetch(path + address,{method:"POST",headers:{"Content-Type":type},body,signal,keepalive:leaving});
             value = await response.json().catch(error => { if (response.ok || signal?.aborted) throw error; });
         } catch (error) {
             if (signal?.aborted) throw new RequestError("aborted","요청을 취소했습니다.");

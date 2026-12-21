@@ -3,7 +3,7 @@
 //   PW=<playwright-core> BIN=<chromium> [SHOTS=<folder>] node scripts/real-tests/dashboard-page.mjs   (after a build)
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 const { sandbox } = createRequire(import.meta.url)("./web-support.cjs");
@@ -22,6 +22,7 @@ await sandbox(async t => {
     const start = async () => {
         await l(".project").getByLabel("app에 새 세션").click();
         await l("dialog select[name=runtime]").selectOption("claude");
+        await l("dialog select[name=environment]").selectOption("local");
         await l("dialog button[type=submit]").click();
         await l("dialog").waitFor({state:"detached"});
     };
@@ -81,10 +82,63 @@ await sandbox(async t => {
     }
     await go("git"); await l(".git-panel2").getByText("기록",{exact:true}).click().catch(() => {}); await t.delay(500); await shot("git-history");
     // The lines between commits join only if each drawing fills its row.
-    await l(".g-graph svg:visible").first().waitFor();
-    const lanes = await page.evaluate(() => [...document.querySelectorAll(".g-graph svg")].filter(e => e.checkVisibility()).map(e => { const b = e.getBoundingClientRect(); return [b.width,b.height,Number(e.getAttribute("width")),e.closest(".g-row").getBoundingClientRect().height]; }));
+    await l(".git-graph svg:visible").first().waitFor();
+    const lanes = await page.evaluate(() => [...document.querySelectorAll(".git-graph svg")].filter(e => e.checkVisibility()).map(e => { const b = e.getBoundingClientRect(); return [b.width,b.height,Number(e.getAttribute("width")),e.closest(".git-row").getBoundingClientRect().height]; }));
     assert(lanes.length >= 3 && lanes.every(([w,h,wide,row]) => w === wide && h === row),"every lane drawing fills its row: " + JSON.stringify(lanes));
     console.log("PASS editing fits at 1440 and 700 px");
+
+    // A reload directly after a change of the arrangement does not lose it.
+    await page.setViewportSize({width:1440,height:900}); await go("git"); const kept = async () => JSON.stringify((await server.api("dashboardList",{kind:"layout"})).items[0].doc.root);
+    for (const [name,there] of [["terminal",true],["layout",false]]) { await t.delay(1500); if (name === "layout") await page.getByLabel("배치 초기화").click(); else await l('[data-tool="terminal"]').click(); await t.delay(100); await page.reload(); await t.until(async () => (await kept()).includes("terminal") === there,"the arrangement after " + name); }
+    await l(".dot.running").first().waitFor();
+    console.log("PASS a reload keeps the last change of the arrangement");
+
+    // In a narrow window all panels share one strip of tabs. What comes and goes there keeps its place in the wide arrangement.
+    const kit = join(t.home,"kit"); mkdirSync(kit); writeFileSync(join(kit,"board.html"),"<!doctype html><p>board");
+    writeFileSync(join(kit,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.kit",name:"Kit",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["panels"],permissions:[]}));
+    writeFileSync(join(kit,"main.mjs"),`export function activate(c) { c.register("panels",{id:"board",title:"Kit 화면",place:"below",page:"board.html"}); }`);
+    await server.api("extensionConnect",{path:kit}); const {extensions:[{waiting}]} = await server.api("extensionList");
+    await server.api("extensionApprove",{extension:"test.kit",revision:waiting.revision,permissions:waiting.permissions});
+    const board = "test.kit/board", tabs = () => l(".dv-default-tab").evaluateAll(all => all.map(e => e.dataset.tab).sort()), shows = (...ids) => t.until(async () => JSON.stringify(await tabs()) === JSON.stringify(ids.sort()),"the tabs " + ids.join(", "));
+    const groups = async () => (await kept()).replaceAll(/"sizes":\[[^\]]*\],?|"active":"[^"]*",?/g,""), turn = enabled => server.api("extensionEnable",{extension:"test.kit",enabled}), wide = value => page.setViewportSize({width:value ? 1440 : 600,height:900});
+    const front = () => l(".dv-active-group .dv-active-tab .dv-default-tab").getAttribute("data-tab");
+    await page.getByRole("button",{name:"Extension 화면"}).click(); await l(`#extra [data-extension="${board}"]`).click(); await l('[data-tool="git"]').click(); await shows("session","git",board);
+    await t.until(async () => (await kept()).includes(board),"the saved panel"); await t.delay(1000); const arranged = await groups();
+    await wide(false); await t.until(async () => (await l(".dv-groupview").count()) === 1,"one strip of tabs"); await shows("session","git",board); await l('.dv-default-tab[data-tab="session"]').click();
+    await turn(false); await shows("session","git"); await turn(true); await shows("session","git",board); assert.equal(await front(),"session","the panel comes back behind the one in use");
+    await wide(true); await t.until(async () => (await l(".dv-groupview").count()) === 3,"three groups again"); await shows("session","git",board); await t.delay(1500); assert.equal(await groups(),arranged);
+    // Another window adds one and later removes it. What the user closes here stays closed.
+    const store = async change => { const {id,revision,doc} = (await server.api("dashboardList",{kind:"layout"})).items[0]; await server.api("dashboardSave",{kind:"layout",id,base:revision,doc:{...doc,root:change(doc.root)}}); };
+    const first = await server.api("dashboardList",{kind:"layout"}).then(({items}) => items[0].doc.root);
+    await wide(false); await shows("session","git",board); await store(root => ({split:"column",children:[root,{tabs:["terminal"]}]})); await shows("session","git",board,"terminal"); await wide(true); await shows("session","git",board,"terminal"); await t.delay(1500); assert((await kept()).includes("terminal"));
+    await wide(false); await shows("session","git",board,"terminal"); await store(() => first); await shows("session","git",board);
+    await l('.dv-default-tab[data-tab="git"]').getByRole("button").click(); await shows("session",board); await t.until(async () => !(await kept()).includes('"git"'),"the closed panel leaves the saved arrangement"); assert((await kept()).includes(board));
+    await store(root => ({split:"column",children:[root,{tabs:["terminal"]}]})); await shows("session",board,"terminal"); await wide(true); await shows("session",board,"terminal");
+    // The same for the button that resets everything.
+    await wide(false); await shows("session",board,"terminal"); await page.getByLabel("배치 초기화").click(); await shows("session"); await t.until(async () => !(await kept()).includes(board),"the reset arrangement"); await wide(true); await shows("session");
+    await turn(false); await shot("narrow");
+    console.log("PASS a narrow window keeps the place of panels that come and go");
+
+    // The size of the window changes no share, also after a reload in a narrow one, and on the way through widths where a panel cannot get its share.
+    const uneven = {split:"row",sizes:[.88,.12],children:[{split:"column",sizes:[.75,.25],children:[{tabs:["session"]},{tabs:["terminal"]}]},{tabs:["git","files"],active:"git"}]};
+    const boxes = () => l(".dv-groupview").evaluateAll(all => all.map(e => { const {width,height} = e.getBoundingClientRect(); return [Math.round(width),Math.round(height)]; }));
+    const same = async (expected, what) => { await t.delay(500); const now = await boxes(); assert(now.length === expected.length && now.flat().every((n,i) => Math.abs(n - expected.flat()[i]) < 3),what + ": " + JSON.stringify([now,expected])); };
+    const reload = async () => { await t.delay(100); await page.reload(); await l(".dv-default-tab").first().waitFor(); };
+    await store(() => uneven); await shows("session","terminal","git","files"); await t.delay(500); const drawn = await boxes(), saved = await kept();
+    for (const width of [1000,900,600,940,1440]) { await page.setViewportSize({width,height:900}); await t.delay(200); }
+    await same(drawn,"narrow and wide again"); await t.delay(1000); assert.equal(await kept(),saved);
+    await wide(false); await t.until(async () => (await l(".dv-groupview").count()) === 1,"one strip of tabs"); await reload(); await shows("session","terminal","git","files");
+    for (const width of [940,1440]) { await page.setViewportSize({width,height:900}); await t.delay(200); }
+    await same(drawn,"widened after a reload in a narrow window");
+    // The next change of the user saves the whole arrangement.
+    await l('.dv-default-tab[data-tab="files"]').click(); await t.until(async () => (await kept()).includes('"active":"files"'),"the chosen tab");
+    const stored = JSON.parse(await kept()); assert([...stored.sizes,...stored.children[0].sizes].every((n,i) => Math.abs(n - [.88,.12,.75,.25][i]) < .005),JSON.stringify(stored));
+    // Closed, opened and reset in a narrow window, all of it lasts over a reload there, also soon after the click.
+    await wide(false); await l('.dv-default-tab[data-tab="git"]').getByRole("button").click(); await shows("session","terminal","files"); await reload(); await shows("session","terminal","files");
+    await l('.dv-default-tab[data-tab="files"]').getByRole("button").click(); await shows("session","terminal"); await l('[data-tool="git"]').click(); await shows("session","terminal","git"); await reload(); await shows("session","terminal","git");
+    await wide(true); await t.until(async () => (await l(".dv-groupview").count()) === 3,"the panel opened there has its own place"); const [middle,, right] = await boxes(); assert(right[0] > 300 && right[0] < middle[0],"it gets the usual share: " + JSON.stringify([middle,right]));
+    await wide(false); await page.getByLabel("배치 초기화").click(); await shows("session"); await reload(); await shows("session"); await wide(true); await shows("session");
+    console.log("PASS the size of the window changes no share, and changes in a narrow window last over a reload");
 
     // One place for files: the basic settings point there, and an applied file shows up in them.
     await page.setViewportSize({width:1440,height:900});

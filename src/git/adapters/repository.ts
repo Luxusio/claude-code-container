@@ -88,15 +88,67 @@ export async function indexHash(repo: Repository, env?: NodeJS.ProcessEnv) {
 
 const line = async (path: string) => { try { return (await readFile(path,"utf8")).trim(); } catch { return undefined; } };
 /**
- * A cherry-pick or revert of several commits. `todo` starts with the commit of the last stop, and Git goes on after it.
- * `moved`: somebody committed since that stop. Git then takes the first one as done, and an abort leaves HEAD where it is.
+ * A cherry-pick or revert of several commits. `todo` starts with the commit of the last stop, and Git goes on after it,
+ * whether it was applied or not. `moved`: somebody committed since that stop, so an abort leaves HEAD where it is.
  */
 export async function series(repo: Repository) {
-    const [todo,head,safe,options] = await Promise.all(["todo","head","abort-safety","opts"].map(name => line(join(repo.gitDir,"sequencer",name))));
+    const [todo,head,safe] = await Promise.all(["todo","head","abort-safety"].map(name => line(join(repo.gitDir,"sequencer",name))));
     const steps = todo?.split("\n").flatMap(text => { const found = /^(pick|revert) ([0-9a-f]+)/.exec(text); return found ? [found] : []; });
     if (!steps?.length) return undefined;
     return {kind:steps[0][1] === "pick" ? "cherry-pick" as const : "revert" as const,todo:steps.map(step => step[2]),
-        began:head && await commitOf(repo,head),moved:safe !== await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"]),options:Boolean(options)};
+        began:head && await commitOf(repo,head),safe,moved:safe !== await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"])};
+}
+export type Series = NonNullable<Awaited<ReturnType<typeof series>>>;
+/** Options of the series that applying one of its commits again has to repeat. Undefined: some that are not repeated here. */
+export async function repeated(repo: Repository) {
+    const raw = await maybe(repo.cwd,["config","--file",join(repo.gitDir,"sequencer","opts"),"-z","--list"]) ?? "", options: string[] = [];
+    for (const entry of raw.split("\0").filter(Boolean)) {
+        const [key,value = ""] = entry.split("\n");
+        // Git also stores this one, without a key, if the user signs every commit.
+        if (key === "options.gpg-sign") options.push("-S" + value);
+        else if (key === "options.edit") options.push(value === "false" ? "--no-edit" : "--edit");
+        else return undefined;
+    }
+    return options;
+}
+/** What the panel adds to the record of HEAD when it commits what a cherry-pick or revert stopped at. */
+export const mark = (id: string, sha?: string) => " [ccc " + id + (sha ? " " + sha : "") + "]";
+/** Changes of single commits as Git compares them, without line numbers. A merge counts against its first parent, as with `-m 1`. */
+async function patchIds(repo: Repository, shas: string[]) {
+    const {out,truncated} = await read(repo.cwd,["diff-tree","--stdin","--patch","--diff-merges=first-parent","--no-ext-diff","--no-textconv"],{input:shas.join("\n") + "\n",limit:64 * 1024 * 1024});
+    const ids = truncated ? "" : await text(repo.cwd,["patch-id","--stable"],{input:out});
+    return new Map(ids.split("\n").filter(Boolean).map(entry => entry.split(" ").reverse() as [string,string]));
+}
+/**
+ * Between two commits Git does not record whether the first one of the list was applied. Another program may have done
+ * that, or committed something else. So this looks for its traces in the new commits, and says if they do not settle it.
+ */
+async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: string): Promise<"yes" | "no" | "unknown"> {
+    const from = moved && safe || began;
+    const [raw,moves] = await Promise.all([maybe(repo.cwd,["log","-z","--no-show-signature","--max-count=500","--format=%H%n%an%n%ae%n%at%n%s%n%B","HEAD",...(from ? ["--not",from] : []),"--"],{limit:32 * 1024 * 1024}),
+        maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=500","--format=%H %gs","HEAD","--"])]);
+    if (raw === undefined) return "unknown";
+    const made = raw.split("\0").filter(Boolean).map(entry => { const [id,name,email,at,subject,...body] = entry.split("\n"); return {id,author:[name,email,at].join("\n"),subject,body:body.join("\n")}; });
+    // Commits of the panel, with the commit whose conflict they settled.
+    const marked = new Map(moves?.split("\n").flatMap(entry => { const found = /^(\w+) .* \[ccc \w+ (\w+)\]/.exec(entry); return found ? [[found[1],found[2]] as const] : []; }));
+    const named = kind === "revert" ? "This reverts commit " + sha : "(cherry picked from commit " + sha + ")";
+    if (made.some(commit => marked.get(commit.id) === sha || commit.body.includes(named))) return "yes";
+    // A cherry-pick keeps the author and the time, also if its conflict was committed by hand.
+    const [wanted,...earlier] = kind === "revert" ? [] : (await text(repo.cwd,["log","-z","--no-show-signature","--max-count=100","--format=%an%n%ae%n%at%n%s",sha,"--"])).split("\0");
+    const [author,subject] = wanted ? [wanted.slice(0,wanted.lastIndexOf("\n")),wanted.slice(wanted.lastIndexOf("\n") + 1)] : [];
+    const like = made.filter(commit => commit.author === author && !marked.has(commit.id));
+    const same = like.filter(commit => commit.subject === subject).map(commit => commit.id);
+    // Commits of a script share their second, so a copy may also be that of one before it in the source.
+    const twins = earlier.filter(entry => entry.startsWith(author + "\n")), alone = !twins.includes(author + "\n" + subject);
+    if (moved) return alone && (twins.length ? same : like).length ? "yes" : "unknown";
+    if (!same.length) return like.some(commit => !earlier.includes(commit.author + "\n" + commit.subject)) ? "unknown" : "no";
+    const ids = await patchIds(repo,[sha,...same]), change = ids.get(sha);
+    return change !== undefined && same.some(id => ids.get(id) === change) ? "yes" : "unknown";
+}
+/** The next commit of a series between two of them. */
+export async function upcoming(repo: Repository, queue: Series) {
+    const first = await commitOf(repo,queue.todo[0]), done = first ? await handled(repo,queue,first) : "unknown", at = done === "yes" ? 1 : 0;
+    return {at,first,next:at ? queue.todo[1] && await commitOf(repo,queue.todo[1]) : first,unsure:done === "unknown"};
 }
 /** What Git itself has recorded as unfinished. Nothing about it is kept in this server. */
 export async function operation(repo: Repository, branch: string): Promise<Operation | undefined> {
@@ -122,8 +174,10 @@ export async function operation(repo: Repository, branch: string): Promise<Opera
         if (sha) return {kind,branch,other:sha,current:await commit(sha)};
     }
     // Between two commits only the list of the series is left, after a commit by hand or when the next one could not begin.
-    const left = await series(repo), name = left?.todo[left.moved ? 1 : 0], next = name && await commitOf(repo,name);
-    if (left) return {kind:left.kind,branch,waiting:true,...(next ? {other:next,current:await commit(next)} : {})};
+    const left = await series(repo);
+    if (!left) return undefined;
+    const {next,unsure} = await upcoming(repo,left);
+    return {kind:left.kind,branch,waiting:true,...(unsure ? {unsure} : {}),...(next ? {other:next,current:await commit(next)} : {})};
 }
 
 /** Adds what identifies the present content of each row. */

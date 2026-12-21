@@ -18,7 +18,7 @@
 - 편집, 코드, 가져오기 미리보기는 예시 데이터를 표시한다. 조회와 실행을 요청하지 않는다.
 - JSON에는 주석을 쓸 수 없고 같은 항목을 두 번 쓸 수 없다. 메모는 임의의 항목에 남긴다. 그대로 다시 쓸 수 없는 큰 숫자는 거절한다.
 - 저장하는 동안에도 편집할 수 있다. 그동안 바꾼 내용은 저장된 문서 위의 새 변경으로 남는다.
-- `web/dashboard/arrangement.ts`는 Dockview와 화면 배치 문서를 연결한다. 탭을 끌면 0.6초 뒤 저장하고, 문서를 바꾸면 화면에 적용한다. 다른 창이 배치를 먼저 바꿨거나 저장된 배치를 아직 읽지 못했으면 저장된 배치를 보여 주고 알린다. 그다음 변경부터 다시 저장한다. 다른 창이 이름처럼 배치가 아닌 항목만 바꿨으면 그 위에 사용자의 배치를 저장한다. 페이지 틀이 `connectArrangement`를 호출해야 화면에 적용된다.
+- `web/dashboard/arrangement.ts`는 Dockview와 화면 배치 문서를 연결한다. 탭을 끌면 0.6초 뒤 저장하고, 그 전에 페이지를 떠나면 바로 저장한다. 문서를 바꾸면 화면에 적용한다. 다른 창이 배치를 먼저 바꿨거나 저장된 배치를 아직 읽지 못했으면 저장된 배치를 보여 주고 알린다. 그다음 변경부터 다시 저장한다. 다른 창이 이름처럼 배치가 아닌 항목만 바꿨으면 그 위에 사용자의 배치를 저장한다. Extension을 끄면 그 패널은 화면에서 사라지지만 문서에는 이웃 패널 옆의 자리와 크기가 남고, 다시 켜면 `entries()`가 그 자리에 되돌린다. 좁은 창(패널 영역 680px 미만)은 모든 패널을 탭 하나로 묶는다. 넓은 배치는 문서 그대로 보관하고, 창 크기 때문에 바꾸지 않는다. 좁은 창에서 패널을 열거나 닫거나 배치를 초기화하면 보관한 배치를 고쳐 바로 저장한다. 새로 연 패널은 넓은 창에서 열릴 자리에 넣는다. 다른 창에서 바꾼 배치는 탭에도 반영한다. 화면 배치 편집기와 가져오기 미리보기는 실행 중인 Extension 패널의 이름을 `dashboardCatalog`의 `panels`에서 읽는다. 페이지 틀이 `connectArrangement`를 호출해야 화면에 적용된다.
 - 실행 버튼과 자동화 실행 위젯은 자동화 기능이 `rules`와 `runs`를 제공할 때만 추가할 수 있다.
 
 - Extension 위젯은 `<extension>/<id>`로 저장한다. `source.query`는 `extensionQuery`로 읽어 글자로만 표시하고, `source.page`는 격리된 프레임에 연다. 페이지는 `ccc.onRefresh` 안에서 `ccc.settings`를 읽어야 한다. 첫 실행 때는 설정이 아직 비어 있다.
@@ -74,6 +74,6 @@ PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-failures.m
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-page.mjs
 ```
 
-브라우저 검사는 임시 HOME의 실제 서버, 터미널, Git 폴더와 실제 Chromium을 사용한다. 페이지 틀, Claude CLI, Jira, 세션 200개는 대역이다. `dashboard-failures.mjs`는 실제 자동화와 Git 기능을 사용한다. `dashboard-panels.mjs`의 실행 버튼 검사는 응답 유실을 만들기 위해 대역을 쓴다. `dashboard-page.mjs`는 대역 없이 빌드한 페이지를 열어 Git 패널을 연 전후의 모양을 1440px과 700px에서 비교한다.
+브라우저 검사는 임시 HOME의 실제 서버, 터미널, Git 폴더와 실제 Chromium을 사용한다. 페이지 틀, Claude CLI, Jira, 세션 200개는 대역이다. `dashboard-failures.mjs`는 실제 자동화와 Git 기능을 사용한다. `dashboard-panels.mjs`의 실행 버튼 검사는 응답 유실을 만들기 위해 대역을 쓴다. `dashboard-page.mjs`는 대역 없이 빌드한 페이지를 열어 Git 패널을 연 전후의 모양을 1440px과 700px에서 비교한다. 이어서 창을 좁히거나 넓히고 좁은 창에서 새로고침해도 패널 크기와 변경이 남는지 확인한다.
 
 이 영역의 CSS 클래스는 모두 `dash-`로 시작한다. 한 페이지에 모든 패널의 스타일이 함께 있으므로 `web-styles.test.ts`가 두 영역이 같은 클래스를 정의하는지 검사한다. `div .bar`처럼 요소로만 감싼 클래스도 겹친 것으로 본다.

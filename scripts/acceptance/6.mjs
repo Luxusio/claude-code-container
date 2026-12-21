@@ -387,13 +387,13 @@ await sandbox(async t => {
                 await route.fetch(); await route.abort("connectionreset");
             });
             await commit("result.txt","AB-1 결과");
-            await sheet.getByText(/결과를 받지 못했습니다/).waitFor({timeout:15000});
+            await panel.getByText(/연결이 끊겼지만 커밋된 것을 확인했습니다/).waitFor({timeout:15000});
             await shot("11-commit-lost");
             await t.delay(1500);
             await page.unroute("**/api");
             assert.deepEqual([sent,count()],[1,1]);
-            await sheet.getByRole("button",{name:"닫기"}).click();
-            // What the user would press next finds nothing left to commit.
+            // What the user would press next finds nothing left to commit, and no message for it.
+            assert.deepEqual([await sheet.count(),await panel.locator(".git-commit textarea").inputValue()],[0,""]);
             assert(await panel.getByRole("button",{name:"커밋…"}).isDisabled(),"nothing is staged any more");
             await shot("12-commit-after");
             await history("AB-1 결과");

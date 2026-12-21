@@ -35,12 +35,12 @@ const wanted = (types, type) => types.some(t => t === type || t.endsWith(".*") &
 let after = 0, first = true;
 (async () => { for (;;) { try { const a = await app.request("eventList",{after,wait:first ? 0 : 20000}); after = a.sequence; if (!first) for (const {types,handle} of [...handlers]) { const own = a.events.filter(e => wanted(types,e.type)); if (a.gap || own.length) handle(own,a.gap); } first = false; } catch { await new Promise(n => setTimeout(n,500)); } } })();
 window.dock = async () => {
-    const [{createDockview,themeDark},{connectArrangement}] = await Promise.all([import("dockview-core"),import("./web/dashboard/arrangement")]);
+    const [{createDockview,themeDark},{connectArrangement},{fromDock,toDock}] = await Promise.all([import("dockview-core"),import("./web/dashboard/arrangement"),import("./src/dashboard/domain/index.js")]);
     const root = document.getElementById("panel"); root.replaceChildren(); root.style.width = "1200px";
     const titles = new Map([["session","세션"],["git","Git"],["terminal","터미널"]]); let quiet = false;
     const dock = createDockview(root,{theme:themeDark,createComponent:() => ({element:document.createElement("div"),init() {}})});
     dock.layout(1200,800);
-    const link = connectArrangement(app,{titles:() => titles,state:() => dock.toJSON(),size:() => ({width:1200,height:800}),apply(state) { quiet = true; dock.fromJSON(state); setTimeout(() => { quiet = false; }); }});
+    const link = connectArrangement(app,{titles:() => titles,state:() => fromDock(dock.toJSON()),apply(next) { quiet = true; dock.fromJSON(toDock(next,titles,1200,800)); setTimeout(() => { quiet = false; }); }});
     dock.onDidLayoutChange(() => { if (!quiet) link.changed(); });
     await link.load();
     window.theDock = dock;

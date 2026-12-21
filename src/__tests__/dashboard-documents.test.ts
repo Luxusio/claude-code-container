@@ -186,6 +186,13 @@ it("a query of an extension widget is never a request of the dashboard, and the 
     await expect(call("dashboardQuery",{query:"sessionStop"})).rejects.toThrow();
 });
 
+it("the editor of the arrangement hears about panels of running extensions only", async () => {
+    const panel = (id: string, revision?: string) => ({id:id + "/board",title:"판 " + id,place:"right",page:"index.html",extension:{id,version:"1",...(revision ? {revision} : {})}});
+    const {call} = feature({extensions:{registerBuiltin:() => () => {},list:(kind: string) => kind === "panels" ? [panel("acme","r1"),panel("pending")] : []} as never});
+    expect((await call("dashboardCatalog")).panels).toEqual([{id:"acme/board",title:"판 acme"}]);
+    expect((await feature().call("dashboardCatalog")).panels).toEqual([]);
+});
+
 it("a hostile file is refused with a short answer", async () => {
     const widgets = (n: number) => Array.from({length:n},(_,i) => ({id:"w" + i,type:"t",rect:[0,0,1,1]})), doc = (n: number) => ({schemaVersion:1,id:"d",columns:1,widgets:widgets(n)});
     expect(checkDashboard(doc(6300),known).map(p => p.path)).toEqual(["widgets"]);
