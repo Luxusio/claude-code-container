@@ -37,10 +37,16 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
                 const signal = last instanceof AbortSignal ? last : last && typeof last === "object" && (last as StepContext).signal instanceof AbortSignal ? (last as StepContext).signal : undefined;
                 // A step sees the settings of its extension. Values of the step itself win.
                 const sent = kind === "steps" ? args.map(a => a === last && signal ? {...last,settings:{...lifecycle.settings(extension,version.revision),...(last as StepContext).settings}} : a) : args;
-                return host.invoke({kind,id,method,args:sent,signal,timeout:timeouts[method],write:writes({kind,data},method)});
+                const write = writes({kind,data},method), answer = host.invoke({kind,id,method,args:sent,signal,timeout:timeouts[method],write});
+                // A write that finished without an answer is done. Whoever reads its result must not take it for a failure.
+                // A merge request has no such default: its address is the result.
+                return write && kind !== "repositoryProviders" ? answer.then(value => value && typeof value === "object" ? value : {}) : answer;
             }]));
         return {kind,id:extension + "/" + id,value:{...data,...functions,id:extension + "/" + id,extension:{id:extension,version:version.manifest.version,revision:version.revision}}};
     });
+    const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
+        // Reading it says what is wrong, for example that the folder is gone.
+        id => void renew(id,true).catch(() => undefined));
     const lifecycle: Lifecycle = createLifecycle({
         store:stateStore(),secrets,copies,parse,bind,report,now:Date.now,
         open(id,version,settings,hostEvents) {
@@ -52,9 +58,7 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
                 admit:items => admit(manifest,files,items),
                 call:(operation,input) => carryOut(manifest,operation,input)});
         },
-        follow:folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
-            // Reading it says what is wrong, for example that the folder is gone.
-            id => void renew(id,true).catch(() => undefined)),
+        follow:folders.follow,unfollow:folders.end,
         changed:id => events.publish({type:"extension.changed",data:{extension:id,running:registry.has(id)}}),
     },registry);
 
@@ -83,7 +87,8 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
     };
     const ended = new AbortController();
     const unsubscribe = events.subscribe(event => {
-        lifecycle.dispatch(event);
+        // The built-in listeners below hear it also while the state cannot be read.
+        try { lifecycle.dispatch(event); } catch (error) { report(error); }
         for (const listener of service.list("sessionListeners")) if (!listener.extension.revision && listener.events.includes(event.type))
             void Promise.resolve().then(() => listener.handle(event,ended.signal)).catch(report);
     });

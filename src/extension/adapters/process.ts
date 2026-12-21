@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ExtensionError, type Described } from "../domain/index.js";
+import type { Stored } from "../ports/index.js";
 import { fromExtension, lineLimit, lines, readContributions, type ToExtension } from "./protocol.js";
 
 /** The code of the extension threw it, so the outcome is known. */
@@ -32,7 +33,7 @@ export interface ProcessOptions {
     main: string;
     id: string;
     version: string;
-    settings: Record<string,unknown>;
+    settings: Stored;
     launcher?: Launcher;
     limits: Limits;
     admit(items: Described[]): Described[];
@@ -132,7 +133,7 @@ export function extensionProcess(options: ProcessOptions) {
                 pending.delete(message.n);
                 clearTimeout(call.late);
                 if (message.ok) call.resolve(message.value);
-                else call.reject(new AnsweredError(message.error?.code ?? "extension-error",message.error?.message ?? "알 수 없는 오류"));
+                else call.reject(new (message.finished ? ExtensionError : AnsweredError)(message.error?.code ?? "extension-error",message.error?.message ?? "알 수 없는 오류"));
                 break;
             }
             case "call": {
@@ -197,7 +198,7 @@ export function extensionProcess(options: ProcessOptions) {
             emitters.set(n,emit);
             return () => { if (emitters.delete(n)) send({t:"cancel",n}); };
         },
-        configure(settings: object) { send({t:"settings",settings}); },
+        configure(settings: Stored) { send({t:"settings",settings}); },
         busy:() => pending.size > 0 || answering > 0,
         async stop() {
             stopping = true;
