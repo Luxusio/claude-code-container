@@ -184,6 +184,32 @@ const steps = {
         console.log("  keyboard in 380 px, silent while hidden");
         await end("SIGTERM");
     },
+    async "remote, recovery, stash, recorded points"() {
+        const root = folder("remote/app"), bare = folder("remote/원본.git"), other = join(home,"remote/other"), git = gitIn(root), put = (n,v) => writeFileSync(join(root,n),v);
+        gitIn(bare)("init","-q","--bare"); git("init","-q"); git("remote","add","origin",bare); put("a.txt","1\n"); git("add","."); git("commit","-qm","첫 커밋");
+        await serve(root);
+        const project = (await api("projectList",{})).projects.find(p => p.checkouts[0].path === root).id;
+        const client = randomUUID(), session = await api("sessionStart",{project,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+        await open({project,session:session.id}); const press = async (button,name = button) => { await text(button).click(); await sheet().getByRole("button",{name,exact:true}).click(); await sheet().waitFor({state:"detached"}); };
+        await until(() => text("Push").isEnabled(),"remote known"); await text("Push").click(); await sheet().getByText("없음 (새 브랜치)").waitFor(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"});
+        assert.equal(gitIn(bare)("rev-parse","main"),git("rev-parse","HEAD")); await page.locator(".g-bar").getByText("↑0 ↓0").waitFor();
+        gitIn(home)("clone","-q",bare,other); const mate = gitIn(other); mate("commit","-q","--allow-empty","-m","동료 커밋"); mate("push","-q"); put("a.txt","2\n"); git("commit","-qam","내 커밋"); await page.locator(".g-bar").getByText("↑1 ↓0").waitFor();
+        await text("Pull").click(); await sheet().getByText("공통 조상").waitFor(); await sheet().locator("select").selectOption("rebase"); await sheet().getByText("다시 적용할 커밋 1").waitFor(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"});
+        await page.locator(".g-bar").getByText("↑1 ↓0").waitFor(); await press("Push"); assert.equal(gitIn(bare)("log","--format=%s","main"),"내 커밋\n동료 커밋\n첫 커밋");
+        git("commit","-q","--amend","-m","고친 커밋"); await page.locator(".g-bar").getByText("↑1 ↓1").waitFor(); await text("Push").click(); await sheet().getByText("사라지는 커밋 1").waitFor(); assert(await sheet().getByRole("button",{name:"Push",exact:true}).isDisabled()); await shot("push-rewrite");
+        await sheet().getByText(/이력을 다시 씁니다/).click(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"}); assert.equal(gitIn(bare)("log","-1","--format=%s","main"),"고친 커밋");
+        console.log("  pushed, pulled with rebase, rewrote the remote only after an extra confirmation");
+
+        git("commit","-q","--allow-empty","-m","사라질 커밋"); const lost = git("rev-parse","HEAD"); git("reset","-q","--hard","HEAD^"); await text("복구").click(); await page.locator(".g-card",{hasText:"어느 브랜치에도 없음"}).getByText("사라질 커밋",{exact:true}).waitFor(); await shot("recovery");
+        await page.locator(".g-card",{hasText:"어느 브랜치에도 없음"}).first().getByRole("button",{name:"새 브랜치로 되살리기"}).click(); await sheet().locator("input").first().fill("살린-브랜치"); await sheet().getByRole("button",{name:"만들기"}).click(); await sheet().waitFor({state:"detached"}); await until(() => git("branch","--list","살린-브랜치") !== "","branch"); assert.equal(git("rev-parse","살린-브랜치"),lost);
+        put("a.txt","보관\n"); await row("a.txt").waitFor(); await text("Stash…").click(); await sheet().locator("input").first().fill("잠깐"); await sheet().getByRole("button",{name:"Stash"}).click(); await sheet().waitFor({state:"detached"}); assert.equal(readFileSync(join(root,"a.txt"),"utf8"),"2\n");
+        await page.locator(".g-pad .g-line",{hasText:"잠깐"}).getByRole("button").click(); await page.getByRole("menuitem",{name:"적용 (stash는 유지)"}).click(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"}); assert.equal(readFileSync(join(root,"a.txt"),"utf8"),"보관\n");
+        await text("시점 기록").click(); await sheet().getByText("되돌릴 수 없습니다",{exact:false}).waitFor(); await sheet().locator("input").fill("수정 전"); await sheet().getByRole("button",{name:"기록"}).click();
+        await page.locator(".g-card",{hasText:"수정 전"}).getByText("커밋하지 않은 파일 1개 (복원 불가)").waitFor(); await shot("points");
+        await row("a.txt").first().click(); await text("나란히").click(); await page.locator(".g-code.split .plus",{hasText:"보관"}).waitFor(); await shot("split");
+        await api("sessionStop",{project,id:session.id,client}); await end("SIGTERM");
+        console.log("  lost commit back as a branch, stash kept and applied, point recorded, side by side");
+    },
     async "50000 commits: pages, stable lanes, scrolling, memory"() {
         const root = folder("large"), git = gitIn(root), total = 50000;
         git("init","-q");
@@ -228,6 +254,7 @@ try {
 } catch (error) { if (page) await shot("failure").catch(() => {}); console.error("FAIL",error.stack.replace(/\/[a-f0-9]{48}/g,"/[key]"),errors); process.exitCode = 1; }
 finally {
     await browser?.close(); front.close(); front.closeAllConnections();
+    try { process.kill(JSON.parse(readFileSync(join(home,".ccc/run/pty/owner.json"),"utf8")).identity.pid,"SIGTERM"); } catch { /* no terminal was started */ }
     if (server && server.child.exitCode === null && server.child.signalCode === null) server.child.kill("SIGKILL");
     rmSync(home,{recursive:true,force:true});
 }
