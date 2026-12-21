@@ -24,5 +24,5 @@ export const defaultDashboard: DashboardDocument = {schemaVersion:1,id:"default"
     {id:"usage",type:"ccc.usage",rect:[8,4,4,5]},
     {id:"changes",type:"ccc.changedRepositories",rect:[0,9,12,3]},
 ]};
-export const defaultLayout: LayoutDocument = {schemaVersion:1,id:"default",title:"기본 배치",sidebar:true,root:{split:"column",sizes:[3,1],children:[
-    {split:"row",sizes:[2,1],children:[{tabs:["dashboard"]},{tabs:["git"]}]},{tabs:["terminal"]}]}};
+/** The page opens other panels around the session when the user asks for them. */
+export const defaultLayout: LayoutDocument = {schemaVersion:1,id:"default",title:"기본 배치",root:{tabs:["session"]}};

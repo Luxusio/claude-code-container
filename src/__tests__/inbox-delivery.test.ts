@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
+import { nativeArguments } from "../agent/adapters/native.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createEvents } from "../server/application/events.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
@@ -173,4 +175,22 @@ it("finished jobs and lost sessions become one notice each, and a helper is show
     expect(host.registry.list().find(x => x.id === agent)).toMatchObject({subagents:[{id:"h1",type:"Explore",state:"running"}]});
     host.registry.subagent(agent,"h1","Explore","ended");
     expect(host.registry.list().find(x => x.id === agent)).toMatchObject({subagents:[{state:"ended"}]});
+});
+
+it.runIf(process.platform !== "win32")("the helper hook of Claude reports only what the CLI announced", async () => {
+    const host = coordinator(() => () => {});
+    await server(undefined,host);
+    host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
+    const agent = host.open("claude"), url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port;
+    const args = nativeArguments("claude",url), hooks = JSON.parse(args[args.indexOf("--settings") + 1]).hooks;
+    const run = (event: string, payload: object) => new Promise<string>((done,fail) => {
+        const child = execFile("/bin/sh",["-c",hooks[event][0].hooks[0].command],{env:{CCC_AGENT_KEY:agent.key,CCC_AGENT_URL:url}},(error,out) => error ? fail(error) : done(out));
+        child.stdin!.end(JSON.stringify({hook_event_name:event,...payload}));
+    });
+    // Without output the hook cannot influence the conversation.
+    expect(await run("SubagentStart",{agent_id:"a1",agent_type:"Explore",prompt:"SECRET"})).toBe("");
+    expect(host.registry.list()[0].subagents).toEqual([{id:"a1",type:"Explore",state:"running"}]);
+    await run("SubagentStop",{agent_id:"a1",agent_type:"Explore",last_assistant_message:"SECRET"});
+    expect(await run("SubagentStop",{unexpected:true})).toBe("");
+    expect(host.registry.list()[0].subagents).toEqual([{id:"a1",type:"Explore",state:"ended"}]);
 });

@@ -83,10 +83,13 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
             if (removed) changed(kind,id,0);
         },
         select(kind: Kind, id: string) {
-            store.update(content => {
-                if (!items(content,kind).some(i => i.id === id)) throw refuse("not-found","삭제된 화면입니다. 목록을 새로 고치세요.");
+            const revision = store.update(content => {
+                const item = items(content,kind).find(i => i.id === id);
+                if (!item) throw refuse("not-found","삭제된 화면입니다. 목록을 새로 고치세요.");
                 content.selected[kind] = id;
+                return item.revision;
             });
+            changed(kind,id,revision);
         },
         /** Only what the user saved. The built-in version belongs to each CCC. */
         saved(): Entry[] { const content = store.read(); return (["dashboard","layout"] as const).flatMap(kind => content[kind].map(({doc}) => ({kind,doc}))); },
