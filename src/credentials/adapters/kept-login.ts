@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, profileCodexDir } from "../../home-layout.js";
@@ -63,27 +63,30 @@ function decoded(file: CodexFile | undefined): Login | undefined {
 export const keptLogin = (profile: string) => decoded(read(keptFile(profile)));
 export const keptCodexFile = (profile: string) => read(keptFile(profile));
 
-/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. Never CCC's own copy. */
+/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. Never CCC's own copy.
+ *  Changes nothing, because it runs without the lock of the login. */
 export function mountedCodexFile(profile: string): CodexFile | undefined {
     const own = read(mountedFile(profile)), kept = own && read(keptFile(profile));
     if (!kept?.tokens?.refresh_token) return own;
     if (own?.tokens && !own.tokens.refresh_token) return undefined;
-    if (kept.tokens.refresh_token === own?.tokens?.refresh_token) {
-        // CCC ended between the two steps of a move.
-        rmSync(mountedFile(profile),{force:true});
-        return undefined;
-    }
-    return own;
+    // Another process is between the two steps of a move, or ended there.
+    return kept.tokens.refresh_token === own?.tokens?.refresh_token ? undefined : own;
 }
 export const mountedLogin = (profile: string) => decoded(mountedCodexFile(profile));
 
-/** Brings the copy in the profile up to date. A new sign-in there stays. An expired copy goes, so Codex asks for a sign-in. */
+/** The copy in the profile is not what it should be. */
+export function outdatedAccess(profile: string): boolean {
+    const kept = keptLogin(profile);
+    if (!kept || mountedCodexFile(profile)) return false;
+    return kept.expiresAt <= Date.now() ? existsSync(mountedFile(profile)) : JSON.stringify(read(mountedFile(profile))) !== kept.payload;
+}
+/** Brings that copy up to date. A new sign-in there stays. An expired copy goes, so Codex asks for a sign-in.
+ *  Call this only while holding the lock of the login. Otherwise it can replace a complete file that was just put back. */
 export function shareAccess(profile: string) {
     const kept = keptLogin(profile);
-    if (!kept || mountedCodexFile(profile)) return;
-    const file = mountedFile(profile);
-    if (kept.expiresAt <= Date.now()) rmSync(file,{force:true});
-    else if (JSON.stringify(read(file)) !== kept.payload) writeJsonFileAtomically(file,JSON.parse(kept.payload));
+    if (!kept || !outdatedAccess(profile)) return;
+    if (kept.expiresAt <= Date.now()) rmSync(mountedFile(profile),{force:true});
+    else writeJsonFileAtomically(mountedFile(profile),JSON.parse(kept.payload));
 }
 
 /** An access token lives for days. A container can write any date, and one far away would never be renewed. */
@@ -101,13 +104,21 @@ export function keepLogin(profile: string, identity: string) {
     }
     writeFileSync(join(keptDirectory(profile),"config.toml"),"cli_auth_credentials_store = \"file\"\n",{mode:0o600});
     writeJsonFileAtomically(keptFile(profile),{auth_mode:"chatgpt",tokens:{account_id,id_token,access_token,refresh_token},last_refresh:refreshed.toISOString()});
-    mountedCodexFile(profile);
     shareAccess(profile);
 }
-/** Puts the complete login back into the profile, as before it was connected. A later sign-in there is newer and stays. */
+/** What putting the login back does now. `newer`: the profile has a later sign-in to the same account, so the kept one goes.
+ *  `stays`: the profile has another sign-in. Nothing changes, because the kept file is the only one of its account. */
+export type Return = "returns" | "newer" | "stays";
+export function returnOf(profile: string): Return {
+    const own = mountedCodexFile(profile);
+    if (!own) return "returns";
+    return decoded(own)?.identity === keptLogin(profile)?.identity ? "newer" : "stays";
+}
+/** Puts the complete login back into the profile, as before it was connected. */
 export function returnLogin(profile: string) {
-    const kept = read(keptFile(profile));
-    if (kept && !mountedCodexFile(profile)) writeJsonFileAtomically(mountedFile(profile),kept);
+    const kept = read(keptFile(profile)), result = returnOf(profile);
+    if (kept && result === "stays") return;
+    if (kept && result === "returns") writeJsonFileAtomically(mountedFile(profile),kept);
     forgetLogin(profile);
 }
 export function forgetLogin(profile: string) { rmSync(keptDirectory(profile),{recursive:true,force:true}); }

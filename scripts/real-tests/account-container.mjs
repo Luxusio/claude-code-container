@@ -77,9 +77,10 @@ if (child) {
         console.log("ok killed session: its login is gone, the other session keeps its own");
 
         // The helper itself can be killed too. Docker then closes its input.
-        const helpers = execFileSync("ps",["-axo","pid=,command="],{encoding:"utf8"}).split("\n").filter(line => line.includes(b.folder) && line.includes("echo ready"));
+        // Numbers only: a full process listing can contain the environment of other programs.
+        const helpers = execFileSync("pgrep",["-f","echo ready.*" + b.folder],{encoding:"utf8"}).trim().split("\n");
         assert.equal(helpers.length,1);
-        process.kill(Number(helpers[0].trim().split(/\s+/)[0]),"SIGKILL");
+        process.kill(Number(helpers[0]),"SIGKILL");
         await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "");
         b.process.kill("SIGKILL");
         console.log("ok killed cleanup helper: the login is removed at once");

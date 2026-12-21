@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { withSharedMutationLock, withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { runDir } from "../../home-layout.js";
 import { needsLogin } from "../domain/session-account.js";
-import { codexLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, required, returnLogin, shareAccess, type Login } from "./kept-login.js";
+import { codexLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, outdatedAccess, required, returnLogin, returnOf, shareAccess, type Login } from "./kept-login.js";
 import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "./renewal.js";
 
 export { loginIdentity, type Login } from "./kept-login.js";
@@ -66,6 +66,20 @@ export async function readAntigravityUsage(host = nativeLoginHost()): Promise<un
     return JSON.parse(await run(host, binary, ["--no-server", "usage", "--json"]));
 }
 
+const claudeAccount = (home: string) => {
+    const data = JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).oauthAccount;
+    return loginIdentity(data.accountUuid, data.organizationUuid);
+};
+const codexFile = (home: string) => JSON.parse(readFileSync(join(home, ".codex/auth.json"), "utf8"));
+/** These make a CLI use something else than the login of this computer. */
+const redirected = { claude: /^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_(?:OAUTH|USE_)|CLAUDE_CONFIG_DIR$)/, codex: /^CODEX_(?:HOME|API_KEY|ACCESS_TOKEN)$/ };
+/** The account that a CLI started directly on this computer uses now. Reads no token from the Keychain. Undefined if CCC cannot tell. */
+export function computerAccount(tool: Tool, host = nativeLoginHost(), env: NodeJS.ProcessEnv = process.env): string | undefined {
+    if (tool === "agy" || Object.keys(env).some(name => env[name] && redirected[tool].test(name))) return undefined;
+    try { return tool === "claude" ? claudeAccount(host.home) : codexLogin(codexFile(host.home)).identity; }
+    catch { return undefined; }
+}
+
 export async function readLoginSnapshot(tool: Tool, source: string, host = nativeLoginHost()): Promise<Login> {
     if (source === "mac" && host.platform !== "darwin") throw new Error("No macOS login here");
     if (tool === "agy") {
@@ -81,20 +95,16 @@ export async function readLoginSnapshot(tool: Tool, source: string, host = nativ
     }
     if (tool === "claude") {
         if (source !== "mac") throw new Error("Unsupported login");
-        const account = () => {
-            const data = JSON.parse(readFileSync(join(host.home, ".claude.json"), "utf8")).oauthAccount;
-            return loginIdentity(data.accountUuid, data.organizationUuid);
-        };
-        const identity = account();
+        const identity = claudeAccount(host.home);
         const stored = await run(host, host.security, ["find-generic-password", "-s", "Claude Code-credentials", "-a", host.username, "-w"]);
         // The token and the account name live in two places. Refuse a pair read across a login change.
-        if (identity !== account()) throw new Error("Login changed while reading");
+        if (identity !== claudeAccount(host.home)) throw new Error("Login changed while reading");
         const { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } = JSON.parse(stored).claudeAiOauth;
         required(accessToken);
         if (!Number.isSafeInteger(expiresAt)) throw new Error("Claude expiration missing");
         return { identity, expiresAt, payload: JSON.stringify({ claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } }) };
     }
-    const file = source === "mac" ? JSON.parse(readFileSync(join(host.home, ".codex/auth.json"), "utf8")) : keptCodexFile(source) ?? mountedCodexFile(source);
+    const file = source === "mac" ? codexFile(host.home) : keptCodexFile(source) ?? mountedCodexFile(source);
     return codexLogin(file);
 }
 
@@ -105,6 +115,8 @@ const agyExpiryMargin = 5 * 60_000;
 const retryAfter = 30_000;
 /** Nobody waits longer. The CLI goes on, because stopping it could lose a used refresh token. */
 const patience = 20_000;
+/** A program that may never call Codex waits only this long for its copy. */
+const copyPatience = 2000;
 
 const renewals = () => join(runDir(), "logins");
 const lockFile = (tool: Tool, identity: string) => join(renewals(), tool + "-" + identity + ".lock");
@@ -131,11 +143,24 @@ function whileNotRenewed(identity: string, move: () => void) {
     }, { waitMs: 5000, staleMs: 120000 });
 }
 /** Moves the login of a profile to the host, unless a copy of it is being renewed right now. */
-export const takeLogin = (source: string, identity: string) => whileNotRenewed(identity, () => keepLogin(source, identity));
-/** The opposite. Nothing happens if CCC holds no login of this profile. */
+export function takeLogin(source: string, identity: string) {
+    const move = () => whileNotRenewed(identity, () => keepLogin(source, identity)), before = keptLogin(source)?.identity;
+    // A renewal of the login that was there before would write over the new one.
+    if (before && before !== identity) whileNotRenewed(before, move);
+    else move();
+}
+/** The opposite. Nothing happens if CCC holds no login of this profile, or the profile has a sign-in to another account. */
 export function giveLogin(source: string) {
     const kept = keptLogin(source);
-    if (kept) whileNotRenewed(kept.identity, () => returnLogin(source));
+    if (kept && returnOf(source) !== "stays") whileNotRenewed(kept.identity, () => returnLogin(source));
+}
+
+async function updateCopy(profile: string) {
+    const identity = keptLogin(profile)?.identity;
+    if (!identity || !outdatedAccess(profile)) return;
+    mkdirSync(renewals(), { recursive: true, mode: 0o700 });
+    await withSharedMutationLockAsync(lockFile("codex", identity),
+        () => { if (keptLogin(profile)?.identity === identity) shareAccess(profile); }, { waitMs: 1000, staleMs: 120000 });
 }
 
 /** What a plain session of this profile gets from the host. Undefined: its programs use the login in the profile folder. */
@@ -143,11 +168,17 @@ export async function plainLogin(profile: string, tool: string | undefined, args
     const kept = keptLogin(profile);
     if (!kept) return;
     if (tool === "codex") {
-        // Signing out ends the login itself, so the CLI needs the complete one.
-        if (args.includes("logout")) giveLogin(profile);
+        // Signing out ends the login itself, so the CLI needs the complete one. Another sign-in in the profile is what the CLI ends then.
+        if (args.includes("logout")) { if (!mountedCodexFile(profile)) giveLogin(profile); }
         else if (needsLogin(args) && !mountedCodexFile(profile)) return { tool: "codex" as const, identity: kept.identity, sources: [profile] };
-    // Codex may be called inside. Renews and updates the copy if necessary.
-    } else await readLogin("codex", kept.identity, [profile], host);
+    } else {
+        // Codex may be called inside. Renews and updates the copy if necessary. A slow renewal goes on without this start.
+        let timer: NodeJS.Timeout | undefined;
+        const late = await Promise.race([readLogin("codex", kept.identity, [profile], host).then(() => false, () => false),
+            new Promise<boolean>(done => { timer = setTimeout(done, copyPatience, true); })]);
+        clearTimeout(timer);
+        if (late) await updateCopy(profile).catch(() => { /* As after a failed renewal. */ });
+    }
     return undefined;
 }
 
@@ -207,7 +238,7 @@ export async function readLogin(tool: Tool, expected?: string, sources: readonly
         now = await current();
         if (!running) break;
     }
-    if (tool === "codex") for (const source of places) if (source !== "mac") try { shareAccess(source); } catch { /* Only programs inside other sessions miss it. */ }
+    if (tool === "codex") for (const source of places) if (source !== "mac") try { await updateCopy(source); } catch { /* Only programs inside other sessions miss it. */ }
     if (typeof now === "string") return {state:now};
     return works(now.login) ? {state:"ready",login:now.login} : {state:"expired",renewal};
 }

@@ -1,11 +1,12 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { keptDirectory } from "../credentials/adapters/kept-login.js";
-import { failedRenewal, giveLogin, loginIdentity, plainLogin, readLogin, readLoginSnapshot, takeLogin, type Tool } from "../credentials/adapters/login.js";
+import { keptDirectory, keptLogin, mountedLogin } from "../credentials/adapters/kept-login.js";
+import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
+import { computerAccount, failedRenewal, giveLogin, loginIdentity, plainLogin, readLogin, readLoginSnapshot, takeLogin, type Tool } from "../credentials/adapters/login.js";
 import { quota } from "../credentials/adapters/quota.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
 import { nativeTerminalHost } from "../terminal/adapters/node-pty.js";
@@ -190,6 +191,74 @@ it("gives the complete login back, also for a sign-out, but not during its renew
     await renewing;
     giveLogin("work");
     expect(inProfile("work")!.refresh_token).toBe("refresh-" + 3);
+});
+
+it("a sign-out of another sign-in in the profile leaves the connected login alone", async () => {
+    const identity = loginIdentity("A","A");
+    logins.codex("work","A",Date.now() + 3600_000);
+    takeLogin("work",identity);
+    logins.codex("work","B",Date.now() + 3600_000);
+    const own = inProfile("work");
+    expect(await plainLogin("work","codex",["logout"],logins.host)).toBeUndefined();
+    expect(inProfile("work")).toEqual(own);
+    // What the CLI does then.
+    rmSync(join(home,".ccc/profiles/work/codex/auth.json"));
+    expect(await plainLogin("work","codex",[],logins.host)).toMatchObject({identity});
+    expect(await readLogin("codex",identity,["work"],logins.host)).toMatchObject({state:"ready"});
+});
+
+it("a hanging renewal holds up no start of another program, and still ends in the copy", {timeout:40000}, async () => {
+    logins.slow(6000);
+    logins.codex("work","B",Date.now() - 1000);
+    takeLogin("work",loginIdentity("B","B"));
+    for (const tool of ["claude",undefined]) {
+        const started = Date.now();
+        await plainLogin("work",tool,[],logins.host);
+        expect(Date.now() - started).toBeLessThan(4500);
+        expect(inProfile("work")).toBeUndefined();
+    }
+    await vi.waitFor(() => expect(inProfile("work")).toMatchObject({refresh_token:""}),{timeout:20000});
+    expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
+});
+
+it("changes the profile's file only under the lock of the login, so a copy never replaces a login that was just put back", {timeout:20000}, async () => {
+    const identity = loginIdentity("B","B"), file = join(home,".ccc/profiles/work/codex/auth.json");
+    logins.codex("work","B",Date.now() + 3600_000);
+    takeLogin("work",identity);
+    // Between the two steps of a return: the complete file is back and the held one still there.
+    cpSync(join(keptDirectory("work"),"auth.json"),file);
+    const complete = readFileSync(file,"utf8");
+    await withSharedMutationLockAsync(join(home,".ccc/run/logins/codex-" + identity + ".lock"),async () => {
+        expect(mountedLogin("work")).toBeUndefined();
+        expect(await readLogin("codex",identity,["work"],logins.host)).toMatchObject({state:"ready"});
+        expect(readFileSync(file,"utf8")).toBe(complete);
+    },{staleMs:120000});
+    // CCC ended there. The login is still held, so the next reader leaves only access.
+    await readLogin("codex",identity,["work"],logins.host);
+    expect(inProfile("work")!.refresh_token).toBe("");
+});
+
+it("does not replace a held login while that is being renewed", {timeout:20000}, async () => {
+    logins.codex("work","A",soon()); logins.slow(1500);
+    takeLogin("work",loginIdentity("A","A"));
+    const renewing = readLogin("codex",loginIdentity("A","A"),["work"],logins.host);
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:10000,interval:10});
+    logins.codex("work","B",Date.now() + 3600_000);
+    expect(() => takeLogin("work",loginIdentity("B","B"))).toThrow("being renewed");
+    await renewing;
+    takeLogin("work",loginIdentity("B","B"));
+    expect(keptLogin("work")?.identity).toBe(loginIdentity("B","B"));
+});
+
+it("names the account of this computer only while its CLIs use that login", () => {
+    logins.claude("A",Date.now() + 3600_000); logins.codex("mac","B",Date.now() - 1000);
+    expect(computerAccount("claude",logins.host,{})).toBe(loginIdentity("A","org"));
+    expect(computerAccount("codex",logins.host,{ANTHROPIC_API_KEY:"x",CODEX_HOME:""})).toBe(loginIdentity("B","B"));
+    expect(computerAccount("claude",logins.host,{ANTHROPIC_API_KEY:"x"})).toBeUndefined();
+    expect(computerAccount("codex",logins.host,{CODEX_HOME:"/other"})).toBeUndefined();
+    expect(computerAccount("agy",logins.host,{})).toBeUndefined();
+    rmSync(join(home,".claude.json"));
+    expect(computerAccount("claude",logins.host,{})).toBeUndefined();
 });
 
 it("tries the next copy of an account when the first one cannot be renewed", {timeout:20000}, async () => {
