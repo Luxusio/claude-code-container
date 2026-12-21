@@ -31,7 +31,7 @@ Every refusal has the code `restart-needed` and asks for the restart. `requireHe
 
 If the process of a new owner ends without leaving an owner, the server starts it again, at most three times in all. It waits up to 45 seconds for one that still lives, because macOS examines a newly installed library when it is loaded first. The owner counts idle time from the moment it can be reached.
 
-The page keeps its address through `src/web`. If the port was taken meanwhile, the page explains how to get the new link.
+The next server takes the same port with a new private path. An open page finds it by itself through `src/web`, an old link does not. If the port was taken meanwhile, the page explains how to get the new link.
 
 An update is noticed by the identity of `package.json` and `dist/index.js`, not by the version alone, once two looks five seconds apart agree. If the files of the running version are put back, the notice in the Inbox is closed.
 

@@ -129,7 +129,10 @@ try {
     await shows("서버를 다시 시작했습니다.");
     assert(await line.evaluate(e => e.isConnected && e.textContent.includes("다시 시작했습니다")));
     await panel.getByText("9.0.2",{exact:true}).waitFor();
-    assert.equal(page.url().split("#")[0],url,"the open page finds the next server");
+    // Every server has a new private path. Only the open page learns it, over the kept port.
+    const next = page.url().split("#")[0];
+    assert(next !== url && new URL(next).origin === new URL(url).origin,"the open page finds the next server");
+    assert.equal(await page.evaluate(async address => (await fetch(address + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"projectList"})})).status,next),200);
     assert(alive(session.pid));
     assert.equal(await panel.locator(".sys-news:visible").count(),0);
     await shot("restarted");
