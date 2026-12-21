@@ -167,7 +167,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             e.settings.length ? settings(id,e.settings) : undefined,
             h("div",{className:"ext-row"},
                 e.source.type !== "file" && e.state !== "disabled" && h("button",{disabled:off || reading,onclick:() => void act(reload,"extensionReload",{extension:id})},e.source.type === "git" ? "업데이트 확인" : "다시 불러오기"),
-                (e.active || e.state === "disabled") && h("button",{disabled:off,onclick:() => void act(id,"extensionEnable",{extension:id,enabled:e.state !== "running"})},e.state === "running" ? "끄기" : "켜기"),
+                (e.active || e.state === "disabled" || (e.state === "failed" && e.versions.some(v => v.approved))) && h("button",{disabled:off,onclick:() => void act(id,"extensionEnable",{extension:id,enabled:e.state !== "running"})},e.state === "running" ? "끄기" : "켜기"),
                 h("button",{disabled:off,onclick:() => void remove()},"제거")),
             h("details",{},h("summary",{},"버전 " + e.versions.length + "개"),h("ul",{className:"ext-versions"},...versions)),
             e.output && h("details",{},h("summary",{},"출력"),h("pre",{},e.output)));

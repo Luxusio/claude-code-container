@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sandbox } from "../automation/adapters/sandbox.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
+import { encodePackage, readFolder } from "../extension/adapters/copies.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
@@ -75,6 +76,61 @@ it("an extension that ended asks for the restart instead of starting again and a
         expect((await ask()).value).toMatchObject({pid:expect.any(Number)});
     } finally { await s.feature.stop?.(); }
 },30000);
+
+const versioned = (version: string) => `export function activate(context) { context.register("queries",{id:"version",run:async () => ${JSON.stringify(version)}}); }`;
+it("a version confirmed before the restart runs after it",async () => {
+    const folder = join(home,"one"), answers = (s: ReturnType<typeof serverWith>, version: string) => until(async () => (await s.call("extensionQuery",{extension:"test.one",query:"version"})).value === version,version);
+    async function restart(s: ReturnType<typeof serverWith>) {
+        await s.feature.stop?.();
+        const next = serverWith();
+        await next.feature.start?.();
+        return next;
+    }
+    async function confirm(s: ReturnType<typeof serverWith>, version: string) {
+        const upload = randomUUID(), data = encodePackage((await readFolder(writeExtension(folder,versioned(version),{version}))).files);
+        await s.call("extensionUpload",{upload,index:0,data});
+        const {extensions:[{waiting}]} = await s.call("extensionInstallFile",{upload,name:"one.cccext"});
+        expect(await s.call("extensionApprove",{extension:"test.one",revision:waiting!.revision,permissions:[]})).toMatchObject({status:409,code:"restart-needed"});
+    }
+    let s = serverWith();
+    try {
+        guarded.refused = ["extension"];
+        await confirm(s,"1.0.0");
+        expect(await s.find("test.one")).toMatchObject({state:"failed",problem:{code:"restart-needed"}});
+        // This restart did not help yet, so the next one tries again.
+        guarded.asked = [];
+        s = await restart(s);
+        await until(() => guarded.asked.length,"another try");
+        guarded.refused = [];
+        s = await restart(s);
+        await answers(s,"1.0.0");
+        expect((await s.find("test.one")).problem).toBeUndefined();
+        // The same for a newer version of an extension that runs.
+        guarded.refused = ["extension"];
+        await confirm(s,"2.0.0");
+        await answers(s,"1.0.0");
+        guarded.refused = [];
+        s = await restart(s);
+        await answers(s,"2.0.0");
+        // Turned off meanwhile: it waits until the user turns it on.
+        guarded.refused = ["extension"];
+        await confirm(s,"3.0.0");
+        await s.call("extensionEnable",{extension:"test.one",enabled:false});
+        guarded.refused = [];
+        s = await restart(s);
+        expect((await s.find("test.one")).state).toBe("disabled");
+        await s.call("extensionEnable",{extension:"test.one",enabled:true});
+        await answers(s,"3.0.0");
+        // A return to an earlier version is the later decision.
+        guarded.refused = ["extension"];
+        await confirm(s,"4.0.0");
+        guarded.refused = [];
+        const old = (await s.find("test.one")).versions.find(v => v.version === "2.0.0")!;
+        await s.call("extensionRestore",{extension:"test.one",revision:old.revision});
+        s = await restart(s);
+        await answers(s,"2.0.0");
+    } finally { await s.feature.stop?.(); }
+},60000);
 
 it("the container process is not asked and nothing is recorded",async () => {
     mkdirSync(join(home,"app"));
