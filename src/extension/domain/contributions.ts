@@ -7,7 +7,7 @@ export interface Described { kind: Kind; id: string; data: Record<string,unknown
 /** Functions the host may call. The first list is required. */
 export const methods: Record<Kind,[required: string[], optional: string[]]> = {
     settings:[[],[]], widgets:[[],[]], panels:[[],[]],
-    steps:[["execute"],["preview","reconcile"]],
+    steps:[["execute"],["preview","reconcile","cancel"]],
     triggers:[["watch"],[]],
     issueTrackers:[["search","get"],[]],
     repositoryProviders:[["search"],["findMergeRequest","createMergeRequest"]],
