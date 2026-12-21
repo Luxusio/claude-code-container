@@ -19,6 +19,7 @@ const environment: Record<string,string> = {
     "source-missing":"CCC가 관리하는 원본 저장소가 없습니다. 저장소 화면에서 확인하세요.",
     "owner-absent":"터미널을 여는 프로그램이 시작되지 않았습니다.",
     undelivered:"터미널을 여는 프로그램에 연결할 수 없습니다.",
+    "history-full":"이 프로젝트의 세션 기록이 가득 찼습니다. 필요 없는 보관한 세션을 제거하면 시작합니다.",
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 쓰고 있습니다. 그 서버를 끝내세요.",
 };
 const text = (value: unknown) => typeof value === "string" ? value : undefined;

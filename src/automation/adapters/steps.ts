@@ -16,8 +16,12 @@ const projectOf = (context: StepContext) => {
 /** Steps that work in the project of their run. */
 export const inProject: ReadonlySet<string> = new Set(["session.start","repository.prepare","git.summary"]);
 
+const full: Record<string,string | undefined> = {
+    limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 종료하면 시작합니다.",
+    "history-full":"세션 기록이 가득 찼습니다. 필요 없는 보관한 세션을 제거하면 시작합니다.",
+};
 /** Steps that use other parts of CCC. They go through the same services as the page. */
-export function builtinSteps({projects,sessions,services}: FeatureContext): AutomationStep[] {
+export function builtinSteps({projects,sessions,services}: FeatureContext, now: () => number): AutomationStep[] {
     const result = (s: {id: string; project: string; refs: object}, input: Start) =>
         ({session:s.id,project:s.project,checkout:(s.refs as {cwdRef?: string}).cwdRef ?? "",runtime:input.runtime});
     const started = async (project: string, requestId: string) => (await sessions.list(project)).sessions.find(s => "requestId" in s && s.requestId === requestId);
@@ -103,7 +107,16 @@ export function builtinSteps({projects,sessions,services}: FeatureContext): Auto
         preview:summary,
         execute:async (value,context) => ({output:await summary(value,context)}),
     };
-    return [start,wait,prepare,git];
+    /** Nothing was started, and the user can make room at any time. */
+    const untilRoom: AutomationStep["execute"] = async (value,context) => {
+        try { return await start.execute(value,context); }
+        catch (error) {
+            const question = full[(error as {code?: string}).code ?? ""];
+            if (!question) throw error;
+            return {wait:{reason:"limit",key:"sessions:" + context.project,question,until:now() + 60000}};
+        }
+    };
+    return [{...start,execute:untilRoom},wait,prepare,git];
 }
 
 /** Same interface as the extension service, for a server without one. */

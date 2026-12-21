@@ -43,7 +43,7 @@ const triggers: TriggerInfo[] = [
 export function createAutomations(context: FeatureContext, now: () => number = Date.now, {maxQueued = 500,kept}: {maxQueued?: number; kept?: Kept} = {}) {
     const {services,events,report} = context;
     const registry = services.extensions ?? localRegistry();
-    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context)});
+    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context,now)});
 
     const extensionOf = (id: string) => registry.get("steps",id)?.extension.id;
     const settings = (operation: string) => { const extension = extensionOf(operation); return extension ? registry.settings(extension) : {}; };

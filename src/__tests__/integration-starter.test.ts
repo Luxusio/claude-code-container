@@ -97,6 +97,16 @@ it("does not lose a session that was opened without an answer", async () => {
     await w.starter.start("c1","AB-3");
     expect(await w.starter.dismiss(w.record(3)!.id)).toMatchObject({state:"dismissed"});
 });
+it("waits while the session history is full, and starts after the user made room", async () => {
+    const w = world();
+    w.open.mockRejectedValueOnce(refused("history-full"));
+    await w.offer([w.issue(1)]);
+    expect(w.record(1)).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining("보관한 세션을 제거")});
+    w.state.now += 61000;
+    await w.starter.pump();
+    await w.settled();
+    expect(w.record(1)).toMatchObject({state:"started"});
+});
 it("writes nothing any more once the server ends, so its successor continues with the same IDs", async () => {
     const w = world();
     w.issue(1);
