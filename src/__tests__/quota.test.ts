@@ -1,7 +1,25 @@
-import { expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { usageSummary } from "../../web/app/usage.js";
 import { windowsFrom } from "../credentials/adapters/quota-response.js";
 import type { Quota } from "../credentials/domain/quota.js";
-import { startInbox } from "../agent/presentation/inbox.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
+import { createPageFeature } from "../web/presentation/feature.js";
+
+let home: string;
+beforeEach(() => { home = mkdtempSync(join(tmpdir(),"ccc-quota-")); vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+
+function page(load: (providers?: ("claude" | "codex" | "agy")[]) => Promise<Quota[]>, services: Partial<FeatureContext["services"]> = {}, now = () => 1000) {
+    const project = randomUUID(), ids = Object.fromEntries(["claude","codex","antigravity","shell"].map(r => [r,randomUUID()]));
+    const sessions = {list:async () => ({sessions:Object.entries(ids).map(([runtime,id]) => ({id,refs:{runtime}}))})};
+    const actions = createPageFeature(load,now)({sessions,services} as unknown as FeatureContext).actions!;
+    const call = async (name: string, input: object): Promise<any> => actions[name].run(actions[name].input.parse(input) as never);
+    return {call,ids,usage:(runtime: string) => call("pageUsage",{project,session:ids[runtime]})};
+}
 
 it("keeps only measured remaining quota and converts local reset timestamps", () => {
     expect(windowsFrom("claude", {email:"private", five_hour:{ utilization:35, resets_at:"2026-12-21T08:27:53Z" },seven_day:{utilization:null}}))
@@ -14,55 +32,60 @@ it("keeps only measured remaining quota and converts local reset timestamps", ()
     expect(windowsFrom("claude",{seven_day:{utilization:110}})).toEqual([]);
 });
 
-it("limits session details and collection to the runtime, reusing cached profiles for local work", async () => {
+it("collects only the runtime of the session and never passes another account off as its own", async () => {
     const rows: Quota[] = [
-        {provider:"codex",profile:"missing",state:"login",windows:[]},
-        {provider:"codex",profile:"work",state:"ready",windows:[{label:"주간",remaining:0}]},
-        {provider:"agy",profile:"mac",state:"ready",windows:[{label:"Gemini 주간",remaining:31}]},
+        {provider:"codex",profile:"spare",state:"ready",windows:[{label:"주간",remaining:3}]},
+        {provider:"codex",profile:"work",state:"ready",windows:[{label:"5시간",remaining:80},{label:"주간",remaining:41}]},
+        {provider:"claude",profile:"mac",state:"login",windows:[]},
     ];
     const load = vi.fn(async () => rows);
-    const {server,url} = await startInbox(undefined, load);
-    try {
-        const usage = (provider: unknown) => fetch(url, {method:"POST", headers:{Origin:new URL(url).origin,"Content-Type":"application/json"},
-            body:JSON.stringify({action:"usage",provider})});
-        expect((await usage("constructor")).status).toBe(409);
-        expect(load).not.toHaveBeenCalled();
-        const codex = await (await usage("codex")).json();
-        expect(load).toHaveBeenNthCalledWith(1, ["codex"]);
-        expect(codex.summary).toContain("Codex · work · 주간 0% 남음");
-        expect(codex.html).toContain("로그인 확인 필요");
-        expect(codex.html).not.toContain("Antigravity");
-        const local = await (await usage("local")).json();
-        expect(load).toHaveBeenNthCalledWith(2, ["claude","agy"]);
-        expect(local.html).toContain("Codex");
-        expect(local.html).toContain("Antigravity");
-        const agy = await (await usage("antigravity")).json();
-        expect(agy.summary).toContain("Antigravity · mac · Gemini 주간 31% 남음");
-        expect(agy.html).not.toContain("Codex");
-        expect((await (await usage("claude")).json()).summary).toContain("계정 없음");
-        expect(load).toHaveBeenCalledTimes(2);
-    } finally {
-        server.close();
-    }
+    const unknown = page(load);
+    const usage = await unknown.usage("codex");
+    expect(load).toHaveBeenCalledExactlyOnceWith(["codex"]);
+    expect(usage.accounts.map((a: Quota) => a.profile)).toEqual(["spare","work"]);
+    expect(usage).not.toHaveProperty("own");
+    expect(usageSummary(usage)).toBe("Codex · 사용 중인 계정 미확인");
+    await expect(unknown.usage("shell")).rejects.toMatchObject({code:"unsupported"});
+
+    const accountOf = () => ({account:"work",label:"회사",runtime:"codex"});
+    const known = page(load,{accounts:{accountOf,profiles:() => [],capacity:vi.fn()}});
+    expect(usageSummary(await known.usage("codex"))).toBe("Codex · 회사 · 주간 41% 남음");
+    // Its account is known, but only other accounts could be read.
+    const other = page(async () => rows.slice(0,1),{accounts:{accountOf,profiles:() => [],capacity:vi.fn()}});
+    expect(usageSummary(await other.usage("codex"))).toBe("Codex · 회사 · 잔여량 미제공");
 });
 
-it("requires a private loopback route, caches concurrent reads and distinguishes failure", async () => {
-    const load = vi.fn(async () => [{profile:"<script>",provider:"claude" as const,state:"failed" as const,windows:[]}]);
-    const {server,url} = await startInbox(undefined, load);
-    try {
-        expect((await fetch(new URL("/",url))).status).toBe(404);
-        expect((await fetch(url,{headers:{Origin:"https://example.com"}})).status).toBe(404);
-        expect(load).not.toHaveBeenCalled();
-        expect((await fetch(url)).status).toBe(200);
-        expect(load).not.toHaveBeenCalled();
-        const usage = () => fetch(url, {method:"POST", headers:{Origin:new URL(url).origin, "Content-Type":"application/json"},
-            body:JSON.stringify({action:"usage"})});
-        const [a,b] = await Promise.all([usage(),usage()]);
-        expect(a.headers.get("cache-control")).toBe("no-store");
-        expect(await a.text()).toContain("조회 실패");
-        expect(await b.text()).not.toContain("<script>");
-        expect(load).toHaveBeenCalledOnce();
-    } finally {
-        server.close();
+it("shares one read for a minute and tries again after a failure", async () => {
+    let time = 0;
+    const load = vi.fn(async (): Promise<Quota[]> => [{provider:"agy",profile:"mac",state:"ready",windows:[]}]);
+    const {usage} = page(load,{},() => time);
+    await Promise.all([usage("antigravity"),usage("antigravity")]);
+    expect(load).toHaveBeenCalledOnce();
+    time = 60001;
+    load.mockRejectedValueOnce(new Error("offline"));
+    await expect(usage("antigravity")).rejects.toThrow();
+    expect((await usage("antigravity")).accounts).toHaveLength(1);
+    expect(load).toHaveBeenCalledTimes(3);
+});
+
+it("previews settings without writing and rejects stale or untrusted changes", async () => {
+    const config = join(home,".ccc","config.json"), read = () => JSON.parse(readFileSync(config,"utf8"));
+    mkdirSync(join(home,".ccc"));
+    const original = {defaultTool:"claude",remote:{token:"keep private"},custom:7};
+    writeFileSync(config,JSON.stringify(original));
+    const {call} = page(async () => []);
+    const current = await call("pageSettings",{});
+    expect(current).toEqual({version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}});
+    const candidate = {...current,defaultTool:"codex"};
+    expect(await call("pageSettingsPreview",{candidate})).toEqual({current,incoming:candidate});
+    for (const attrs of [{remote:{}},{inbox:{refreshSeconds:0}},{usage:{token:"private"}},{version:2}]) {
+        await expect(call("pageSettingsPreview",{candidate:{...candidate,...attrs}})).rejects.toMatchObject({code:"invalid"});
+        await expect(call("pageSettingsApply",{candidate:{...candidate,...attrs},expected:current})).rejects.toMatchObject({code:"invalid"});
     }
+    await expect(call("pageSettingsApply",{candidate})).rejects.toThrow();
+    expect(read()).toEqual(original);
+    expect(await call("pageSettingsApply",{candidate,expected:current})).toEqual(candidate);
+    await expect(call("pageSettingsApply",{candidate:current,expected:current})).rejects.toMatchObject({code:"changed"});
+    expect(read()).toEqual({...original,defaultTool:"codex",inbox:current.inbox,usage:current.usage});
+    expect(await call("pageOptions",{})).toMatchObject({defaultTool:"codex",profiles:[{id:"default",name:"default"}]});
 });

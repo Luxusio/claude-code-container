@@ -1,0 +1,212 @@
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import "./terminal.css";
+import type { App, RequestError } from "../app/contract";
+import { h } from "../app/dom";
+import { createInput, droppedPath, type InputProblem } from "./input";
+
+export interface TerminalTarget { project: string; id: string }
+type State = "running" | "exited" | "lost" | "unknown";
+interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number}; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
+export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean; note: string }
+export interface TerminalPorts {
+    request: App["request"];
+    image(project: string, session: string, image: Blob): Promise<{path: string}>;
+    /** One page load holds the input right under this ID. */
+    client: string;
+    ended(): void;
+}
+const problems: Record<InputProblem,string> = {
+    undelivered:"마지막 입력이 전달되지 않았습니다. 화면을 확인한 뒤 다시 입력하세요.",
+    unknown:"마지막 입력이 전달되었는지 확인하는 중입니다. 자동으로 다시 보내지 않습니다.",
+    "too-large":"입력이 너무 큽니다. 나눠서 붙여넣으세요.",
+    offline:"연결이 끊겨 입력을 보내지 않았습니다.",
+    image:"이미지를 전달하지 못했습니다.",
+};
+const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
+
+/** One terminal on screen. It can be hidden, moved and removed without touching the process. */
+export function openTerminal(target: TerminalTarget, ports: TerminalPorts, interactive: boolean) {
+    const root = h("div",{class:"term-screen",hidden:true});
+    const term = new Terminal({allowProposedApi:false,disableStdin:true,scrollback:5000,cursorBlink:true,convertEol:!interactive,
+        fontFamily:'"SFMono-Regular", Menlo, Consolas, monospace',fontSize:13,lineHeight:1.2,
+        theme:{background:"#171719",foreground:"#dedee3",cursor:"#eeeeef",selectionBackground:"#495367"}});
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    const listeners = new Set<() => void>();
+    let status: TerminalStatus = {state:"connecting",owner:false,connected:true,note:""};
+    let visible = false, disposed = false, opened = false, reading = false, drained = false, replaying = true;
+    let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
+    const {project,id} = target, holder = {project,id,client:ports.client};
+
+    function tell(change: Partial<TerminalStatus>) {
+        const next = {...status,...change};
+        if (JSON.stringify(next) === JSON.stringify(status)) return;
+        status = next;
+        // Switching this off would drop a syllable that is still being composed, so change it only when needed.
+        const locked = !status.owner || status.state !== "running";
+        if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
+        root.classList.toggle("fixed",!status.owner);
+        for (const listener of [...listeners]) listener();
+    }
+    const input = createInput({
+        send:(data,lease,sequence) => ports.request("sessionInput",{...holder,data,lease,sequence}),
+        image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
+        // Programs collect a paste for a moment. Two images in one collection would become one text.
+        settle:() => wait(400),
+        problem:(kind,error) => tell({note:problems[kind] + (kind === "image" && error instanceof Error ? " " + error.message : "")}),
+        ask:() => { abort?.abort(); schedule(0); },
+    });
+    term.onData(data => {
+        // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
+        if (replaying || !status.owner) return;
+        if (status.note) tell({note:""});
+        input.push(data);
+    });
+    root.addEventListener("paste",event => {
+        const images = Array.from(event.clipboardData?.files ?? []).filter(f => f.type.startsWith("image/"));
+        if (!images.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!status.owner || status.state !== "running") return tell({note:"입력권이 있는 실행 중인 세션에만 붙여넣을 수 있습니다."});
+        for (const image of images) input.push(image);
+    },true);
+
+    // Leaving the terminal completes an open syllable. xterm reads it a moment later, but empties
+    // its input field at once. Put the text back until it was read.
+    let completed = false;
+    root.addEventListener("compositionend",() => { completed = true; setTimeout(() => { completed = false; },0); },true);
+    root.addEventListener("blur",event => {
+        const field = event.target as HTMLTextAreaElement, {value} = field;
+        if (!completed || !value) return;
+        field.addEventListener("focusout",() => { field.value = value; setTimeout(() => { if (document.activeElement !== field) field.value = ""; },0); },{once:true});
+    },true);
+
+    const shown = () => visible && !disposed && !document.hidden && root.clientHeight > 0 && root.clientWidth > 0;
+    function fitted() {
+        const size = fit.proposeDimensions();
+        if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return undefined;
+        return {cols:Math.max(2,Math.min(500,size.cols)),rows:Math.max(2,Math.min(250,size.rows))};
+    }
+    async function resize() {
+        const lease = input.lease();
+        if (!shown() || resizing || !status.owner || status.state !== "running" || lease === undefined) return;
+        const size = fitted();
+        if (!size) return;
+        if (term.cols !== size.cols || term.rows !== size.rows) term.resize(size.cols,size.rows);
+        const key = lease + ":" + size.cols + "x" + size.rows;
+        if (key === sentSize) return;
+        resizing = true;
+        try { await ports.request("sessionResize",{...holder,...size,lease}); sentSize = key; }
+        catch { /* The next read reports who holds the terminal now. */ }
+        finally { resizing = false; }
+    }
+    function schedule(delay: number) {
+        clearTimeout(timer);
+        if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
+    }
+    const write = (data: string) => new Promise<void>(done => term.write(data,done));
+    async function read() {
+        if (reading || drained || !shown()) return;
+        reading = true;
+        let delay = 0;
+        const mark = input.mark(), own = abort = new AbortController();
+        try {
+            const focused = document.hasFocus();
+            // Ask again at once while it is not known who may type.
+            const settled = status.state !== "connecting" && status.connected && (!status.owner || input.lease() !== undefined);
+            const output = await ports.request<Output>("sessionRead",{...holder,after:cursor,wait:focused && settled ? 5000 : 0},own.signal);
+            if (disposed) return;
+            // An answer from before a claim or a failed input says nothing about the input right now.
+            const current = mark === input.mark();
+            if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
+            else input.revoke(mark);
+            tell({connected:true,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            if (!status.owner && (term.cols !== output.cols || term.rows !== output.rows)) term.resize(output.cols,output.rows);
+            if (output.gap) {
+                const lost = output.missing ? output.missing.to - output.missing.from : 0;
+                const range = lost > 0 ? "출력 " + lost.toLocaleString("ko-KR") + "자(" + output.missing!.from.toLocaleString("ko-KR") + "–" + output.missing!.to.toLocaleString("ko-KR") + ")가 보관 한도를 넘어 빠졌습니다"
+                    : "이전 출력은 이 화면에만 남아 있습니다";
+                // Styles set by the missing part must not colour what follows.
+                await write("\x1b[!p\x1b[0m\r\n\x1b[33m── " + range + " ──\x1b[0m\r\n");
+                root.dataset.missing = String(lost);
+                tell({note:range + "."});
+            }
+            if (output.data) await write(output.data);
+            cursor = output.cursor;
+            if (output.data.length < 60000) replaying = false;
+            if (output.exited) {
+                drained = true;
+                input.revoke(input.mark());
+                tell({state:output.state === "running" ? "exited" : output.state});
+                ports.ended();
+                return;
+            }
+            void resize();
+            if (!output.data && !focused) delay = 1000;
+            else if (!output.data) delay = 40;
+        } catch (error) {
+            if (disposed || own.signal.aborted) return;
+            const {code} = error as RequestError;
+            if (code === "not-found" || code === "owner-absent") {
+                drained = true;
+                input.revoke(input.mark());
+                tell({state:code === "not-found" ? "gone" : "lost",owner:false});
+                ports.ended();
+                return;
+            }
+            tell({connected:false});
+            delay = 1500;
+        } finally {
+            reading = false;
+            if (abort === own) abort = undefined;
+            if (!disposed) schedule(delay);
+        }
+    }
+    function wake() {
+        cancelAnimationFrame(frame);
+        clearTimeout(timer);
+        if (!shown()) return abort?.abort();
+        if (!opened) { term.open(root); opened = true; }
+        void resize();
+        void read();
+    }
+    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(wake); });
+    observer.observe(root);
+    return {
+        root, target,
+        status: () => status,
+        onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+        setVisible(next: boolean) { visible = next; root.hidden = !next; wake(); },
+        wake,
+        focus() { if (opened) term.focus(); },
+        async claim() {
+            const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
+            input.claimed(lease);
+            tell({owner:true,note:""});
+            void resize();
+            term.focus();
+        },
+        /** Claims first, so stopping also works from a window that only watches. */
+        async stop() {
+            const lease = status.owner && input.lease() !== undefined ? input.lease()! : (await ports.request<{lease: number}>("sessionClaim",holder)).lease;
+            await ports.request("sessionStop",{...holder,lease});
+        },
+        /** What the session list knows, for example after the process that held the terminal died. */
+        known(state: State) { if (status.state === "connecting" || drained || state === "lost" || state === "unknown") tell({state}); },
+        /** Input or images that still have to be sent. */
+        busy: () => input.busy(),
+        dispose() {
+            disposed = true;
+            clearTimeout(timer);
+            cancelAnimationFrame(frame);
+            abort?.abort();
+            observer.disconnect();
+            listeners.clear();
+            term.dispose();
+            root.remove();
+        },
+    };
+}
+export type TerminalView = ReturnType<typeof openTerminal>;

@@ -1,0 +1,116 @@
+import type { Connection } from "./connection";
+import type { Scope } from "./contract";
+import type { Events } from "./events";
+import { treeRows } from "./tree";
+
+export interface Checkout { id: string; path: string; state: "ready" | "missing" | "replaced" }
+export interface Project { id: string; name: string; archived: boolean; checkouts: Checkout[] }
+export interface Session {
+    id: string;
+    project: string;
+    source: "ccc" | "external";
+    title: string;
+    mode?: "pty" | "pipe";
+    state: "running" | "exited" | "lost" | "unknown";
+    exitCode?: number;
+    completed?: boolean;
+    createdAt?: number;
+    parent?: string;
+    refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; parent?: string};
+    agent?: {phase: string; queued: number; lost: number};
+}
+export type View = {page: string} | {project: string; session?: string};
+export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; refreshSeconds: number }
+
+const parse = (hash: string): View => {
+    const [kind,a,b] = hash.replace(/^#/,"").split("/").map(decodeURIComponent);
+    return kind === "p" && a ? {project:a,...(b ? {session:b} : {})} : {page:kind === "v" && a ? a : "inbox"};
+};
+const format = (view: View) => "page" in view ? "#v/" + encodeURIComponent(view.page) : "#p/" + view.project + (view.session ? "/" + view.session : "");
+
+/** Projects, sessions and what the user looks at. Panels keep everything else themselves. */
+export function createStore(connection: Connection, events: Events, failed: (error: unknown) => void) {
+    const listeners = new Set<() => void>();
+    const sessions = new Map<string,Session[]>();
+    const loading = new Map<string,{again: boolean; task: Promise<void>}>();
+    let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0;
+    let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",refreshSeconds:10};
+
+    function changed() {
+        const now = JSON.stringify([projects,[...sessions],view,loaded,visits]);
+        if (now === last) return;
+        last = now;
+        for (const listener of [...listeners]) listener();
+    }
+    /** One request per subject at a time. A change during a request is read once more afterwards. */
+    function once(key: string, read: () => Promise<void>): Promise<void> {
+        const current = loading.get(key);
+        if (current) { current.again = true; return current.task; }
+        const entry = {again:false,task:Promise.resolve()};
+        entry.task = (async () => {
+            try { do { entry.again = false; await read(); } while (entry.again); }
+            catch (error) { failed(error); }
+            finally { loading.delete(key); }
+        })();
+        loading.set(key,entry);
+        return entry.task;
+    }
+    const loadSessions = (project: string) => once(project,async () => {
+        const answer = await connection.request<{sessions: Session[]}>("sessionList",{project});
+        sessions.set(project,answer.sessions);
+        changed();
+    });
+    const load = () => once("",async () => {
+        projects = (await connection.request<{projects: Project[]}>("projectList",{archived:true})).projects;
+        for (const id of sessions.keys()) if (!projects.some(p => p.id === id)) sessions.delete(id);
+        await Promise.all(projects.filter(p => !p.archived || ("project" in view && view.project === p.id)).map(p => loadSessions(p.id)));
+        loaded = true;
+        changed();
+    });
+    events.on(["session.*","project.*"],(list,gap) => {
+        if (gap || list.some(e => e.type.startsWith("project."))) return void load();
+        for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
+    });
+    window.addEventListener("hashchange",() => { view = parse(location.hash); changed(); });
+    let timer = 0;
+    function poll() {
+        clearTimeout(timer);
+        // Sessions opened in another terminal report no event to this server.
+        timer = window.setTimeout(() => { if (!document.hidden && connection.online()) void load(); poll(); },options.refreshSeconds * 1000);
+    }
+    return {
+        on(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+        load, loadSessions,
+        async loadOptions() { options = await connection.request<Options>("pageOptions"); poll(); return options; },
+        options: () => options,
+        ready: () => loaded,
+        view: () => view,
+        /** Counts choices of the user. Choosing the same session again moves the focus there. */
+        visits: () => visits,
+        projects: () => projects,
+        project: (id?: string) => projects.find(p => p.id === id),
+        sessions: (project: string) => sessions.get(project) ?? [],
+        session: (project?: string, id?: string) => project && id ? sessions.get(project)?.find(s => s.id === id) : undefined,
+        rows: (project: string) => treeRows(sessions.get(project) ?? []),
+        /** What a panel of the current view works on. */
+        scope(): Scope {
+            if ("page" in view) return {};
+            const {project,session} = view, refs = sessions.get(project)?.find(s => s.id === session)?.refs;
+            const checkout = refs?.cwdRef ?? projects.find(p => p.id === project)?.checkouts[0]?.id;
+            return {project,...(checkout ? {checkout} : {}),...(session ? {session} : {})};
+        },
+        show(next: View) {
+            visits++;
+            if (format(next) === format(view)) return changed();
+            view = next;
+            history.pushState(null,"",format(view));
+            changed();
+        },
+        add(session: Session) {
+            const list = sessions.get(session.project) ?? [];
+            if (!list.some(s => s.id === session.id)) sessions.set(session.project,[...list,{...session,source:"ccc",parent:session.refs.parent}]);
+            changed();
+        },
+    };
+}
+export type Store = ReturnType<typeof createStore>;

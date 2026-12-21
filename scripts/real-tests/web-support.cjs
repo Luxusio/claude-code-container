@@ -1,0 +1,107 @@
+// Shared by the web checks: a real server, terminal owner and shells of a built checkout in a temporary
+// HOME, and a real Chromium. PW points to playwright-core, BIN to Chromium. No user files, logins or CLIs.
+const { chromium } = require(process.env.PW || "playwright-core");
+const { spawn } = require("node:child_process");
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { once } = require("node:events");
+const { setTimeout: delay } = require("node:timers/promises");
+
+const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
+async function until(check, what, timeout = 10000) {
+    for (const end = Date.now() + timeout; Date.now() < end; await delay(30)) { const value = await check(); if (value) return value; }
+    throw new Error("Timed out: " + what);
+}
+const hide = text => String(text).replace(/http:\/\/127\.0\.0\.1:\d+\/\w+/g,"[page]");
+
+async function sandbox(run) {
+    // A Unix socket path is limited to about 100 bytes.
+    const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), bin = join(home,"bin");
+    mkdirSync(bin);
+    const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0"};
+    const servers = new Set(), browsers = new Set();
+    const problems = [];
+    let last;
+    const t = {
+        home, problems, until, delay,
+        folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
+        program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + source); chmodSync(join(bin,name),0o755); },
+        ownerPid() { const file = join(home,".ccc/run/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
+        async serve(cwd) {
+            const child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env,stdio:["ignore","pipe","pipe"]});
+            servers.add(child);
+            let text = "";
+            for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
+            const url = await until(() => { if (child.exitCode !== null) throw new Error("Server failed: " + text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },"server");
+            const api = async (action, params = {}) => {
+                const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
+                const value = await response.json();
+                if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
+                return value;
+            };
+            return {url,api,async end(signal) { const closed = once(child,"exit"); child.kill(signal); await closed; }};
+        },
+        async browser() {
+            // launchServer gives the process, so the check can kill it like a crash.
+            const server = await chromium.launchServer({executablePath:process.env.BIN,headless:true});
+            browsers.add(server);
+            const browser = await chromium.connect(server.wsEndpoint());
+            return {browser,kill:() => server.kill()};
+        },
+        async page(context, url) {
+            const page = last = await context.newPage();
+            page.setDefaultTimeout(6000);
+            const calls = [];
+            page.on("pageerror",error => problems.push(error.stack));
+            page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_EMPTY|ERR_SOCKET|status of 409|ERR_INCOMPLETE|Failed to fetch/.test(m.text())) problems.push(m.text()); });
+            page.on("request",r => { if (r.method() === "POST") { let action = ""; try { action = r.postDataJSON()?.action; } catch { /* image */ } calls.push(action || new URL(r.url()).pathname.replace(/\/[a-f0-9]{48}/,"")); } });
+            await page.goto(url);
+            await page.locator(".dot.running").first().waitFor();
+            return Object.assign(page,{calls,cdp:await context.newCDPSession(page)});
+        },
+        /** Chromium without a window cannot be covered by another one, so say it to the page. */
+        hidden: (page, value) => page.evaluate(v => {
+            Object.defineProperty(document,"hidden",{configurable:true,get:() => v});
+            document.dispatchEvent(new Event("visibilitychange"));
+        },value),
+        async heap(page) { await page.cdp.send("HeapProfiler.collectGarbage"); return (await page.cdp.send("Runtime.getHeapUsage")).usedSize / 1048576; },
+        transfer: page => page.evaluate(() => performance.getEntriesByType("navigation").concat(performance.getEntriesByType("resource").filter(e => /\.(js|css)$/.test(e.name))).reduce((n,e) => n + e.encodedBodySize,0)),
+        /** Chooses the only runtime these checks may start. */
+        async start(page, project, runtime = "shell") {
+            await page.locator(".project").filter({hasText:project}).getByLabel(project + "에 새 세션").click();
+            await page.locator("dialog select[name=runtime]").selectOption(runtime);
+            await page.locator("dialog button[type=submit]").click();
+            await page.locator("dialog").waitFor({state:"detached"});
+            await page.locator(center + " .stage[data-owner=true]").waitFor();
+        },
+        async claim(page, where) {
+            await page.locator(where + " [data-action=claim]").click();
+            await page.locator(where + " .stage[data-owner=true]").waitFor();
+        },
+        async compose(page, steps) {
+            for (const text of steps) await page.cdp.send("Input.imeSetComposition",{text,selectionStart:text.length,selectionEnd:text.length});
+        },
+        commit: (page, text) => page.cdp.send("Input.insertText",{text}),
+        async line(page, text) { await page.keyboard.insertText(text); await page.keyboard.press("Enter"); },
+        /** Text on screen, without the padding of the terminal. */
+        screen: (page, where = center) => page.evaluate(selector => [...document.querySelectorAll(selector + " .term-screen:not([hidden]) .xterm-rows > div")].map(r => r.textContent.replaceAll("\u00a0"," ").trimEnd()).join("\n"),where),
+        content: name => { try { return readFileSync(join(home,name),"utf8"); } catch { return undefined; } },
+    };
+    t.sees = (page, text, where) => until(async () => (await t.screen(page,where)).includes(text),"screen shows " + text);
+    try {
+        await run(t);
+        if (problems.length) throw new Error("Page problems:\n" + problems.join("\n"));
+    } catch (error) {
+        console.error(hide(error.stack),hide(problems.join("\n")));
+        if (last && process.env.CCC_WEB_TEST_ARTIFACTS) await last.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,"failed.png")}).catch(() => undefined);
+        process.exitCode = 1;
+    } finally {
+        for (const server of browsers) await server.kill().catch(() => undefined);
+        for (const child of servers) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        const pid = t.ownerPid();
+        if (pid && alive(pid)) { process.kill(pid,"SIGTERM"); await until(() => !alive(pid),"owner exit").catch(() => process.kill(pid,"SIGKILL")); }
+        rmSync(home,{recursive:true,force:true});
+    }
+}
+const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
+module.exports = {sandbox,center,below,alive};

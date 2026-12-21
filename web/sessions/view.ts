@@ -1,0 +1,106 @@
+import type { App, PanelModule, Scope } from "../app/contract";
+import { field, form } from "../app/dialogs";
+import { folderName, h, iconButton } from "../app/dom";
+import { runtimes, sessionState } from "../app/labels";
+import { page } from "../app/page";
+import type { Project, Session } from "../app/store";
+import { createSurface } from "../terminal/surface";
+import { connectFolder } from "./create";
+import { stopSession } from "./stop";
+import "./view.css";
+
+const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
+
+function overview(app: App, project: Project) {
+    const {store} = page();
+    const run = async (action: string, params: object) => {
+        try { await app.request(action,{project:project.id,...params}); await store.load(); }
+        catch (error) { app.say((error as Error).message,"error"); }
+    };
+    const rename = async () => {
+        const name = h("input",{type:"text",required:true,maxLength:200,value:project.name});
+        await form({title:"프로젝트 이름",action:"저장",body:[field("이름",name)],async submit() { await app.request("projectRename",{project:project.id,name:name.value}); await store.load(); }});
+    };
+    const archive = async () => {
+        if (!project.archived && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
+        await run("projectArchive",{archived:!project.archived});
+    };
+    return h("div",{class:"overview"},h("h1",{},project.name),
+        h("div",{class:"line"},!project.archived && h("button",{type:"button",class:"primary",data:{action:"new-session"},onclick:() => page().newSession(project.id)},"새 세션"),
+            h("button",{type:"button",class:"plain",onclick:() => void rename()},"이름 변경"),h("button",{type:"button",class:"plain",onclick:() => void archive()},project.archived ? "복원" : "보관")),
+        h("h2",{},"작업 사본"),...project.checkouts.map(c => h("div",{class:"checkout"},h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
+            c.state !== "ready" && h("button",{type:"button",class:"plain",onclick:() => void connectFolder(app,project,c.id)},"새 위치 연결"),
+            project.checkouts.length > 1 && h("button",{type:"button",class:"plain",onclick:async () => {
+                if (await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"})) await run("checkoutDisconnect",{checkout:c.id});
+            }},"연결 해제"))),
+        h("button",{type:"button",class:"plain",onclick:() => void connectFolder(app,project)},"＋ 폴더 연결"));
+}
+
+/** The middle of the session screen: the terminal of a session, or the overview of a project. */
+export const mount: PanelModule["mount"] = (root,app,first) => {
+    let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1;
+    const {store} = page();
+    const surface = createSurface(app);
+    const bar = h("div",{class:"bar"}), body = h("div",{class:"session-info",hidden:true});
+    const terminal = h("div",{class:"term"},bar,body,...surface.nodes);
+    const project = h("div",{class:"project-view",hidden:true});
+    root.append(terminal,project);
+
+    async function complete(s: Session, completed: boolean) {
+        try { await app.request("sessionComplete",{project:s.project,id:s.id,completed}); }
+        catch (error) { app.say((error as Error).message,"error"); }
+        await store.loadSessions(s.project);
+    }
+    function sessionBar(s: Session, p?: Project) {
+        const {tone,label} = sessionState(s), checkout = p?.checkouts.find(c => c.id === s.refs.cwdRef);
+        const own = s.source === "ccc", ended = s.state !== "running";
+        const place = s.refs.environment === "docker" ? "Docker" : "이 컴퓨터 · 사용자 권한 전체";
+        bar.replaceChildren(h("i",{class:"dot " + tone}),h("b",{data:{state:s.state}},label),
+            own ? h("span",{class:"badge " + (s.refs.environment ?? ""),title:s.refs.environment === "docker" ? "프로젝트의 컨테이너에서 실행" : "이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."},place) : "",
+            own && s.refs.profile !== "default" ? h("span",{class:"badge"},s.refs.profile) : "",checkout ? h("span",{class:"quiet clip grow",title:checkout.path},folderName(checkout.path)) : h("span",{class:"grow"}),
+            ...(own ? [ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
+                h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
+                h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},ended ? "제거" : "종료")]
+                .filter(b => b !== false) : []),
+            iconButton("terminal","셸 열기",() => page().open("terminal")));
+    }
+    function draw() {
+        if (!visible) return;
+        const p = store.project(scope.project), s = store.session(scope.project,scope.session);
+        const state = JSON.stringify([scope,p,s]);
+        const changed = state !== drawn;
+        drawn = state;
+        const id = s ? s.id : scope.session ? "missing" : "";
+        const chosen = id !== shown || visit !== store.visits();
+        shown = id;
+        visit = store.visits();
+        terminal.hidden = !scope.session;
+        project.hidden = !!scope.session;
+        if (!scope.session) {
+            surface.show(undefined);
+            if (changed) project.replaceChildren(p ? overview(app,p) : h("p",{class:"empty"},"이 프로젝트를 찾을 수 없습니다."));
+            return;
+        }
+        if (!s) {
+            surface.show(undefined);
+            bar.replaceChildren();
+            body.hidden = false;
+            body.replaceChildren(h("p",{class:"empty"},"이 세션은 목록에 없습니다. 종료 후 제거되었습니다."));
+            return;
+        }
+        if (changed) sessionBar(s,p);
+        body.hidden = s.source === "ccc";
+        if (s.source === "external") {
+            surface.show(undefined);
+            if (changed) body.replaceChildren(h("div",{class:"empty"},h("h2",{},runtimes[s.refs.runtime] ?? s.refs.runtime),
+                h("p",{},sessionState(s).tone === "running" ? "사용자의 터미널에서 직접 연 세션입니다. 화면과 입력은 그 터미널에 있습니다." : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다."),
+                h("p",{class:"quiet"},"세션 ID " + s.id)));
+        } else surface.show(s,chosen);
+    }
+    const off = store.on(draw);
+    return {
+        setVisible(next) { visible = next; surface.setVisible(next); if (next) draw(); },
+        setScope(next) { scope = next; draw(); },
+        dispose() { off(); surface.dispose(); },
+    };
+};

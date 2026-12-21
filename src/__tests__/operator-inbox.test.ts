@@ -4,15 +4,15 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { coordinator } from "../agent/adapters/server.js";
-import { inboxSource, startInbox } from "../agent/presentation/inbox.js";
+import { inboxRequests, inboxSource } from "../agent/presentation/inbox.js";
 import { portableSettings } from "../home/presentation/settings.js";
 
-it("aggregates two coordinators over private loopback, excludes agent keys and rejects cross-origin writes", async () => {
+it("aggregates the notices of two coordinators without their keys and refuses unknown targets", async () => {
     const dir = mkdtempSync(join(tmpdir(),"inbox-"));
     const hosts = [1,2].map(() => coordinator((_key,_provider,_task,done) => {
         done(true,"<img src=x>"); return () => {};
     }));
-    const {server,url}=await startInbox(inboxSource(dir));
+    const call = inboxRequests(inboxSource(dir)) as (action: string, params: Record<string,unknown>) => Promise<any>;
     try {
         for (const [index,h] of hosts.entries()) {
             h.server.listen(0,"127.0.0.1");
@@ -24,21 +24,17 @@ it("aggregates two coordinators over private loopback, excludes agent keys and r
             await fetch("http://127.0.0.1:"+port+"/spawn",{method:"POST",headers:{Authorization:"Bearer "+h.admin},
                 body:JSON.stringify({provider:"claude",text:"job"})});
         }
-        const origin=new URL(url).origin;
-        const call=(data:object,from=origin)=>fetch(url,{method:"POST",headers:{Origin:from,"Content-Type":"application/json"},body:JSON.stringify(data)});
-        expect((await fetch(origin)).status).toEqual(404);
-        expect((await fetch(url)).headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
-        const snapshot=await (await call({action:"list"})).json();
+        const snapshot=await call("list",{});
         expect(snapshot.projects).toBe(2);
         expect(snapshot.rows).toHaveLength(2);
         for(const host of hosts) expect(JSON.stringify(snapshot)).not.toContain(host.admin);
         const {key,id,session}=snapshot.rows[0];
-        expect((await call({key,id,action:"read"},"http://example.org")).status).toBe(403);
-        expect((await call({key:"../file",id,action:"read"})).status).toBe(409);
-        expect(await (await call({key,id,action:"read"})).json()).toEqual({status:"read"});
-        expect(await (await call({key,id:session,action:"result"})).json()).toMatchObject({result:"<img src=x>"});
+        await expect(call("read",{key:"../file",id})).rejects.toThrow();
+        await expect(call("terminalList",{key,id})).rejects.toThrow();
+        expect(await call("read",{key,id})).toEqual({status:"read"});
+        expect(await call("result",{key,id:session})).toMatchObject({result:"<img src=x>"});
     } finally {
-        server.close(); hosts.forEach(h=>h.shutdown()); rmSync(dir,{recursive:true,force:true});
+        hosts.forEach(h=>h.shutdown()); rmSync(dir,{recursive:true,force:true});
     }
 });
 

@@ -143,19 +143,20 @@ const replacement = () => sandbox("two same-named projects, three shells, server
     }
     console.log("  shells",shells.map(s => s.pid).join(" "),"kept across SIGTERM and SIGKILL of the server");
 
-    // The page of the new server uses the existing requests on the same terminals.
-    const page = await server.page("terminalList");
+    // Another page of the new server works on the same terminals.
+    const page = await server.api("sessionList",{project:project(roots[0])});
     assert.deepEqual(page.sessions.map(s => s.pid).sort(),shells.filter(s => s.request.project === project(roots[0])).map(s => s.pid).sort());
     const other = randomUUID();
-    await server.page("terminalClaim",{id:a.target.id,client:other});
+    const claimed = {...a.target,client:other};
+    await server.api("sessionClaim",claimed);
     assert.equal((await server.post("/api","sessionInput",{...a.target,data:"x"})).value.code,"not-owner");
-    await server.page("terminalResize",{id:a.target.id,client:other,cols:120,rows:40});
-    await server.page("terminalInput",{id:a.target.id,client:other,data:"\x03"});
-    await server.page("terminalInput",{id:a.target.id,client:other,data:"echo pid=$$ $(stty size); pwd\r"});
+    await server.api("sessionResize",{...claimed,cols:120,rows:40});
+    await server.api("sessionInput",{...claimed,data:"\x03"});
+    await server.api("sessionInput",{...claimed,data:"echo pid=$$ $(stty size); pwd\r"});
     assert((await read(server,a.target,`pid=${a.pid} 40 120`)).output.includes(roots[0]));
 
     // Ending one session, archiving a project and stopping the server are separate things.
-    await server.page("terminalStop",{id:a.target.id,client:other});
+    await server.api("sessionStop",{...claimed});
     await until(() => !alive(a.pid),"explicit stop");
     await server.api("projectArchive",{project:c.target.project,archived:true});
     assert.equal((await server.post("/api","sessionStart",{...c.request,requestId:randomUUID()})).value.code,"archived");
