@@ -12,6 +12,9 @@ export interface CreatePermission {
 }
 export const maximumDepth = 3;
 export const maximumChildren = 8;
+/** Sessions that one session may start within `startWindow`. */
+export const maximumStarts = 10;
+export const startWindow = 60000;
 
 /** A session starts with its own environment only: leaving a container needs the user's consent. */
 export const initialPermission = (environment?: string): CreatePermission =>

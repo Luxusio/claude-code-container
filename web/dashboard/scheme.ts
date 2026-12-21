@@ -1,0 +1,76 @@
+import { movePanel, panelsOf, removePanel, type LayoutDocument, type LayoutNode, type Side } from "../../src/dashboard/domain/index.js";
+import { panels } from "../app/panels";
+import { h } from "./dom";
+
+const own = new Map([["session","세션"],["files","파일"],["editor","에디터"],["terminal","터미널"]]);
+/** Panels a screen layout can hold here. */
+export const panelTitles = () => new Map([...own,...panels.filter(p => p.entry === "session" || p.place !== "settings").map(p => [p.id,p.title] as const)]);
+
+type Split = Extract<LayoutNode,{split: string}>;
+/** The whole screen as a drawing. Panels are dragged between groups, or to an edge to split a group. */
+export function createScheme(titles: ReadonlyMap<string,string>, change?: (next: LayoutDocument) => void) {
+    const root = h("div",{class:"g-scheme"}), status = h("div",{class:"g-hidden",attrs:{"aria-live":"polite"}});
+    let doc: LayoutDocument;
+    const title = (id: string) => titles.get(id) ?? id;
+    const groups = () => [...root.querySelectorAll<HTMLElement>(".g-group")];
+    const path = (group: HTMLElement) => group.dataset.path ? group.dataset.path.split(".").map(Number) : [];
+    function apply(next: LayoutNode, panel: string, text: string) {
+        if (JSON.stringify(next) === JSON.stringify(doc.root)) return;
+        change?.({...doc,root:next});
+        status.textContent = title(panel) + " " + text;
+        root.querySelector<HTMLElement>('.g-chip[data-panel="' + CSS.escape(panel) + '"]')?.focus();
+    }
+    function side(group: HTMLElement, x: number, y: number): Side {
+        const r = group.getBoundingClientRect(), near: [number, Side][] = [[(x - r.left) / r.width,"left"],[(r.right - x) / r.width,"right"],[(y - r.top) / r.height,"above"],[(r.bottom - y) / r.height,"below"]];
+        const [distance,edge] = near.sort((a,b) => a[0] - b[0])[0];
+        return distance < .22 ? edge : "center";
+    }
+    function follow(event: PointerEvent, panel: string) {
+        if (event.button || !change) return;
+        event.preventDefault();
+        const chip = event.currentTarget as HTMLElement, life = new AbortController(), {signal} = life;
+        let target: {group: HTMLElement; side: Side} | undefined;
+        chip.focus();
+        chip.setPointerCapture(event.pointerId);
+        const clear = () => { for (const g of groups()) delete g.dataset.drop; };
+        const end = () => { life.abort(); clear(); };
+        chip.addEventListener("pointermove",e => {
+            clear();
+            const group = groups().find(g => { const r = g.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+            target = group && Math.hypot(e.clientX - event.clientX,e.clientY - event.clientY) > 5 ? {group,side:side(group,e.clientX,e.clientY)} : undefined;
+            if (target) target.group.dataset.drop = target.side;
+        },{signal});
+        chip.addEventListener("pointerup",() => { end(); if (target) apply(movePanel(doc.root,panel,path(target.group),target.side),panel,"옮겼습니다."); },{signal});
+        for (const name of ["pointercancel","lostpointercapture"] as const) chip.addEventListener(name,end,{signal});
+        window.addEventListener("keydown",e => { if (e.key === "Escape") end(); },{signal});
+    }
+    function keys(event: KeyboardEvent, panel: string) {
+        if (!change) return;
+        const sides: Record<string,Side> = {ArrowLeft:"left",ArrowRight:"right",ArrowUp:"above",ArrowDown:"below"}, all = groups();
+        const here = all.findIndex(g => g.contains(event.currentTarget as Node));
+        if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); return apply(removePanel(doc.root,panel),panel,"뺐습니다."); }
+        if (!sides[event.key]) return;
+        event.preventDefault();
+        if (event.shiftKey) return apply(movePanel(doc.root,panel,path(all[here]),sides[event.key]),panel,"나누었습니다.");
+        const next = all[here + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1)];
+        if (next) apply(movePanel(doc.root,panel,path(next),"center"),panel,"옮겼습니다.");
+    }
+    function draw(node: LayoutNode, at: number[], size: number): HTMLElement {
+        let element: HTMLElement;
+        if ("tabs" in node) element = h("div",{class:"g-group",data:{path:at.join(".")},attrs:{role:"group","aria-label":"탭 묶음"}},...(node.tabs as string[]).map(id => {
+            const chip = h("button",{type:"button",class:"g-chip" + (titles.has(id) ? "" : " missing"),data:{panel:id},disabled:!change,title:titles.has(id) ? "" : "이 컴퓨터에 없는 패널입니다. 자리는 보관합니다.",
+                attrs:{"aria-description":"화살표로 다른 묶음에 이동, Shift와 화살표로 화면 나누기, Delete로 빼기"}},title(id));
+            chip.addEventListener("pointerdown",event => follow(event,id));
+            chip.addEventListener("keydown",event => keys(event,id));
+            return chip;
+        }));
+        else {
+            const {split,children,sizes} = node as Split;
+            element = h("div",{class:"g-split",data:{split}},...children.map((c,i) => draw(c,[...at,i],sizes?.[i] ?? 1)));
+        }
+        element.style.flex = size + " 1 0";
+        return element;
+    }
+    return {element:root,status,draw(next: LayoutDocument) { doc = next; root.replaceChildren(draw(next.root,[],1)); },
+        missing: () => [...titles].filter(([id]) => !panelsOf(doc.root).includes(id))};
+}

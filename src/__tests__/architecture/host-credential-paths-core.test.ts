@@ -30,6 +30,14 @@ function fixture() {
     return { trace, state, ports, api, mount };
 }
 describe("complete host credential operations", () => {
+    it("uses the profile's own folder only where a separate profile names one", () => {
+        const f = fixture();
+        const api = createHostCredentialPaths({...f.ports, separateProfilePath: (dir, profile) => profile === "work" && dir === ".agents" ? "/profiles/work/.agents" : undefined}, packages);
+        const mount = (hostDir: string) => ({hostDir, containerDir: "/home/ccc/" + hostDir});
+        expect(api.resolveCredentialHostPath(mount(".agents"), "work")).toBe("/profiles/work/.agents");
+        expect(api.resolveCredentialHostPath(mount(".agents"), "other")).toBe("/host/.agents");
+        expect(api.resolveCredentialHostPath(mount(".config/opencode"), "work")).toBe("/host/.config/opencode");
+    });
     it("constructs without observing any port or mount", () => {
         const f = fixture();
         expect(f.trace).toEqual([]);

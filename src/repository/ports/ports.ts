@@ -1,0 +1,99 @@
+import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
+
+export interface Status {
+    head?: string;
+    branch?: string;
+    upstream?: string;
+    ahead?: number;
+    behind?: number;
+    changes: number;
+    /** Changes other than files that are merely absent. */
+    edits: number;
+}
+export interface Leftovers {
+    unpushed: number;
+    commits: {sha: string; subject: string}[];
+    ignored: string[];
+    submodules: boolean;
+    submoduleWork: string[];
+    /** Edited files that Git was told to skip. */
+    hidden: number;
+    /** Repositories in ignored directories that hold work of their own. */
+    nested: string[];
+}
+/** Real Git state. Nothing here repairs links, prunes registrations, touches the folder of a user or runs a program that a repository names. */
+export interface Git {
+    link(path: string): GitLink;
+    /** The working tree that this folder without a Git marker lies in. */
+    enclosing(path: string): string | undefined;
+    status(path: string): Promise<Status>;
+    /** Submodules without files, as Git leaves them in a new worktree. */
+    emptySubmodules(path: string): Promise<number>;
+    operation(directory: string): string | undefined;
+    locked(directory: string): boolean;
+    /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
+    leftovers(path: string, branch?: string): Promise<Leftovers>;
+    /** Files that are not part of `start`. Also answers for a checkout that broke off. */
+    strangers(path: string, start: string): Promise<string[]>;
+    contains(path: string, commit: string): Promise<boolean>;
+    /** Clones into a new folder. Answers `false` for the branch if the remote has no commits. */
+    clone(url: string, directory: string): Promise<{defaultBranch?: string}>;
+    origin(common: string): Promise<{url?: string; defaultBranch?: string}>;
+    /** Fetches from this address, whatever the settings of the repository say now. */
+    refresh(common: string, url: string): Promise<{defaultBranch?: string}>;
+    /** Every ref or commit that a name can stand for. */
+    candidates(common: string, name: string): Promise<Base[]>;
+    /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */
+    followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
+    ancestor(common: string, older: string, newer: string): Promise<boolean>;
+    worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    createBranch(common: string, name: string, start: string): Promise<void>;
+    follow(common: string, name: string, upstream: string): Promise<void>;
+    /** Only if the branch still points at `at`. */
+    deleteBranch(common: string, name: string, at: string): Promise<boolean>;
+    addWorktree(common: string, path: string, branch: string): Promise<void>;
+    /** `false` until the files of a new worktree are complete. */
+    complete(directory: string): Promise<boolean>;
+    fill(path: string, branch: string): Promise<void>;
+    removeWorktree(common: string, path: string, force: boolean): Promise<void>;
+}
+export interface Places {
+    exists(path: string): boolean;
+    canonical(path: string): string;
+    identity(path: string): FolderIdentity | undefined;
+    /** Whether `path` lies below `folder`. Not true for the folder itself. */
+    below(folder: string, path: string): boolean;
+    /** Folder for a new worktree, beside its source. */
+    beside(common: string, branch: string): string;
+    branchName(name: string): string;
+    /** Where a managed original lives. One place per repository. */
+    original(key: string, name: string): string;
+    /** Runs `fill` on a new folder and moves the finished result into place. Removes what earlier attempts left. */
+    publish<T>(directory: string, fill: (partial: string) => Promise<T>): Promise<T>;
+    digest(text: string): string;
+}
+export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
+export interface ProjectView { id: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+export interface Registry {
+    list(archived?: boolean): ProjectView[];
+    connect(project: string, path: string): ProjectView;
+    relink(project: string, checkout: string, path: string): ProjectView;
+    disconnect(project: string, checkout: string): ProjectView;
+}
+export interface Ports {
+    git: Git;
+    places: Places;
+    store: Store;
+    projects: Registry;
+    /** Exclusive across processes, by name. */
+    exclusive<T>(name: string, work: () => Promise<T>): Promise<T>;
+    /** The lock that every CCC change of this shared Git directory takes, also from the Git panel. */
+    guard<T>(common: string, work: () => Promise<T>): Promise<T>;
+    operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
+    /** Checkout IDs of sessions that may still run. */
+    busy(project: string): Promise<string[]>;
+    /** Sessions of the ccc command and running containers that use this folder. */
+    outsideUsers(path: string): Promise<number>;
+    changed(project: string): void;
+    clock: {id(): string; now(): number};
+}

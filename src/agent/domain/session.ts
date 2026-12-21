@@ -28,9 +28,11 @@ export interface Session {
     create?: CreatePermission;
     environment?: string;
     result?: string;
+    /** `result` is the confirmed final answer and not the reason why there is none. In memory only. */
+    answered?: boolean;
     /** In memory only. */
     subagents?: Subagent[];
-    /** Runs one task and ends. Otherwise it is a terminal the user can open. */
+    /** Runs one task and ends, in a process of the terminal owner. Otherwise it is a terminal the user can open. */
     job?: boolean;
     /** Lets a repeated request find its child instead of starting another. */
     request?: {id: string; meaning: string};
@@ -38,7 +40,7 @@ export interface Session {
     lost?: number;
 }
 /** What survives a server. Task and result texts are left out on purpose. */
-export type SavedSession = Omit<Session, "result" | "subagents">;
+export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;
 
 /** Reasons a request of an agent or the page was refused. The message tells an agent what to do. */
 export class AgentError extends Error {

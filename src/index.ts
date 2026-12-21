@@ -2,9 +2,13 @@
 
 import { createHash } from "node:crypto";
 import { reserveAccount } from "./credentials/adapters/account-routing.js";
-import { readMacLogin } from "./credentials/adapters/mac-login.js";
-import { sessionPool } from "./credentials/domain/session-account.js";
+import { readLogin } from "./credentials/adapters/login.js";
+import { forgetProfile } from "./account/adapters/forget.js";
+import { hostLoginOf } from "./credentials/adapters/kept-login.js";
+import { ownLogin, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
+import { preparedContainerPorts } from "./environment/composition/prepared-container.js";
+import { preparedContainerVariable } from "./environment/domain/environment.js";
 import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
 import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./container/composition/container-exec.js";
@@ -204,7 +208,7 @@ export function containerReplacementBlockReason(
 
 
 // === Helpers ===
-function ensureDirs(profile?: string): void {
+export function ensureDirs(profile?: string): void {
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     const claudeDir = getClaudeDir(profile);
     // A new default-profile folder is marked as the no-profile account (home-layout.ts).
@@ -362,18 +366,34 @@ export async function ensureMiseConfig(projectPath: string): Promise<void> {
     return miseConfigSetup.ensure(projectPath);
 }
 
-const containerExec = createContainerExec(createNativeContainerExecPorts({
+const containerExecPorts = createNativeContainerExecPorts({
     ensureDirectories: ensureDirs,
     ensureProjectTools: ensureMiseConfig,
     assetDirectory: __dirname,
     trustedCliPath: __filename,
-}));
+});
+const containerExec = createContainerExec(containerExecPorts);
 
 async function exec(projectPath: string, cmd: string[], options: ContainerExecOptions = {}, profile?: string): Promise<void> {
     const invocation = getRuntimeInvocation();
-    const selection = options.tool && cmd !== options.tool.updateCommand
+    // The CCC server starts agents only in the container that the user prepared.
+    const prepared = process.env[preparedContainerVariable];
+    delete process.env[preparedContainerVariable];
+    // The CCC server already chose and counts the account of this session.
+    const given = process.env[sessionAccountVariable];
+    delete process.env[sessionAccountVariable];
+    const chosen = given === ownLogin ? undefined : parseSessionAccount(given);
+    if (chosen) {
+        if (options.tool?.name !== chosen.tool) throw new Error("The chosen account belongs to another CLI. Start the session again.");
+        options.macLogin = { ...chosen, shared: true, profile };
+        options.routed = true;
+    }
+    const selection = given === undefined && options.tool && cmd !== options.tool.updateCommand
         ? sessionPool(options.tool.name, cmd.slice(1), process.env) : undefined;
-    const lease = selection && reserveAccount(selection.tool, selection.pool, () => readMacLogin(selection.tool));
+    const lease = selection && await reserveAccount(selection.tool, selection.pool, async () => {
+        const mac = await readLogin(selection.tool);
+        return mac.state === "ready" ? mac.login : undefined;
+    });
     let status: number;
     try {
         if (lease && selection) {
@@ -387,7 +407,15 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
             options.routed = true;
             console.error(`[ccc] ${selection.tool} account: ${lease.name}`);
         }
-        status = await runWithNativeRuntimeInvocation(invocation, () => containerExec.exec(projectPath, cmd, options, profile));
+        // The host renews the login of this profile, so its container does not have one.
+        const held = given === undefined && !options.macLogin && cmd !== options.tool?.updateCommand
+            ? hostLoginOf(profile ?? DEFAULT_PROFILE_NAME, options.tool?.name, cmd.slice(1)) : undefined;
+        if (held) {
+            options.macLogin = { ...held, shared: true, profile };
+            options.routed = true;
+        }
+        const command = prepared ? createContainerExec(preparedContainerPorts(containerExecPorts, lease ? undefined : prepared)) : containerExec;
+        status = await runWithNativeRuntimeInvocation(invocation, () => command.exec(projectPath, cmd, options, profile));
     } finally {
         lease?.dispose();
     }
@@ -1239,6 +1267,8 @@ export async function main(): Promise<void> {
                         console.error(`Error: Profile "${name}" already exists.`);
                         process.exit(1);
                     }
+                    // The folder of an earlier profile of this name may have been deleted by hand.
+                    forgetProfile(name);
                     createProfile(name, BUILTIN_PROFILES[name]?.settings);
                     console.log(`Profile "${name}" created.`);
                     console.log(`Use with: CCC_PROFILE=${name} ccc`);
@@ -1262,6 +1292,7 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     }
                     removeProfile(name);
+                    forgetProfile(name);
                     console.log(`Profile "${name}" removed.`);
                     break;
                 }

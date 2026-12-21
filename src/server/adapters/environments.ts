@@ -7,13 +7,13 @@ import { locksDir } from "../../home-layout.js";
 import { withContainerLifecycleLockAsync } from "../../session.js";
 import { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import { getProjectId } from "../../utils.js";
-import { readDeviceRuntimeProcessStartToken } from "@ccc/device-lab/device-lab-process-identity.js";
+import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { ServerError } from "./errors.js";
 
 /** The project's own container, only if it already runs. Creates and starts nothing. */
 export function preparedContainer(root: string, cwd: string, profile?: string): PreparedDocker {
     const identity = getManagedProjectContainerIdentity(getContainerName(root,profile),root);
-    if (!identity?.running) throw new ServerError("environment-not-ready","Start this project's container first. CCC did not create or start one.");
+    if (!identity?.running) throw new ServerError("environment-not-ready","This project's container is not running. Prepare it under execution environments first.");
     const invocation = getRuntimeInvocation();
     if (invocation.runtime !== "docker") throw new ServerError("environment-not-ready","Web terminals support Docker containers only.");
     const path = relative(root,cwd).split(sep).join("/");
@@ -28,8 +28,9 @@ export async function claimContainer(root: string, profile: string | undefined, 
         mkdirSync(locksDir(),{recursive:true,mode:0o700});
         const claim = join(locksDir(),sessionClaimName(prefix,session));
         if (existsSync(claim)) return;
-        writeFileSync(claim,encodeSessionClaim(pid,readDeviceRuntimeProcessStartToken(pid)),{mode:0o600,flag:"wx"});
-    });
+        // Read back by src/session-lock-liveness.ts in any locale and time zone.
+        writeFileSync(claim,encodeSessionClaim(pid,readStableProcessStart(pid)),{mode:0o600,flag:"wx"});
+    },5000);
 }
 
 /** Finds a program the way a shell would, so a missing CLI is reported before a session exists. */

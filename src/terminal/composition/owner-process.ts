@@ -1,7 +1,7 @@
 // The process that owns every PTY of one OS user. Web servers come and go around it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, renameSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { ownerStatus } from "../adapters/owner-client.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
 import { journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
-    removeStaleSockets, withdrawDescriptor, writeJournal } from "../adapters/state.js";
+    removeStaleSockets, showLife, endLife, withdrawDescriptor, writeJournal } from "../adapters/state.js";
 
 const emptyMs = 5000;           // nothing to keep
 const finishedMs = 30 * 60000;  // only ended sessions, kept for reading
@@ -39,14 +39,21 @@ async function main() {
     let server: Server | undefined;
     let lastUse = Date.now();
     let stopping = false;
+    let self: Parameters<typeof showLife>[1] | undefined;
 
+    /** Undefined unless clients can read who the owner is. */
+    const published = () => { try { return existsSync(directory) ? readDescriptor(directory) : undefined; } catch { return undefined; } };
     const journal = () => {
-        if (!sessions) return;
+        // The end of a session counts as use, so its output stays readable for a while.
+        lastUse = Date.now();
+        const other = published();
+        // Two owners can only meet if all state was deleted. Never overwrite the other's journal.
+        if (!sessions || (other && other.id !== id)) return;
         try { writeJournal(directory,id,sessions.records()); }
         catch (error) { console.error("Session journal not saved: " + (error as Error).message); }
     };
     async function listen(manager: TerminalSessions) {
-        const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); }));
+        const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); },() => void shutdown()));
         const socket = process.platform === "win32" ? "\\\\.\\pipe\\ccc-pty-" + randomUUID() : join(directory,randomBytes(3).toString("hex") + ".s");
         if (process.platform !== "win32" && Buffer.byteLength(socket) > 103) throw new Error("The home folder path is too long for a local socket.");
         next.listen(socket);
@@ -54,6 +61,8 @@ async function main() {
         const identity = readDeviceRuntimeProcessIdentity(process.pid);
         if (!identity) throw new Error("Unable to identify the terminal owner process.");
         publishDescriptor(directory,{version:1,id,key,socket,identity});
+        self = identity;
+        showLife("terminals",identity);
         server?.close();
         server = next;
     }
@@ -83,10 +92,14 @@ async function main() {
                 else rmSync(journalFile(directory),{force:true});
             }
             withdrawDescriptor(directory,id);
+            endLife("terminals",process.pid);
         },{waitMs:15000}).catch(error => console.error("Last state not saved: " + (error as Error).message));
         await ended;
-        server?.close();
-        process.exit(0);
+        // Answer requests that are already on their way with "closing". Resetting them
+        // would leave their senders unsure whether something was started.
+        await new Promise(next => setTimeout(next,200));
+        setTimeout(() => process.exit(0),300);
+        server?.close(() => process.exit(0));
     }
     for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,() => void shutdown());
     process.on("SIGHUP",() => { /* The terminal that started the server closed. */ });
@@ -94,8 +107,6 @@ async function main() {
     process.on("uncaughtException",error => console.error("Unexpected: " + error.message));
     process.on("unhandledRejection",error => console.error("Unexpected: " + String((error as Error)?.message ?? error)));
 
-    /** Undefined unless clients can read who the owner is. */
-    const published = () => { try { return existsSync(directory) ? readDescriptor(directory) : undefined; } catch { return undefined; } };
     let checking = false, reported = "";
     setInterval(() => {
         const idle = Date.now() - lastUse;
@@ -104,6 +115,7 @@ async function main() {
         checking = true;
         void (async () => {
             if (!existsSync(homedir())) return shutdown();
+            if (self) showLife("terminals",self);
             if (!published()) {
                 // Removed or damaged. Nobody else can end or show these shells, so become reachable again.
                 preparePrivateDirectory(directory);
@@ -120,4 +132,14 @@ async function main() {
     },watchMs);
 }
 
-main().catch(error => { console.error("Terminal owner: " + (error as Error).message); process.exit(1); });
+/** Opens one terminal and ends. Before an update this proves that the PTY library and its helper work. */
+async function check() {
+    const host = await nativeTerminalHost(() => {});
+    const code = await new Promise<number | undefined>(done => {
+        host.open({mode:"pty",file:process.execPath,args:["-e",""],cwd:realpathSync(homedir()),env:process.env as Record<string,string>},{cols:80,rows:24},() => {},done);
+    });
+    if (code !== 0) throw new Error("No terminal can be opened.");
+    process.exit(0);
+}
+
+(process.argv[2] === "check" ? check() : main()).catch(error => { console.error("Terminal owner: " + (error as Error).message); process.exit(1); });

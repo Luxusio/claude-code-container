@@ -1,0 +1,65 @@
+# Repositories and working copies
+
+A project can mix folders of the user and repositories that CCC cloned. Paths are resolved from checkout IDs on every use, so a session on this computer and one in Docker name the same target.
+
+| Kind | Where | Removed by CCC |
+| --- | --- | --- |
+| Folder of the user | Where the user keeps it | Never. Disconnecting only forgets it. |
+| Managed original | `~/.ccc/repositories/<id>/<name>`, no files checked out, detached HEAD | Never |
+| Working copy | Worktree beside its source, `<name>--<branch>`. For a bare, submodule or nested repository under `~/.ccc/repositories/worktrees-<id>`, so it never shows up as new files of an outer repository | After a check, when the user asks |
+
+Records are in `~/.ccc/server/repositories/records.json`: repository IDs, and for each copy its base ref, base SHA, branch, owner and the identity of its folder.
+
+## Preparing work
+
+`context.services.repositories.prepare` takes a request ID and a list of repositories.
+
+- `shared` uses the connected folder as it is. It takes no base or branch, because CCC never switches the branch of a shared folder. It is never the fork of another task: if the shared copy of a managed repository is gone, a new one is made, and if the folder of a user is not connected, the answer is `no-shared`.
+- `fork` adds one worktree for the listed repository. The base can be a branch, a tag, a full ref or a commit. Without one, a folder starts at its current commit and a managed repository at the default branch of the remote.
+- A managed original is fetched before a new fork, and its default branch is read again. If the remote does not answer, the refusal names the last known commit in `details.known`. The panel offers to start from it (`offline`). A caller that nobody watches gets the refusal.
+- The base of a managed repository is the remote branch. If this project has local commits on that branch that the remote lacks, for example after a local merge, the answer is `base-ambiguous` with both. A branch that exists only locally is used under its full name, `refs/heads/<name>`.
+- A folder of the user is never fetched, so its remote branches are as old as the last fetch.
+- An existing branch that no worktree uses is continued if it contains the base.
+- Uncommitted changes are not copied.
+
+The plan with the pinned SHA is stored before Git runs. Repeating a request looks at the real Git state and continues from there, also in another process. The project shows the copies when all of them are complete. If one repository fails, copies that the same call made are taken back, unless they hold anything new. Those stay, are named in `details.left` and are listed as interrupted. An outcome nobody can tell is `unconfirmed` and stays as it is.
+
+The first clone runs under one lock per address, into a partial folder that is renamed when complete. The SSH and HTTPS addresses of a repository on github.com, gitlab.com and bitbucket.org count as the same one. On every other host each protocol, port, SSH account and path form is a repository of its own, because nothing proves that they lead to the same place. Use one address form for a self-hosted server to keep one original. A second project gets its own copy of the same original. Git allows a branch in one worktree only, so that copy uses `<default>-2` and follows the same remote branch.
+
+## Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `base-missing`, `base-ambiguous` | Nothing, or several different commits, under this name. `details.candidates` lists what can be chosen. |
+| `default-missing` | The remote names no default branch |
+| `folder-missing` | The connected folder is gone. Connect its new place or remove the copy. |
+| `filter-local` | Files need a Git filter that only the settings of the repository define |
+| `branch-in-use` | Checked out in the folder of `details.path` |
+| `branch-exists`, `branch-invalid`, `folder-in-way` | Choose another branch name or move the folder |
+| `links-broken` | The folder and its Git registration name different paths. CCC reports it and changes nothing. |
+| `login-required`, `host-unknown`, `remote-unreachable` | Git could not read the remote with the login of this computer |
+
+## Removing a copy
+
+Only copies in the records can be removed, and only if the folder is still the one CCC made. Refused while a session, a `ccc` command or a running container uses it, while it has changes, an unfinished Git operation or a lock, and while it has commits that no other branch contains. Commits on a branch that stays are not lost, so a folder made only for a merge can always be removed. Submodules are checked the same way, also after `git submodule deinit`, because their commits disappear with the worktree. Edits of files marked `skip-worktree` or `assume-unchanged` count as changes. Worktrees, folders of any CCC project and repositories with work of their own below the copy refuse it as `nested`, and their sessions count as well. Files that Git ignores are listed before the user confirms.
+
+A moved copy that is connected again stays a copy if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it still points at the checked commit.
+
+If the folder is already gone, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`.
+
+A program that is not a CCC session but has its working directory in the copy is not detected.
+
+## Finishing without a merge request
+
+`repositoryTarget` returns the folder that has the base branch. If none has it, the refusal `target-folder` names the place, and `create` adds a worktree there without contacting the remote. The panel asks first, because Git then keeps the user from switching to that branch in another folder until the new one is removed. The Git panel merges there. After that the commits exist in the base branch and the copy can be removed.
+
+## Safety of Git calls
+
+Hooks, prompts and remote helpers are off. Addresses must be https, http, ssh or file, without a login in them. Logins stay with the user's own Git and SSH setup. A session in a container can write the settings of a repository. So Git gets a private copy of its harmless settings whenever it could run a filter, contact a remote or remove a folder, and nothing named in the repository runs on this computer. Filters, SSH commands and login helpers come from the user's own Git settings. A managed original is always fetched from the address that CCC recorded. Git files are read without waiting, so a pipe in their place cannot stop the server. New worktrees do not run `post-checkout` hooks and do not fill submodules; the panel says when they are empty.
+
+## Check
+
+```sh
+npx vitest run src/__tests__/repository-working-copies.test.ts src/__tests__/repository-safety.test.ts
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/repository-panel.mjs
+```

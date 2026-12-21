@@ -12,29 +12,77 @@ export interface Services {
     delegation?: DelegationService;
 }
 
+/** Work of a feature. It runs one task without a terminal and ends with an answer. */
+export interface Work {
+    /** A UUID. The same request never starts a second job, also after a server change. */
+    requestId: string;
+    project: string;
+    /** The folder it starts in. Default: the first one of the project. */
+    checkout?: string;
+    /** Further folders of the project it may use. Local only. */
+    checkouts?: string[];
+    /** Below `checkout`. */
+    folder?: string;
+    environment: "local" | "docker";
+    runtime: "claude" | "codex" | "antigravity";
+    /** Docker only, like `account`. */
+    profile?: string;
+    account?: string;
+    /** Reaches the CLI unchanged, as one argument. Neither stored nor logged. */
+    prompt: string;
+}
+/** `answer`: the confirmed final answer, its last 32,768 characters. Missing although `completed`: its text is no longer kept.
+ *  `reason`: why there is none. `unknown`: nobody can tell how it ended, so do not repeat it unasked. */
+export interface WorkOutcome { state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; reason?: string }
 /** src/agent. Set by the server, which hosts the coordinators. */
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
     registry(project: string): Registry | undefined;
+    /** Starts a job that no session asked for. Resolves once its process exists, or its fate is unknown. If it throws, nothing was
+     *  started and the same request may try again. A repetition of a started request returns the same session. */
+    start(work: Work): Promise<{session: string}>;
+    /** The session that a request started. For finding out what became of it after a crash. */
+    find(project: string, requestId: string): Promise<string | undefined>;
+    outcome(project: string, session: string): Promise<WorkOutcome>;
+    /** Resolves when the work is over. Another server may ask again. This server's end does not settle it, so give a signal. */
+    wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
+    /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. */
+    cancel(project: string, session: string): Promise<void>;
 }
 
 /** src/extension */
 export interface ExtensionService {
     /** Active contributions of one kind, built-in and external alike. */
     list<K extends keyof Contributions>(kind: K): Contributed<Contributions[K]>[];
-    get<K extends keyof Contributions>(kind: K, id: string): Contributed<Contributions[K]> | undefined;
+    /** With the `revision` of an earlier answer: that exact copy, also after the extension was updated. Undefined once it is disabled or removed. */
+    get<K extends keyof Contributions>(kind: K, id: string, revision?: string): Contributed<Contributions[K]> | undefined;
+    /** Keeps a copy for work that still needs it, such as a waiting run. One copy per holder and extension. Survives a restart. */
+    hold(holder: string, extension: string, revision: string): void;
+    release(holder: string): void;
+    /** Saved settings of one extension or built-in module, with defaults and secrets. For server code only, never for an answer to the page. */
+    settings(extension: string): Readonly<Record<string, unknown>>;
     /** Built-in modules use the same registration as external ones. Returns the removal. */
     registerBuiltin(id: string, version: string, contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>): () => void;
     changed(listener: () => void): () => void;
 }
 
+/** `state` is that of the latest lookup. `windows` can be older if it failed. With `account` the row is a connected account and `profile` its alias. */
+export interface UsageRow { provider: string; profile: string; state: string; account?: string; windows: {label: string; remaining: number; reset?: number}[] }
+export interface AccountAssignment { account: string; label: string; env: Record<string, string>; started(pid: number): void; failed(): void }
 /** src/account */
 export interface AccountService {
     profiles(): {id: string; name: string}[];
     /** Undefined unless the account of this session is really known. Never a guess. */
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
-    /** Room for one more session, or why work has to wait. Never calls a model. */
+    /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
+     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. */
+    assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
+    /** Room for one more session, or why work has to wait. Never calls a model. `login` with `retryAt`: only the renewal failed, which may pass. */
     capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
+    /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */
+    usageOf?(account: string): Promise<Pick<UsageRow, "state" | "windows"> | undefined>;
+    /** Remaining limits for the usage widget. Never calls a model. Without it the widget reads the default profiles. */
+    usage?(): Promise<UsageRow[]>;
 }
 
 export interface PrepareWork {
@@ -54,6 +102,8 @@ export interface RepositoryService {
 export interface GitService {
     /** Read-only facts for graphs, notices and automation history. */
     summary(project: string, checkout: string): Promise<{head: string; branch?: string; dirty: boolean; operation?: "merge" | "rebase" | "cherry-pick" | "revert"}>;
+    /** The unfinished operation of a checkout and whether files still conflict. Cheap enough to ask regularly. Undefined: nothing is unfinished. */
+    unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean} | undefined>;
 }
 
 export interface NewNotice {
@@ -69,12 +119,17 @@ export interface NewNotice {
     reply?: boolean;
     source: {feature: string; id: string};
 }
+export interface InboxAnswer { notice: string; id: string; choice?: string; text?: string }
 /** src/inbox */
 export interface InboxService {
     raise(notice: NewNotice): string;
     close(key: string): void;
-    /** Each answer is delivered to the named feature once, also after a restart. Throw to try again later. */
-    onAnswer(feature: string, handle: (answer: {notice: string; id: string; choice?: string; text?: string}) => Promise<void> | void): void;
+    /** Each answer is delivered to the named feature once, also after a restart. Throw to try again later.
+     *  Throw code `gone` if nobody can receive it any more, `unconfirmed` if its fate is unknown.
+     *  If the server ended while `handle` was running, `reconcile` tells whether it took effect. Without a clear
+     *  reply the user decides whether to send the answer again. `confirm` records the delivery before `handle` ends. */
+    onAnswer(feature: string, handle: (answer: InboxAnswer, confirm: () => void) => Promise<void> | void,
+        reconcile?: (answer: InboxAnswer) => Promise<"done" | "not-done" | undefined> | "done" | "not-done" | undefined): void;
 }
 
 /** src/automation */
@@ -83,4 +138,8 @@ export interface AutomationService {
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */
     start(rule: string, requestId: string, input?: unknown): Promise<{run: string}>;
+    /** Rules with a version that can start by hand, also those that are switched off. */
+    rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
+    /** Newest first. */
+    runs?(limit: number, project?: string): {id: string; rule: string; title: string; state: string; at: number; project?: string}[];
 }

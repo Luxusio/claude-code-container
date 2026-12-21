@@ -9,10 +9,14 @@ export interface TerminalRequest { parent?: string; provider: Provider; environm
 /** Facts for the page. Never a text. */
 export type AgentFact = {kind: "message"} & Pick<SavedMessage, "id" | "from" | "to" | "state"> | {kind: "session"; id: string};
 
+/** Where work without a parent runs. IDs and names only. */
+export interface WorkPlace { checkout?: string; checkouts?: string[]; folder?: string; profile?: string; account?: string }
+export interface LaunchRequest { id?: string; work?: WorkPlace }
+
 export interface AgentHost {
     id(): string;
     now(): number;
-    launch(id: string, provider: Provider, prompt: string, finish: Finish, parent?: string, environment?: string): () => void;
+    launch(id: string, provider: Provider, prompt: string, finish: Finish, parent?: string, environment?: string, request?: LaunchRequest): () => void;
     /** Where work without a stated environment runs, for a parent that is not registered here, such as a shell. */
     place?(parent?: string): Promise<string>;
     /** Follow a job that an earlier server launched. */

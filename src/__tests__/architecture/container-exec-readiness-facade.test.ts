@@ -29,6 +29,8 @@ vi.mock("fs", async original => ({
     readdirSync: native.readdir, unlinkSync: native.unlink, renameSync: native.rename,
     readSync: native.readSync,
 }));
+// This file system answers for every path, so no profile state can be read from it.
+vi.mock("../../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
 vi.mock("os", async original => ({
     ...await original<typeof import("node:os")>(),
     homedir: () => `${native.root}${process.platform === "win32" ? "\\" : "/"}home`,

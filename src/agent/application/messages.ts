@@ -6,9 +6,9 @@ import { fingerprint, isEnd, lifetime, maximumFromOne, maximumRecords, maximumSe
 export interface SavedMessages { records: SavedMessage[]; texts: {id: string; text: string}[] }
 
 /** Every message of one project: what was sent, and how far it verifiably got. */
-export function createMessages(host: AgentHost, saved: SavedMessages, received: (to: string, count: number) => void, lost: (to: string) => void) {
+export function createMessages(host: AgentHost, saved: SavedMessages, received: (to: string, count: number) => void, lost: (to: string, count: number) => void) {
     const records: Message[] = saved.records.map(m => ({...m}));
-    /** Called before a message is first handed over, so its sender can record that. */
+    /** Called just before a message counts as received, so its sender can record that. If it throws, the message goes on waiting. */
     const picked = new Map<string, () => void>();
     const waiting = (to?: string) => records.filter(m => m.state === "queued" && (!to || m.to === to));
     /** Whether it arrived is not known yet. */
@@ -60,22 +60,23 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         // It waited, but its text is gone. Say so instead of calling it delivered.
         m.state = m.handed ? "unconfirmed" : "undeliverable";
         m.reason = "lost";
-        lost(m.to);
+        lost(m.to,1);
     }
     if (saved.texts.some(t => !waiting().some(m => m.id === t.id))) try { keep(); } catch { /* Tried again with the next change. */ }
 
     return {
         known,
-        post(id: string, from: string, to: string, text: string): Message {
+        /** `insist`: the user wants it sent again although it may have been read. */
+        post(id: string, from: string, to: string, text: string, insist = false): Message {
             if (!validId(id)) throw new AgentError("invalid","Use a message ID of up to 128 letters, digits or . _ : -");
             if (!text.trim() || text.length > maximumText) throw new AgentError("invalid","Write 1 to " + maximumText + " characters.");
             const earlier = known(id,from,to,text);
             // Never handed over, and here is its text again: the same message gets another chance.
-            const again = earlier?.state === "undeliverable" && (earlier.reason === "lost" || earlier.reason === "expired");
+            const again = earlier?.state === "undeliverable" && (earlier.reason === "lost" || earlier.reason === "expired") || insist && earlier?.state === "unconfirmed";
             if (earlier && !again) return earlier;
             if (full(id,from,to,text)) throw new AgentError("inbox-full","Too many messages are waiting. Send again after the receiver has read some.");
             const at = host.now();
-            const message: Message = {id,from,to,state:"queued",at,changed:at,meaning:fingerprint(id,text),text};
+            const message: Message = {id,from,to,state:"queued",at,changed:at,meaning:fingerprint(id,text),...(earlier?.handed ? {handed:true} : {}),text};
             if (earlier) records.splice(records.indexOf(earlier),1);
             records.push(message);
             try { keep(); }
@@ -84,6 +85,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
                 if (earlier) records.push(earlier);
                 throw new AgentError("unavailable","CCC could not store this message, so it was not sent.");
             }
+            if (earlier?.reason === "lost") lost(to,-1);
             for (let i = 0; records.length > maximumRecords && i < records.length;) if (records[i].state === "queued") i++; else records.splice(i,1);
             host.changed?.();
             host.fact?.({kind:"message",id,from,to,state:"queued"});
@@ -98,8 +100,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             for (const m of waiting(to).sort((a,b) => Number(b.from === operator) - Number(a.from === operator))) {
                 const next: Delivered = {id:m.id,from:m.from,text:m.text!,...(m.handed ? {repeated:true} : {})};
                 if (!fits([...messages,next])) break;
-                try { picked.get(m.id)?.(); } catch { continue; }
-                picked.delete(m.id);
+                if (!confirm) try { picked.get(m.id)?.(); } catch { continue; }
                 given.push(m);
                 messages.push(next);
             }
@@ -109,7 +110,10 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         },
         received(to: string, ids: string[]) {
             // A late confirmation still tells what happened.
-            const list = records.filter(m => m.to === to && m.handed && open(m) && ids.includes(m.id));
+            const list = records.filter(m => {
+                if (m.to !== to || !m.handed || !open(m) || !ids.includes(m.id)) return false;
+                try { picked.get(m.id)?.(); return true; } catch { return false; }
+            });
             if (list.length) received(to,list.length);
             settle(list,"received");
         },
@@ -119,7 +123,10 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             if (!m) throw new AgentError("invalid","This session received no message with this ID.");
             if (m.state === outcome) return m;
             if (m.state !== "received" && !(open(m) && m.handed)) throw new AgentError("conflict","This message is already " + m.state + ".");
-            if (m.state !== "received") received(to,1);
+            if (m.state !== "received") {
+                try { picked.get(id)?.(); } catch { throw new AgentError("unavailable","CCC could not store this. Report it again."); }
+                received(to,1);
+            }
             settle([m],outcome);
             return m;
         },
@@ -127,6 +134,7 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         expire,
         waiting,
         forget(session: string) { for (let i = records.length; i--;) if (records[i].to === session) records.splice(i,1); },
+        find: (id: string) => records.find(m => m.id === id),
         all: () => records.map(m => ({...m})),
         saved: (): SavedMessage[] => records.map(({text: _text,...m}) => m),
     };

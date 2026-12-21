@@ -1,0 +1,90 @@
+import { basename } from "node:path";
+import { collectQuota } from "../../credentials/adapters/quota.js";
+import { ServerError } from "../../server/adapters/errors.js";
+import type { FeatureContext } from "../../server/presentation/feature.js";
+import type { UsageRow } from "../../server/presentation/services.js";
+import { buildGraph, type GraphCheckout, type GraphSession, type Query } from "../domain/index.js";
+
+export interface QueryRequest { query: Query; project?: string; limit: number }
+const usageAge = 60000, summaryAge = 3000, together = 6;
+const missing = (what: string) => new ServerError("unavailable",what);
+
+/** Reads for widgets and the graph. Nothing here writes, starts or calls a model. */
+export function dashboardQueries(context: FeatureContext, loadUsage: () => Promise<UsageRow[]> = () => collectQuota()) {
+    const {projects,sessions,services} = context;
+    let usage: {until: number; rows: Promise<UsageRow[]>; at: number} | undefined;
+    const summaries = new Map<string,{until: number; value: Promise<unknown>}>();
+    const chosen = (project?: string) => projects.list().filter(p => !project || p.id === project);
+
+    async function all(project?: string) {
+        const list = await Promise.all(chosen(project).map(async p => (await sessions.list(p.id)).sessions.map(s => ({project:p,session:s}))));
+        return list.flat();
+    }
+    async function rows(project?: string) {
+        const reported = new Map((context.agents?.() ?? []).flatMap(a => a.registry.list().map(s => [s.id,s.subagents] as const)));
+        return (await all(project)).map(({project:p,session:s}) => {
+            const refs = s.refs, phase = s.agent?.phase;
+            // A CLI that ended or broke down reports no end of its helpers. They were part of its process.
+            const helpers = s.state === "unknown" ? undefined : s.state === "running" ? reported.get(s.id) : reported.get(s.id)?.map(helper => ({...helper,state:"ended" as const}));
+            // Without a kept terminal only an outcome tells a job from a terminal the user opened elsewhere.
+            const job = "mode" in s ? s.mode === "pipe" : phase === "running" || phase === "failed" || phase === "cancelling" || phase === "cancelled";
+            return {id:s.id,project:p.id,projectName:p.name,title:s.title,runtime:refs.runtime,state:s.state,phase,job,exitCode:"exitCode" in s ? s.exitCode : undefined,external:s.source === "external",
+                completed:"completed" in s ? s.completed : false,createdAt:"createdAt" in s ? s.createdAt : undefined,parent:s.parent,peers:s.agent?.peers ?? [],
+                checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {})};
+        });
+    }
+    async function graph(project?: string) {
+        const checkouts: GraphCheckout[] = chosen(project).flatMap(p => {
+            const repositories = services.repositories?.list(p.id) ?? [];
+            return p.checkouts.map(c => ({id:c.id,project:p.id,name:basename(c.path),path:c.path,repository:repositories.find(r => r.checkouts.includes(c.id))?.name}));
+        });
+        const found: GraphSession[] = (await rows(project)).map(({projectName:_name,createdAt:_at,...s}) => s);
+        return buildGraph(found,checkouts,(context.agents?.() ?? []).flatMap(a => a.registry.exchanges()));
+    }
+    /** Several widgets may ask at once. Git is started once per checkout. */
+    function summary(project: string, checkout: string) {
+        const key = project + "/" + checkout, now = Date.now(), known = summaries.get(key);
+        if (known && known.until > now) return known.value as ReturnType<NonNullable<typeof services.git>["summary"]>;
+        const value = services.git!.summary(project,checkout);
+        summaries.set(key,{until:now + summaryAge,value});
+        value.catch(() => summaries.delete(key));
+        return value;
+    }
+    async function changed(project: string | undefined, limit: number) {
+        if (!services.git) throw missing("Git 기능을 사용할 수 없습니다.");
+        const targets = chosen(project).flatMap(p => {
+            const repositories = services.repositories?.list(p.id) ?? [];
+            return p.checkouts.map(c => ({project:p.id,projectName:p.name,checkout:c.id,state:c.state,name:repositories.find(r => r.checkouts.includes(c.id))?.name ?? basename(c.path),folder:basename(c.path)}));
+        });
+        const found: object[] = [];
+        let failed = 0, checked = 0;
+        const queue = targets.values();
+        await Promise.all(Array.from({length:together},async () => {
+            for (const {state,...t} of queue) {
+                if (state !== "ready") { failed++; continue; }
+                try { const s = await summary(t.project,t.checkout); checked++; if (s.dirty || s.operation) found.push({...t,branch:s.branch,head:s.head,operation:s.operation}); }
+                catch (error) { if ((error as {code?: string}).code !== "not-a-repository") failed++; }
+            }
+        }));
+        return {rows:found.slice(0,limit),checked,failed};
+    }
+    return async ({query,project,limit}: QueryRequest): Promise<object> => {
+        switch (query) {
+            case "recentSessions": return {rows:(await rows(project)).sort((a,b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0,limit)
+                .map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}) => ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}))};
+            case "graph": return graph(project);
+            case "usage": {
+                if (!usage || usage.until <= Date.now()) {
+                    const at = Date.now(), read = (services.accounts?.usage?.() ?? loadUsage());
+                    const next = usage = {until:at + usageAge,at,rows:read};
+                    read.catch(() => { if (usage === next) usage = undefined; });
+                }
+                return {rows:(await usage.rows).map(({provider,profile,state,windows}) => ({provider,profile,state,windows:windows.map(({label,remaining,reset}) => ({label,remaining,reset}))})),at:usage?.at};
+            }
+            case "changedRepositories": return changed(project,limit);
+            case "automationRuns":
+                if (!services.automations?.runs) throw missing("자동화 기능을 사용할 수 없습니다.");
+                return {rows:services.automations.runs(limit,project)};
+        }
+    };
+}

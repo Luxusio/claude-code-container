@@ -9,11 +9,15 @@ export interface StepContext {
     project?: string;
     settings: Readonly<Record<string, unknown>>;
     signal: AbortSignal;
+    /** Set when the step runs again because the user answered its `answer` or `approval` wait. */
+    answer?: {choice?: string; text?: string};
     /** Only operations that the extension's permissions allow. */
     call(operation: string, input: unknown): Promise<unknown>;
 }
-/** `wait` ends the attempt without failing. The run continues when the wait is answered or due. */
-export type StepResult = {output: unknown} | {wait: {reason: "answer" | "approval" | "limit" | "time" | "event"; key: string; question?: string; choices?: {id: string; label: string}[]; until?: number}};
+/** `wait` ends the attempt without failing. The run continues when the wait is answered or due.
+ *  `cause` names what is missing: an account, a login, a free place, or a setting that the user has to change for this
+ *  run alone (`setup`). With `setup`, a run that has changed nothing yet lets others go first. */
+export type StepResult = {output: unknown} | {wait: {reason: "answer" | "approval" | "limit" | "time" | "event"; key: string; question?: string; choices?: {id: string; label: string}[]; until?: number; cause?: "account" | "login" | "places" | "setup"}};
 export interface AutomationStep {
     id: string;
     title: string;
@@ -26,6 +30,9 @@ export interface AutomationStep {
     execute(input: unknown, context: StepContext): Promise<StepResult>;
     /** After a lost response: what really happened. Undefined means nobody can tell, so the run waits for the user. */
     reconcile?(input: unknown, context: StepContext): Promise<StepResult | "not-done" | undefined>;
+    /** The user cancelled or paused the run. Take back what this step queued elsewhere, so that it does not start later.
+     *  Leave alone what has already started. May be called again, and after a pause the step runs again. */
+    cancel?(input: unknown, context: StepContext): Promise<void>;
 }
 export interface AutomationTrigger {
     id: string;
@@ -62,7 +69,29 @@ export interface RepositoryProvider {
     findMergeRequest?(settings: Readonly<Record<string, unknown>>, repository: string, source: string, signal: AbortSignal): Promise<MergeRequest | undefined>;
     createMergeRequest?(settings: Readonly<Record<string, unknown>>, request: {repository: string; source: string; target: string; title: string; body: string}, signal: AbortSignal): Promise<MergeRequest>;
 }
-export interface SessionListener { id: string; events: string[]; handle(event: {type: string; project?: string; session?: string; data?: object}): void | Promise<void> }
+export interface SessionListener { id: string; events: string[]; handle(event: {type: string; project?: string; session?: string; data?: object}, signal: AbortSignal): void | Promise<void> }
+
+/** Reads something for a page or widget of the same extension. Must not change anything. */
+export interface ExtensionQuery { id: string; title?: string; run(parameters: unknown, context: {project?: string; signal: AbortSignal}): Promise<unknown> }
+/** An extra command that Git and Graph offer for a checkout or for selected commits. */
+export interface GitAction {
+    id: string;
+    title: string;
+    target: "checkout" | "commit";
+    effect: "read" | "write";
+    /** `path` is the folder of the checkout on this computer. The text is shown to the user. */
+    run(target: {project: string; checkout: string; path: string; commits: string[]; requestId: string}, signal: AbortSignal): Promise<{text: string}>;
+}
+/** What a session starts. Literal arguments, never a shell string. */
+export interface SessionCommand { argv: string[]; env?: Record<string, string> }
+export interface SessionPlace { project: string; checkout: string; path: string }
+export interface SessionRuntime { id: string; title: string; command(place: SessionPlace, signal: AbortSignal): Promise<SessionCommand> }
+/** Wraps a command, so that it runs elsewhere through a program of this computer such as `ssh -t` or `podman exec -it`. */
+export interface SessionEnvironment {
+    id: string;
+    title: string;
+    command(place: SessionPlace, inner: SessionCommand, signal: AbortSignal): Promise<SessionCommand & {/** Ends what the direct child leaves behind. */ cleanup?: string[]}>;
+}
 
 export interface Contributions {
     settings: Setting & {id: string};
@@ -73,5 +102,11 @@ export interface Contributions {
     issueTrackers: IssueTracker;
     repositoryProviders: RepositoryProvider;
     sessionListeners: SessionListener;
+    queries: ExtensionQuery;
+    gitActions: GitAction;
+    runtimes: SessionRuntime;
+    environments: SessionEnvironment;
 }
-export type Contributed<T> = T & {extension: {id: string; version: string}};
+/** Contributions of an installed extension have the ID `<extension>/<id>`. Built-in IDs stay as written.
+ *  `revision` names the exact copy. Pass it to `ExtensionService.get` to keep using the same code. */
+export type Contributed<T> = T & {extension: {id: string; version: string; revision?: string}};

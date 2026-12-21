@@ -230,7 +230,7 @@ prepareCodexDaemonPackage(runtime, id, bound?.spawnSync);
 writeFileSync(join(root, 'home', '.gitconfig'), '[user]\nname = Owned Fixture\n');
 const refresh = createHostCredentialRefresh(createNativeHostCredentialRefreshPorts(() => runtime, bound?.spawnSync));
 refresh.refreshSsh(id); refresh.syncGit(id);
-const prepared = ports.prepareCommand({ runtime, target: id, workdir: '/project/path with spaces', environment: [['FIXTURE', 'literal $(no shell)']], command: {kind: 'command', arguments: ['codex', 'resume', 'argument with spaces', '$(never shell)']} });
+const prepared = await ports.prepareCommand({ runtime, target: id, workdir: '/project/path with spaces', environment: [['FIXTURE', 'literal $(no shell)']], command: {kind: 'command', arguments: ['codex', 'resume', 'argument with spaces', '$(never shell)']} });
 late('daemon-preparation');
 assert.deepEqual(ports.prepareCodexCommand(prepared), {ok: true});
 late('interactive-exec');

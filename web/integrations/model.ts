@@ -1,0 +1,36 @@
+export type Kind = "jira-cloud" | "jira-server" | "github" | "gitlab";
+export type Runtime = "shell" | "claude" | "codex" | "antigravity";
+export type Place = "local" | "docker";
+export interface Connection { id: string; kind: Kind; name: string; baseUrl: string; email?: string; token: boolean }
+export interface Watch { id: string; connection: string; query: string; everySeconds: number; enabled: boolean; autoStart: boolean; status?: {at: number; count?: number; complete?: boolean; error?: string; nextAt?: number} }
+export interface RepositoryRule { repository: string; mode: "shared" | "fork"; bases: {cycle?: string; branch: string}[] }
+export interface Solution { id: string; name: string; match: string[]; project: string; repositories: RepositoryRule[]; runtime?: Runtime; profile?: string; environment?: Place; prompt?: string }
+export interface Fields { solutionField: string; cycleField: string }
+export interface Mapping extends Fields { fields?: (Fields & {connection: string})[]; runtime: Runtime; profile: string; environment: Place; prompt: string; solutions: Solution[] }
+export interface Plan { solution: string; project: string; repositories: {repository: string; mode: "shared" | "fork"; base?: string}[]; runtime: Runtime; profile: string; environment: Place }
+export type Decision = {state: "ready"; plan: Plan; prompt?: string; explanation: string[]} | {state: "waiting"; problem: string; about: string; explanation: string[]};
+export interface Issue { id: string; key: string; title: string; url: string; status: string; fields: Record<string,string[]>; decision: Decision }
+export interface Found { issues: Issue[]; complete: boolean }
+export interface IssueRecord { id: string; connection: string; key: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed"; at: number;
+    reason?: "mapping" | "copy" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]}; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
+export interface State { connections: Connection[]; watches: Watch[]; limit: number; mapping: Mapping; revision: number; records: IssueRecord[] }
+export interface Project { id: string; name: string; checkouts?: {id: string; path: string}[] }
+export interface Repositories { fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[] }
+export interface MergeRequest { id: string; url: string; state: "open" | "merged" | "closed"; source: string; target: string }
+export interface Linked { checkout: string; repository?: string; source?: string; target?: string; connection?: string; service?: string; kind?: Kind; note?: string; requests?: MergeRequest[] }
+
+export const fieldsOf = (mapping: Mapping, connection: string): Fields => mapping.fields?.find(f => f.connection === connection) ?? mapping;
+export const kindNames: Record<Kind,string> = {"jira-cloud":"Jira Cloud","jira-server":"Jira Server / Data Center",github:"GitHub",gitlab:"GitLab"};
+export const queryHelp: Record<Kind,{label: string; initial: string}> = {
+    "jira-cloud":{label:"JQL",initial:"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},
+    "jira-server":{label:"JQL",initial:"assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC"},
+    github:{label:"GitHub 검색식",initial:"is:issue is:open assignee:@me"},
+    gitlab:{label:"GitLab 조건",initial:"scope=assigned_to_me&state=opened"},
+};
+export function describe(r: IssueRecord): {text: string; tone: "good" | "wait" | "bad" | ""} {
+    if (r.state === "started") return r.main === "ended" ? {text:"세션 끝남",tone:""} : r.main === "completed" ? {text:"완료로 표시함",tone:"good"} : {text:"개발 중",tone:"good"};
+    if (r.state === "starting") return r.reason === "unconfirmed" ? {text:"시작 확인 필요",tone:"bad"} : {text:"시작하는 중",tone:"wait"};
+    if (r.state === "failed") return {text:"시작 실패",tone:"bad"};
+    if (r.state === "dismissed") return {text:"취소함",tone:""};
+    return {text:{mapping:"매핑 필요",copy:"사본 선택 필요",environment:"준비 대기",limit:"자리 대기",account:"계정 대기",service:"이슈 서비스 대기",unconfirmed:"확인 대기"}[r.reason ?? "limit"],tone:"wait"};
+}

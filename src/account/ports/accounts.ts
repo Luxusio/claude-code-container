@@ -1,0 +1,60 @@
+import type { Quota } from "../../credentials/domain/index.js";
+import type { Account, Candidate, Connections, Renewal, Runtime } from "../domain/index.js";
+
+/** A login found on this computer. `stable` is false until its CLI recorded which account it is. */
+export interface FoundLogin { identity: string; stable: boolean; renewal: Renewal; expiresAt: number;
+    /** When the last renewal of this login failed. */
+    failedAt?: number;
+    /** CCC took this login out of the profile folder. `mounted` is a later sign-in there that is not connected yet. */
+    held?: boolean;
+    mounted?: FoundLogin }
+/** `state` belongs to the latest lookup. If that failed, `windows` are the last known ones, measured at `measuredAt`. */
+export interface Usage { state: Quota["state"]; windows: Quota["windows"]; checkedAt: number; measuredAt?: number }
+/** Which account a session started with. Kept after its end, so it can be resumed with the same one. */
+export interface Binding { session: string; account: string; label: string; identity: string; runtime: Runtime; profile: string; usable: "host" | "cli" }
+
+export interface AccountPorts {
+    connections: {read(): Connections; update<T>(change: (state: Connections) => T): T};
+    bindings: {read(): Binding[]; update<T>(change: (bindings: Binding[]) => T): T};
+    profiles: {list(): string[]; create(name: string): void; valid(name: string): boolean;
+        /** Names of MCP servers that CCC copies from the user's home folder. */
+        homeServers(): string[];
+        /** The servers in this profile now: copies from the home folder, and others. */
+        servers(name: string): {copied: string[]; own: string[]};
+        /** Removes those copies from a profile that gets its own settings. */
+        dropHomeServers(name: string): void};
+    logins: {
+        /** Places that can hold a login of this runtime. */
+        sources(runtime: Runtime): string[];
+        /** Reads only. Causes no renewal and no request. */
+        find(runtime: Runtime, source: string): Promise<FoundLogin | undefined>;
+        /** Checks that a session can start now, and renews the login if it is about to expire. */
+        usable(account: Account, profile: string): Promise<Pick<Candidate, "usable" | "notRenewed">>;
+        /** Moves the login of a profile to a folder that no container mounts. From then on only the host renews it. */
+        hold(runtime: Runtime, source: string, identity: string): void;
+        /** Sessions of the pool variables decide for themselves. */
+        routedElsewhere(runtime: Runtime, profile: string): boolean;
+    };
+    /** Never starts a model. `within` limits the wait; undefined means not known yet. */
+    usage: {
+        known(runtime: Runtime, identity: string): Usage | undefined;
+        read(runtime: Runtime, source: string, identity: string, within?: number): Promise<Usage | undefined>;
+    };
+    sessions: {
+        active(runtime: Runtime): string[];
+        /** Counts a session that runs already. Repeating this changes nothing. */
+        count(runtime: Runtime, identity: string, pid: number, session: string): void;
+        ended(runtime: Runtime, session: string): void;
+        /** Chooses under a lock shared with every other CCC process and counts the choice at once. */
+        reserve(runtime: Runtime, session: string, choose: (active: string[]) => string): {started(pid: number): void; release(): void};
+        variables(profile: string, candidate: Candidate): Record<string, string>;
+        /** For a session that signs in to the profile itself. */
+        ownVariables(profile: string): Record<string, string>;
+    };
+    digest(value: string): string;
+    id(): string;
+    now(): number;
+    pause(milliseconds: number): Promise<void>;
+    changed(): void;
+    refuse(code: string, message: string, details?: unknown): Error;
+}

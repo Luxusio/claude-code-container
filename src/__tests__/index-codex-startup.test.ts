@@ -402,7 +402,7 @@ it.each([false, true])("native prepared command preserves literal arguments and 
     const ports = createNativeContainerExecPorts({ ensureDirectories: () => {}, ensureProjectTools: async () => {}, assetDirectory: "/fixture/assets", trustedCliPath: "/fixture/ccc" });
     const argumentsToCommand = ["printf", "argument with spaces", "$(never executed)", "a'\";`literal`"];
     const environment: Array<[string, string]> = [["DUPLICATE", "first"], ["DUPLICATE", "last"]];
-    const prepared = ports.prepareCommand({ runtime: "podman", target: f.finalId, workdir: "/project/repo-id", environment, command: { kind: "command", arguments: argumentsToCommand } });
+    const prepared = await ports.prepareCommand({ runtime: "podman", target: f.finalId, workdir: "/project/repo-id", environment, command: { kind: "command", arguments: argumentsToCommand } });
     f.command.mockImplementation(async () => 17);
     try {
         expect(await ports.launchCommand(prepared, { interactive: true, terminal })).toBe(17);
@@ -466,6 +466,27 @@ it("actual application and native preparation preserve environment duplicates an
         ["CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", "1"],
         ["LANG", "session-lang"], ["TZ", "Session/Zone"], ["MISE_NODE_VERSION", "23"],
     ]);
+});
+
+it("an agent of the page starts no container", async () => {
+    vi.stubEnv("CCC_PREPARED_CONTAINER", f.oldId);
+    await expect(runCli()).rejects.toMatchObject({status: 1});
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.command).not.toHaveBeenCalled();
+    // Neither the container nor a nested command inherits the hand-over.
+    expect(process.env).not.toHaveProperty("CCC_PREPARED_CONTAINER");
+});
+
+it("an agent of the page joins the prepared container without replacing it or passing trust on", async () => {
+    f.running = true;
+    vi.stubEnv("CCC_PREPARED_CONTAINER", f.oldId);
+    await expect(main()).rejects.toMatchObject({status: 0});
+    expect(f.command).toHaveBeenCalledOnce();
+    const recreate = vi.fn();
+    expect(f.start.mock.calls[0][6](recreate)).toBe(false);
+    expect(recreate).not.toHaveBeenCalled();
+    expect(f.envEntries).toContainEqual(["MISE_TRUSTED_CONFIG_PATHS", ""]);
+    expect(f.envEntries.filter(([key]) => key === "MISE_TRUSTED_CONFIG_PATHS")).toHaveLength(1);
 });
 
 it("native environment observation supplies host facts without injecting guest defaults", () => {

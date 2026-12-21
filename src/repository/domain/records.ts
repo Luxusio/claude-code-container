@@ -1,0 +1,78 @@
+/** `folder` belongs to the user and is never deleted. `managed` is an original that CCC cloned once for this computer. */
+export interface Repository {
+    id: string;
+    kind: "folder" | "managed";
+    name: string;
+    /** Shared Git directory. Updated when a connected folder is found at a new place. */
+    common: string;
+    /** Only for managed originals. */
+    key?: string;
+    url?: string;
+    defaultBranch?: string;
+}
+export interface Base { ref: string; sha: string }
+export interface FolderIdentity { device: string; inode: string; born: string }
+/** A worktree that CCC made. Written before Git runs, so an interrupted request can be continued. */
+export interface Copy {
+    id: string;
+    request: string;
+    project: string;
+    repository: string;
+    path: string;
+    branch: string;
+    /** The commit the worktree starts from. Differs from the base when an existing branch is continued. */
+    start: string;
+    base: Base;
+    /** CCC created the branch, so it may delete it with the copy. */
+    newBranch: boolean;
+    upstream?: string;
+    /** Made for the sessions of the project to share. Every other copy belongs to one task. */
+    shared?: boolean;
+    state: "planned" | "ready" | "removing";
+    checkout?: string;
+    /** Commit that was checked as safe when its removal began. */
+    last?: string;
+    identity?: FolderIdentity;
+    /** Identity of its entry in .git/worktrees. Stays the same when the folder is moved to another volume. */
+    registration?: FolderIdentity;
+    at: number;
+}
+export interface Member { repository: string; head?: string }
+export interface Records {
+    repositories: Repository[];
+    copies: Copy[];
+    /** Checkout ID to repository. Keeps the repository ID when a folder is missing or has moved. */
+    members: Record<string, Member>;
+}
+export type GitLink = {kind: "none"} | {kind: "repository" | "worktree"; common: string; directory: string}
+    | {kind: "broken"; reason: "source-missing" | "path-mismatch"};
+
+export class RepositoryError extends Error {
+    constructor(readonly code: string, message: string, readonly details?: unknown) {
+        super(message);
+        this.name = "RepositoryError";
+    }
+}
+
+const localName = (common: string) => {
+    const parts = common.split(/[\\/]/).filter(Boolean);
+    const last = parts.pop() ?? "repository";
+    return last === ".git" ? parts.pop() ?? "repository" : last.replace(/\.git$/,"");
+};
+/** Which repository a connected folder belongs to. Mutates the records. */
+export function assign(records: Records, checkout: string, link: GitLink, id: () => string): Repository | undefined {
+    const known = records.repositories.find(r => r.id === records.members[checkout]?.repository);
+    if (link.kind === "none" || link.kind === "broken") return known;
+    let found = records.repositories.find(r => r.common === link.common);
+    if (!found && known?.kind === "folder") {
+        known.common = link.common;
+        known.name = localName(link.common);
+        found = known;
+    }
+    if (!found) {
+        found = {id:id(),kind:"folder",name:localName(link.common),common:link.common};
+        records.repositories.push(found);
+    }
+    if (records.members[checkout]?.repository !== found.id) records.members[checkout] = {repository:found.id};
+    return found;
+}

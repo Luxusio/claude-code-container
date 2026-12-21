@@ -3,14 +3,14 @@ import { createServer } from "node:http";
 import { z } from "zod";
 import { AgentError, type Provider, type SavedSession } from "../domain/session.js";
 import type { SavedMessage } from "../domain/message.js";
-import type { AgentFact, Finish, TerminalRequest } from "../ports/host.js";
+import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { fitsContext, promptContext } from "./native.js";
 import { agentTools, send } from "./rpc.js";
 
 const secret = () => randomBytes(32).toString("hex");
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
-export type Launch = (key: string, provider: Provider, prompt: string, finish: Finish, id: string, parent?: string, environment?: string) => () => void;
+export type Launch = (key: string, provider: Provider, prompt: string, finish: Finish, id: string, parent?: string, environment?: string, request?: LaunchRequest) => () => void;
 
 const provider = z.enum(["claude","codex","antigravity"]);
 const permission = z.object({enabled:z.boolean(),depth:z.int().min(0).max(3),children:z.int().min(0).max(8),runtimes:z.array(provider).max(3),environments:z.array(z.string().max(64)).max(16)});
@@ -52,14 +52,15 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     let previous = "";
     let detached = false;
     let ready = false;
-    function save() {
+    /** `again`: the stored copy is gone, so write it although nothing changed. */
+    function save(again = false) {
         if (!ready) return;
         const address = server.address();
         if (!continuity || detached || !address || typeof address === "string") return;
         const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
             sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external)};
         const text = JSON.stringify(state);
-        if (text === previous) return;
+        if (text === previous && !again) return;
         previous = text;
         continuity.save(state);
     }
@@ -77,13 +78,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         id: randomUUID,
         now: Date.now,
         notify: id => signals.get(id)?.(),
-        changed: save,
+        changed: () => save(),
         keep: texts => { if (!detached) continuity?.texts?.keep(texts); },
         ...around,
-        launch(id, provider, task, finish, parent, environment) {
+        launch(id, provider, task, finish, parent, environment, request) {
             const key = grant(id);
             try {
-                return launch(key, provider, task, settle(id, finish), id, parent, environment);
+                return launch(key, provider, task, settle(id, finish), id, parent, environment, request);
             } catch (error) { revoke(id); throw error; }
         },
         ...(continuity ? {resume: (id: string, provider: Provider, finish: Finish) => continuity.resume(id, provider, settle(id, finish))} : {}),

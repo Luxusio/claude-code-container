@@ -1,3 +1,88 @@
-import type { FeatureFactory } from "../../server/presentation/feature.js";
+import { z } from "zod";
+import { ServerError } from "../../server/adapters/errors.js";
+import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { definition, name } from "../adapters/state.js";
+import { createAutomations } from "../composition/automations.js";
+import { AutomationError, type Json } from "../domain/json.js";
+import { activeVersion, type Rule } from "../domain/rule.js";
+import { status, type Run } from "../domain/run.js";
 
-export const createAutomationFeature: FeatureFactory = () => ({});
+const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
+const content = {name,project:z.uuid().optional(),draft:definition};
+const json: z.ZodType<Json> = z.json();
+
+export const createAutomationFeature: FeatureFactory = context => {
+    const automations = createAutomations(context);
+    const {rules,engine,runs} = automations;
+    /** Domain errors become errors of the web API. */
+    const guarded = <I,O>(work: (input: I) => O | Promise<O>) => async (input: I) => {
+        try { return await work(input); }
+        catch (error) { throw error instanceof AutomationError ? new ServerError(error.code,error.message,error.details) : error; }
+    };
+    const changed = <T>(value: T) => { automations.publishRules(); return value; };
+    const project = (id?: string) => { if (id && !context.projects.list(true).some(p => p.id === id)) throw new ServerError("unknown-project","등록한 프로젝트를 선택하세요."); };
+
+    const detail = (r: Rule) => {
+        const d = rules.definitionOf(r);
+        return {...r,definition:d,problems:d ? rules.check(d,r.project) : [],needsProject:!r.project && !!d && rules.needsProject(d),unread:d ? rules.unread(r,d) : [],next:automations.nextDue(r),
+            ...(d?.trigger.type === "webhook" ? {webhook:automations.webhook.address(r.id)} : {})};
+    };
+    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{id:r.event.id,type:r.event.type},...status(r),
+        ...(r.ended ? {endedAt:r.ended.at,message:r.ended.message} : {})});
+    const full = (r: Run) => ({...brief(r),event:r.event,retried:r.retried,
+        steps:r.definition.steps.flatMap(s => [{id:s.id,type:s.type,title:s.title,activity:r.activities[s.id]},
+            ...Object.values(r.activities).filter(a => a.path.startsWith(s.id + "/")).map(a => ({id:a.path,type:a.operation,title:undefined,activity:a}))])});
+
+    context.services.automations = {
+        receive:guarded(({id,type,project,data}) => automations.receive({id,type,data:(data ?? {}) as Json,...(project ? {project} : {})})),
+        start:(id,requestId,input) => guarded(() => automations.start(id,requestId,(input ?? {}) as Json))(undefined),
+        rules:() => rules.list().filter(activeVersion).map(r => ({id:r.id,title:r.name,enabled:r.enabled,...(r.project ? {project:r.project} : {})})),
+        runs:(limit,project) => runs.list().filter(r => !project || r.project === project).reverse().slice(0,limit)
+            .map(r => ({id:r.id,rule:r.rule,title:r.name,state:status(r).status,at:r.createdAt,...(r.project ? {project:r.project} : {})})),
+    };
+    return {
+        actions:{
+            automationList:action(z.strictObject({}),guarded(() => {
+                const all = runs.list();
+                return {rules:rules.list().map(r => {
+                    const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
+                    return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,trigger:d?.trigger.type,event:d?.trigger.settings.event,next:automations.nextDue(r),
+                        open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
+                })};
+            })),
+            automationCatalog:action(z.strictObject({}),guarded(() => automations.describe())),
+            automationChoices:action(z.strictObject({project:z.uuid()}),guarded(input => ({
+                checkouts:(context.projects.list(true).find(p => p.id === input.project)?.checkouts ?? []).map(c => ({id:c.id,label:c.path})),
+                repositories:(context.services.repositories?.list(input.project) ?? []).map(r => ({id:r.id,label:r.name})),
+                profiles:(context.services.accounts?.profiles() ?? [{id:"default",name:"default"}]).map(p => ({id:p.id,label:p.name})),
+            }))),
+            automationRead:action(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
+            automationCreate:action(z.strictObject({...request,...content}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
+            automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
+            automationCheck:action(z.strictObject({draft:definition,project:z.uuid().optional()}),guarded(input => ({problems:rules.check(input.draft,input.project)}))),
+            automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => detail(rules.review(input.rule,input.hashes)))),
+            automationActivate:action(z.strictObject({...rule,...revision}),guarded(input => changed(detail(rules.activate(input.rule,input.revision))))),
+            automationEnable:action(z.strictObject({...rule,enabled:z.boolean()}),guarded(input => changed(detail(rules.enable(input.rule,input.enabled))))),
+            automationDelete:action(z.strictObject(rule),guarded(input => { automations.remove(input.rule); return {}; })),
+            automationPreview:action(z.strictObject({rule:z.uuid().optional(),project:z.uuid().optional(),draft:definition,event:z.strictObject({type:z.string().min(1).max(200),data:json})}),
+                guarded(input => automations.preview(input.draft,input.project,input.event,input.rule ? rules.read(input.rule).reviewed : []))),
+            automationStart:action(z.strictObject({...rule,...request,project:z.uuid().optional(),input:json.optional()}),guarded(input => automations.start(input.rule,input.requestId,input.input ?? {},input.project))),
+            automationWebhook:action(z.strictObject(rule),guarded(input => {
+                if (rules.definitionOf(rules.read(input.rule))?.trigger.type !== "webhook") throw new AutomationError("invalid","Webhook으로 시작하는 자동화가 아닙니다.");
+                return automations.webhook.renew(input.rule);
+            })),
+            automationRuns:action(z.strictObject({rule:z.uuid().optional(),limit:z.int().min(1).max(200).optional()}),guarded(input =>
+                ({runs:runs.list().filter(r => !input.rule || r.rule === input.rule).reverse().slice(0,input.limit ?? 50).map(brief)}))),
+            automationRun:action(z.strictObject(run),guarded(input => full(automations.run(input.run)))),
+            automationPause:action(z.strictObject(run),guarded(input => full(engine.pause(input.run)))),
+            automationResume:action(z.strictObject(run),guarded(input => full(engine.resume(input.run)))),
+            automationRetry:action(z.strictObject({...run,step:z.string().max(100),group:z.int().positive()}),guarded(input => full(engine.retry(input.run,input.step,input.group)))),
+            automationCancel:action(z.strictObject(run),guarded(input => full(engine.cancel(input.run)))),
+            automationAnswer:action(z.strictObject({...run,wait:z.string().max(200),choice:z.string().max(200).optional(),text:z.string().max(8192).optional()}),
+                guarded(({run:id,wait,...answer}) => ({result:engine.answer(id,wait,answer)}))),
+        },
+        hooks:{automation:automations.webhook.receive},
+        start:() => automations.open(),
+        stop:() => automations.stop(),
+    };
+};

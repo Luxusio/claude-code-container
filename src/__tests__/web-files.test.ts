@@ -1,0 +1,90 @@
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createFileFeature } from "../files/presentation/feature.js";
+import { nativeProjects } from "../project/composition/native.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
+
+let home: string;
+beforeEach(() => { home = realpathSync(mkdtempSync(join(tmpdir(),"ccc-files-"))); vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+
+function setup() {
+    for (const name of ["a/src","b"]) mkdirSync(join(home,name),{recursive:true});
+    writeFileSync(join(home,"a/src/한글.ts"),"\uFEFFconst a = 1;\r\n");
+    writeFileSync(join(home,"b/private.txt"),"other project");
+    const projects = nativeProjects();
+    const a = projects.open(join(home,"a")).project, b = projects.open(join(home,"b")).project;
+    const actions = createFileFeature({projects} as FeatureContext).actions!;
+    const call = async (name: string, input: object): Promise<any> => actions[name].run(actions[name].input.parse(input) as never);
+    return {projects,a,b,call,at:{project:a.id,checkout:a.checkouts[0].id}};
+}
+
+it("never leaves the selected checkout: no parent paths, links, Git data or foreign checkout", async () => {
+    const {a,b,call,at} = setup();
+    symlinkSync(join(home,"b"),join(home,"a/linked"));
+    symlinkSync(join(home,"b/private.txt"),join(home,"a/linked.txt"));
+    mkdirSync(join(home,"a/.git"));
+    writeFileSync(join(home,"a/.git/config"),"x");
+    const {entries} = await call("fileList",{...at,folder:""});
+    expect(entries).toEqual([{name:"src",kind:"folder"},{name:"linked",kind:"link"},{name:"linked.txt",kind:"link"}]);
+    for (const path of ["../b/private.txt","src/../../b/private.txt","/etc/hosts","./src/한글.ts","src//한글.ts","a\0b",join(home,"b/private.txt")])
+        await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-outside"});
+    for (const path of ["linked/private.txt","linked.txt"]) {
+        await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-link"});
+        await expect(call("fileWrite",{...at,path,text:"x",revision:"0".repeat(64)}),path).rejects.toMatchObject({code:"file-link"});
+    }
+    await expect(call("fileList",{...at,folder:"linked"})).rejects.toMatchObject({code:"file-link"});
+    for (const path of [".git/config",".GIT/config",".git./config"]) await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-refused"});
+    await expect(call("fileRead",{project:a.id,checkout:b.checkouts[0].id,path:"private.txt"})).rejects.toMatchObject({code:"unknown-checkout"});
+    await expect(call("fileRead",{...at,path:"src"})).rejects.toMatchObject({code:"file-refused"});
+    expect(readFileSync(join(home,"b/private.txt"),"utf8")).toBe("other project");
+});
+
+it("refuses a checkout whose folder was replaced by another one", async () => {
+    const {call,at} = setup();
+    renameSync(join(home,"a"),join(home,"moved"));
+    await expect(call("fileList",{...at,folder:""})).rejects.toMatchObject({code:"folder-missing"});
+    mkdirSync(join(home,"a"));
+    await expect(call("fileList",{...at,folder:""})).rejects.toMatchObject({code:"folder-replaced"});
+});
+
+it("saves only over the version the user edited, keeps encoding marks and mode, and leaves nothing behind", async () => {
+    const {call,at} = setup();
+    const file = join(home,"a/src/한글.ts"), path = "src/한글.ts";
+    if (process.platform !== "win32") chmodSync(file,0o750);
+    const first = await call("fileRead",{...at,path});
+    expect(first.text).toBe("\uFEFFconst a = 1;\r\n");
+    expect(await call("fileRead",{...at,path,known:first.revision})).toEqual({revision:first.revision});
+    const text = "\uFEFFconst a = 2;\r\n";
+    const saved = await call("fileWrite",{...at,path,text,revision:first.revision});
+    expect(readFileSync(file,"utf8")).toBe(text);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o750);
+    // The answer was lost and the page asks again.
+    expect(await call("fileWrite",{...at,path,text,revision:first.revision})).toEqual(saved);
+
+    writeFileSync(file,"external");
+    const refused = await call("fileWrite",{...at,path,text:"mine",revision:saved.revision}).catch((e: unknown) => e);
+    expect(refused).toMatchObject({code:"changed"});
+    expect(readFileSync(file,"utf8")).toBe("external");
+    const {details} = refused as {details: {revision: string}};
+    await call("fileWrite",{...at,path,text:"mine",revision:details.revision});
+    expect(readFileSync(file,"utf8")).toBe("mine");
+    // Replacing the file does not write through a second name of it.
+    linkSync(file,join(home,"b/second.ts"));
+    await call("fileWrite",{...at,path,text:"again",revision:(await call("fileRead",{...at,path})).revision});
+    expect(readFileSync(join(home,"b/second.ts"),"utf8")).toBe("mine");
+    expect(readdirSync(join(home,"a/src"))).toEqual(["한글.ts"]);
+});
+
+it("opens text up to its limit and nothing else", async () => {
+    const {call,at} = setup();
+    writeFileSync(join(home,"a/binary"),Buffer.from([1,0,2]));
+    writeFileSync(join(home,"a/latin"),Buffer.from([0xe9,0x20]));
+    writeFileSync(join(home,"a/large"),"x".repeat(2 * 1024 * 1024 + 1));
+    await expect(call("fileRead",{...at,path:"binary"})).rejects.toMatchObject({code:"file-binary"});
+    await expect(call("fileRead",{...at,path:"latin"})).rejects.toMatchObject({code:"file-binary"});
+    await expect(call("fileRead",{...at,path:"large"})).rejects.toMatchObject({code:"file-large"});
+    await expect(call("fileRead",{...at,path:"none"})).rejects.toMatchObject({code:"file-missing"});
+});

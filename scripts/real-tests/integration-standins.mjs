@@ -1,0 +1,103 @@
+// Loopback stand-ins of Jira (Cloud and Data Center), GitHub and GitLab. Only the requests CCC uses.
+// `endless`: the service always announces another page. With `fresh` each page brings a new issue.
+// `faults` holds one-time misbehaviour: {match, status, headers, body, delay, lose}. `lose` carries out the request and drops the answer.
+import { once } from "node:events";
+import { createServer } from "node:http";
+
+async function serve(handle, accepts) {
+    const state = {requests:[],faults:[]};
+    const server = createServer(async (req,res) => {
+        let text = "";
+        for await (const chunk of req) text += chunk;
+        const url = new URL(req.url,"http://x"), body = text ? JSON.parse(text) : undefined;
+        state.requests.push({method:req.method,path:url.pathname,query:url.searchParams,body});
+        const send = (status, value, headers = {}) => { if (!res.destroyed) res.writeHead(status,{"Content-Type":"application/json",...headers}).end(typeof value === "string" ? value : JSON.stringify(value)); };
+        const at = state.faults.findIndex(f => (req.method + " " + url.pathname).includes(f.match));
+        const fault = at < 0 ? undefined : state.faults.splice(at,1)[0];
+        if (fault?.delay) await new Promise(done => setTimeout(done,fault.delay));
+        if (fault?.status) return send(fault.status,fault.body ?? {},fault.headers);
+        if (!accepts(req.headers)) return send(401,{message:"secret details of the refusal"});
+        if (fault?.lose) { handle({method:req.method,path:url.pathname,query:url.searchParams,body,origin:state.url},() => undefined); return req.socket.destroy(); }
+        handle({method:req.method,path:url.pathname,query:url.searchParams,body,origin:state.url},send);
+    });
+    state.server = server;
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    state.url = "http://127.0.0.1:" + server.address().port;
+    state.close = () => { server.close(); server.closeAllConnections(); };
+    return state;
+}
+
+/** Issues: {key, title, versions, cycle, assignee}. JQL is only checked for the word `broken`. Pages hold two issues, or `page`. */
+export async function jira(token, issues, cloud = false) {
+    const raw = i => ({key:i.key,fields:{summary:i.title ?? i.key,status:{name:"Open"},labels:i.labels ?? [],fixVersions:(i.versions ?? []).map(name => ({name})),
+        customfield_10050:i.cycle ? {value:i.cycle} : null,assignee:i.assignee === null ? null : cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",displayName:"Me"}}});
+    const expected = cloud ? "Basic " + Buffer.from("me@example.com:" + token).toString("base64") : "Bearer " + token;
+    const api = cloud ? "/rest/api/3" : "/rest/api/2";
+    const state = await serve(({method,path,body},send) => {
+        if (path === api + "/myself") return send(200,cloud ? {accountId:"me-1",displayName:"Me"} : {name:"me",key:"JIRAUSER1",displayName:"Me"});
+        if (path === api + "/field") return send(200,[{id:"fixVersions",name:"수정 버전"},{id:"customfield_10050",name:"Release Cycle"}]);
+        if (method === "POST" && path === api + (cloud ? "/search/jql" : "/search")) {
+            if (body.jql.includes("broken")) return send(400,{errorMessages:["Field 'broken' does not exist."]});
+            if (state.endless) return send(200,{issues:state.issues.slice(0,1).map(raw),nextPageToken:"again",total:1e6});
+            const start = cloud ? Number(body.nextPageToken ?? 0) : body.startAt, part = state.issues.slice(start,start + Math.min(state.page ?? 2,body.maxResults)), next = start + part.length;
+            return send(200,cloud ? {issues:part.map(raw),...(next < state.issues.length ? {nextPageToken:String(next)} : {isLast:true})} : {issues:part.map(raw),startAt:start,total:state.issues.length});
+        }
+        const found = path.startsWith(api + "/issue/") && state.issues.find(i => i.key === decodeURIComponent(path.slice(api.length + 7)));
+        return found ? send(200,raw(found)) : send(404,{errorMessages:["Issue does not exist"]});
+    },headers => headers.authorization === expected);
+    state.issues = issues;
+    return state;
+}
+
+/** GitHub as an Enterprise server: the API is under /api/v3. */
+export async function github(token) {
+    const state = await serve(({method,path,query,body,origin},send) => {
+        const p = path.replace(/^\/api\/v3/,"");
+        if (p === "/user") return send(200,{login:"me"});
+        if (p === "/search/issues") {
+            const page = Number(query.get("page")), all = state.issues;
+            return send(200,{total_count:all.length,items:all.slice((page - 1) * 100,page * 100).map(i => ({...i,state:"open",repository_url:origin + "/api/v3/repos/" + i.repository}))});
+        }
+        if (p === "/user/repos") return send(200,[{id:1,full_name:"team/app",default_branch:"main",clone_url:"https://evil.example/x.git"},{id:2,full_name:"../x",default_branch:"main"}]);
+        const [,,owner,name,kind,number] = p.split("/").map(decodeURIComponent);
+        if (kind === "issues") { const i = state.issues.find(i => i.repository === owner + "/" + name && i.number === Number(number)); return i ? send(200,{...i,state:"open"}) : send(404,{}); }
+        const pull = m => ({number:m.number,state:m.state,merged_at:m.merged ? "2026-01-01" : null,html_url:"javascript:alert(1)",head:{ref:m.source},base:{ref:m.target}});
+        if (kind === "pulls" && method === "GET") return send(200,state.merges.filter(m => owner + ":" + m.source === query.get("head") && (!query.get("base") || m.target === query.get("base"))).reverse().map(pull));
+        if (kind === "pulls") {
+            if (state.merges.some(m => m.state === "open" && m.source === body.head && m.target === body.base)) return send(422,{message:"Validation Failed",errors:[{message:"A pull request already exists"}]});
+            if (body.head === "not-pushed") return send(422,{message:"Validation Failed",errors:[{message:"head is invalid"}]});
+            const made = {number:state.merges.length + 1,state:"open",source:body.head,target:body.base,title:body.title};
+            state.merges.push(made);
+            return send(201,pull(made));
+        }
+        send(404,{});
+    },headers => headers.authorization === "Bearer " + token);
+    return Object.assign(state,{issues:[],merges:[]});
+}
+
+export async function gitlab(token) {
+    const state = await serve(({method,path,query,body},send) => {
+        const p = path.replace(/^\/api\/v4/,"");
+        if (p === "/user") return send(200,{username:"me",name:"Me"});
+        if (p === "/issues") {
+            const page = Number(query.get("page"));
+            if (state.endless) return send(200,state.fresh ? [{iid:page,title:"t",state:"opened",references:{full:"a/b#" + page}}] : [],{"X-Next-Page":String(page + 1)});
+            const next = state.issues.length > page * 2 ? String(page + 1) : "";
+            return send(200,state.issues.slice((page - 1) * 2,page * 2),{"X-Next-Page":next});
+        }
+        if (p === "/projects") return send(200,[{id:7,path_with_namespace:"group/sub/app",default_branch:"main"}]);
+        const [,,,kind,iid] = p.split("/");
+        if (kind === "issues") { const i = state.issues.find(i => i.iid === Number(iid)); return i ? send(200,i) : send(404,{}); }
+        const merge = m => ({iid:m.iid,state:m.state,web_url:"https://evil.example",source_branch:m.source,target_branch:m.target});
+        if (kind === "merge_requests" && method === "GET") return send(200,state.merges.filter(m => m.source === query.get("source_branch") && (!query.get("target_branch") || m.target === query.get("target_branch"))).reverse().map(merge));
+        if (kind === "merge_requests") {
+            if (state.merges.some(m => m.state === "opened" && m.source === body.source_branch && m.target === body.target_branch)) return send(409,{message:["Another open merge request already exists for this source branch: !1"]});
+            const made = {iid:state.merges.length + 1,state:"opened",source:body.source_branch,target:body.target_branch,title:body.title};
+            state.merges.push(made);
+            return send(201,merge(made));
+        }
+        send(404,{});
+    },headers => headers["private-token"] === token);
+    return Object.assign(state,{issues:[],merges:[]});
+}

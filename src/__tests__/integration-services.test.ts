@@ -1,0 +1,133 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
+import { ensureMergeRequest, findCreated } from "../integration/application/index.js";
+import { serviceAddress } from "../integration/adapters/http.js";
+import { service } from "../integration/adapters/service.js";
+import type { ConnectionKind } from "../integration/domain/index.js";
+
+const open: {close(): void}[] = [];
+afterEach(() => { for (const s of open.splice(0)) s.close(); });
+const token = "tok-SECRET-1";
+const connect = (kind: ConnectionKind, baseUrl: string, value = token, timeoutMs = 400) =>
+    service({id:"1",kind,name:"테스트",baseUrl,...(kind === "jira-cloud" ? {email:"me@example.com"} : {})},() => value,{timeoutMs,shortWaitMs:1500});
+const fields = ["fixVersions","Release Cycle"];
+
+it.each([false,true])("reads all pages of Jira and finds custom fields by name (cloud: %s)", async cloud => {
+    const evil = "<img src=x onerror=alert(1)>\u202e\u0000`rm`";
+    const s = await jira(token,[1,2,3,4,5].map(n => ({key:"AB-" + n,title:n === 1 ? evil : "t" + n,versions:["TMF 1"],cycle:"정기"})),cloud);
+    open.push(s);
+    const c = connect(cloud ? "jira-cloud" : "jira-server",s.url);
+    expect((await c.me()).name).toBe("Me");
+    const page = await c.search("assignee = currentUser()",fields,200);
+    expect(page).toMatchObject({complete:true});
+    expect(page.issues.map(i => i.key)).toEqual(["AB-1","AB-2","AB-3","AB-4","AB-5"]);
+    expect(page.issues[0]).toMatchObject({title:"<img src=x onerror=alert(1)> `rm`",url:s.url + "/browse/AB-1",fields:{fixVersions:["TMF 1"],"Release Cycle":["정기"],assignee:[cloud ? "me-1" : "me"]}});
+    expect(await c.search("x",fields,3)).toMatchObject({complete:false});
+    expect((await c.get("AB-2",fields)).fields["Release Cycle"]).toEqual(["정기"]);
+    await expect(c.search("broken = 1",fields,10)).rejects.toMatchObject({code:"refused",message:expect.stringContaining("'broken' does not exist")});
+    await expect(c.get("AB-99",fields)).rejects.toMatchObject({code:"not-found"});
+});
+it("reads issues and repositories of GitHub and GitLab and ignores their addresses", async () => {
+    const hub = await github(token), lab = await gitlab(token);
+    open.push(hub,lab);
+    hub.issues.push(...Array.from({length:130},(_,n) => ({number:n + 1,title:"t",repository:"team/app",labels:[{name:"x"}],assignees:[{login:"me"}],html_url:"javascript:1"})));
+    const gh = connect("github",hub.url), gl = connect("gitlab",lab.url);
+    const found = await gh.search("assignee:@me",[],200);
+    expect(found.issues).toHaveLength(130);
+    expect(hub.requests[0].query.get("q")).toBe("assignee:@me is:issue");
+    expect(found.issues[0]).toMatchObject({key:"team/app#1",url:hub.url + "/team/app/issues/1",fields:{labels:["x"],repository:["team/app"]}});
+    expect(await gh.repositories!("")).toEqual([{id:"1",name:"team/app",cloneUrl:hub.url + "/team/app.git",defaultBranch:"main",url:hub.url + "/team/app"}]);
+    lab.issues.push(...[1,2,3].map(iid => ({iid,title:"t",state:"opened",references:{full:"group/sub/app#" + iid},labels:["a"],milestone:{title:"TMF 1"},assignees:[{username:"me"}]})));
+    expect((await gl.search("labels=a",[],200)).issues.map(i => i.key)).toEqual([1,2,3].map(n => "group/sub/app#" + n));
+    expect(await gl.get("group/sub/app#2",[])).toMatchObject({fields:{milestone:["TMF 1"]}});
+    expect(lab.requests.at(-1)!.path).toBe("/api/v4/projects/group%2Fsub%2Fapp/issues/2");
+    await expect(gl.search("private_token=x",[],10)).rejects.toMatchObject({code:"invalid"});
+    expect(await gl.repositories!("app")).toMatchObject([{name:"group/sub/app"}]);
+});
+it("handles refusal, limits, slowness and redirects without showing the token", async () => {
+    const s = await jira(token,[{key:"AB-1"}]);
+    open.push(s);
+    const wrong = await connect("jira-server",s.url,"other").me().catch(e => e);
+    expect(wrong).toMatchObject({code:"login"});
+    expect(wrong.message).not.toMatch(/secret|other|http/i);
+    const c = connect("jira-server",s.url);
+    s.faults.push({match:"/myself",status:429,headers:{"Retry-After":"1"}});
+    const from = Date.now();
+    expect(await c.me()).toMatchObject({id:"me"});
+    expect(Date.now() - from).toBeGreaterThanOrEqual(950);
+    s.faults.push({match:"/myself",status:429,headers:{"Retry-After":"120"}});
+    const limited = await c.me().catch(e => e);
+    expect(limited).toMatchObject({code:"limited"});
+    expect(limited.retryAt - Date.now()).toBeGreaterThan(110000);
+    const count = s.requests.length;
+    await expect(c.me()).rejects.toMatchObject({code:"limited"});
+    expect(s.requests).toHaveLength(count);
+    const d = connect("jira-server",s.url);
+    s.faults.push({match:"/myself",delay:700});
+    await expect(d.me()).rejects.toMatchObject({code:"unreachable"});
+    s.faults.push({match:"/myself",status:302,headers:{Location:"http://127.0.0.1:1/steal"}});
+    await expect(d.me()).rejects.toMatchObject({code:"redirected"});
+    s.faults.push({match:"/myself",status:200,body:"<html>"});
+    await expect(d.me()).rejects.toMatchObject({code:"refused"});
+});
+it("accepts only https or loopback addresses", () => {
+    expect(serviceAddress(" https://jira.example/jira/ ")).toBe("https://jira.example/jira");
+    expect(serviceAddress("http://127.0.0.1:80")).toBe("http://127.0.0.1");
+    for (const bad of ["http://jira.example","https://u:p@jira.example","https://jira.example/?a=1","file:///etc","http://127.0.0.1.example","x"]) expect(() => serviceAddress(bad),bad).toThrow();
+});
+it.each(["github","gitlab"] as const)("creates one merge request on %s, also after a lost or slow answer", async kind => {
+    const s = await (kind === "github" ? github : gitlab)(token);
+    open.push(s);
+    const wait = vi.fn(async () => undefined);
+    const forge = connect(kind,s.url).mergeRequests!();
+    const request = {repository:"team/app",source:"feature/AB-1",target:"main",title:"$(x)",body:""};
+    const creations = () => s.requests.filter(r => r.method === "POST").length;
+    expect(await findCreated(forge,request)).toBe("not-done");
+    s.faults.push({match:"POST",lose:true});
+    const made = await ensureMergeRequest(forge,request,wait);
+    expect(made).toMatchObject({id:"1",state:"open",source:"feature/AB-1",target:"main"});
+    expect(made.url.startsWith(s.url + "/team/app/")).toBe(true);
+    expect(await ensureMergeRequest(forge,request,wait)).toEqual(made);
+    expect(creations()).toBe(1);
+    expect(await findCreated(forge,request)).toEqual({result:made});
+    // Refused as a duplicate because someone else was faster.
+    const racing = {...forge,list:vi.fn(forge.list).mockResolvedValueOnce([])};
+    expect(await ensureMergeRequest(racing,request,wait)).toEqual(made);
+    // The service received nothing: the outcome stays open and nothing is sent again.
+    s.faults.push({match:"POST",status:502});
+    await expect(ensureMergeRequest(forge,{...request,source:"feature/AB-2"},wait)).rejects.toMatchObject({code:"unconfirmed"});
+    expect(s.merges).toHaveLength(1);
+    expect(creations()).toBe(3);
+    if (kind === "github") await expect(ensureMergeRequest(forge,{...request,source:"not-pushed"},wait)).rejects.toMatchObject({code:"exists",message:expect.stringContaining("head is invalid")});
+    await expect(ensureMergeRequest(forge,{...request,source:"main"},wait)).rejects.toMatchObject({code:"invalid"});
+});
+it("stops reading when a service announces pages without end", async () => {
+    const lab = await gitlab(token), counted = (s: {requests: unknown[]}) => s.requests.length;
+    open.push(lab);
+    lab.endless = true;
+    expect(await connect("gitlab",lab.url).search("",[],200)).toEqual({issues:[],complete:false});
+    expect(counted(lab)).toBe(1);
+    lab.fresh = true;
+    expect((await connect("gitlab",lab.url).search("",[],200)).complete).toBe(false);
+    expect(counted(lab)).toBeLessThanOrEqual(21);
+    for (const cloud of [false,true]) {
+        const s = await jira(token,[{key:"AB-1"}],cloud);
+        open.push(s);
+        s.endless = true;
+        expect(await connect(cloud ? "jira-cloud" : "jira-server",s.url).search("x",[],200)).toMatchObject({issues:[{key:"AB-1"}],complete:false});
+        expect(counted(s)).toBe(2);
+    }
+    const slow = await gitlab(token);
+    open.push(slow);
+    slow.fresh = slow.endless = true;
+    slow.faults.push(...Array.from({length:20},() => ({match:"/issues",delay:60})));
+    const from = Date.now();
+    await expect(service({id:"1",kind:"gitlab",name:"느림",baseUrl:slow.url},() => token,{searchMs:200}).search("",[],200)).rejects.toMatchObject({code:"unreachable",message:expect.stringContaining("늦어")});
+    expect(Date.now() - from).toBeLessThan(1000);
+});
+it("reads issues of managed Enterprise users and leaves out only an entry it cannot read", async () => {
+    const hub = await github(token);
+    open.push(hub);
+    hub.issues.push({number:1,title:"a",repository:"team/app"},{number:2,title:"b",repository:"mona_acme/notes"},{number:3,title:"c",repository:"-odd/x y"});
+    expect((await connect("github",hub.url).search("x",[],200)).issues.map(i => i.key)).toEqual(["team/app#1","mona_acme/notes#2"]);
+});

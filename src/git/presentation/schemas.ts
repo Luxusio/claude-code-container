@@ -1,0 +1,57 @@
+import { z } from "zod";
+import type { Request } from "../domain/model.js";
+
+const checkout = {project:z.uuid(),checkout:z.uuid().optional()};
+const sha = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
+const row = z.string().regex(/^[0-9a-f]{24}$/);
+const ref = z.string().regex(/^refs\/(heads|remotes)\/[^\0-\x20\x7f~^:?*[\\]+$/).max(500);
+const point = z.union([sha,ref]);
+const name = z.string().min(1).max(250);
+const files = z.array(row).min(1).max(1000);
+// A path inside a commit. It is only compared with entries of that commit.
+const path = z.string().min(1).max(4096).refine(p => !p.includes("\0"));
+const flag = z.boolean().optional();
+
+const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
+    z.strictObject({kind:z.enum(["stage","unstage"]),files}),
+    z.strictObject({kind:z.enum(["stage-lines","unstage-lines"]),file:row,lines:z.array(z.int().min(0).max(40000)).min(1).max(20000)}),
+    z.strictObject({kind:z.literal("commit"),message:z.string().trim().min(1).max(60000).refine(m => !m.includes("\0")),amend:flag,rewrite:flag}),
+    z.strictObject({kind:z.literal("fetch"),remote:name}),
+    z.strictObject({kind:z.literal("push"),remote:name,target:name,upstream:flag,rewrite:flag}),
+    z.strictObject({kind:z.literal("branch-create"),name,from:sha,track:ref.optional(),switch:flag,loose:flag}),
+    z.strictObject({kind:z.literal("branch-rename"),branch:ref,name}),
+    z.strictObject({kind:z.literal("branch-delete"),branch:ref,unmerged:flag}),
+    z.strictObject({kind:z.literal("switch"),branch:ref,loose:flag}),
+    z.strictObject({kind:z.literal("merge"),source:point,mode:z.enum(["ff","no-ff","ff-only"])}),
+    z.strictObject({kind:z.literal("rebase"),onto:point,published:flag}),
+    z.strictObject({kind:z.enum(["continue","skip","abort"])}),
+    z.strictObject({kind:z.literal("resolve"),file:row,choice:z.enum(["ours","theirs","file","content","delete"]),content:z.string().max(100000).optional(),markers:flag}),
+    z.strictObject({kind:z.literal("worktree-add"),from:sha,branch:name.optional(),detach:flag}),
+    z.strictObject({kind:z.literal("worktree-remove"),worktree:row,ignored:flag,missing:flag}),
+    z.strictObject({kind:z.literal("worktree-lock"),worktree:row,locked:z.boolean()}),
+    z.strictObject({kind:z.literal("worktree-connect"),worktree:row}),
+    z.strictObject({kind:z.literal("stash"),message:z.string().max(500).refine(m => !/[\0\n\r]/.test(m)),untracked:z.boolean(),files:files.optional()}),
+    z.strictObject({kind:z.enum(["stash-apply","stash-drop"]),stash:sha}),
+]);
+const whitespace = flag;
+export const schemas = {
+    gitRepositories:z.strictObject({project:z.uuid()}),
+    gitStatus:z.strictObject({...checkout,known:row.optional()}),
+    gitDiff:z.strictObject({...checkout,id:z.string().max(100),whitespace}),
+    gitGraph:z.strictObject({...checkout,graph:row.optional(),scope:z.enum(["all","head"]).optional(),from:z.int().min(0).max(1000000),count:z.int().min(1).max(400),locate:sha.optional()}),
+    gitSearch:z.strictObject({...checkout,words:z.string().trim().min(2).max(200).refine(w => !/[\0\n]/.test(w))}),
+    gitCommitDetail:z.strictObject({...checkout,commit:sha,parent:sha.optional()}),
+    gitCompare:z.strictObject({...checkout,from:sha,to:sha}),
+    gitCommitDiff:z.strictObject({...checkout,from:sha.optional(),to:sha,path,earlier:path.optional(),whitespace}),
+    gitReferences:z.strictObject(checkout),
+    gitReflog:z.strictObject({...checkout,ref:ref.optional()}),
+    gitLost:z.strictObject(checkout),
+    gitTrust:z.strictObject({...checkout,id:row}),
+    gitCancel:z.strictObject({...checkout,requestId:z.uuid()}),
+    gitConflict:z.strictObject({...checkout,id:row}),
+    gitPreview:z.strictObject({...checkout,request}),
+    gitRun:z.strictObject({...checkout,requestId:z.uuid(),request,seen:z.record(z.string().max(100),z.string().max(4200))}),
+    gitPointAdd:z.strictObject({project:z.uuid(),session:z.uuid(),requestId:z.uuid(),note:z.string().trim().max(500)}),
+    gitPointList:z.strictObject({project:z.uuid(),session:z.uuid().optional()}),
+    gitPointRemove:z.strictObject({project:z.uuid(),id:z.uuid()}),
+};

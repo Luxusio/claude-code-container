@@ -1,6 +1,6 @@
-import type { AgentHost, Finish, TerminalRequest } from "../ports/host.js";
-import { endOf, fingerprint, isEnd, maximumText, operator, type Delivered } from "../domain/message.js";
-import { initialPermission, maximumChildren, maximumDepth, within, type CreatePermission } from "../domain/permission.js";
+import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
+import { endOf, fingerprint, isEnd, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
+import { initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission } from "../domain/permission.js";
 import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Notice, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
 
@@ -13,6 +13,8 @@ export interface ChildRequest {
     environment?: string;
     /** The same ID never starts a second child. */
     request?: string;
+    /** Set for work of CCC itself, which has no parent to work beside. Its text reaches the CLI unchanged. */
+    work?: WorkPlace;
 }
 const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
 
@@ -20,22 +22,34 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     const sessions: Session[] = saved.map(s => ({...s,peers:s.peers.slice()}));
     const find = (id: string | undefined) => sessions.find(s => s.id === id);
     const messages = createMessages(host,earlier,(to,count) => { const s = find(to); if (s) s.retrieved += count; },
-        to => { const s = find(to); if (s) s.lost = (s.lost ?? 0) + 1; });
+        (to,count) => { const s = find(to); if (s) s.lost = Math.max(0,(s.lost ?? 0) + count) || undefined; });
     // Operator notifications are independent of the consumable peer inbox.
     const notices: Notice[] = [];
+    let told: ((notice: Notice) => void) | undefined;
     /** Terminals that are being opened count as children already. `session` is set once they are registered. */
     const opening = new Map<string, {parent?: string; meaning: string; session?: string; task: Promise<string>}>();
     const jobs: {id: string; cancel: () => void}[] = [];
+    /** Finished jobs of an earlier server whose text is being read again. */
+    const reading = new Set<string>();
+    /** When each session started others lately. */
+    const starts = new Map<string, number[]>();
 
     function record(s: Session, kind: Notice["kind"], text: string) {
         const item: Notice = { id: host.id(), session: s.id, provider: s.provider,
             kind, text, at: host.now(), status: "new" };
         notices.unshift(item);
+        try { told?.({...item}); }
+        catch (error) {
+            // Whoever asks must hear that the question was not kept. The end of a job is found again in `notifications`.
+            if (!asks(kind)) return item.id;
+            notices.splice(notices.indexOf(item), 1);
+            throw error;
+        }
         return item.id;
     }
     function lookup(caller: string | undefined, id: string) {
         const target = find(id);
-        if (!target || !visible(caller, target, sessions)) throw new AgentError("unknown-session","Unknown session. Use list_child_agents.");
+        if (!target || !visible(caller, target, sessions)) throw new AgentError("unknown-session","Unknown session. Use list_askedagents.");
         return target;
     }
     const changed = (id: string) => { host.changed?.(); host.fact?.({kind:"session",id}); };
@@ -51,6 +65,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             for (let i = notices.length; i--;) if (notices[i].session === gone.id) notices.splice(i, 1);
             for (const s of sessions) s.peers = s.peers.filter(peer => peer !== gone.id);
             messages.forget(gone.id);
+            starts.delete(gone.id);
         }
         const own = initialPermission(environment), above = find(parent);
         // A shell is not registered here, but it is a generation of its own.
@@ -59,16 +74,16 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         sessions.push(session);
         return session;
     }
-    function send(caller: string | undefined, id: string, text: string, messageId = host.id()) {
+    function send(caller: string | undefined, id: string, text: string, messageId = host.id(), insist = false) {
         const from = caller ?? operator;
         // A repetition is answered with what became of the first one, even if the way is closed by now.
         const repeated = messages.known(messageId,from,id,text);
-        if (repeated && repeated.state !== "undeliverable") return repeated;
+        if (repeated && repeated.state !== "undeliverable" && !(insist && repeated.state === "unconfirmed")) return repeated;
         const target = lookup(caller, id), sender = find(caller);
         if (caller && (!sender || !linked(sender,target))) throw new AgentError("not-linked","The user has not allowed messages between these sessions.");
         if (!hasChannel(target.provider)) throw new AgentError("no-channel","This CLI has no way to receive messages. Give it a new task instead.");
         if (!working(target)) throw new AgentError("ended","That session has ended. Use notify_operator to reach the user. Your final answer is kept for the user in any case.");
-        const message = messages.post(messageId,from,id,text);
+        const message = messages.post(messageId,from,id,text,insist);
         if (message.state === "queued" && message !== repeated) host.notify(id);
         return message;
     }
@@ -77,6 +92,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         for (const item of notices) if (item.session === s.id && item.status === "new" && asks(item.kind)) item.status = "closed";
         for (const helper of s.subagents ?? []) helper.state = "ended";
         messages.give("ended",m => m.to === s.id);
+        for (const other of sessions) other.peers = other.peers.filter(peer => peer !== s.id);
+        s.peers = [];
     }
     function announce(child: Session, text: string) {
         if (!child.parent) return;
@@ -85,18 +102,22 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     function finisher(child: Session): Finish {
         return (ok, result) => {
+            // It never started and was taken back.
+            if (!sessions.includes(child)) return;
             const index = jobs.findIndex(job => job.id === child.id);
             if (index >= 0) jobs.splice(index, 1);
             child.phase = ok === undefined ? "unknown" : child.phase === "cancelling" ? "cancelled" : ok ? "completed" : "failed";
             child.result = result.slice(-32768);
-            leave(child);
+            child.answered = ok === true;
+            // Told before anything is saved, so no server knows an end that the user's inbox does not.
             record(child, child.phase === "unknown" ? "failed" : child.phase as "completed" | "failed" | "cancelled", "");
+            leave(child);
             announce(child, "Child " + child.id + " " + child.phase + ". Use get_agent_result.");
             changed(child.id);
         };
     }
     /** `caller` is the session that asks. The user needs no permission, only room. */
-    function room(caller: string | undefined, parent: string | undefined, provider: string, place: string | undefined) {
+    function room(caller: string | undefined, parent: string | undefined, {provider,work}: ChildRequest, place: string | undefined) {
         const busy = (id?: string) => sessions.filter(s => s.parent === id && active(s) && (id || s.job)).length
             + [...opening.values()].filter(o => !o.session && o.parent === id).length;
         if (caller) {
@@ -108,20 +129,30 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             // An unknown place is not allowed either: nobody could have agreed to it.
             if (!place || !create.environments.includes(place)) throw refuse("This session may not start work in the environment \"" + (place ?? "unknown") + "\".");
             if (busy(caller) >= create.children) throw refuse("This session already has " + create.children + " active children.");
-        } else if (!parent && busy() >= 3) throw new AgentError("limit","Three jobs are already active.");
+        } else if (!parent && busy() >= (work ? maximumChildren : 3)) throw new AgentError("limit",(work ? "Eight" : "Three") + " jobs are already active.");
         if (sessions.filter(s => s.parent && active(s)).length + [...opening.values()].filter(o => !o.session).length >= maximumChildren) throw new AgentError("limit","This project already has " + maximumChildren + " active child sessions. Wait for one to end.");
+        if (!caller) return;
+        // Short jobs in a loop never reach the limits above.
+        const now = host.now(), recent = (starts.get(caller) ?? []).filter(at => now - at < startWindow);
+        if (recent.length >= maximumStarts) throw new AgentError("limit","This session has started " + maximumStarts + " sessions within one minute. Nothing was started. Try again in "
+            + Math.ceil((recent[0] + startWindow - now) / 1000) + " seconds, and check first why it needs so many.");
+        starts.set(caller,[...recent,now]);
     }
     function check(request: ChildRequest) {
-        const {provider,task,mode} = request;
+        const {provider,task,mode,work} = request, longest = work ? maximumPrompt : maximumText;
         if (!isProvider(provider)) throw new AgentError("invalid","Unknown runtime.");
-        if (!task.trim() || task.length > maximumText) throw new AgentError("invalid","Describe the task in 1 to " + maximumText + " characters.");
+        if (!task.trim() || task.length > longest) throw new AgentError("invalid","Describe the task in 1 to " + longest + " characters.");
+        if (work && (task.startsWith("-") || task.includes("\0"))) throw new AgentError("invalid","The text must not look like an option.");
         if (mode === "terminal" && provider === "antigravity") throw new AgentError("unsupported","Antigravity takes a task only as a job. Use mode job.");
         return provider;
     }
+    const meant = ({provider,task,mode = "job",environment,work}: ChildRequest) => fingerprint(provider,mode,environment ?? "",task,
+        ...(work ? [JSON.stringify([work.checkout,work.checkouts,work.folder,work.profile,work.account])] : []));
     /** The child an earlier request with this ID started. */
-    function started(parent: string | undefined, {request,provider,task,mode = "job",environment}: ChildRequest) {
+    function started(parent: string | undefined, asked: ChildRequest) {
+        const {request} = asked;
         if (!request) return undefined;
-        const meaning = fingerprint(provider,mode,environment ?? "",task);
+        const meaning = meant(asked);
         const child = sessions.find(s => s.request?.id === request);
         const known = child ? {parent:child.parent,meaning:child.request!.meaning} : opening.get(request);
         if (known && (known.meaning !== meaning || known.parent !== parent)) throw new AgentError("conflict","This request ID already started a different child.");
@@ -131,34 +162,34 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     /** Known before anything is registered, so the permission that is shown is the one that applies. */
     const where = async (parent: string | undefined, request: ChildRequest) => request.environment ?? find(parent)?.environment ?? await host.place?.(parent);
     function job(caller: string | undefined, parent: string | undefined, request: ChildRequest, place: string | undefined) {
-        const provider = check(request), {task,environment} = request;
+        const provider = check(request), {task,work} = request;
         const earlier = started(parent,request);
         if (earlier) return earlier;
-        room(caller,parent,provider,place);
+        room(caller,parent,request,place);
         const child = create(provider,"running",parent,place);
         child.job = true;
-        if (request.request) child.request = {id:request.request,meaning:fingerprint(provider,"job",environment ?? "",task)};
+        if (request.request) child.request = {id:request.request,meaning:meant(request)};
         // Known before it starts: a crash from here on leaves an uncertain child, not an unknown process.
         host.changed?.();
         const finish = finisher(child);
         try {
-            const cancel = host.launch(child.id, provider, task, finish, parent, place);
+            const cancel = host.launch(child.id, provider, task, finish, parent, place, {id:request.request,work});
             if (child.phase === "running") jobs.push({id: child.id, cancel});
         } catch { finish(false, "Launch failed"); }
         host.fact?.({kind:"session",id:child.id});
         return child.id;
     }
     async function terminal(caller: string | undefined, parent: string | undefined, request: ChildRequest, place: string | undefined) {
-        const provider = check(request), {task,environment} = request;
+        const provider = check(request), {task} = request;
         const earlier = started(parent,request);
         if (earlier) return earlier;
         const requestId = request.request ?? host.id();
         const current = opening.get(requestId);
         if (current) return current.task;
-        room(caller,parent,provider,place);
         if (!host.terminal) throw new AgentError("unsupported","This CCC server cannot open terminals for other sessions.");
+        room(caller,parent,request,place);
         const details: TerminalRequest = {provider,task,requestId,...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
-        const meaning = fingerprint(provider,"terminal",environment ?? "",task);
+        const meaning = meant(request);
         const opened = Promise.resolve().then(() => host.terminal!(details)).finally(() => opening.delete(requestId));
         opening.set(requestId,{...(parent ? {parent} : {}),meaning,task:opened});
         return opened;
@@ -169,10 +200,18 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             // The cancellation was requested, but its outcome was not seen.
             if (s.phase === "cancelling") jobs.at(-1)!.cancel();
         // Only the text was not stored. The outcome is already known.
-        } else host.resume(s.id,s.provider,(ok,result) => { s.result = ok === undefined ? "The result text is no longer available." : result.slice(-32768); });
+        } else {
+            reading.add(s.id);
+            host.resume(s.id,s.provider,(ok,result) => {
+                reading.delete(s.id);
+                s.result = ok === undefined ? "The result text is no longer available." : result.slice(-32768);
+                s.answered = ok === true;
+                host.fact?.({kind:"session",id:s.id});
+            });
+        }
     }
     return {
-        saved: (): SavedSession[] => sessions.map(({result: _result,subagents: _subagents,...s}) => ({...s,peers:s.peers.slice()})),
+        saved: (): SavedSession[] => sessions.map(({result: _result,answered: _answered,subagents: _subagents,...s}) => ({...s,peers:s.peers.slice()})),
         savedMessages: messages.saved,
         attention(caller: string, kind: "input" | "conflict" | "limit", text: string) {
             const s = lookup(caller, caller);
@@ -182,6 +221,20 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (previous) return previous.id;
             if (pending.length >= 8 || notices.length >= 2048) throw new AgentError("limit","The user has not answered your earlier questions yet.");
             return record(s, kind, text);
+        },
+        /** `listener` stores a notice before the agent gets its reply and before the end of a job is saved. Returns the removal. */
+        watch(listener: (notice: Notice) => void) {
+            told = listener;
+            return () => { if (told === listener) told = undefined; };
+        },
+        /** Pairs of sessions that wrote to each other. IDs only, without the user and without CCC's own notices. */
+        exchanges() {
+            const pairs = new Map<string, {from: string; to: string}>();
+            for (const m of messages.all()) if (m.from !== operator && !isEnd(m.id)) {
+                const [from, to] = [m.from, m.to].sort();
+                pairs.set(from + to, {from, to});
+            }
+            return [...pairs.values()];
         },
         notifications() {
             return notices.map(n => ({ ...n }));
@@ -193,13 +246,15 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 if (s && working(s) && !notices.some(n => n.id === id)) notices.push({id,session,provider:s.provider,kind,text,at,status:"new"});
             }
         },
-        /** `picked` runs when the agent fetches the reply. If it throws, the reply stays queued. */
+        /** `picked` runs just before the reply counts as received. If it throws, the reply stays queued. */
         respond(id: string, reply?: string, picked?: () => void) {
-            const notice = notices.find(n => n.id === id);
-            if (!notice || notice.status !== "new") throw new AgentError("conflict","Notification already handled or missing");
+            const notice = notices.find(n => n.id === id), before = messages.find(id)?.state;
+            // A reply that did not arrive, or perhaps did not, can be given again.
+            const again = reply !== undefined && notice?.status === "queued" && (before === "undeliverable" || before === "unconfirmed");
+            if (!notice || notice.status !== "new" && !again) throw new AgentError("conflict","Notification already handled or missing");
             if (reply !== undefined) {
                 if (!asks(notice.kind)) throw new AgentError("invalid","No open question");
-                const message = send(undefined, notice.session, reply, notice.id);
+                const message = send(undefined, notice.session, reply, notice.id, true);
                 notice.status = "queued";
                 if (picked) messages.onPicked(message, picked);
             } else notice.status = "read";
@@ -218,7 +273,10 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** `never`: it did not open. `unknown`: CCC lost sight of it, perhaps before it opened. */
         close(id: string, end: "closed" | "never" | "unknown" = "closed") {
             const session = lookup(undefined, id);
-            if (session.phase !== "open") return;
+            // A job ends by its own report. Here it can only turn out that it never started.
+            if (end === "never" ? !active(session) : session.phase !== "open") return;
+            const job = jobs.findIndex(item => item.id === id);
+            if (job >= 0) jobs.splice(job, 1);
             session.phase = end === "unknown" ? "unknown" : "completed";
             leave(session);
             // Whoever asked for it hears that from the failed request, and repeating the request tries again.
@@ -272,13 +330,25 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         async delegate(caller: string, request: ChildRequest) { return (request.mode === "terminal" ? terminal : job)(caller,caller,request,await where(caller,request)); },
         /** The user creates a child for any session, also for one that cannot do it itself, or work without a parent. */
         async adopt(parent: string | undefined, request: ChildRequest) { return (request.mode === "terminal" ? terminal : job)(undefined,parent,request,await where(parent,request)); },
+        /** Work of CCC itself. The user is told about its end like about any job. */
+        begin: (request: ChildRequest & {work: WorkPlace}) => job(undefined,undefined,request,request.environment),
+        /** The session that a request with this ID started. */
+        requested: (request: string) => sessions.find(s => s.request?.id === request)?.id,
+        /** Only a confirmed final answer is an `answer`. It is missing if its text is no longer kept. */
+        outcome(id: string): {state: "running" | "completed" | "failed" | "cancelled" | "unknown"; answer?: string; reason?: string} {
+            const {job,phase,result,answered} = lookup(undefined, id);
+            if (!job) throw new AgentError("invalid","This session is not a job and has no final answer.");
+            if (phase === "open" || active({phase}) || phase === "completed" && reading.has(id)) return {state:"running"};
+            if (phase === "completed") return {state:phase,...(answered ? {answer:result} : {})};
+            return {state:phase as "failed" | "cancelled" | "unknown",...(result ? {reason:result} : {})};
+        },
         /** Reported by the CLI's own hooks. An end without a known start is still a fact. */
         subagent(caller: string, id: string, type: string, state: Subagent["state"]) {
             const s = lookup(caller, caller), list = s.subagents ??= [];
             const known = list.find(helper => helper.id === id);
             if (known) known.state = state; else list.push({id, type, state});
-            const ended = list.filter(helper => helper.state === "ended");
-            const surplus = new Set(ended.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
+            const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
+            const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
             s.subagents = list.filter(helper => !surplus.has(helper));
             host.fact?.({kind:"session",id:s.id});
         },
@@ -300,6 +370,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         report(caller: string, id: string, outcome: "processed" | "failed") { const m = messages.report(caller,id,outcome); return {id:m.id,state:m.state}; },
         /** Without a caller: every message of the project. Texts only as long as this server knows them. */
         messages(caller?: string) { messages.expire(); return messages.all().filter(m => !caller || m.from === caller || m.to === caller); },
+        /** How far one message got. Undefined if it is not known here. */
+        delivery: (id: string) => messages.find(id)?.state,
         expire: messages.expire,
         result(caller: string | undefined, id: string) {
             const s = lookup(caller, id);

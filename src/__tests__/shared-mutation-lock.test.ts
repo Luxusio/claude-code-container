@@ -270,7 +270,8 @@ describe("device-lab shared mutation lock", () => {
                 expect(readFileSync(protectedPath, "utf8")).toBe("fresh publication"); expect(existsSync(file)).toBe(false);
                 const late = probes.filter(observed => observed.phase === "late"), fresh = probes.filter(observed => observed.phase === "fresh");
                 expect(late).toHaveLength(1); expect(late[0].timeout).toBe(40);
-                expect(fresh).toHaveLength(2); expect(fresh.every(observed => observed.timeout > 0 && observed.timeout <= 40)).toBe(true);
+                // Start time, command, and both once more in a fixed locale for its own record.
+                expect(fresh).toHaveLength(process.platform === "darwin" ? 3 : 2); expect(fresh.every(observed => observed.timeout > 0 && observed.timeout <= 40)).toBe(true);
                 expect(readdirSync(dirname(file))).toEqual(["protected-state.json"]);
             } finally { facade.restore(); }
         });
@@ -1064,7 +1065,9 @@ describe("device-lab shared mutation lock", () => {
                 token: testToken(),
                 pid: process.pid,
                 host: hostname(),
-                processIdentity: { ...processIdentity, startToken: `${processIdentity.startToken}-previous` },
+                // A process that had this PID earlier differs in every recorded fact.
+                processIdentity: { ...processIdentity, startToken: `${processIdentity.startToken}-previous`,
+                    ...("stable" in processIdentity ? { stable: "0".repeat(64) } : {}) },
             };
             writeFileSync(reused, JSON.stringify(reusedRecord));
             utimesSync(reused, old, old);

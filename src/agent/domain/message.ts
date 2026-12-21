@@ -32,6 +32,8 @@ export const endOf = (child: string) => "ended:" + child;
 export const isEnd = (id: string) => id.startsWith("ended:");
 
 export const maximumText = 8192;
+/** First input of a session or of work that another part of CCC starts. */
+export const maximumPrompt = 32768;
 /** Waiting for one receiver. The user has the same room again, which no session can take. */
 export const maximumWaiting = 32;
 /** Waiting from one session for one receiver. */

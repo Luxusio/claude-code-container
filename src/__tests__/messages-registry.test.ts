@@ -142,12 +142,22 @@ it("records the answer of the user before the agent gets it, also after a server
     const question = first.registry.attention(a,"input","어느 쪽?");
     const failing = vi.fn(() => { throw new Error("not stored"); });
     first.registry.respond(question,"왼쪽",failing);
-    expect(first.registry.inbox(a,true).messages).toEqual([]);
+    expect(first.registry.inbox(a).messages).toEqual([]);
+    // Fetched is not read. Only the confirmation counts, and without its record the answer goes on waiting.
+    const recorded = vi.fn();
+    const other = first.registry.attention(a,"input","언제?");
+    first.registry.respond(other,"내일",recorded);
+    expect(first.registry.inbox(a,true).messages.map(m => m.text)).toEqual(["왼쪽","내일"]);
+    expect([failing.mock.calls.length,recorded.mock.calls.length]).toEqual([1,0]);
+    first.registry.received(a,[question,other]);
+    first.registry.received(a,[other]);
+    expect(recorded).toHaveBeenCalledOnce();
+    expect([question,other].map(first.registry.delivery)).toEqual(["queued","received"]);
     const next = setup({},first.registry.saved(),{records:first.registry.savedMessages(),texts:first.disk.texts});
     const picked = vi.fn();
     next.registry.restore([{id:question,session:a,kind:"input",text:"",at:1}]);
     next.registry.respond(question,"왼쪽",picked);
-    expect(next.registry.inbox(a).messages).toEqual([{id:question,from:"operator",text:"왼쪽"}]);
+    expect(next.registry.inbox(a).messages).toEqual([{id:question,from:"operator",text:"왼쪽",repeated:true}]);
     expect(picked).toHaveBeenCalledOnce();
 });
 
@@ -239,7 +249,7 @@ it("stores the real environment of a child and allows none that is unknown", asy
     const shell = randomUUID();
     const child = await registry.adopt(shell,{provider:"claude",task:"x"});
     expect(place).toHaveBeenCalledWith(shell);
-    expect(host.launch.mock.calls[0].slice(4)).toEqual([shell,"docker"]);
+    expect(host.launch.mock.calls[0].slice(4,6)).toEqual([shell,"docker"]);
     const own = registry.list().find(s => s.id === child)!;
     expect(own).toMatchObject({environment:"docker",create:{environments:["docker"]}});
     await registry.delegate(child,{provider:"codex",task:"x"});

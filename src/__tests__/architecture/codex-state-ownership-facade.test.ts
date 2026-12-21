@@ -89,7 +89,7 @@ describe("actual Codex retained-state native composition", () => {
     it("keeps retained access support native and reports the same recovery advice", () => {
         mocks.spawn.mockReturnValue({ status: 1, stderr: "denied" });
         expect(() => native.assertCodexStateAccessible("pinned", "chosen")).toThrow(`Codex state ownership check failed: denied\nCCC-managed Codex state (${root}) is inaccessible.`);
-        expect(spawnCalls()[0][1]).toEqual(["exec", "pinned", "python3", "-c", native.codexStateAccessScript]);
+        expect(spawnCalls()[0][1]).toEqual(["exec", "-w", "/home/ccc", "pinned", "python3", "-c", native.codexStateAccessScript]);
     });
     it.each(["desktop", "podman-keep-id"] as const)("never reads prior getters for irrelevant %s mapping", mapping => {
         const prior = { get Mounts(): never { throw new Error("mounts observed too early"); }, get Image(): never { throw new Error("image observed too early"); } };
