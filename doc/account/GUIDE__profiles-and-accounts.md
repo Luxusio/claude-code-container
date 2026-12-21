@@ -49,6 +49,13 @@ token is in shared memory, which has 64 MB for the whole container. The token ex
 long as CCC holds a pipe to its helper, so it also disappears when CCC is killed.
 Antigravity gets the settings of its folder too, but keeps its conversations per account.
 
+Sessions of one profile are not separated from each other. They run in one container as
+the same user, so one session can read the access token and the CCC key of another
+(measured in `scripts/acceptance/3.mjs`). Refresh tokens and the logins of other profiles
+stay out of reach. Real separation would need one container or one user per account. The
+account page says this as soon as a profile has more than one account; use another profile
+to keep accounts apart.
+
 A file that a CLI replaces instead of editing (for example `settings.json`) can end up
 in the session folder only. Changes to the user MCP list made inside such a session are
 lost, and MCP servers that need their own sign-in are not signed in there. Change
