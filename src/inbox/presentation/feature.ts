@@ -42,6 +42,7 @@ export const createInboxFeature: FeatureFactory = context => {
         catch (error) { if ((error as Error).message !== failure) { failure = (error as Error).message; report(error); } }
     }
     const look = () => { if (!stopped) void conflicts().catch(report); };
+    const again = () => { sessions.retry(); look(); };
     let poll: NodeJS.Timeout | undefined, slow: NodeJS.Timeout | undefined, unwatch = () => {};
     return {
         actions:{
@@ -75,7 +76,7 @@ export const createInboxFeature: FeatureFactory = context => {
                 if (["git.changed","session.ended","project.changed"].includes(event.type)) look();
             });
             poll = setInterval(check,pollInterval);
-            slow = setInterval(look,conflictInterval);
+            slow = setInterval(again,conflictInterval);
             poll.unref();
             slow.unref();
             look();

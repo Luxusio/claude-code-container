@@ -5,7 +5,7 @@ import type { Inbox } from "../application/index.js";
 const feature = "git", together = 4;
 const names = {merge:"병합",rebase:"리베이스","cherry-pick":"체리픽",revert:"되돌리기"};
 
-/** One notice per checkout whose merge or rebase stopped at a conflict, whoever started it. It closes when the operation is over. */
+/** One notice for each stop of a merge or rebase at a conflict, whoever started it. It closes when nothing conflicts any more. */
 export function conflictNotices(inbox: Inbox, {projects,services}: FeatureContext, active: () => boolean) {
     let running: Promise<void> | undefined, again = false;
     async function look() {
@@ -18,12 +18,17 @@ export function conflictNotices(inbox: Inbox, {projects,services}: FeatureContex
         const queue = targets.values();
         await Promise.all(Array.from({length:together},async () => {
             for (const {project,id,name} of queue) {
-                let found;
+                let key: string | undefined, title = "";
                 // No repository, or it cannot be read now: nothing is known, so nothing changes.
-                try { found = await git.unfinished!(project,id); } catch { continue; }
+                try {
+                    const found = await git.unfinished!(project,id);
+                    // A rebase that continued stands on another commit. Its next conflict is news, also when nobody saw the step between.
+                    if (found?.conflicted) { key = "git:" + id + ":" + (await git.summary(project,id)).head; title = name + ": " + names[found.operation] + " 중 충돌이 생겼습니다"; }
+                } catch { continue; }
                 if (!active()) return;
-                if (found?.conflicted) inbox.raise({key:"git:" + id,kind:"conflict",project,title:name + ": " + names[found.operation] + " 중 충돌이 생겼습니다",source:{feature,id}});
-                else if (!found && open.has(id)) inbox.close(open.get(id)!.key);
+                const before = open.get(id);
+                if (before && before.key !== key) inbox.close(before.key);
+                if (key) inbox.raise({key,kind:"conflict",project,title,source:{feature,id}});
             }
         }));
     }
