@@ -35,6 +35,7 @@ const known: Record<string,string> = {
     changed:"그 사이 내용이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 시도하세요.",
     invalid:"요청을 처리하지 못했습니다. 입력한 내용과 현재 상태를 확인하세요.",
     "owner-absent":"이 세션을 실행하던 터미널 프로세스가 없습니다.",
+    "owner-not-started":"터미널 프로세스를 시작하지 못했습니다. 원인은 ~/.ccc/server/pty/owner.log에 있습니다.",
     "owner-unresponsive":"터미널 프로세스가 응답하지 않습니다. 셸은 아직 실행 중일 수 있습니다.",
     "owner-incompatible":"열려 있는 터미널은 이 서버와 연결할 수 없는 다른 버전의 CCC에 속합니다. 그 버전에서 세션을 끝낸 뒤 다시 시도하세요.",
     "restart-needed":"새로 설치한 CCC를 쓰려면 서버를 다시 시작해야 합니다. 설정의 서버에서 다시 시작한 뒤 시도하세요.",

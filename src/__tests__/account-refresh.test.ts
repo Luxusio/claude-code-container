@@ -113,7 +113,7 @@ it.each(["SIGKILL","SIGHUP"] as const)("a session that ends by %s during its ren
 it.skipIf(process.platform === "win32")("closing the terminal of a session during its renewal loses no login", {timeout:60000}, async () => {
     logins.slow(1500);
     logins.codex("mac","A",Date.now() - 1000);
-    const terminals = await nativeTerminalHost(() => {}), env = Object.fromEntries(Object.entries({...process.env,HOME:home}).filter((e): e is [string,string] => e[1] !== undefined));
+    const terminals = nativeTerminalHost(() => {},join(home,"terminal")), env = Object.fromEntries(Object.entries({...process.env,HOME:home}).filter((e): e is [string,string] => e[1] !== undefined));
     const shell = terminals.open({file:process.execPath,args:[...program,input("codex","A","A",["mac"],Date.now())],cwd:home,env,mode:"pty"},{cols:80,rows:24},() => {},() => {});
     await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:15000,interval:10});
     await shell.kill();

@@ -3,8 +3,9 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeProjects } from "../project/composition/native.js";
@@ -220,12 +221,54 @@ await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
     writeFileSync(once,`import {appendFileSync} from "node:fs"; appendFileSync(${JSON.stringify(tries)},"x"); process.exit(1);`);
     writeFileSync(tries,"");
     const broken = alone(command,[once]), from = Date.now();
-    try { await expect(begin(broken)).rejects.toMatchObject({code:"owner-absent"}); } finally { broken.close(); }
+    try { await expect(begin(broken)).rejects.toMatchObject({code:"owner-not-started"}); } finally { broken.close(); }
     expect(readFileSync(tries,"utf8")).toBe("xxx");
     expect(Date.now() - from).toBeLessThan(14000);
+    // An installer replaced the program meanwhile, or has just removed it.
+    const program = readFileSync(once), replaced = alone(command,[once]);
+    try {
+        rmSync(once);
+        await expect(begin(replaced)).rejects.toMatchObject({code:"restart-needed"});
+        writeFileSync(once,program);
+        writeFileSync(once + ".new",program);
+        renameSync(once + ".new",once);
+        await expect(begin(replaced)).rejects.toMatchObject({code:"restart-needed"});
+        expect(readFileSync(tries,"utf8")).toBe("xxxxxx");
+    } finally { replaced.close(); }
     // Node.js was updated and its old folder removed.
     const removed = alone(join(home,"removed/node"),[once]);
     try { await expect(begin(removed)).rejects.toMatchObject({code:"restart-needed"}); } finally { removed.close(); }
+},40000);
+
+it.runIf(process.platform === "darwin")("a running owner opens terminals although an update replaced or moved the program of node-pty",async () => {
+    // Only this owner gets the copy of node-pty that the test damages.
+    const library = join(home,"node-pty"), from = dirname(dirname(createRequire(import.meta.url).resolve("node-pty"))), use = join(home,"use.mjs"), {command,args} = launcher;
+    for (const part of ["package.json","lib","prebuilds/darwin-" + process.arch,"build/Release"]) if (existsSync(join(from,part))) cpSync(join(from,part),join(library,part),{recursive:true});
+    writeFileSync(use,`import Module from "node:module";
+const {_resolveFilename} = Module;
+Module._resolveFilename = function(name,...rest) { return _resolveFilename.call(this,name.replace(/^node-pty(?=\\/|$)/,${JSON.stringify(library)}),...rest); };`);
+    const helper = [join(library,"build/Release/spawn-helper"),join(library,"prebuilds/darwin-" + process.arch,"spawn-helper")].find(existsSync)!;
+    chmodSync(helper,0o644); // as npm unpacks it
+    const copied = {command,args:["--import",use,...args]}, client = alone(command,copied.args), kept = join(home,".ccc/server/pty/spawn-helper");
+    try {
+        expect(await ownerWorks(copied)).toBe(true);
+        const first = await begin(client), holder = ownerPid(home);
+        const opens = async () => {
+            const {id} = await begin(client);
+            expect(await client.call("settled",{project:"p",id,wait:300})).toEqual({state:"running"});
+        };
+        writeFileSync(helper,"another version");
+        await opens();
+        renameSync(library,library + ".old");
+        await opens();
+        rmSync(kept);
+        await opens();
+        expect(ownerPid(home)).toBe(holder);
+        expect((await client.call("list",{project:"p"})).sessions.find(s => s.id === first.id)?.state).toBe("running");
+        expect(await ownerWorks(copied)).toBe(false);
+    } finally { client.close(); }
+    await stopOwner(home);
+    expect(existsSync(kept)).toBe(false);
 },40000);
 
 /** A server process that is replaced at once. It prints what replaceServer decided. */

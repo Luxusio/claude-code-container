@@ -22,12 +22,13 @@ The server reads all page files into memory when it starts, so until the restart
 | Program | Agreed in | If it does not fit |
 | --- | --- | --- |
 | Terminal owner | `protocol` in `src/terminal/adapters/state.ts`, asked with `hello` | A new session is refused. Running ones continue. |
-| Extension process | `extension` in `src/system/domain/helpers.ts` | A running one continues. One that ended is not started again. |
+| `spawn-helper` of node-pty, macOS only. The owner starts every terminal through it. | Nothing: the owner runs a private copy of the one it was started with | It goes on, also if the installed one moved, is missing or has no executable bit. |
+| Extension process | `extension` in `src/system/domain/helpers.ts` | A running one continues. One that ended is not started again. A version that the user confirms now runs after the restart. |
 | Container check and preparation | `environment`, same file | Nothing is started or recorded. |
 | `ccc` command of an agent in Docker | `session`, same file | Refused before a session exists. |
 | Code step of an automation | Nothing: its program is in the memory of the server | It goes on. |
 
-Every refusal has the code `restart-needed` and asks for the restart. `requireHelper` reads the installed copy of `helpers.js` and compares only the number of that program, so a compatible update disturbs nothing. The same answer is given while the files are missing, and if an update of Node.js removed the program that runs the server.
+Every refusal has the code `restart-needed` and asks for the restart. `requireHelper` reads the installed copy of `helpers.js` and compares only the number of that program, so a compatible update disturbs nothing. The same answer is given while the files are missing, and if an update of Node.js removed the program that runs the server. `owner-not-started` means that the program of this very version does not start. Its reason is in `~/.ccc/server/pty/owner.log`.
 
 If the process of a new owner ends without leaving an owner, the server starts it again, at most three times in all. It waits up to 45 seconds for one that still lives, because macOS examines a newly installed library when it is loaded first. The owner counts idle time from the moment it can be reached.
 
@@ -55,13 +56,13 @@ The login item serves the projects that are already connected and adds no folder
 
 - The package contains all of `dist`. A helper process or page file needs no list entry.
 - `npm run install:global` also copies the run-time dependencies of `package.json`, because `/usr/local/bin/ccc-dist` has no `node_modules` of its own.
-- The npm postinstall step only makes `spawn-helper` of node-pty executable. It starts nothing and does not use the home folder.
+- Nothing depends on the npm lifecycle scripts. npm unpacks `spawn-helper` of node-pty without its executable bit, and the terminal owner makes its own copy executable in `~/.ccc/server/pty`.
 
 ## Checks
 
 | Command | Real | Stand-in |
 | --- | --- | --- |
-| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged installations, extension and container programs of other versions, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
+| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged, missing and moved files, extension and container programs of other versions, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
 | `node scripts/real-tests/system-panel.mjs` | page, Chromium, server, owner, shell, keyboard focus, looks after every other panel was open | the update is an edited copy of `dist`; the answer of the login switch |
 | `npx vitest run src/__tests__/system-*.test.ts` | owner, shell, supervised processes, `plutil` | launchctl, the answer of the installed version |
 

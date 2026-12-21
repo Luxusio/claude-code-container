@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, openSync, closeSync } from "node:fs";
+import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -88,6 +88,10 @@ export async function ownerStatus(directory: string): Promise<Status> {
 
 export function ownerClient(options: {launcher?: OwnerLauncher; directory?: string} = {}) {
     const directory = options.directory ?? ownerDirectory();
+    const {command,args} = options.launcher ?? defaultLauncher();
+    /** Tells the program of this server from one that an installer put in its place. */
+    const program = () => { try { const {ino,size,mtimeMs} = statSync(args.at(-1)!); return [ino,size,mtimeMs].join("."); } catch { return undefined; } };
+    const own = program();
     const closed = new AbortController();
     let launching: Promise<OwnerDescriptor> | undefined;
     let known: OwnerDescriptor | undefined;
@@ -114,7 +118,6 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     }
     async function launch() {
         preparePrivateDirectory(directory);
-        const {command,args} = options.launcher ?? defaultLauncher();
         let over = true;
         function run() {
             const log = openSync(join(directory,"owner.log"),"a",0o600);
@@ -139,10 +142,10 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
                 throw mismatch(status.owner);
             }
             const missing = ended && status.kind === "absent";
-            // An update of Node.js removes the program that runs this server. The next server finds the new one.
-            if (missing && isAbsolute(command) && !existsSync(command)) throw restartNeeded();
-            if (Date.now() > deadline || (missing && started === 3))
-                throw new TerminalError("owner-absent","The terminal owner did not start. See " + join(directory,"owner.log"));
+            // An update removes the files of this server, or the Node.js that runs it. The next server finds the new ones.
+            if (missing && (isAbsolute(command) && !existsSync(command) || program() === undefined)) throw restartNeeded();
+            if (Date.now() > deadline || (missing && started === 3)) throw program() !== own ? restartNeeded()
+                : new TerminalError("owner-not-started","The terminal owner did not start. See " + join(directory,"owner.log"));
             if (missing) { preparePrivateDirectory(directory); run(); started++; }
             await new Promise(next => setTimeout(next,40));
         }
