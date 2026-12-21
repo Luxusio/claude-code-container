@@ -21,6 +21,8 @@ export function folderWatches(changed: (extension: string) => void, failed: (ext
             });
             const entry: {path: string; watcher: FSWatcher; timer?: NodeJS.Timeout} = {path,watcher};
             watcher.on("error",() => { stop(extension); failed(extension); });
+            // It may have changed while nobody watched.
+            entry.timer = setTimeout(() => changed(extension),quiet);
             active.set(extension,entry);
         } catch { failed(extension); }
     };

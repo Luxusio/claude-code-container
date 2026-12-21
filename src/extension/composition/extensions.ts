@@ -53,7 +53,8 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
                 call:(operation,input) => carryOut(manifest,operation,input)});
         },
         follow:folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
-            id => report(new Error("The folder of extension " + id + " cannot be followed. Reload it by hand."))),
+            // Reading it says what is wrong, for example that the folder is gone.
+            id => void renew(id,true).catch(() => undefined)),
         changed:id => events.publish({type:"extension.changed",data:{extension:id,running:registry.has(id)}}),
     },registry);
 

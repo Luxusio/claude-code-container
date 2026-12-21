@@ -96,8 +96,8 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
                 if (await act("+file","extensionInstallFile",{upload,name:chosen.name})) file.value = "";
             },file)));
     }
-    function review({id}: Extension, version: Version) {
-        const permission = (name: string) => h("li",{className:version.added.includes(name) ? "ext-added" : ""},permissionText[name] ?? name,version.added.includes(name) && h("em",{}," 새로 추가"));
+    function review({id,active}: Extension, version: Version) {
+        const permission = (name: string) => h("li",{},permissionText[name] ?? name,active && version.added.includes(name) && h("em",{}," 새로 추가"));
         return h("div",{className:"ext-review"},
             h("b",{},"버전 " + version.version + "을 실행하기 전에 확인하세요"),
             h("small",{},"추가하는 기능: " + (version.capabilities.map(k => kindText[k] ?? k).join(", ") || "없음")),
@@ -155,7 +155,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             if (await app.confirm({title:e.name + " 제거",text:used + "설정과 저장된 버전을 지웁니다. 연결한 폴더의 파일은 그대로 둡니다.",action:"제거",danger:true})) void act(id,"extensionRemove",{extension:id},"제거했습니다.");
         };
         return h("article",{},
-            h("header",{},h("b",{},e.name),current && h("span",{},current.version),h("span",{className:"ext-state " + e.state},off ? "처리 중…" : stateText[e.state])),
+            h("header",{},h("b",{},e.name),current && h("span",{},current.version),h("span",{className:"ext-state ext-" + e.state},off ? "처리 중…" : stateText[e.state])),
             e.description && h("p",{},e.description),
             h("small",{title:sourceText(e)},sourceText(e)),
             e.source.type === "folder" && !e.follow && e.state !== "disabled" && h("p",{className:"ext-note"},"되돌린 버전을 사용 중입니다. 폴더가 바뀌어도 다시 불러오기를 누를 때까지 그대로 둡니다."),
@@ -164,7 +164,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             e.contributions.length ? h("small",{},"제공 기능: " + e.contributions.filter(c => !["settings","queries"].includes(c.kind)).map(c => (kindText[c.kind] ?? c.kind) + " " + c.title).join(", ")) : undefined,
             e.settings.length ? settings(id,e.settings) : undefined,
             h("div",{className:"ext-row"},
-                e.source.type !== "file" && h("button",{disabled:off,onclick:() => void act(id,"extensionReload",{extension:id})},e.source.type === "git" ? "업데이트 확인" : "다시 불러오기"),
+                e.source.type !== "file" && e.state !== "disabled" && h("button",{disabled:off,onclick:() => void act(id,"extensionReload",{extension:id})},e.source.type === "git" ? "업데이트 확인" : "다시 불러오기"),
                 (e.active || e.state === "disabled") && h("button",{disabled:off,onclick:() => void act(id,"extensionEnable",{extension:id,enabled:e.state !== "running"})},e.state === "running" ? "끄기" : "켜기"),
                 h("button",{disabled:off,onclick:() => void remove()},"제거")),
             h("details",{},h("summary",{},"버전 " + e.versions.length + "개"),h("ul",{className:"ext-versions"},...versions)),

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { Socket } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -102,7 +103,9 @@ async function start({directory,main,id,version,settings:initial}: Extract<ToExt
         if (typeof module.activate !== "function") throw new Error("activate 함수를 내보내야 합니다.");
         await (module.activate as (value: unknown) => unknown)(context(id,version));
     } catch (error) {
-        send({t:"failed",message:describeError(error).message});
+        // The engine does not say where a syntax error is. Checking the file again does.
+        const where = error instanceof SyntaxError ? /([^/\n]+:\d+)\n/.exec(spawnSync(process.execPath,["--check",join(directory,main)],{encoding:"utf8",timeout:5000}).stderr ?? "")?.[1] : undefined;
+        send({t:"failed",message:(where ? where + " " : "") + describeError(error).message});
         return;
     }
     ready = true;

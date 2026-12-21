@@ -34,7 +34,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
     }
     function list() {
         const {extensions:installed,holds} = lifecycle.view();
-        const contributed = (owner: string) => registry.of(owner).map(({kind,id,value}) => ({kind,id,title:(value as {title?: string}).title ?? id}));
+        const contributed = (owner: string) => registry.of(owner).map(({kind,id,value}) => ({kind,id,title:(value as {title?: string}).title ?? id.slice(id.indexOf("/") + 1)}));
         const owners = new Map(kinds.flatMap(kind => service.list(kind)).filter(c => !c.extension.revision).map(c => [c.extension.id,c.extension.version]));
         return {
             builtin:[...owners].map(([id,version]) => ({id,version,contributions:contributed(id),settings:settings(id)})),
@@ -125,8 +125,8 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                 if (!current.manifest.queries.includes(query) || operations[query]?.effect !== "read") throw new ExtensionError("permission-denied","이 화면에 허용되지 않은 조회입니다: " + query);
                 return {value:await extensions.carryOut(current.manifest,query,parameters)};
             }),
-            extensionGitAction:shown(z.strictObject({project:z.uuid(),checkout:z.uuid(),action:z.string().max(200),commits:z.array(z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/)).max(100),requestId}),
-                ({project,checkout,action:name,commits,requestId}) => {
+            extensionGitAction:shown(z.strictObject({project:z.uuid(),checkout:z.uuid(),name:z.string().max(200),commits:z.array(z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/)).max(100),requestId}),
+                ({project,checkout,name,commits,requestId}) => {
                     const found = service.get("gitActions",name);
                     if (!found) throw new ExtensionError("not-found","이 Git 작업을 제공하는 Extension이 꺼져 있습니다.");
                     if (found.target === "commit" && !commits.length) throw new ExtensionError("invalid","커밋을 먼저 선택하세요.");
@@ -139,9 +139,13 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
         },
         async start() {
             const alive = new Set<string>();
-            for (const project of context.projects.list(true)) for (const session of (await context.sessions.list(project.id)).sessions) if (session.state === "running" || session.state === "unknown") alive.add(session.id);
+            // Without a complete list nothing is released. A copy kept too long does no harm.
+            let complete = true;
+            for (const project of context.projects.list(true)) try {
+                for (const session of (await context.sessions.list(project.id)).sessions) if (session.state === "running" || session.state === "unknown") alive.add(session.id);
+            } catch (error) { complete = false; context.report(error); }
             // In the background: a slow extension must not keep the page from opening. Its contributions are listed at once.
-            void lifecycle.start(session => alive.has(session)).catch(context.report);
+            void lifecycle.start(session => !complete || alive.has(session)).catch(context.report);
         },
         stop:() => extensions.stop(),
     };

@@ -67,6 +67,11 @@ it("the sample adds a screen, settings, a step and a session event, and disablin
     expect(s.service.list("steps")).toHaveLength(1);
     expect((await query("summary")).value).toMatchObject({prefix:"메모",ended:[]});
 
+    await s.call("extensionEnable",{extension:"example.session-notes",enabled:false});
+    edit(join(folder,"main.mjs"),t => t.replace('+ ": "','+ " - "'));
+    expect(await s.call("extensionReload",{extension:"example.session-notes"})).toMatchObject({status:409,code:"disabled"});
+    await s.call("extensionEnable",{extension:"example.session-notes",enabled:true});
+    await until(async () => (await s.service.get("steps","example.session-notes/sentence")!.preview!({text:"x"},context()) as {text: string}).text === "메모 - x","change made while off");
     await s.call("extensionRemove",{extension:"example.session-notes"});
     expect(await s.list()).toEqual([]);
     expect(readFileSync(secrets,"utf8")).not.toContain("very-secret-value");
@@ -92,6 +97,8 @@ it("reloads a saved change, keeps the earlier version after a failure, and waits
         writeExtension(folder,reporter("b"),{version:"1.1.0"});
         await until(async () => !(await s.find("test.one")).problem,"back");
     }
+    writeExtension(folder,"let a = 1;\nsyntax error (",{version:"1.2.0"});
+    await until(async () => (await s.find("test.one")).problem?.message.startsWith("main.mjs:2 "),"place of the error");
     writeFileSync(join(folder,"ccc-extension.json"),"{");
     await until(async () => (await s.find("test.one")).problem?.code === "manifest-invalid","broken manifest");
     expect(await who(s)).toEqual(b);
@@ -142,12 +149,13 @@ it("a session keeps hearing the version it started with, also after a restart, a
     const b = await who(s);
     await s.feature.stop?.();
     expect(await gone(a.pid) && await gone(b.pid)).toBe(true);
+    writeExtension(folder,listener("c"),{...change,version:"3.0.0"});
 
     s = server({},live);
     await s.feature.start?.();
-    // Listed at once, although the process is only starting.
+    // The folder changed while no server ran. Listed at once, although the process is only starting.
     expect(s.service.list("sessionListeners")).toHaveLength(1);
-    expect((await who(s)).version).toBe("b");
+    await until(async () => (await who(s)).version === "c","changed while stopped");
     // s2 and s3 ended while no server ran.
     expect((await s.find("test.one")).inUse).toBe(1);
     s.events.publish({type:"session.ended",session:"s1"});

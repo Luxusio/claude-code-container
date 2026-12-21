@@ -25,9 +25,10 @@ function documentOf(html: string, root: HTMLElement) {
     // DOMParser runs nothing. The frame inherits the policy of this page, so its scripts need the same nonce.
     const page = new DOMParser().parseFromString(html,"text/html");
     const nonce = document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || Array.from(crypto.getRandomValues(new Uint8Array(16)),b => b.toString(16)).join("");
+    // The page can read its nonce. This second policy allows inline scripts only, so the nonce loads nothing from elsewhere.
     const policy = page.createElement("meta");
     policy.httpEquiv = "Content-Security-Policy";
-    policy.content = "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+    policy.content = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
     const first = page.createElement("script");
     first.textContent = bridge;
     const {color} = getComputedStyle(root), light = (color.match(/[\d.]+/g) ?? []).slice(0,3).reduce((sum,v) => sum + Number(v),0) > 382;

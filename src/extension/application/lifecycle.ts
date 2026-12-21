@@ -163,11 +163,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             const extension = need(id), version = needVersion(extension,revision);
             if (extension.active === revision && extension.enabled && registry.has(id)) {
                 change(id,e => { delete e.waiting; delete e.problem; });
-            } else if (!version.approved && needsReview(extension,manifest)) {
+            } else if (!extension.enabled || (!version.approved && needsReview(extension,manifest))) {
                 change(id,e => { e.waiting = revision; });
             } else {
                 change(id,e => { versionOf(e,revision)!.approved = true; delete e.waiting; });
-                if (extension.enabled) await load(id,revision);
+                await load(id,revision);
             }
             await prune(id);
             follow(id);
@@ -196,6 +196,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         renew:(id: string, read: (extension: Installed) => Promise<{source: Source; files: SourceFile[]}>, automatic?: {revision(files: SourceFile[]): string}) => serial(id,async () => {
             const extension = need(id);
             if (automatic && !(extension.enabled && extension.follow)) return;
+            if (!extension.enabled) throw new ExtensionError("disabled","먼저 Extension을 켜세요.");
             try {
                 const {source,files} = await read(extension);
                 if (automatic) {
@@ -206,7 +207,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 await offer(source,files,id);
             } catch (error) {
                 // Loading problems are already recorded with their version.
-                if (find(id)?.problem?.message !== messageOf(error).message) problem(id,error);
+                const now = find(id);
+                if (now?.problem?.message !== messageOf(error).message && !(automatic && now?.problem && !registry.has(id))) problem(id,error);
                 throw messageOf(error);
             }
         }),

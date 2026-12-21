@@ -11,15 +11,15 @@ export const style = `
 .ext input:not([type=checkbox]),.ext select{flex:1;min-width:120px;background:#1b1c1f;color:inherit;border:1px solid var(--border,#414144);border-radius:5px;padding:5px 8px;font:inherit}
 .ext article,.ext-add details{border:1px solid var(--border,#414144);border-radius:8px;padding:12px;display:grid;gap:9px}
 .ext article details{padding:0}
-.ext header{display:flex;gap:8px;align-items:center}
+.ext header{padding:0;border:0;background:none;height:auto;min-height:0;display:flex;gap:8px;align-items:center}
 .ext header .ext-state{margin-left:auto;font-size:12px;color:var(--muted,#9a9aa2)}
-.ext header .ext-state.running{color:#7ecb8f}
-.ext header .ext-state:is(.review,.failed){color:#f0b866}
+.ext header .ext-running{color:#7ecb8f}
+.ext header .ext-state:is(.ext-review,.ext-failed){color:#f0b866}
 .ext-row{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
 .ext form{display:grid;gap:6px;margin-top:10px}
 .ext label{display:grid;gap:4px}
 .ext-settings button[type=submit]{justify-self:start}
-.ext-review,.ext-problem{display:grid;gap:7px;padding:10px;border-radius:6px;background:#26292f}
+div.ext-review,.ext-problem{display:grid;gap:7px;padding:10px;border-radius:6px;background:#26292f}
 .ext-problem{background:#35282a}
 .ext ul{margin:0;padding-left:18px}
 .ext em{font-style:normal;color:#f0b866}
