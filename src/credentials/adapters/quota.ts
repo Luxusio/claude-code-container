@@ -10,22 +10,31 @@ import { windowsFrom } from "./quota-response.js";
 
 const services = {claude:"https://api.anthropic.com/api/oauth/usage",codex:"https://chatgpt.com/backend-api/wham/usage"};
 
-/** Asks the provider for the remaining quota of one login. Never starts a model. */
-export async function quota(provider: Provider, profile: string, host: LoginHost = nativeLoginHost(), urls = services, expected?: string): Promise<Quota> {
+/** Asks the provider for the remaining quota of one login. Never starts a model. `sources`: every place that may hold the login `expected`. */
+export async function quota(provider: Provider, profile: string, host: LoginHost = nativeLoginHost(), urls = services, expected?: string, sources: readonly string[] = [profile]): Promise<Quota> {
     const row: Quota = { provider, profile, windows: [], state: "failed" };
     try {
         let data: unknown;
         if (provider === "agy" && profile !== "mac") return { ...row, state: "unsupported" };
         let payload;
-        const kept = provider === "codex" && profile !== "mac" ? keptLogin(profile) : undefined;
-        if (profile === "mac" || (kept && (expected === undefined ? !mountedLogin(profile) : kept.identity === expected))) {
+        const held = sources.filter(source => {
+            const kept = provider === "codex" && source !== "mac" ? keptLogin(source) : undefined;
+            return source === "mac" || (kept && (expected === undefined ? !mountedLogin(source) : kept.identity === expected));
+        });
+        const others = sources.filter(source => !held.includes(source));
+        if (held.length) {
             // An expired token is not a missing login. Renew it like a session would.
-            const held = await readLogin(provider, expected, [profile], host);
-            if (held.state !== "ready") return { ...row, state: held.state === "expired" ? "failed" : "login" };
-            payload = JSON.parse(held.login.payload);
+            const found = await readLogin(provider, expected, held, host);
+            if (found.state === "ready") payload = JSON.parse(found.login.payload);
+            else if (!others.length) return { ...row, state: found.state === "expired" ? "failed" : "login" };
         }
-        // The CLI in the container renews this login when it is used next. Until then its usage is unknown.
-        else if ((profileLogin(provider, profile)?.expiresAt ?? Infinity) <= Date.now()) return row;
+        if (!payload) {
+            // The CLI in the container renews such a login when it is used next. Until then its usage is unknown.
+            const logins = others.map(source => ({ source, login: profileLogin(provider, source) }));
+            const working = logins.find(({ login }) => login && login.expiresAt > Date.now() && (expected === undefined || login.identity === expected));
+            if (!working && logins.some(({ login }) => login)) return row;
+            profile = working?.source ?? others[0];
+        }
         if (provider === "agy") data = await readAntigravityUsage(host);
         else {
             const claude = provider === "claude";

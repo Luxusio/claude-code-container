@@ -213,6 +213,16 @@ it("secret names are found in every spelling, also in lists of variables and add
     const start = Date.now(); withoutPrivate({a:"a".repeat(60000),b:"a=".repeat(30000)}); expect(Date.now() - start).toBeLessThan(500);
 });
 
+it("an exported file has no names in one word, encoded logins or webhook addresses", () => {
+    const hidden = {secretkey:"a",signingkey:"b",authkey:"c",accesskey:"d",encryptionkey:"e",dbpassword:"f",githubtoken:"g",githubtokens:["g"],authHeader:"Basic " + btoa("user:pass word"),
+        hook:"https://hooks.slack.com/services/T000/B000/XXXXXXXX",chat:"https://discord.com/api/webhooks/123456/abcdefghijk",bot:"https://api.telegram.org/bot12:AbC/send"};
+    const kept = {title:"Basic settings",note:"Basic authentication",monkey:"m",hotkeys:["a"],secretary:"Kim",maxtokens:5,docs:"https://example.com/webhooks/overview",key:"AB-1",value:"v"};
+    const {value,omitted} = withoutPrivate({...hidden,...kept,list:[{key:"API_TOKEN",value:"leak"},{key:"AB-2",value:"v"}]});
+    expect(value).toEqual({...kept,list:[{key:"API_TOKEN"},{key:"AB-2",value:"v"}]});
+    expect(omitted.sort()).toEqual([...Object.keys(hidden),"list[0].value"].sort());
+    const start = Date.now(); for (const part of ["/hooks/","hook.","Basic ","token","//"]) withoutPrivate({a:part.repeat(60000 / part.length),[part.repeat(9000)]:"b"}); expect(Date.now() - start).toBeLessThan(500);
+});
+
 it("the graph shows real messages, also between parent and child, and tells a mere link apart", () => {
     const s = (id: string, more: Partial<GraphSession> = {}): GraphSession => ({id,project:"p",title:id,runtime:"claude",state:"running",completed:false,external:false,peers:[],checkouts:[],...more});
     const {edges} = buildGraph([s("a",{peers:["b"]}),s("b",{peers:["a"]}),s("c",{parent:"a"}),s("d",{peers:["a"]})],[],[{from:"a",to:"c"},{from:"d",to:"a"},{from:"a",to:"gone"}]);

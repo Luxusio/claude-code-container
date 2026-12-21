@@ -1,13 +1,15 @@
+/** Everything is inside of the panel, so nothing here restyles the page. The page styles plain elements and a few short
+ *  names, therefore the display of buttons, the size of drawings and the space around empty cells are set here too. */
 export const css = `
-.git-panel2{position:relative;display:flex;flex-direction:column;height:100%;width:100%;min-width:0;overflow:hidden;container:git/inline-size;background:#19191a;color:#d9d9dd;font-size:13px}
-.git-panel2 *{box-sizing:border-box}
-.git-panel2 button{font:inherit;color:inherit;background:#2a2a2d;border:1px solid #414146;border-radius:5px;padding:3px 9px;white-space:nowrap;cursor:pointer}
-.git-panel2 button:hover:not(:disabled){background:#38383d}.git-panel2 button:disabled{opacity:.45;cursor:default}
-.git-panel2 button.primary{background:#2d5186;border-color:#4a74b3}.git-panel2 button.danger{background:#5b2b30;border-color:#91474e}
-.git-panel2 :is(input,select,textarea){font:inherit;color:inherit;background:#111113;border:1px solid #414146;border-radius:5px;padding:4px 7px;min-width:0}
-.git-panel2 :focus-visible{outline:2px solid #8db7fb;outline-offset:-2px}
-.git-panel2 [hidden]{display:none!important}
-.git-panel2 :is(h3,h4,p,ul,pre){margin:0}
+.git-panel2{position:relative;display:flex;flex-direction:column;height:100%;width:100%;min-width:0;overflow:hidden;container:git/inline-size;background:#19191a;color:#d9d9dd;font-size:13px;
+*{box-sizing:border-box}
+button{font:inherit;color:inherit;background:#2a2a2d;border:1px solid #414146;border-radius:5px;padding:3px 9px;white-space:nowrap;cursor:pointer;display:inline-block;text-align:center}
+button:hover:not(:disabled){background:#38383d}button:disabled{opacity:.45;cursor:default}
+button.primary{background:#2d5186;border-color:#4a74b3}button.danger{background:#5b2b30;border-color:#91474e}
+:is(input,select,textarea){font:inherit;color:inherit;background:#111113;border:1px solid #414146;border-radius:5px;padding:4px 7px;min-width:0}
+:focus-visible{outline:2px solid #8db7fb;outline-offset:-2px}
+[hidden]{display:none!important}
+:is(h3,h4,p,ul,pre){margin:0}
 .g-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.g-line.end{justify-content:flex-end}
 .g-bar{padding:7px 9px;border-bottom:1px solid #38383b}.g-bar select{flex:0 1 210px}.g-bar .g-branch{overflow:hidden;text-overflow:ellipsis;max-width:240px;color:#9fbaec}
 .g-space{flex:1}.g-sides mark{background:#4a4120;color:inherit}
@@ -26,7 +28,7 @@ export const css = `
 .g-row.current{background:#26282d}.g-row[aria-selected=true]{background:#31405a}
 .g-row .subject,.g-row .name{flex:1;overflow:hidden;text-overflow:ellipsis}.g-row .more{padding:0 7px;border:0;background:none;visibility:hidden}.g-row:is(:hover,.current,:focus-within) .more{visibility:visible}
 .g-row .sub{color:#94949d;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
-.g-group{color:#aeaeb5;font-size:12px;cursor:default}.g-group .name{font-weight:600}
+.g-group{color:#aeaeb5;font-size:12px;cursor:default}.g-group .name{font-weight:600}.g-group button{padding:0 8px;line-height:20px}
 .g-row b[data-code]{width:12px;color:#e6be61;font:12px ui-monospace,monospace}.g-row b[data-code="?"],.g-row b[data-code=A]{color:#83cba4}.g-row b[data-code=D],.g-row b[data-code=U]{color:#f29c9e}
 .g-graph .g-row{padding-left:0;cursor:default}.g-graph .lanes{flex:none;overflow:hidden;height:100%;display:block}.g-graph svg{display:block}
 .g-graph .author{flex:0 0 90px;overflow:hidden;text-overflow:ellipsis;color:#a8a8b0}.g-graph .when{flex:none;color:#94949d;font-size:12px}.g-graph code{color:#7f7f88;font-size:11px}
@@ -39,7 +41,7 @@ export const css = `
 .g-code{font:12px/20px ui-monospace,monospace;tab-size:4}.g-code .g-row{padding:0;gap:0;overflow:visible}.g-code .text{white-space:pre}
 .g-code .cell{display:flex;flex:1;min-width:0;height:20px}.g-code.split .cell{flex:0 0 50%;overflow:hidden;border-right:1px solid #2d2d30}
 .g-code .gutter{flex:none;display:flex;color:#6d6d76;background:#1f1f21;user-select:none}.g-code .gutter i{font-style:normal;width:44px;text-align:right;padding-right:7px}.g-code .gutter.can{cursor:pointer}.g-code .gutter.can:hover{background:#38507a;color:#fff}
-.g-code .cell>b{flex:none;width:16px;text-align:center;font-weight:400}.g-code .plus{background:#1b3229;color:#a0dfba}.g-code .minus{background:#3a252a;color:#f1acb4}.g-code .empty{background:#161617}
+.g-code .cell>b{flex:none;width:16px;text-align:center;font-weight:400}.g-code .plus{background:#1b3229;color:#a0dfba}.g-code .minus{background:#3a252a;color:#f1acb4}.g-code .empty{background:#161617;padding:0}
 .g-code .chosen .gutter{background:#2d5186;color:#fff}.g-code .chosen{box-shadow:inset 3px 0 #8db7fb}.g-code .g-row.current{outline:1px solid #55585f;outline-offset:-1px;background:none}
 .g-code .hunk{background:#202d42!important;color:#95bfee;gap:12px;padding:0 9px}.g-code .hunk button{padding:0 7px;font-size:11px;line-height:16px;position:sticky;right:9px}.g-code .note{color:#94949d;padding-left:104px}
 .note{color:#94949d}.bad{color:#f2a5aa}.good{color:#8fd1ad}.warn{color:#e6c474}
@@ -61,7 +63,8 @@ export const css = `
 .g-main>.g-diff{grid-column:auto}
 .g-main[data-tab=refs]>:not(.g-refs),.g-main[data-tab=graph]>:not(.g-history),.g-main[data-tab=work]>:not(.g-work):not(.g-diff){display:none}
 .g-main[data-tab=work]:not(.nofile){grid-template-rows:minmax(0,45%) minmax(0,55%)}
-.g-graph .author,.g-graph .when,.g-graph code{display:none}.g-sides{grid-template-columns:minmax(0,1fr)}.g-fact span{flex-basis:84px}
+.g-graph .author,.g-graph .when,.g-graph code{display:none}.g-sides{grid-template-columns:minmax(0,1fr);flex:none}.g-sides pre{max-height:130px}.g-fact span{flex-basis:84px}
 .g-bar select{flex:1 1 120px}.g-bar .g-space{display:none}
+}
 }
 `;

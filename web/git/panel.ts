@@ -40,7 +40,8 @@ class GitPanel implements Panel {
     private detailAt = 0;
     private whitespace = true;
     private busy = 0;
-    private fetching = 0;
+    /** Running fetches: request ID and remote. */
+    private readonly fetches = new Map<string,string>();
     private readonly drafts = new Map<string,string>();
     private readonly edits = new Map<string,{seen: string; text: string}>();
     private readonly stopEvents: () => void;
@@ -49,6 +50,8 @@ class GitPanel implements Panel {
     private readonly branch = button("",e => this.branchMenu(e.currentTarget as HTMLElement),{class:"g-branch",title:"브랜치"});
     private readonly remoteState = el("span",{class:"note"});
     private readonly fetchButton = button("Fetch",() => this.chooseFetch());
+    /** Has a place of its own, because any other result replaces the notice. */
+    private readonly cancelButton = button("",() => { for (const requestId of this.fetches.keys()) void this.read("gitCancel",{requestId}).catch(error => this.fail(error)); },{hidden:true});
     private readonly pullButton = button("Pull",() => void this.pull());
     private readonly pushButton = button("Push",() => this.push());
     private readonly pointButton = button("시점 기록",() => this.recordPoint(),{title:"이 대화의 현재 Git 상태를 기록합니다"});
@@ -104,7 +107,7 @@ class GitPanel implements Panel {
             el("section",{class:"g-history"},el("div",{class:"g-head g-line"},this.historyModes,scopeButton,this.search),this.historyBody),
             el("section",{class:"g-work"},this.workHead,this.detailBox,this.workBody,this.commitBox),
             el("section",{class:"g-diff","aria-label":"파일 비교"},this.diffHead,this.diffBody));
-        root.append(el("style",{},css),el("div",{class:"g-bar g-line"},this.select,this.branch,this.remoteState,el("span",{class:"g-space"}),this.fetchButton,this.pullButton,this.pushButton,this.pointButton),
+        root.append(el("style",{},css),el("div",{class:"g-bar g-line"},this.select,this.branch,this.remoteState,el("span",{class:"g-space"}),this.fetchButton,this.cancelButton,this.pullButton,this.pushButton,this.pointButton),
             this.operation,this.notice,this.tabs,this.main);
         this.workBody.addEventListener("keydown",e => this.workKey(e));
         this.refBody.addEventListener("keydown",e => this.refKey(e));
@@ -125,16 +128,16 @@ class GitPanel implements Panel {
         return this.app.request<T>(action,{project:this.scope.project,...(whole ? {} : {checkout:this.checkout}),...params},this.reads.signal);
     }
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
-    private async write(request: Request, seen: Record<string,string>, requestId: string = crypto.randomUUID()): Promise<Outcome> {
+    private async write(request: Request, seen: Record<string,string>): Promise<Outcome> {
+        const requestId = crypto.randomUUID();
         // Nothing in this folder waits for a remote that may never answer.
-        const waits = request.kind === "fetch" ? "fetching" : "busy";
-        this[waits]++;
+        if (request.kind === "fetch") this.fetches.set(requestId,request.remote); else this.busy++;
         this.drawBar();
         try { return await this.app.request<Outcome>("gitRun",{project:this.scope.project,checkout:this.checkout,requestId,request,seen}); }
-        finally { this[waits]--; this.drawBar(); }
+        finally { if (!this.fetches.delete(requestId)) this.busy--; this.drawBar(); }
     }
-    private async direct(request: Request, seen: Record<string,string>, done?: string, requestId?: string) {
-        try { this.report(await this.write(request,seen,requestId),done); return true; }
+    private async direct(request: Request, seen: Record<string,string>, done?: string) {
+        try { this.report(await this.write(request,seen),done); return true; }
         catch (error) { this.fail(error); return false; }
         finally { await this.poll(); }
     }
@@ -283,7 +286,8 @@ class GitPanel implements Panel {
         this.remoteState.textContent = s?.upstream ? s.ahead === undefined ? s.upstream + " (원격에 없음)" : `↑${s.ahead} ↓${s.behind}` : "";
         this.remoteState.title = s?.upstream ?? "";
         const remotes = !!this.refs?.remoteNames.length;
-        this.fetchButton.disabled = !idle || !remotes || this.fetching > 0; this.pullButton.disabled = !idle || this.fetching > 0 || !s?.upstream || !!s.operation; this.pushButton.disabled = !idle || !remotes || s!.detached || !s!.head;
+        this.fetchButton.disabled = !idle || !remotes || this.fetches.size > 0; this.pullButton.disabled = !idle || this.fetches.size > 0 || !s?.upstream || !!s.operation; this.pushButton.disabled = !idle || !remotes || s!.detached || !s!.head;
+        this.cancelButton.hidden = !this.fetches.size; this.cancelButton.textContent = [...this.fetches.values()].join(", ") + " 가져오기 취소";
         this.pointButton.hidden = !this.scope.session;
     }
     private drawOperation() {
@@ -650,9 +654,8 @@ class GitPanel implements Panel {
     }
     private async fetch(remote = this.remoteOf().remote) {
         if (!remote) return false;
-        const id = crypto.randomUUID();
-        this.say(remote + "에서 가져오는 중…","info","",["취소",() => void this.read("gitCancel",{requestId:id}).catch(error => this.fail(error))]);
-        return this.direct({kind:"fetch",remote},{},`${remote}의 브랜치를 새로 읽었습니다.`,id);
+        this.say(remote + "에서 가져오는 중…");
+        return this.direct({kind:"fetch",remote},{},`${remote}의 브랜치를 새로 읽었습니다.`);
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
     private async pull() {

@@ -1,6 +1,10 @@
-export type ConnectionKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
-/** Never holds the token. */
-export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string }
+export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
+/** `<extension>/<id>` of an issue tracker or repository provider that an installed extension adds. */
+export type ExtensionKind = `${string}/${string}`;
+export type ConnectionKind = BuiltinKind | ExtensionKind;
+export const isExtension = (kind: ConnectionKind): kind is ExtensionKind => kind.includes("/");
+/** Never holds the token. `settings` and the addresses in `baseUrl` of an extension come from what the extension asks for, without its secrets. */
+export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, string | number | boolean> }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
 export interface Issue { key: string; title: string; url: string; status: string; fields: Record<string, string[]> }
 export interface Watch { id: string; connection: string; query: string; everySeconds: number; enabled: boolean; autoStart: boolean }
@@ -14,26 +18,31 @@ export class IntegrationError extends Error {
     }
 }
 
-const keys: Record<ConnectionKind, RegExp> = {
+const keys: Record<BuiltinKind, RegExp> = {
     "jira-cloud":/^[A-Z][A-Z0-9_]{0,60}-\d{1,12}$/, "jira-server":/^[A-Z][A-Z0-9_]{0,60}-\d{1,12}$/,
     // A managed Enterprise user has an underscore in the login.
     github:/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}\/(?!\.{1,2}#)[\w.-]{1,100}#\d{1,12}$/,
     gitlab:/^[A-Za-z0-9_][\w.-]{0,100}(\/[A-Za-z0-9_][\w.-]{0,100}){1,12}#\d{1,12}$/,
 };
+/** Whatever an extension calls its issues: it must be harmless as an argument, a branch name and a path. */
+const foreignKey = /^(?=.{1,200}$)(?!.*\.lock(?:[/#]|$))[A-Za-z0-9](?:[\w-]|[./#](?=\w))*$/i;
 /** Only a key of this exact form is ever passed on to a CLI, a branch name or an address. */
 export function issueKey(kind: ConnectionKind, value: unknown) {
     const key = typeof value === "string" ? kind.startsWith("jira") ? value.trim().toUpperCase() : value.trim() : "";
-    if (!keys[kind].test(key)) throw new IntegrationError("invalid","이슈 키 형식이 올바르지 않습니다.");
+    if (!(isExtension(kind) ? foreignKey : keys[kind]).test(key)) throw new IntegrationError("invalid","이슈 키 형식이 올바르지 않습니다.");
     return key;
 }
-/** Built from the configured address. An address in an answer could lead anywhere. */
+/** Built from the configured address. An address in an answer could lead anywhere. Only an extension knows its own addresses. */
 export function issueUrl(connection: Connection, key: string) {
+    if (isExtension(connection.kind)) return "";
     if (connection.kind.startsWith("jira")) return connection.baseUrl + "/browse/" + key;
     const [project,number] = key.split("#");
     return connection.baseUrl + "/" + project + (connection.kind === "gitlab" ? "/-/issues/" : "/issues/") + number;
 }
-/** The same issue seen through two connections stays one issue. */
-export const issueId = (connection: Pick<Connection,"kind" | "baseUrl">, key: string) => connection.baseUrl + " " + (connection.kind.startsWith("jira") ? key : key.toLowerCase());
+/** The same issue seen through two connections of one address stays one issue, also after its connection was removed and added again.
+ *  An extension without an address tells nothing, so there each connection counts for itself. */
+export const issueId = ({id,kind,baseUrl}: Pick<Connection,"id" | "kind" | "baseUrl">, key: string) =>
+    isExtension(kind) ? kind + " " + (baseUrl || id) + " " + key : baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
 
 /** One ID for one assignment, computed only from the issue, so a restart produces the same event. */
 export function assignmentId(connection: Connection, issue: Issue, me: string | undefined) {
@@ -41,6 +50,10 @@ export function assignmentId(connection: Connection, issue: Issue, me: string | 
     const who = me !== undefined && people.includes(me) ? me : [...people].sort().join(",") || "none";
     return "issue-assigned:" + issueId(connection,issue.key) + ":" + who;
 }
+
+/** What only the user can repair at a connection. Anything else may pass. */
+export type Repair = "login" | "setup";
+export const repairOf = (code: IntegrationCode | undefined): Repair | undefined => code === "login" ? "login" : code === "not-configured" ? "setup" : undefined;
 
 /** Pause before the next look at a tracker. `random` is 0 to 1. */
 export function nextDelay(watch: {everySeconds: number}, failures: number, random: number, now: number, retryAt?: number) {
@@ -59,14 +72,22 @@ export interface IssueRecord {
     id: string;
     connection: string;
     key: string;
+    /** Other keys of the same issue, because it was moved to another project. Others may still use them. */
+    earlier?: string[];
+    /** Who put it into the queue. Looking again does not change that. */
     origin: "manual" | "auto";
     watch?: string;
-    state: "waiting" | "starting" | "started" | "failed" | "dismissed";
+    /** `left`: it left the queue by itself, but folders were made for it. A watch may take it up again. */
+    state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left";
+    /** Address of an issue of an extension. Others are built from the connection. */
+    url?: string;
     /** Place in the queue. */
     at: number;
     reason?: WaitReason;
     text?: string;
     until?: number;
+    /** With reason `service`: the queue goes on only after the user repaired the connection. */
+    repair?: Repair;
     /** Same IDs on every retry, so neither a checkout nor a session appears twice. */
     prepareId?: string;
     startId?: string;
@@ -77,12 +98,14 @@ export interface IssueRecord {
     copy?: number;
     /** What the user chose while the issue still waits for its place. */
     choice?: CopyChoice;
+    /** With reason `copy`: the earlier work is in a place that CCC cannot use, so only a new copy helps. */
+    onlyNew?: boolean;
     /** Repositories whose existing branch of this issue is continued as it is. */
     existing?: string[];
     /** One mapped name that stands for several commits, and the exact names to choose from. */
     bases?: {base: string; choices: string[]};
     session?: string;
-    /** The automation that queued it was cancelled or paused. It is `dismissed` until an automation asks again. */
+    /** The automation that queued it was cancelled or paused. It is `dismissed` until an automation asks again. While it is `starting`, no session is opened any more. */
     withdrawn?: boolean;
 }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";

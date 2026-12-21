@@ -90,6 +90,10 @@ export function delegation(ports: DelegationPorts) {
                     environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
             },
             place:async parent => (await place(project,parent)).environment,
+            conversation:(session,id) => void ports.sessions().list(project).then(({sessions}) => {
+                const refs = sessions.find(s => s.id === session && s.source === "ccc")?.refs;
+                if (refs && "environment" in refs) ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
+            }).catch(report),
             fact(fact: AgentFact) {
                 if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
                 else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});

@@ -3,12 +3,12 @@ import { github, gitlab, jira } from "../../scripts/real-tests/integration-stand
 import { ensureMergeRequest, findCreated } from "../integration/application/index.js";
 import { serviceAddress } from "../integration/adapters/http.js";
 import { service } from "../integration/adapters/service.js";
-import type { ConnectionKind } from "../integration/domain/index.js";
+import { IntegrationError, issueKey, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
 
 const open: {close(): void}[] = [];
 afterEach(() => { for (const s of open.splice(0)) s.close(); });
 const token = "tok-SECRET-1";
-const connect = (kind: ConnectionKind, baseUrl: string, value = token, timeoutMs = 400) =>
+const connect = (kind: BuiltinKind, baseUrl: string, value = token, timeoutMs = 400) =>
     service({id:"1",kind,name:"테스트",baseUrl,...(kind === "jira-cloud" ? {email:"me@example.com"} : {})},() => value,{timeoutMs,shortWaitMs:1500});
 const fields = ["fixVersions","Release Cycle"];
 
@@ -69,6 +69,53 @@ it("handles refusal, limits, slowness and redirects without showing the token", 
     await expect(d.me()).rejects.toMatchObject({code:"redirected"});
     s.faults.push({match:"/myself",status:200,body:"<html>"});
     await expect(d.me()).rejects.toMatchObject({code:"refused"});
+});
+it("tells a refusal of one issue from a failure of the whole connection", async () => {
+    const s = await jira(token,[{key:"AB-1"}]);
+    open.push(s);
+    for (const [status,code] of [[401,"login"],[403,"refused"],[410,"not-found"],[301,"redirected"],[500,"refused"],[503,"unreachable"]] as const) {
+        s.faults.push({match:"/issue/AB-1",status});
+        await expect(connect("jira-server",s.url).get("AB-1",["fixVersions"]),String(status)).rejects.toMatchObject({code});
+    }
+});
+it("answers with the present key of an issue that was moved, on GitHub and GitLab", async () => {
+    const hub = await github(token), lab = await gitlab(token);
+    open.push(hub,lab);
+    const gh = connect("github",hub.url), gl = connect("gitlab",lab.url), {port} = new URL(hub.url);
+    hub.issues.push({number:9,title:"t",repository:"other/app"});
+    hub.moved = {"team/app#1":{id:77,repository:"other/app",number:9}};
+    expect(await gh.get("team/app#1",[])).toMatchObject({key:"other/app#9",url:hub.url + "/other/app/issues/9",fields:{repository:["other/app"]}});
+    // Never to another address, and to nothing else at this one.
+    for (const Location of ["http://127.0.0.1:1/api/v3/repositories/77/issues/9","http://x@127.0.0.1:" + port + "/api/v3/repositories/77/issues/9",hub.url + "/api/v3/user"]) {
+        const before = hub.requests.length;
+        hub.faults.push({match:"/issues/1",status:301,headers:{Location}});
+        await expect(gh.get("team/app#1",[]),Location).rejects.toMatchObject({code:"redirected"});
+        expect(hub.requests).toHaveLength(before + 1);
+    }
+    const raw = (id: number, full: string, more = {}) => ({id,iid:Number(full.split("#")[1]),title:"같은 제목",state:"opened",references:{full},...more});
+    lab.issues.push(raw(100,"group/app#1",{state:"closed",moved_to_id:101}),raw(101,"group/other#5"),raw(102,"group/third#6"));
+    expect(await gl.get("group/app#1",[])).toMatchObject({key:"group/other#5"});
+    // Its successor is out of sight.
+    lab.issues.splice(1,1);
+    expect(await gl.get("group/app#1",[])).toMatchObject({key:"group/app#1"});
+    lab.faults.push({match:"/issues/6",status:301,headers:{Location:"/api/v4/projects/7/issues/6"}});
+    expect(await gl.get("old/name#6",[])).toMatchObject({key:"group/third#6"});
+});
+it("accepts keys of an extension only if they are harmless, and compares its addresses with a remote", () => {
+    const kind = "a.b/c" as const;
+    for (const key of ["12","AB-1","team/app#7","a.b_c"]) expect(issueKey(kind,key)).toBe(key);
+    for (const key of ["-x","a b","a/../b","a//b","a/","/a","a.lock","a.","$(x)","a\nb","가-1","a".repeat(201)]) expect(() => issueKey(kind,key),key).toThrow();
+    expect(sameRepository("https://h.example/team/app.git","git@h.example:team/app.git")).toBe(true);
+    expect(sameRepository("https://h.example/team/app","https://h.example/team/app.git")).toBe(true);
+    for (const remote of ["https://h.example/other/app.git","https://h.example.evil/team/app.git","https://h.example:8443/team/app.git","git@other:team/app.git"]) expect(sameRepository("https://h.example/team/app.git",remote),remote).toBe(false);
+});
+it("does not take a merge request to another target for its own", async () => {
+    const other = {id:"5",url:"",state:"open" as const,source:"feature/AB-1",target:"hotfix"}, request = {repository:"r",source:"feature/AB-1",target:"develop",title:"t",body:""};
+    const create = vi.fn(async () => { throw new IntegrationError("unconfirmed","?"); }), forge = {list:async () => [other],create};
+    // Nobody can tell whether ours exists behind it.
+    expect(await findCreated(forge,request)).toBeUndefined();
+    await expect(ensureMergeRequest(forge,request,async () => undefined)).rejects.toMatchObject({code:"unconfirmed"});
+    expect(create).toHaveBeenCalledTimes(1);
 });
 it("accepts only https or loopback addresses", () => {
     expect(serviceAddress(" https://jira.example/jira/ ")).toBe("https://jira.example/jira");

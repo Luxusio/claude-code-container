@@ -59,8 +59,8 @@ try {
     assert.equal(await page.locator(".edge.talks:not(.silent)").count(),1);
     await page.locator('.node[data-id="' + child.id + '"]').click(); await page.getByText("메시지를 주고받은 세션").waitFor();
     await shot("graph-failures");
-    await open("dashboard",{project}); await page.locator('.g-widget[data-id="recent"]').getByText(/오류로 종료됨/).waitFor();
-    await page.locator('.g-widget[data-id="recent"]').getByText(/^실패/).waitFor();
+    await open("dashboard",{project}); await page.locator('.dash-widget[data-id="recent"]').getByText(/오류로 종료됨/).waitFor();
+    await page.locator('.dash-widget[data-id="recent"]').getByText(/^실패/).waitFor();
     pass("a crash, a failed job and a message look the same in Graph, widget and Inbox, and stopping is no failure");
 
     // --- a conflict of another Git program
@@ -84,13 +84,13 @@ try {
     // --- everything died with the computer
     await end("SIGKILL"); const owner = ownerPid(); process.kill(owner,"SIGKILL"); await until(() => !alive(owner),"owner gone");
     await serve();
-    const lost = async () => (await notices()).filter(n => n.session === child.id && n.kind === "failed").length;
+    const lost = async () => (await notices()).filter(n => n.session === child.id && n.kind === "unknown").length;
     await until(lost,"lost session"); assert.equal(await lost(),1);
     await end("SIGTERM"); await serve(); await delay(500); assert.equal(await lost(),1);
     pass("sessions lost while no server ran are told once");
 
     // --- name of a dashboard: one click, and typing survives an unrelated event
-    await open("dashboard",{project}); await page.waitForSelector(".g-grid"); await by("편집").click();
+    await open("dashboard",{project}); await page.waitForSelector(".dash-grid"); await by("편집").click();
     const name = page.getByLabel("이름",{exact:true}); await name.click(); await page.keyboard.press("End"); await page.keyboard.type(" 하나");
     await api("dashboardSelect",{kind:"layout",id:"default"}); await delay(400);
     await page.keyboard.type("둘");
@@ -103,14 +103,21 @@ try {
     // --- changes made while a save is on its way
     await page.route("**/api",async route => { if (route.request().postData()?.includes('"dashboardSave"')) await delay(1500); await route.continue(); });
     await by("변경 검토").click(); await by("저장").click(); await by("저장하는 중…").waitFor();
-    await page.locator('.g-widget[data-id="changes"]').focus(); await page.keyboard.press("Shift+ArrowDown");
+    await page.locator('.dash-widget[data-id="changes"]').focus(); await page.keyboard.press("Shift+ArrowDown");
     await page.waitForFunction(() => window.said.some(s => s[0].includes("아직 저장하지 않았습니다")));
     const saved = async () => (await api("dashboardList",{kind:"dashboard"})).items.find(i => i.id === "default").doc;
     assert.deepEqual([(await saved()).title,(await saved()).widgets.at(-1).rect],["기본 대시보드 하나둘",[0,9,12,3]]);
-    assert.equal(await page.locator(".g-edit").count(),1);
+    assert.equal(await page.locator(".dash-edit").count(),1);
     await by("변경 검토").click(); await by("저장").click();
-    await page.waitForFunction(() => !document.querySelector(".g-edit") && document.querySelector(".g-grid"));
+    await page.waitForFunction(() => !document.querySelector(".dash-edit") && document.querySelector(".dash-grid"));
     assert.deepEqual((await saved()).widgets.at(-1).rect,[0,9,12,4]);
+    await page.unroute("**/api");
+    // The event of the save starts a slow reading. What can be edited next is the saved version, not the one before.
+    await by("편집").click(); await name.fill("기본 대시보드 셋");
+    await page.route("**/api",async route => { if (route.request().postData()?.includes('"dashboardList"')) await delay(1500); await route.continue(); });
+    await by("변경 검토").click(); await by("저장").click(); await by("편집").click();
+    assert.equal(await name.inputValue(),"기본 대시보드 셋");
+    await by("편집 끝내기").click(); await page.waitForFunction(() => !document.querySelector(".dash-edit") && document.querySelector(".dash-grid"));
     await page.unroute("**/api");
     pass("typing, the first click and edits during a save are kept");
 
@@ -120,9 +127,9 @@ try {
     const act = {schemaVersion:1,id:"act",columns:12,widgets:[{id:"go",type:"ccc.action",rect:[0,0,4,2]},{id:"runs",type:"ccc.automationRuns",rect:[0,2,8,3]}]};
     await api("dashboardSave",{kind:"dashboard",id:"act",base:0,doc:act}); await api("dashboardSelect",{kind:"dashboard",id:"act"});
     await open("dashboard",{project}); await page.getByText("실행한 기록이 없습니다.").waitFor(); await by("편집").click();
-    await page.locator('.g-widget[data-id="go"]').getByRole("button",{name:"설정"}).click();
+    await page.locator('.dash-widget[data-id="go"]').getByRole("button",{name:"설정"}).click();
     await page.getByLabel("실행할 자동화").selectOption({label:"검토 시작"}); await by("적용").click(); await by("변경 검토").click(); await by("저장").click();
-    await by("검토 시작").click(); await page.locator('.g-widget[data-id="runs"]').getByText(/^완료/).waitFor();
+    await by("검토 시작").click(); await page.locator('.dash-widget[data-id="runs"]').getByText(/^완료/).waitFor();
     await shot("automation-widgets");
     pass("the action button and the run list work with the real automation feature");
 
@@ -139,7 +146,7 @@ try {
     await choose(Buffer.from(JSON.stringify(content,null,2)));
     const box = page.getByRole("dialog"); await box.getByText("가져올 내용 확인").waitFor();
     await box.getByText(/실행 버튼 · 실행할 자동화: 검토 시작/).waitFor(); await box.getByText("패널: Git").waitFor(); await box.getByText("패널: acme/x (이 컴퓨터에 없음)").waitFor();
-    await box.locator("details summary").last().click(); await box.locator(".g-scheme").last().waitFor();
+    await box.locator("details summary").last().click(); await box.locator(".dash-scheme").last().waitFor();
     await shot("import-new");
     await by("적용").click(); await page.waitForFunction(() => window.said.some(s => s[0] === "설정을 적용했습니다."));
     assert.ok((await api("dashboardList",{kind:"dashboard"})).items.some(i => i.id === "team")); assert.ok((await api("dashboardList",{kind:"layout"})).items.some(i => i.id === "wide"));

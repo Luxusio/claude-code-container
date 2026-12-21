@@ -9,16 +9,16 @@ export const panelTitles = () => new Map([...own,...panels.filter(p => p.entry =
 type Split = Extract<LayoutNode,{split: string}>;
 /** The whole screen as a drawing. Panels are dragged between groups, or to an edge to split a group. */
 export function createScheme(titles: ReadonlyMap<string,string>, change?: (next: LayoutDocument) => void) {
-    const root = h("div",{class:"g-scheme"}), status = h("div",{class:"g-hidden",attrs:{"aria-live":"polite"}});
+    const root = h("div",{class:"dash-scheme"}), status = h("div",{class:"dash-hidden",attrs:{"aria-live":"polite"}});
     let doc: LayoutDocument;
     const title = (id: string) => titles.get(id) ?? id;
-    const groups = () => [...root.querySelectorAll<HTMLElement>(".g-group")];
+    const groups = () => [...root.querySelectorAll<HTMLElement>(".dash-group")];
     const path = (group: HTMLElement) => group.dataset.path ? group.dataset.path.split(".").map(Number) : [];
     function apply(next: LayoutNode, panel: string, text: string) {
         if (JSON.stringify(next) === JSON.stringify(doc.root)) return;
         change?.({...doc,root:next});
         status.textContent = title(panel) + " " + text;
-        root.querySelector<HTMLElement>('.g-chip[data-panel="' + CSS.escape(panel) + '"]')?.focus();
+        root.querySelector<HTMLElement>('.dash-chip[data-panel="' + CSS.escape(panel) + '"]')?.focus();
     }
     function side(group: HTMLElement, x: number, y: number): Side {
         const r = group.getBoundingClientRect(), near: [number, Side][] = [[(x - r.left) / r.width,"left"],[(r.right - x) / r.width,"right"],[(y - r.top) / r.height,"above"],[(r.bottom - y) / r.height,"below"]];
@@ -57,8 +57,8 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
     }
     function draw(node: LayoutNode, at: number[], size: number): HTMLElement {
         let element: HTMLElement;
-        if ("tabs" in node) element = h("div",{class:"g-group",data:{path:at.join(".")},attrs:{role:"group","aria-label":"탭 묶음"}},...(node.tabs as string[]).map(id => {
-            const chip = h("button",{type:"button",class:"g-chip" + (titles.has(id) ? "" : " missing"),data:{panel:id},disabled:!change,title:titles.has(id) ? "" : "이 컴퓨터에 없는 패널입니다. 자리는 보관합니다.",
+        if ("tabs" in node) element = h("div",{class:"dash-group",data:{path:at.join(".")},attrs:{role:"group","aria-label":"탭 묶음"}},...(node.tabs as string[]).map(id => {
+            const chip = h("button",{type:"button",class:"dash-chip" + (titles.has(id) ? "" : " missing"),data:{panel:id},disabled:!change,title:titles.has(id) ? "" : "이 컴퓨터에 없는 패널입니다. 자리는 보관합니다.",
                 attrs:{"aria-description":"화살표로 다른 묶음에 이동, Shift와 화살표로 화면 나누기, Delete로 빼기"}},title(id));
             chip.addEventListener("pointerdown",event => follow(event,id));
             chip.addEventListener("keydown",event => keys(event,id));
@@ -66,7 +66,7 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
         }));
         else {
             const {split,children,sizes} = node as Split;
-            element = h("div",{class:"g-split",data:{split}},...children.map((c,i) => draw(c,[...at,i],sizes?.[i] ?? 1)));
+            element = h("div",{class:"dash-split",data:{split}},...children.map((c,i) => draw(c,[...at,i],sizes?.[i] ?? 1)));
         }
         element.style.flex = size + " 1 0";
         return element;

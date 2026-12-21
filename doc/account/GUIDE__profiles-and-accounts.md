@@ -9,9 +9,10 @@ accounts at the same time, and one account can serve several profiles.
 | --- | --- |
 | Which account belongs to which profile, order, separate settings | `~/.ccc/server/account/connections.json`. Hashes and names, no credential |
 | Account of each session | `~/.ccc/server/account/sessions.json`, the newest 1000 |
-| Codex login of a connected profile | `~/.ccc/server/account/logins/<profile>/`. No container mounts it |
+| Conversation each session showed | `~/.ccc/server/account/conversations.json`. IDs and login hashes, the newest 1000 |
+| Codex login of a connected profile | `~/.ccc/server/account/logins/<profile>/`. No container mounts it. The profile keeps a copy without the refresh token |
 | MCP servers copied from the home folder | `~/.ccc/server/account/copied-servers.json`. Names only |
-| Refresh lock and last renewal per login | `~/.ccc/run/logins/<cli>-<login hash>.*` |
+| Refresh lock per login, last renewal per copy | `~/.ccc/run/logins/<cli>-<login hash>*` |
 | Sessions per account | `~/.ccc/run/accounts-<cli>/`, one file per live process |
 | Login of one session | `/dev/shm/ccc-login-<id>` in the container, access token only |
 | Everything else of that session | `/home/ccc/.ccc-session-<id>` in the container, links to the profile |
@@ -42,7 +43,8 @@ still holds an earlier login of that profile, the new one is used after **새 �
 
 The profile stays mounted. The session gets its own folder and links to the settings,
 plugins, skills and conversations of the profile, including files CCC does not know.
-Logins, caches, databases and logs are left out (list in `mac-login.ts`). Only the access
+Logins, caches, databases, logs and everything of a running process are left out (list in
+`mac-login.ts`). So a session never reaches the Codex daemon of the profile or of another session. Only the access
 token is in shared memory, which has 64 MB for the whole container. The token exists as
 long as CCC holds a pipe to its helper, so it also disappears when CCC is killed.
 Antigravity gets the settings of its folder too, but keeps its conversations per account.
@@ -72,17 +74,34 @@ because it is the only copy of that list.
 
 Connecting moves the Codex login out of the profile folder. Containers can write to that
 folder, so a host program must not run in it, and its refresh token must not stay there.
-Codex processes that already use this login should be ended first. `codex` inside
-`ccc shell` asks for a sign-in. A sign-in there makes the profile use its own login again
-until the new one is connected.
+Codex processes that already use this login should be ended first.
+
+The profile keeps an `auth.json` with access only. Codex inside Claude sessions, `ccc shell`
+and scripts uses it, and so does an earlier CCC until that access expires. Every start of CCC
+in the profile renews it if it is about to expire, also a Docker shell from the page. Such a
+start waits two seconds for the renewal at most. The renewal goes on, and the copy follows
+while the server or that session runs, or at the next start. An expired one is removed, so Codex asks
+for a sign-in. A sign-in there makes the profile use its own login again until the new one
+is connected.
+
+The complete file goes back to the profile when no account uses it any more: after a
+disconnect, after the only profile that used it was removed, and at the next start of the
+server if CCC ended in between. `ccc codex logout` also puts it back first, so Codex signs out
+the real login. If the profile has a sign-in to another account at that time, CCC keeps the
+held login where it is, and `logout` ends only the other one. The held login is used again once
+that sign-in is gone. Connecting the other sign-in deletes it. The previews say all of this.
+A newer sign-in to the same account replaces the held file. To return to an earlier CCC version, disconnect first.
 
 The CLI that renews runs in its own session. The end of a terminal, of CCC or of the
 server does not stop it, and nobody starts a second one meanwhile. Callers wait up to
-20 seconds. Only a CLI that takes longer than five minutes is stopped.
+20 seconds. Only a CLI that takes longer than five minutes is stopped. If one copy of an
+account cannot be renewed, the next copy is tried. A CLI that leaves a login alone while it
+still works has not failed; CCC asks it again once the login has expired.
 
 A Claude login of a profile cannot serve another profile. On macOS the CLI moves such a
 login into the Keychain, and no other way to renew it was verified. So two Claude
-accounts in one profile work only if one of them is the login of the Mac.
+accounts in one profile work only if one of them is the login of the Mac. This part of the
+request is not met. It needs a check with two real accounts before CCC may offer it.
 
 ## Continuing a conversation
 
@@ -91,9 +110,27 @@ accounts in one profile work only if one of them is the login of the Mac.
 | Claude, Codex | In the profile, survive a new container | Refused, never verified | Read by the running process |
 | Antigravity 1.6.1 | Per account in the container, lost with it | Refused | Not read. Resume the conversation |
 
-`sessionStart` with `resumeOf` opens the list of conversations of the CLI (the last one
-for Antigravity) and allows only the account of that earlier session. The CLI's own resume
-command in a terminal is neither checked nor blocked.
+The prompt hook that CCC adds to Claude and Codex sends the `session_id` that both CLIs
+document on its standard input ([Claude](https://code.claude.com/docs/en/hooks),
+[Codex](https://learn.chatgpt.com/docs/hooks)). **대화 이어가기** on an ended session
+(`sessionStart` with `resumeOf`) opens exactly that conversation, with the same CLI,
+environment, profile and folder. It uses the account that had the conversation first, also if
+the user later opened it inside a session of another account. It is refused if that account is
+not connected or signed in, if the conversation is still open in another session, or if the CLI
+never reported one, for example because nothing was asked. A CLI can record its account after the
+first prompt. CCC then learns it at a later prompt, unless another session showed the conversation
+meanwhile. Without a known account the conversation is refused (`conversation-account`).
+
+Sessions on this computer use the login that the computer has now. CCC compares the account in
+`~/.claude.json` or `~/.codex/auth.json` with the one at the first prompt and refuses if it is
+another one or gone. If CCC could not tell the account at the first prompt, for example with an API
+key or `CODEX_HOME`, it opens the conversation without a check.
+
+Antigravity reports no conversation. Its button opens the last one, which can belong to
+another session. It is refused while another Antigravity session of the project with the same
+environment and profile runs, unless that is known to use another account. A session in another
+project on this computer is not noticed. A conversation that the user picks inside a CLI is
+neither checked nor blocked.
 
 ## Evidence
 
@@ -102,10 +139,13 @@ command in a terminal is neither checked nor blocked.
   [two accounts and two profiles](../../src/__tests__/account-sessions.test.ts),
   [unconfirmed starts, sign-in and resuming](../../src/__tests__/account-starts.test.ts).
 - Real Docker with stand-in logins: [container test](../../scripts/real-tests/account-container.mjs).
-- Real Chromium with stand-in logins: [panel test](../../scripts/real-tests/account-panel.mjs).
+- Real Chromium with stand-in logins: [panel alone](../../scripts/real-tests/account-panel.mjs),
+  [built page with resuming](../../scripts/real-tests/account-page.cjs).
 - Real CLIs reading a replaced login: [earlier rotation test](../credentials/GUIDE__mac-session-accounts.md#evidence-and-limits).
 
-Not verified: natural expiry of a real account, renewal of a profile's Codex login by the
+Not verified: that the real Claude and Codex run the reporting hook as documented and accept
+its trust entry, what Codex does with a login file without a refresh token near expiry, separate
+Codex daemons of two real accounts in one profile, natural expiry of a real account, renewal of a profile's Codex login by the
 real host CLI, real CLIs that read their login through a link or resume from the linked
 folders, and a second real account in one profile through this path. A refresh token that
 was used while the renewing CLI itself was killed is lost. The user has to sign in again.

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import type { Connections } from "../domain/index.js";
-import type { Binding } from "../ports/index.js";
+import type { Binding, Conversation } from "../ports/index.js";
 
 const runtime = z.enum(["claude","codex","antigravity"]);
 const identity = z.string().regex(/^[a-f0-9]{64}$/);
@@ -11,6 +11,8 @@ export const connectionStore = jsonStore<Connections>({file:"account/connections
     accounts:z.array(z.object({id:z.uuid(),runtime,alias:text,identity,sources:z.array(text)})),
     profiles:z.array(z.object({name:text,accounts:z.array(z.uuid()),separate:z.boolean()})),
 })});
+/** IDs of conversations that CLIs reported. Never their content. */
+export const conversationStore = jsonStore<Conversation[]>({file:"account/conversations.json",version:1,initial:() => [],schema:z.array(z.object({session:z.uuid(),conversation:z.guid(),identity:identity.optional()}))});
 /** Names of the MCP servers that the last start copied from the home folder into each profile. */
 export const copiedStore = jsonStore<Record<string, string[]>>({file:"account/copied-servers.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.array(z.string()))});
 export const bindingStore = jsonStore<Binding[]>({file:"account/sessions.json",version:1,initial:() => [],schema:z.array(z.object({

@@ -63,7 +63,7 @@ try {
     const page = await browser.newPage({viewport:{width:1000,height:1100}}), problems = [];
     page.on("pageerror",error => problems.push(error.message));
     await page.goto("http://127.0.0.1:" + server.address().port);
-    const company = page.locator("section",{has:page.getByRole("heading",{name:"company",exact:true})}), preview = page.locator(".preview");
+    const company = page.locator("section",{has:page.getByRole("heading",{name:"company",exact:true})}), preview = page.locator(".acct-preview");
     const shot = async name => { if (shots) await page.screenshot({path:join(shots,name + ".png"),fullPage:true}); };
     await page.getByText("마지막 확인").first().waitFor();
     await page.getByText("조회 횟수 제한").waitFor();
@@ -75,7 +75,7 @@ try {
     await preview.getByText("아직 적용하지 않았습니다.").waitFor();
     assert.equal(await page.evaluate(() => panel.dirty()),true);
     await shot("preview");
-    assert.equal(await company.locator(".account").count(),0);
+    assert.equal(await company.locator(".acct-item").count(),0);
     await preview.getByRole("button",{name:"적용"}).click();
     await company.getByText("<b>개인</b>").waitFor();
     assert.equal(await page.evaluate(() => panel.dirty()),false);
@@ -84,19 +84,19 @@ try {
     await company.getByLabel("company에 연결할 로그인").selectOption("codex:company");
     await company.getByLabel("계정 별칭").fill("회사");
     await company.getByRole("button",{name:"계정 연결"}).click();
-    await preview.getByText("컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다").waitFor();
+    await preview.getByText("로그인 파일(auth.json)을 컨테이너가 볼 수 없는").waitFor();
     await shot("move");
     logins.codex("company","E",hour);
     await preview.getByRole("button",{name:"적용"}).click();
     await page.waitForFunction(() => calls.filter(c => c === "accountPreview").length === 3);
-    assert.equal(await company.locator(".account").count(),1);
+    assert.equal(await company.locator(".acct-item").count(),1);
     await preview.getByRole("button",{name:"적용"}).click();
     await company.getByText("회사",{exact:true}).waitFor();
     console.log("ok a changed login needs a new look at the preview");
 
     await company.getByRole("button",{name:"먼저 선택"}).click();
     await preview.getByRole("button",{name:"적용"}).click();
-    await page.waitForFunction(() => document.querySelector("section .account b")?.textContent === "회사");
+    await page.waitForFunction(() => document.querySelector("section .acct-item b")?.textContent === "회사");
     await company.getByRole("button",{name:"설정 분리"}).click();
     await preview.getByRole("button",{name:"적용"}).click();
     await company.getByText("별도 설정").waitFor();
@@ -110,7 +110,7 @@ try {
     await shot("accounts");
     console.log("ok order, separation, name conflict");
 
-    const office = company.locator(".account",{has:page.locator("b",{hasText:"회사"})});
+    const office = company.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})});
     await office.getByText("로그인 저장됨").waitFor();
     const {readLogin,loginIdentity,takeLogin} = await from("credentials/adapters/login.ts");
     logins.fail(true);
