@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { cccHome } from "../../home-layout.js";
-import { nativeFolders } from "../../project/adapters/folders.js";
+import { nativeFolders, realPath } from "../../project/adapters/folders.js";
 import { enclosingGitWorkingTree, getWorkspacePath, validateBranchName } from "../../worktree.js";
 import { RepositoryError } from "../domain/index.js";
 import type { Places } from "../ports/index.js";
@@ -12,6 +12,10 @@ export const originalsDirectory = () => join(cccHome(),"repositories");
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Git on macOS creates files under the composed form of their name, whatever form it was given. */
 const composed = (name: string) => process.platform === "darwin" ? name.normalize("NFC") : name;
+/** Git answers with real paths, so a plan needs them too. Works for a folder that does not exist yet. */
+function resolved(path: string): string {
+    try { return realPath(path); } catch { return dirname(path) === path ? path : join(resolved(dirname(path)),basename(path)); }
+}
 const exists = (path: string) => { try { lstatSync(path); return true; } catch { return false; } };
 
 export const nativePlaces: Places = {
@@ -25,7 +29,7 @@ export const nativePlaces: Places = {
     beside(common, branch) {
         const source = basename(common) === ".git" ? dirname(common) : undefined;
         const beside = source && enclosingGitWorkingTree(dirname(source)) === null;
-        const path = getWorkspacePath(beside ? source : join(originalsDirectory(),"worktrees-" + digest(common).slice(0,12),basename(source ?? common).replace(/\.git$/,"")),branch);
+        const path = getWorkspacePath(beside ? source : join(resolved(originalsDirectory()),"worktrees-" + digest(common).slice(0,12),basename(source ?? common).replace(/\.git$/,"")),branch);
         return join(dirname(path),composed(basename(path)));
     },
     branchName(name) {

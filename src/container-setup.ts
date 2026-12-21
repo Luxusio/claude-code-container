@@ -930,7 +930,7 @@ esac`,
             };
         },
         probeUv: (containerName: string) => {
-            const result = runtimeSpawnSync(["exec", containerName, "sh", "-c",
+            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", containerName, "sh", "-c",
                 "~/.local/bin/mise ls --global 2>/dev/null | grep -q '^uv '"],
                 { encoding: "utf-8", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS },
             );
@@ -938,7 +938,7 @@ esac`,
             return { kind: result.status === 0 ? "available" : "missing" };
         },
         installUv: (containerName: string) => {
-            const result = runtimeSpawnSync(["exec", "-e", "MISE_VERBOSE=1", containerName, "sh", "-c",
+            const result = runtimeSpawnSync(["exec", "-w", "/home/ccc", "-e", "MISE_VERBOSE=1", containerName, "sh", "-c",
                 boundedContainerMutation("~/.local/bin/mise use -g uv@latest")],
                 { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS },
             );

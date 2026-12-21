@@ -62,7 +62,7 @@ export function prepareCodexDaemonPackage(cli: string, target: string, runner?: 
         const current = currentNativeRuntimeInvocation();
         runner = bindNativeRuntimeInvocation(current?.runtime === cli ? current : captureNativeRuntimeInvocation(cli)).spawnSync;
     }
-    const args = ["exec", "-i", target, "timeout", "-k", "2s", "90s", "python3", "-I", "-"];
+    const args = ["exec", "-i", "-w", "/home/ccc", target, "timeout", "-k", "2s", "90s", "python3", "-I", "-"];
     const options = { input: CODEX_DAEMON_PACKAGE_BOOTSTRAP, encoding: "utf8" as const, timeout: 95000 };
     const result = runner ? runner(args, options) : spawnSync(cli, args, options);
     if (result.error || result.status !== 0) throw new Error(`Codex daemon package preparation failed: ${result.stderr?.trim()}`, { cause: result.error });

@@ -74,6 +74,7 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
             const {sessions:open} = await sessions.list(project);
             if (open.some(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs && s.refs.checkouts.includes(checkout)))
                 throw new ProjectError("in-use","End the sessions in this folder first.");
+            for (const feature of features) await feature.beforeDisconnect?.(project,checkout);
             return published(projects.disconnect(project,checkout));
         },
         sessionList:({project}) => sessions.list(project),

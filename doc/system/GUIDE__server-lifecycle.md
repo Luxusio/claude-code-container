@@ -1,0 +1,56 @@
+# Server lifecycle
+
+Three processes have separate lives.
+
+| Process | Ends when |
+| --- | --- |
+| First process, `ccc agent serve` or the login item | The user stops it. After a restart it only watches its successor. |
+| Server | It is stopped or replaced. It holds no terminal. |
+| Terminal owner | It has no session left, or an idle one is asked to `retire`. |
+
+## Restart and update
+
+`systemRestart` runs these steps. Any refusal leaves the running server as it is.
+
+1. The installed files are started with `server-process.js check`. The new code tries everything that could stop its start and changes nothing: it loads completely, reads the page files, opens and ends one terminal through its own `owner-process.js check`, reads the project list and the records of requests, and says hello to the running owner. The answer does not depend on what the old version knows.
+2. The page is told why the restart waits: `broken` (the installation does not start or cannot open a terminal), `state-newer` or `state-unreadable` (it cannot read the saved data, for example after going back), `sessions` (it cannot reach the sessions that run, with their list) or `owner-silent` (nobody can tell what the owner holds).
+3. An idle owner of another version is asked to `retire`. The owner decides, so a shell that starts at the same moment wins. While it still keeps the output of ended sessions it stays, unless the new version speaks another protocol. The page and the Inbox say beforehand that this output may be lost.
+4. The server ends and exits with code 75. Its parent starts the installed `server-process.js serve <pid>`. The first server becomes this parent on its first restart, so the terminal or launchd keeps one process to stop. The server looks at that moment whether its parent still lives. If not, it takes that role itself. A stop that arrives after the restart was accepted wins: nothing is started.
+
+The server reads all page files into memory when it starts, so until the restart every tab gets the complete page of the running version. Processes that it starts later come from the replaced files. A terminal owner with another protocol is therefore refused with `restart-needed`.
+
+The page keeps its address through `src/web`. If the port was taken meanwhile, the page explains how to get the new link.
+
+An update is noticed by the identity of `package.json` and `dist/index.js`, not by the version alone, once two looks five seconds apart agree. If the files of the running version are put back, the notice in the Inbox is closed.
+
+Other saved data than the two files above may also come from a newer version. Then only the feature that owns it refuses to work, and the server still starts.
+
+**Kept between versions:** the path `dist/system/composition/server-process.js`, its modes `check` and `serve`, the answer of `check`, exit code 75, and the owner requests `hello`, `list` and `retire`. Raise `protocol` in `src/terminal/adapters/state.ts` when a server of the new version cannot use an owner of the old one.
+
+## Start at login
+
+`LoginItem` in `src/system/ports/system.ts` has one implementation for each system.
+
+| System | State |
+| --- | --- |
+| macOS | A private file in `~/Library/LaunchAgents`. launchd reads it at the next login. It is never loaded or unloaded, so switching never touches the running server. It holds `PATH` and `LANG`, no other variable. If the saved Node.js was removed, the page says so and asks to switch it off and on. |
+| Windows | Not supported yet. Planned: a Task Scheduler task with a logon trigger for this user, without elevation. |
+| Linux | Not supported yet. Planned: a systemd user unit enabled for `default.target`, without lingering. |
+
+The login item serves the projects that are already connected and adds no folder. It never prints the private address. `ccc agent serve` prints it, and in the home folder it adds no project. Its errors go to `~/.ccc/server/system/login.log`.
+
+## Installation
+
+- The package contains all of `dist`. A helper process or page file needs no list entry.
+- `npm run install:global` also copies the run-time dependencies of `package.json`, because `/usr/local/bin/ccc-dist` has no `node_modules` of its own.
+- The npm postinstall step only makes `spawn-helper` of node-pty executable. It starts nothing and does not use the home folder.
+
+## Checks
+
+| Command | Real | Stand-in |
+| --- | --- | --- |
+| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged installations, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
+| `node scripts/real-tests/system-panel.mjs` | page, Chromium, server, owner, shell, keyboard focus | the update is an edited copy of `dist`; the answer of the login switch |
+| `npx vitest run src/__tests__/system-*.test.ts` | owner, shell, supervised processes, `plutil` | launchctl, the answer of the installed version |
+
+Start by the real launchd at login has not been tested.

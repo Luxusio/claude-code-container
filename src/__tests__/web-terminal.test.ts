@@ -58,3 +58,30 @@ it("limits open and retained sessions and wakes blocked readers during shutdown"
     expect(close).toHaveBeenCalledTimes(8);
     expect(() => open()).toThrow();
 });
+
+it("removes the oldest ended session for a new one, but never an archived one", async () => {
+    const exits: Array<() => void> = [];
+    const manager = terminalSessions({
+        id:randomUUID, now:() => 1, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone", timeout:() => vi.fn(),
+        open(_command,_size,_output,exit) { exits.push(exit); return {pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true}; },
+    });
+    const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
+    const ended = () => {
+        const s = manager.start({project:"p",client:"c",size:{cols:80,rows:24},label:"Shell",refs,command:{file:"/bin/sh",args:[],cwd:"/",env:{},mode:"pty"}});
+        exits.at(-1)!();
+        return s.id;
+    };
+    const kept = ended(), first = ended();
+    manager.complete("p",kept,true);
+    for (let i = 0; i < 15; i++) ended();
+    const now = () => manager.list("p").sessions.map(s => s.id);
+    expect(now()).toHaveLength(16);
+    expect(now()).toContain(kept);
+    expect(now()).not.toContain(first);
+    for (const id of now()) manager.complete("p",id,true);
+    expect(ended).toThrow(expect.objectContaining({code:"history-full"}));
+    expect(now()).toHaveLength(16);
+    manager.complete("p",kept,false);
+    ended();
+    expect(now()).not.toContain(kept);
+});

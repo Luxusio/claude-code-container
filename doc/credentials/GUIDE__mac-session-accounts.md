@@ -8,7 +8,7 @@ Start with Claude and Codex. Drop profile binds only for verified login paths.
 
 ## Implementation
 
-The optional pools in [README](../../README.md#optional-account-routing) compare
+The optional pools in [command reference](../system/REFERENCE__command-line.md#optional-account-routing) compare
 active routed CLI processes by account identity. Explicit CCC_PROFILE wins.
 A session stays on the chosen account even if the Mac login changes.
 Use the native host CLI to renew, serialized by login. Pass access material

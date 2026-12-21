@@ -40,7 +40,8 @@ it.skipIf(process.platform === "win32")("runs two accounts of one profile and an
     const events = createEvents(Date.now,vi.fn()), context = {events,projects,owner,operations:nativeOperations(),services:{}} as unknown as FeatureContext;
     const feature = accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"})))(context);
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
-    const sessions = createSessions({projects,owner,entry,hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts});
+    const sessions = createSessions({projects,owner,entry,hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,
+        container:(_root,cwd) => ({invocation:{} as never,containerId:"a".repeat(64),cwd})});
     const api = sessionApi({projects,owner,sessions,events,features:[feature],changed:async () => undefined});
     const call = async (action: string, input: object = {}) => {
         const {status,body} = await api({action,...input});

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 
 export const maxBytes = 2 * 1024 * 1024;
@@ -26,9 +26,37 @@ function locate(root: string, path: string) {
     if (real !== target) throw linked();
     return target;
 }
-function open(root: string, path: string) {
+const identity = (path: string) => { const {dev,ino} = statSync(path,{bigint:true}); return dev + ":" + ino; };
+/** Calls `use` with a name of the folder that does not depend on the way to it. A program that swaps a folder for a
+ *  link after the check, such as an agent in a container that shares this folder, then redirects nothing.
+ *  Systems without such names get the checked path, and `verify` compares it once more. */
+function within<T>(root: string, folder: string, use: (at: string, verify: () => void) => T): T {
+    const target = locate(root,folder);
+    const checked = () => use(target,() => { if (realpathSync.native(target) !== target) throw linked(); });
+    if (process.platform !== "darwin" && process.platform !== "linux") return checked();
+    let fd: number;
+    try { fd = openSync(target,constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); }
+    catch { throw missing(); }
+    try {
+        const {dev,ino} = fstatSync(fd,{bigint:true});
+        const at = process.platform === "linux" ? "/proc/self/fd/" + fd : "/.vol/" + dev + "/" + ino;
+        let above: string;
+        try {
+            if (identity(at) !== dev + ":" + ino) return checked();
+            above = identity(at + "/..".repeat(folder ? folder.split("/").length : 0));
+        } catch { return checked(); } // for example a network volume
+        if (above !== identity(realpathSync.native(root))) throw linked();
+        return use(at,() => { /* cannot change */ });
+    } finally { closeSync(fd); }
+}
+function parted(path: string) {
     if (!path) throw new ServerError("file-outside","Select a file.");
-    const target = locate(root,path);
+    const cut = path.lastIndexOf("/");
+    return {folder:path.slice(0,Math.max(0,cut)),name:path.slice(cut + 1)};
+}
+/** `at`: a folder from `within`. */
+function read(at: string, name: string, verify: () => void) {
+    const target = join(at,name);
     let fd: number;
     try { fd = openSync(target,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
     catch { throw missing(); }
@@ -36,16 +64,21 @@ function open(root: string, path: string) {
         const stat = fstatSync(fd), now = lstatSync(target);
         if (!stat.isFile()) throw new ServerError("file-refused","Only ordinary files can be opened.");
         // The path was checked before it was opened. Make sure both saw the same file.
-        if (now.ino !== stat.ino || now.dev !== stat.dev || realpathSync.native(target) !== target) throw linked();
+        if (now.ino !== stat.ino || now.dev !== stat.dev) throw linked();
+        verify();
         if (stat.size > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be opened.");
-        return {target,mode:stat.mode & 0o7777,bytes:readFileSync(fd)};
+        return {mode:stat.mode & 0o7777,bytes:readFileSync(fd)};
     } finally { closeSync(fd); }
+}
+function open(root: string, path: string) {
+    locate(root,path);
+    const {folder,name} = parted(path);
+    return within(root,folder,(at,verify) => read(at,name,verify));
 }
 
 export function listFolder(root: string, folder: string): {entries: Entry[]; truncated: boolean} {
-    const target = locate(root,folder);
-    if (!lstatSync(target).isDirectory()) throw missing();
-    const all = readdirSync(target,{withFileTypes:true}).filter(e => e.name.toLowerCase() !== ".git");
+    if (!lstatSync(locate(root,folder)).isDirectory()) throw missing();
+    const all = within(root,folder,(at,verify) => { const found = readdirSync(at,{withFileTypes:true}); verify(); return found; }).filter(e => e.name.toLowerCase() !== ".git");
     const entries = all.flatMap((e): Entry[] => {
         const kind = e.isDirectory() ? "folder" : e.isFile() ? "file" : e.isSymbolicLink() ? "link" : undefined;
         return kind ? [{name:e.name,kind}] : [];
@@ -70,22 +103,26 @@ export function readText(root: string, path: string, known?: string) {
 export function writeText(root: string, path: string, text: string, expected: string) {
     const wanted = Buffer.from(text,"utf8"), revision = digest(wanted);
     if (wanted.length > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
-    const before = open(root,path), current = digest(before.bytes);
-    if (current === revision) return {revision};
     const changed = (now: string) => new ServerError("changed","Another program changed this file. Compare before you save.",{revision:now});
-    if (current !== expected) throw changed(current);
-    const temporary = join(dirname(before.target),"." + basename(before.target).slice(0,80) + "." + randomUUID().slice(0,8) + ".ccc");
-    const fd = openSync(temporary,"wx",0o600);
-    try {
-        try { writeFileSync(fd,wanted); fchmodSync(fd,before.mode); fsyncSync(fd); }
-        finally { closeSync(fd); }
-        const latest = digest(open(root,path).bytes);
-        if (latest !== expected) throw changed(latest);
-        renameSync(temporary,before.target);
-    } catch (error) {
-        try { unlinkSync(temporary); } catch { /* already renamed */ }
-        throw error;
-    }
+    locate(root,path);
+    const {folder,name} = parted(path);
+    within(root,folder,(at,verify) => {
+        const before = read(at,name,verify), current = digest(before.bytes);
+        if (current === revision) return;
+        if (current !== expected) throw changed(current);
+        const temporary = join(at,"." + name.slice(0,80) + "." + randomUUID().slice(0,8) + ".ccc");
+        const fd = openSync(temporary,"wx",0o600);
+        try {
+            try { writeFileSync(fd,wanted); fchmodSync(fd,before.mode); fsyncSync(fd); }
+            finally { closeSync(fd); }
+            const latest = digest(read(at,name,verify).bytes);
+            if (latest !== expected) throw changed(latest);
+            renameSync(temporary,join(at,name));
+        } catch (error) {
+            try { unlinkSync(temporary); } catch { /* already renamed */ }
+            throw error;
+        }
+    });
     if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
     return {revision};
 }
