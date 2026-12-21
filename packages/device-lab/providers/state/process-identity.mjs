@@ -136,7 +136,7 @@ function psProcessIdentity(pid, remainingMs) {
     return processIdentity(pid, startToken ? `ps:${startToken}` : null, commandLine);
 }
 
-function execFileText(executable, args, remainingMs) {
+function execFileText(executable, args, remainingMs, env) {
     return new Promise((resolve) => {
         const timeout = nativeTimeout(remainingMs);
         if (timeout < 1) {
@@ -149,6 +149,7 @@ function execFileText(executable, args, remainingMs) {
             killSignal: "SIGKILL",
             windowsHide: true,
             maxBuffer: 64 * 1024,
+            ...(env ? { env } : {}),
         }, (error, stdout) => resolve(error ? "" : stdout?.trim() || ""));
     });
 }
@@ -171,30 +172,48 @@ function readNativeProcessIdentity(pid, remainingMs) {
 
 // What a process records about itself also holds in a fixed locale and time zone.
 // `ps` words times and arguments in those of its caller.
-function stableProcessFacts(pid, timeout) {
+const stableEnvironment = { LC_ALL: "C", TZ: "UTC" };
+const stableArguments = pid => ["-p", String(pid), "-o", "lstart=", "-o", "command=", "-ww"];
+const factsHash = output => output?.trim() ? createHash("sha256").update(output.trim()).digest("hex") : undefined;
+
+function stableProcessFacts(pid, remainingMs) {
+    const timeout = nativeTimeout(remainingMs);
     if (process.platform !== "darwin" || timeout < 1) return undefined;
-    const result = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="], {
-        encoding: "utf-8", timeout, killSignal: "SIGKILL", windowsHide: true, env: { LC_ALL: "C", TZ: "UTC" } });
-    const facts = result.status === 0 ? result.stdout?.trim() : "";
-    return facts ? createHash("sha256").update(facts).digest("hex") : undefined;
+    const result = spawnSync("/bin/ps", stableArguments(pid), { encoding: "utf-8", timeout, killSignal: "SIGKILL", windowsHide: true, env: stableEnvironment });
+    return result.status === 0 ? factsHash(result.stdout) : undefined;
 }
 
+// Read again until it succeeds: a record without it cannot be recognised from another locale.
 let ownFacts;
-function withOwnFacts(identity) {
+function withOwnFacts(identity, remainingMs) {
     if (!identity || identity.pid !== process.pid) return identity;
-    ownFacts ??= stableProcessFacts(process.pid, 5000);
+    ownFacts ??= stableProcessFacts(process.pid, remainingMs);
+    return ownFacts ? { ...identity, stable: ownFacts } : identity;
+}
+async function withOwnFactsAsync(identity, remainingMs) {
+    if (!identity || identity.pid !== process.pid || process.platform !== "darwin") return identity;
+    ownFacts ??= factsHash(await execFileText("/bin/ps", stableArguments(process.pid), remainingMs, stableEnvironment));
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
 
 /** Second look before a recorded process is taken for a different one. */
-export function sameProcessInAnyLocale(expected, pid, timeout = 5000) {
-    return validPid(pid) && expected?.pid === pid && typeof expected.stable === "string" && expected.stable === stableProcessFacts(pid, timeout);
+function secondLook(expected, pid, facts) {
+    if (expected?.pid !== pid || typeof expected.stable !== "string") return "different";
+    return facts === undefined ? "unknown" : facts === expected.stable ? "same" : "different";
+}
+
+/** For lock records: `unavailable` keeps a lock whose holder could not be looked at. */
+export async function compareProcess(expected, current, remainingMs = () => 5000) {
+    if (processIdentityMatches(expected, current)) return "match";
+    if (!validPid(current?.pid) || typeof expected?.stable !== "string") return "mismatch";
+    const look = secondLook(expected, current.pid, factsHash(await execFileText("/bin/ps", stableArguments(current.pid), remainingMs, stableEnvironment)));
+    return look === "same" ? "match" : look === "different" ? "mismatch" : "unavailable";
 }
 
 export function readProcessIdentity(pid, options = {}) {
     const remainingMs = captureRemainingMs(10_000, options);
-    const identity = readNativeProcessIdentity(pid, remainingMs);
-    return identity && remainingMs() >= 1 ? withOwnFacts(identity) : null;
+    const identity = withOwnFacts(readNativeProcessIdentity(pid, remainingMs), remainingMs);
+    return identity && remainingMs() >= 1 ? identity : null;
 }
 
 export async function readProcessIdentityAsync(pid, options = {}) {
@@ -203,7 +222,8 @@ export async function readProcessIdentityAsync(pid, options = {}) {
     const identity = process.platform === "win32" ? await windowsProcessIdentityAsync(pid, remainingMs)
         : process.platform === "linux" ? linuxProcessIdentity(pid, remainingMs)
             : await psProcessIdentityAsync(pid, remainingMs);
-    return identity && remainingMs() >= 1 ? withOwnFacts(identity) : null;
+    const complete = await withOwnFactsAsync(identity, remainingMs);
+    return complete && remainingMs() >= 1 ? complete : null;
 }
 
 export async function waitForProcessIdentity(pid, timeoutMs = 1000, options = {}) {
@@ -286,7 +306,13 @@ export function inspectProcessIdentity(expected, pid, options = {}) {
     if (!validPid(pid) || !(remainingMs() >= 1)) return unavailable;
     const current = (options.readIdentity || ((pid) => readNativeProcessIdentity(pid, remainingMs)))(pid);
     if (current) {
-        const matches = processIdentityMatches(expected, current) || sameProcessInAnyLocale(expected, current.pid, nativeTimeout(remainingMs));
+        let matches = processIdentityMatches(expected, current);
+        if (!matches && typeof expected?.stable === "string") {
+            const look = secondLook(expected, current.pid, stableProcessFacts(current.pid, remainingMs));
+            // Not having looked is not proof of a different process.
+            if (look === "unknown") return unavailable;
+            matches = look === "same";
+        }
         if (matches && !(remainingMs() >= 1)) return unavailable;
         return {
             status: matches ? "match" : "mismatch",

@@ -6,7 +6,7 @@ import { chmodSync, closeSync, constants as fsConstants, fchmodSync, lstatSync, 
 import { hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "path";
 import { setTimeout as delay } from "node:timers/promises";
-import { inspectProcessIdentity, processIdentityMatches, readProcessIdentity, readProcessIdentityAsync, sameProcessInAnyLocale } from "./process-identity.mjs";
+import { compareProcess, inspectProcessIdentity, readProcessIdentity, readProcessIdentityAsync } from "./process-identity.mjs";
 import { DeviceLabStateFileError, readDeviceLabBinaryFile, withDeviceLabReadableFile } from "./state-file.mjs";
 
 const SHARED_MUTATION_LOCK_FILE_LIMIT_BYTES = 16 * 1024;
@@ -310,7 +310,7 @@ const lockPorts = {
     identitySync: (pid, remainingMs) => readProcessIdentity(pid, { remainingMs }),
     identityAsync: readProcessIdentityAsync,
     observe: (identity, pid, remainingMs) => inspectProcessIdentity(identity, pid, { remainingMs }).status,
-    matches: (expected, current) => processIdentityMatches(expected, current) || sameProcessInAnyLocale(expected, current?.pid),
+    compare: compareProcess,
     moveQualified: (file, token, suffix, fence) => moveIfTokenMatches(file, token, suffix, () => assertStateDirectoriesUnchanged(fence)),
     moveMalformed: (file, token, fence) => moveMalformedLock(file, token, () => assertStateDirectoriesUnchanged(fence)),
     archives: (file, fence) => lockArchives(file, () => assertStateDirectoriesUnchanged(fence)),

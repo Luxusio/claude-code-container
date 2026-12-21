@@ -45,7 +45,7 @@ function fixture(variant: "typescript" | "provider") {
         readRaw: path => records.get(path) ?? { kind: "missing" },
         mtime: () => now - 5000, alive: () => true,
         identitySync: vi.fn(() => identity), identityAsync: vi.fn(async () => identity),
-        observe: vi.fn(() => "unavailable" as const), matches: (expected, current) => expected.startToken === current.startToken,
+        observe: vi.fn(() => "unavailable" as const), compare: async (expected, current) => expected.startToken === current.startToken ? "match" as const : "mismatch" as const,
         moveQualified: (path, expected) => { const raw = records.get(path); if (raw?.kind !== "value" || (raw.value as Record<string, unknown>).token !== expected) return false; records.delete(path); return true; },
         moveMalformed: () => false,
         archives: path => [...records.keys()].filter(candidate => candidate.startsWith(`${path}.`)),

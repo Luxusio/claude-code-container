@@ -1,6 +1,8 @@
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { z } from "zod";
 import { configFile, readCccConfig, updateCccConfig } from "../../home-layout.js";
+import { withoutPrivate } from "../../dashboard/domain/index.js";
+import type { Entry } from "../../dashboard/application/index.js";
 import { getDefaultTool } from "../../tool-registry.js";
 
 // Only data with a defined local consumer is portable. Never serialize the
@@ -17,6 +19,18 @@ const fileSchema = z.strictObject({
     defaultTool: z.enum(["claude", "codex", "agy", "opencode"]),
     inbox, usage,
 });
+/** Version 2 adds the screens. Every part is optional, so one dashboard can travel alone. */
+const doc = z.record(z.string(), z.unknown());
+const fileSchemaV2 = z.strictObject({
+    version: z.literal(2),
+    defaultTool: fileSchema.shape.defaultTool.optional(),
+    inbox: inbox.optional(), usage: usage.optional(),
+    dashboards: z.array(doc).max(50).optional(),
+    layouts: z.array(doc).max(50).optional(),
+});
+export type SettingsFile = z.infer<typeof fileSchemaV2>;
+export type General = Pick<z.infer<typeof fileSchema>, "defaultTool" | "inbox" | "usage">;
+
 export function portableSettings(config = readCccConfig()) {
     return fileSchema.parse({
         version: 1,
@@ -42,4 +56,30 @@ export function applySettings(candidate: unknown, expected: unknown) {
         });
         return portableSettings();
     });
+}
+
+const general = ({defaultTool, inbox, usage}: General): General => ({defaultTool, inbox, usage});
+export const generalSettings = () => general(portableSettings());
+
+/** Reads both versions. Throws for anything else, before any part of it is used. */
+export function readSettingsFile(candidate: unknown): SettingsFile {
+    if ((candidate as {version?: unknown} | null)?.version !== 1) return fileSchemaV2.parse(candidate);
+    return {...fileSchema.parse(candidate), version: 2};
+}
+/** Screens are added without tokens, environment values and folders. `omitted` names what was left out. */
+export function exportSettings(entries: Entry[], includeGeneral = true): {file: SettingsFile; omitted: string[]} {
+    const {value, omitted} = withoutPrivate({
+        dashboards: entries.filter(e => e.kind === "dashboard").map(e => e.doc),
+        layouts: entries.filter(e => e.kind === "layout").map(e => e.doc),
+    });
+    return {file: fileSchemaV2.parse({version: 2, ...(includeGeneral ? generalSettings() : {}), ...value}), omitted};
+}
+export const importedEntries = (file: SettingsFile): Entry[] => [
+    ...(file.dashboards ?? []).map(doc => ({kind: "dashboard" as const, doc})),
+    ...(file.layouts ?? []).map(doc => ({kind: "layout" as const, doc})),
+];
+/** Writes the given parts only if they still have the values the user compared. */
+export function saveGeneral(change: Partial<General>, expected: General) {
+    const next = {...expected, ...change};
+    applySettings({version: 1, ...next}, {version: 1, ...expected});
 }

@@ -35,6 +35,7 @@ const schemas = {
     sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
+    sessionForget:z.strictObject(session),
     sessionComplete:z.strictObject({...session,completed:z.boolean()}),
 };
 type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
@@ -66,7 +67,7 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         projectOpen:({path}) => { const {project} = projects.open(path); return published(projects.list(true).find(p => p.id === project.id)); },
         projectRename:({project,name}) => projects.rename(project,name),
         projectArchive:({project,archived}) => published(projects.archive(project,archived)),
-        checkoutConnect:({project,path}) => projects.connect(project,path),
+        checkoutConnect:({project,path}) => published(projects.connect(project,path)),
         checkoutRelink:({project,checkout,path}) => published(projects.relink(project,checkout,path)),
         async checkoutDisconnect({project,checkout}) {
             const {sessions:open} = await sessions.list(project);
@@ -81,6 +82,7 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => owner.call("stop",input,left(input.project,input.id)),
+        sessionForget:input => owner.call("forget",input,left(input.project,input.id)),
         sessionComplete:input => owner.call("complete",input,left(input.project,input.id)),
     };
     return async (request: unknown): Promise<{status: number; body: unknown}> => {

@@ -21,7 +21,7 @@ export interface SharedMutationLockPorts<Fence extends readonly PublicationDirec
     identitySync(pid:number,remainingMs?:()=>number):LockProcessIdentity|null;
     identityAsync(pid:number):Promise<LockProcessIdentity|null>;
     observe(identity:LockProcessIdentity,pid:number,remainingMs?:()=>number):LockObservationStatus;
-    matches(expected:LockProcessIdentity,current:LockProcessIdentity):boolean;
+    compare(expected:LockProcessIdentity,current:LockProcessIdentity,remainingMs?:()=>number):Promise<'match'|'mismatch'|'unavailable'>;
     moveQualified(file:string,token:string,suffix:'stale'|'release',fence:Fence):boolean;
     moveMalformed(file:string,token:string,fence:Fence):boolean;
     archives(file:string,fence:Fence):string[];

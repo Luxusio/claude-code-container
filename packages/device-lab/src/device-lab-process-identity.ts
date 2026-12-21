@@ -162,26 +162,44 @@ async function windowsProcessIdentityAsync(pid: number, remainingMs?: () => numb
 }
 
 const stablePsEnvironment = { LC_ALL: "C", TZ: "UTC" };
+const stablePsArgs = (pid: number) => ["-p", String(pid), "-o", "lstart=", "-o", "command=", "-ww"];
+const factsHash = (output: string | undefined) => output?.trim() ? createHash("sha256").update(output.trim()).digest("hex") : undefined;
 
-function stableProcessFacts(pid: number, timeout: number): string | undefined {
-    if (process.platform !== "darwin" || timeout < 1) return undefined;
-    const result = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="], { ...identityProbeOptions(timeout), env: stablePsEnvironment });
-    const facts = result.status === 0 ? result.stdout?.trim() : "";
-    return facts ? createHash("sha256").update(facts).digest("hex") : undefined;
+function stableProcessFacts(pid: number, remainingMs?: () => number): string | undefined {
+    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    if (process.platform !== "darwin" || !timeout) return undefined;
+    const result = spawnSync("/bin/ps", stablePsArgs(pid), { ...identityProbeOptions(timeout), env: stablePsEnvironment });
+    return result.status === 0 ? factsHash(result.stdout) : undefined;
 }
 
+// Read again until it succeeds: a record without it cannot be recognised from another locale.
 let ownFacts: string | undefined;
-function withOwnFacts(identity: DeviceRuntimeProcessIdentity | null): DeviceRuntimeProcessIdentity | null {
+function withOwnFacts(identity: DeviceRuntimeProcessIdentity | null, remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
     if (!identity || identity.pid !== process.pid) return identity;
-    ownFacts ??= stableProcessFacts(process.pid, 5000);
+    ownFacts ??= stableProcessFacts(process.pid, remainingMs);
+    return ownFacts ? { ...identity, stable: ownFacts } : identity;
+}
+async function withOwnFactsAsync(identity: DeviceRuntimeProcessIdentity | null, remainingMs?: () => number): Promise<DeviceRuntimeProcessIdentity | null> {
+    if (!identity || identity.pid !== process.pid || process.platform !== "darwin") return identity;
+    ownFacts ??= factsHash(await execFileText("/bin/ps", stablePsArgs(process.pid), remainingMs, stablePsEnvironment));
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
 
 /** Second look before a recorded process is taken for a different one. */
-export function sameProcessInAnyLocale(expected: unknown, pid: unknown, remainingMs?: () => number): boolean {
+function secondLook(expected: unknown, pid: number, facts: string | undefined): "same" | "different" | "unknown" {
     const record = expected as Partial<DeviceRuntimeProcessIdentity> | null;
-    return validPid(pid) && record?.pid === pid && typeof record.stable === "string"
-        && record.stable === stableProcessFacts(pid, processIdentityProbeTimeoutMs(remainingMs));
+    if (record?.pid !== pid || typeof record.stable !== "string") return "different";
+    return facts === undefined ? "unknown" : facts === record.stable ? "same" : "different";
+}
+const recordedFacts = (expected: unknown) => typeof (expected as Partial<DeviceRuntimeProcessIdentity> | null)?.stable === "string";
+
+/** For lock records: `unavailable` keeps a lock whose holder could not be looked at. */
+export async function compareDeviceRuntimeProcess(expected: unknown, current: unknown, remainingMs?: () => number): Promise<"match" | "mismatch" | "unavailable"> {
+    if (deviceRuntimeProcessIdentityMatches(expected, current)) return "match";
+    const pid = (current as { pid?: unknown } | null)?.pid;
+    if (!validPid(pid) || !recordedFacts(expected)) return "mismatch";
+    const look = secondLook(expected, pid, factsHash(await execFileText("/bin/ps", stablePsArgs(pid), remainingMs, stablePsEnvironment)));
+    return look === "same" ? "match" : look === "different" ? "mismatch" : "unavailable";
 }
 
 function psProcessIdentity(pid: number, platform: NodeJS.Platform, remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
@@ -193,13 +211,14 @@ function psProcessIdentity(pid: number, platform: NodeJS.Platform, remainingMs?:
     return identity(pid, psProcessStartToken(pid, platform, remainingMs), commandLine || null);
 }
 
-function execFileText(executable: string, args: string[], remainingMs?: () => number): Promise<string> {
+function execFileText(executable: string, args: string[], remainingMs?: () => number, env?: NodeJS.ProcessEnv): Promise<string> {
     const timeout = processIdentityProbeTimeoutMs(remainingMs);
     if (!timeout) return Promise.resolve("");
     return new Promise((resolve) => {
         execFile(executable, args, {
             ...identityProbeOptions(timeout),
             maxBuffer: 64 * 1024,
+            ...(env ? { env } : {}),
         }, (error, stdout) => resolve(error ? "" : stdout?.trim() || ""));
     });
 }
@@ -231,8 +250,8 @@ function readNativeDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessId
 }
 
 export function readDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessIdentityOptions = {}): DeviceRuntimeProcessIdentity | null {
-    const current = readNativeDeviceRuntimeProcessIdentity(pid, options);
-    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? withOwnFacts(current) : null;
+    const current = withOwnFacts(readNativeDeviceRuntimeProcessIdentity(pid, options), options.remainingMs);
+    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? current : null;
 }
 
 async function readNativeDeviceRuntimeProcessIdentityAsync(pid: number, options: ProcessIdentityAsyncOptions): Promise<DeviceRuntimeProcessIdentity | null> {
@@ -245,7 +264,8 @@ async function readNativeDeviceRuntimeProcessIdentityAsync(pid: number, options:
 export async function readDeviceRuntimeProcessIdentityAsync(pid: unknown, options: ProcessIdentityAsyncOptions = {}): Promise<DeviceRuntimeProcessIdentity | null> {
     if (!validPid(pid) || !processIdentityProbeTimeoutMs(options.remainingMs)) return null;
     const current = await (options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentityAsync(value, options)))(pid);
-    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? withOwnFacts(current) : null;
+    const complete = await withOwnFactsAsync(current, options.remainingMs);
+    return complete && processIdentityProbeTimeoutMs(options.remainingMs) ? complete : null;
 }
 
 export function deviceRuntimeProcessIdentityMatches(expected: unknown, current: unknown): boolean {
@@ -293,7 +313,13 @@ function classifyCurrentIdentity(
 ): DeviceRuntimeProcessObservation | null {
     const hasTime = processIdentityProbeTimeoutMs(remainingMs) > 0;
     if (current) {
-        const matches = deviceRuntimeProcessIdentityMatches(expected, current) || hasTime && sameProcessInAnyLocale(expected, current.pid, remainingMs);
+        let matches = deviceRuntimeProcessIdentityMatches(expected, current);
+        if (!matches && recordedFacts(expected)) {
+            const look = secondLook(expected, current.pid, stableProcessFacts(current.pid, remainingMs));
+            // Not having looked is not proof of a different process.
+            if (look === "unknown") return { status: "unavailable", current: null, liveness: "unknown" };
+            matches = look === "same";
+        }
         if (matches && !hasTime) return { status: "unavailable", current: null, liveness: "unknown" };
         return {
             status: matches ? "match" : "mismatch",
