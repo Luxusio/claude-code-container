@@ -26,6 +26,8 @@ export interface Definition {
     steps: StepDefinition[];
     /** Runs of this rule that may be open at the same time. */
     limit: number;
+    /** Tells the Inbox when a run is done. */
+    notify?: boolean;
 }
 export interface Version { version: number; at: number; definition: Definition }
 export interface Rule {
@@ -48,18 +50,24 @@ export interface Rule {
 export const activeVersion = (rule: Rule) => rule.versions.find(v => v.version === rule.active);
 export const codeSteps = (d: Definition) => d.steps.filter(s => s.type === "code");
 
-export interface OperationInfo { id: string; title: string; effect: "read" | "write"; input: Schema; output: Schema }
-export interface TriggerInfo { id: string; title: string; output: Schema; secrets?: string[] }
+export interface OperationInfo { id: string; title: string; effect: "read" | "write"; input: Schema; output: Schema; /** It works in the project of the run. */ project?: boolean }
+export interface TriggerInfo { id: string; title: string; output: Schema; secrets?: string[]; /** Its events can name a project. */ project?: boolean; /** Why it may never fire. */ doubt?: string }
 export interface Catalog { operation(id: string): OperationInfo | undefined; trigger(type: string, settings: JsonObject): TriggerInfo | undefined }
-export interface Problem { step?: string; text: string }
+/** `warning`: the rule can be turned on all the same. */
+export interface Problem { step?: string; text: string; warning?: boolean }
 
 const eventSchema: Schema = {type:"object",properties:{id:{type:"string"},type:{type:"string"},at:{type:"integer"},data:{}}};
 
+/** Steps that cannot work in a rule for every project unless its event names one. */
+export const needsProject = (d: Definition, catalog: Pick<Catalog,"operation">) => d.steps.filter(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => catalog.operation(id)?.project));
+
 /** Finds everything that would stop this rule, without running any of it. */
-export function check(d: Definition, catalog: Catalog, codeError: (source: string) => string | undefined): Problem[] {
+export function check(d: Definition, catalog: Catalog, codeError: (source: string) => string | undefined, project?: string): Problem[] {
     const problems: Problem[] = [], outputs = new Map<string,Schema>();
     const trigger = catalog.trigger(d.trigger.type,d.trigger.settings);
     if (!trigger) problems.push({text:"시작 조건을 찾을 수 없습니다: " + d.trigger.type});
+    if (trigger?.doubt) problems.push({text:trigger.doubt,warning:true});
+    if (!project && trigger && !trigger.project) for (const {id} of needsProject(d,catalog)) problems.push({step:id,text:"이 단계에는 프로젝트가 필요합니다. 이 시작 조건은 프로젝트를 정하지 않으므로 자동화의 프로젝트를 선택하세요."});
     for (const key of trigger?.secrets ?? []) if (d.trigger.settings[key]) problems.push({text:"비밀 값은 규칙에 저장할 수 없습니다: " + key});
     if (d.trigger.type === "schedule") try { schedule(d.trigger.settings); }
     catch (error) { if (!(error instanceof AutomationError)) throw error; problems.push({text:error.message}); }

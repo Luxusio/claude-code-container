@@ -162,7 +162,7 @@ const crashes = () => sandbox("kill -9 of the server before, during and after a 
         await server.api("sessionStop",{project,id:mine[0].id,client});
     }
     console.log("  last stored fact at each kill: " + seen.join(" "));
-    assert(seen.includes("created") && seen.includes("started") && seen.includes("ended"),"kills before, during and after the step");
+    assert(seen.some(f => f === "created" || f === "admitted") && seen.includes("started") && seen.includes("ended"),"kills before, during and after the step");
 });
 
 const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt as one argument, preview, hostile code",async ({home,bin,root,serve}) => {
@@ -241,6 +241,60 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
     for (const file of stored) assert.equal(statSync(file).mode & 0o077,0,file);
 });
 
+const guards = () => sandbox("rules that start each other, completed work, dashboard, a kill while an answer is delivered, a commit from a terminal",async ({home,root,env,serve}) => {
+    Object.assign(env,{GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"});
+    const git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8"}).trim();
+    git("init","-q","-b","main"); git("commit","-q","--allow-empty","-m","first");
+    let server = await serve();
+    const project = (await server.api("projectList")).projects[0].id, client = randomUUID();
+    const on = (event, ...steps) => ({trigger:{type:"event",settings:{event}},limit:3,steps});
+    const runs = async rule => (await server.api("automationRuns",{rule:rule.id})).runs;
+    const sessions = async () => (await server.api("sessionList",{project})).sessions;
+    const shell = () => server.api("sessionStart",{project,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+    const loop = await enable(server,project,"되풀이",on("session.started",step("go","session.start",{runtime:"shell",environment:"local"})));
+    const mine = await shell();
+    await until(async () => (await sessions()).length === 2,"one session of the rule");
+    await delay(2500);
+    assert.deepEqual([(await sessions()).length,(await runs(loop)).length],[2,1]);
+    await server.api("automationEnable",{rule:loop.id,enabled:false});
+
+    const done = await enable(server,project,"완료 뒤",on("session.completed",step("note","transform",{session:"{{session}}"})));
+    for (let i = 0; i < 2; i++) await server.api("sessionComplete",{project,id:mine.id,completed:true});
+    const [completed] = await until(async () => { const r = await runs(done); return r[0]?.status === "done" && r; },"run after completed work");
+    assert.equal((await runs(done)).length,1);
+    assert.equal((await server.api("automationRun",{run:completed.id})).steps[0].activity.output.session,mine.id);
+
+    const hand = await enable(server,project,"질문",{trigger:{type:"manual",settings:{}},limit:20,steps:[step("a","ask",{question:"계속?"}),step("t","transform",{x:1})]});
+    assert.deepEqual((await server.api("dashboardCatalog")).automations.map(a => [a.title,a.enabled]),[["되풀이",false],["완료 뒤",true],["질문",true]]);
+    const file = join(home,".ccc/server/inbox/notices.json"), ends = [];
+    const stored = id => JSON.parse(readFileSync(file,"utf8")).content.find(n => n.id === id).state;
+    for (let i = 0; i < 6; i++) {
+        const {run} = await server.api("dashboardStart",{automation:hand.id,requestId:randomUUID()});
+        await settled(server,run,["answer"]);
+        const notice = await until(async () => (await server.api("inboxList")).notices.find(n => n.state === "open" && n.kind === "question"),"question");
+        const sent = server.post("inboxAnswer",{id:notice.id,requestId:randomUUID(),revision:notice.revision,text:"네"}).catch(() => undefined);
+        // Kill it as soon as the delivery has begun.
+        for (const end = Date.now() + 5000; Date.now() < end && !stored(notice.id).startsWith("deliver"); await new Promise(setImmediate));
+        await server.kill(); await sent;
+        const at = stored(notice.id);
+        server = await serve();
+        await settled(server,run,["done"]);
+        const after = await until(async () => { const n = (await server.api("inboxList")).notices.find(n => n.id === notice.id); return n.state !== "delivering" && n; },"delivered answer");
+        assert.equal(after.state,"delivered");
+        ends.push(at);
+    }
+    console.log("  state of the answer at each kill: " + ends.join(" "));
+    assert(ends.includes("delivering"),"a kill in the middle of a delivery");
+    const {rows} = await server.api("dashboardQuery",{query:"automationRuns",limit:3});
+    assert.deepEqual(rows.map(r => [r.title,r.state]),[1,2,3].map(() => ["질문","done"]));
+
+    const commits = await enable(server,project,"커밋",on("git.changed",step("note","transform",{head:"{{head}}"})));
+    await delay(3000);
+    git("commit","-q","--allow-empty","-m","from a terminal");
+    const [seen] = await until(async () => { const r = await runs(commits); return r.length && r; },"run after a commit in a terminal",45000);
+    assert.equal((await server.api("automationRun",{run:seen.id})).event.data.head,git("rev-parse","HEAD"));
+});
+
 const services = () => sandbox("with the real extension host, repositories, issue trigger and merge requests",async ({home,bin,root,env,serve}) => {
     const token = "tok-" + randomUUID(), tracker = await jira(token,[1,2].map(n => ({key:"AB-" + n,title:"이슈 " + n,versions:["TMF 5.1"],cycle:"정기"}))), lab = await gitlab(token);
     try {
@@ -271,7 +325,7 @@ export function activate(c) {
         const installed = () => server.api("extensionList").then(l => l.extensions[0]);
         await until(async () => (await installed()).state === "running","extension");
         const jiraId = (await server.api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url})).id;
-        await server.api("integrationTokenSet",{id:jiraId,token});
+        await server.api("integrationTokenSet",{id:jiraId,token,baseUrl:tracker.url});
         const {repositories:[repository]} = await server.api("automationChoices",{project});
         assert(repository,"the connected repository is offered");
 
@@ -337,7 +391,7 @@ export function activate(c) {
         await server.api("integrationMappingSave",{revision:0,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
             solutions:[{id:randomUUID(),name:"TMF",match:["TMF *"],project,repositories:[{repository:repository.id,mode:"fork",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]}]}]}});
         const hub = await server.api("integrationConnectionSave",{kind:"gitlab",name:"GitLab",baseUrl:lab.url});
-        await server.api("integrationTokenSet",{id:hub.id,token});
+        await server.api("integrationTokenSet",{id:hub.id,token,baseUrl:lab.url});
         const flow = await enable(server,undefined,"전체",{trigger:{type:"manual",settings:{}},limit:3,steps:[step("start","issue.start",{issue:"{{key}}",connection:"Jira"}),step("wait","session.wait",{session:"{{steps.start.session}}"}),
             step("merge","merge-request.create",{repository:"group/sub/app",source:"work/{{key}}",target:"develop",title:"{{key}} 개발",connection:"GitLab"})]});
         const run = await go(flow,{key:"AB-1"});
@@ -351,13 +405,30 @@ export function activate(c) {
         assert.equal(lab.merges.length,1);
         assert.equal(lab.requests.filter(r => r.method === "POST").length,1,"the lost answer led to a look, not to a second request");
         assert.equal(at(ended,"merge").output.source,"work/AB-1");
+        // The queue of the integration must not start an issue whose run was cancelled.
+        await server.api("automationEnable",{rule:rule.id,enabled:false});
+        tracker.issues.push(...[3,4].map(n => ({key:"AB-" + n,title:"이슈 " + n,versions:["TMF 5.1"],cycle:"정기"})));
+        const issue = await enable(server,undefined,"이슈만",{trigger:{type:"manual",settings:{}},limit:3,steps:[step("start","issue.start",{issue:"{{key}}",connection:"Jira"})]});
+        await server.api("integrationLimitSave",{limit:1});
+        const third = at(await settled(server,await go(issue,{key:"AB-3"}),["done"]),"start");
+        const fourth = await go(issue,{key:"AB-4"});
+        assert.equal((await settled(server,fourth,["limit"])).wait.cause,"places");
+        assert((await server.api("inboxList")).notices.some(n => n.kind === "limit" && n.state === "open"));
+        await server.api("automationCancel",{run:fourth});
+        await server.api("sessionClaim",{project,id:third.output.session,client});
+        await server.api("sessionInput",{project,id:third.output.session,client,data:"\x04"});
+        await until(async () => (await server.api("sessionList",{project})).sessions.find(s => s.id === third.output.session).state === "exited","end of the third issue");
+        await delay(2000);
+        assert(!lines(join(home,"argv")).some(l => l.endsWith("AB-4")),"a cancelled issue stays unstarted");
+        assert(!(await server.api("inboxList")).notices.some(n => n.kind === "limit" && n.state === "open"));
+        assert.equal(third.targets.length,1);
         assert(!JSON.stringify(ended).includes(token) && !server.child.text.includes(token));
         assert.equal(main.id.length,36);
     } finally { tracker.close(); lab.close(); }
 });
 
 async function main() {
-    const wanted = process.argv.slice(2), all = {processes,crashes,behaviour,services};
+    const wanted = process.argv.slice(2), all = {processes,crashes,behaviour,guards,services};
     for (const [name,run] of Object.entries(all)) if (!wanted.length || wanted.includes(name)) try { await run(); }
     catch (error) { console.error("FAIL " + name,String(error.stack).replace(/\/[a-f0-9]{48}/g,"/[key]")); process.exitCode = 1; }
 }

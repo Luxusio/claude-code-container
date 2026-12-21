@@ -80,8 +80,16 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             if (record.state === "started") return {output:started(record)};
             if (record.state === "failed" || record.state === "dismissed") throw new IntegrationError("refused",record.text ?? record.key + "의 시작을 취소했습니다.");
             const reason = record.reason === "limit" || record.reason === "account" ? "limit" as const : "time" as const;
-            return {wait:{reason,key:"integration:" + run + ":" + record.id,question:(record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : ""),
-                until:Math.max(record.until ?? 0,integration.now() + 60000)}};
+            const cause = record.reason === "limit" ? "places" as const : record.reason === "account" ? "account" as const : record.reason === "mapping" || record.reason === "copy" ? "setup" as const : undefined;
+            return {wait:{reason,...(cause ? {cause} : {}),key:"integration:" + run + ":" + record.id,question:(record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : ""),
+                // A changed mapping starts the issue at once. This only notices it.
+                until:Math.max(record.until ?? 0,integration.now() + (cause === "setup" ? 300000 : 60000))}};
+        },
+        /** Without this the queue would start the issue later, although the user stopped the run. */
+        async cancel(input) {
+            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);
+            const record = integration.starter.find(c.id,issueKey(c.kind,key));
+            if (record) await integration.starter.withdraw(record.id);
         },
         async reconcile(input) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);

@@ -82,7 +82,7 @@ export function createStarter(ports: StartPorts) {
         async function judge({connection,issue,asked,watch,choice:chosen}: Ask, id: string): Promise<IssueRecord> {
             const old = all.get(id);
             if (old?.state === "starting") return old;
-            if (old && old.state !== "waiting" && asked !== "manual" && !(asked === "auto" && old.state === "failed")) return old;
+            if (old && old.state !== "waiting" && asked !== "manual" && !(asked === "auto" && (old.state === "failed" || old.withdrawn))) return old;
             if (old?.state === "started" && sessions.of(old) !== "ended") return old;
             const begun = lost(old) && sessions.begun(old!);
             if (begun) return begun;
@@ -241,6 +241,15 @@ export function createStarter(ports: StartPorts) {
             for (const record of claimed) background(launch(record));
         },
         find: (connection: string, key: string) => one(issueId(trackers.connection(connection),key)),
+        /** Takes back what only an automation queued. The automation may ask for it again, a watch does not. */
+        withdraw: (id: string) => serial(async () => {
+            const record = one(id);
+            if (!record || record.origin !== "auto" || record.watch || flights.has(id) || record.state !== "waiting" && !(record.state === "starting" && record.reason === "unconfirmed")) return;
+            const begun = record.state === "starting" ? (await mainSessions([record.plan!.project])).begun(record) : undefined;
+            if (flights.has(id)) return;
+            const {reason:_reason,text:_text,until:_until,...rest} = record;
+            save(begun ?? {...rest,state:"dismissed",withdrawn:true});
+        }),
         /** Takes an issue out of the queue. A watch does not add it again. */
         dismiss: (id: string) => serial(async () => {
             const record = one(id);
@@ -251,7 +260,7 @@ export function createStarter(ports: StartPorts) {
                 if (begun && !busy()) return save(begun);
             }
             if (busy()) throw new IntegrationError("in-use","이미 시작한 이슈입니다.");
-            const {reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,...rest} = record;
+            const {reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,withdrawn:_withdrawn,...rest} = record;
             return save({...rest,state:"dismissed"});
         }),
         forget: (connection: string) => serial(async () => write([],records.read().filter(r => r.connection === connection && r.state === "waiting").map(r => r.id))),

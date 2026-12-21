@@ -41,6 +41,7 @@ A process boundary contains errors. It does not limit what the code may access: 
 - Read contributions through `context.services.extensions`. Listen to `changed` and read the list again.
 - For work that outlives a reload, keep `extension.revision`, call `hold(holder, extension, revision)`, pass the revision to `get`, and call `release(holder)` at the end.
 - A lost answer of a write has the code `unconfirmed`. Ask `reconcile` or the user.
+- An automation step that queues work elsewhere and answers with `wait` needs `cancel`. CCC calls it when the user cancels or pauses the run.
 - Trigger watches move to a new version by themselves. They end when the extension is turned off.
 - Issue trackers of extensions can be registered and read with `list("issueTrackers")`, but the integration area does not use them yet. The panel says so. Of repository providers only `search` is used.
 - Show pages only with `mountExtensionPage` from [web/extensions/frame.ts](../../web/extensions/frame.ts).

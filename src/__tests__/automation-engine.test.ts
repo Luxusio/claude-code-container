@@ -40,7 +40,7 @@ beforeEach(() => {
     reconcile = vi.fn<NonNullable<AutomationStep["reconcile"]>>(async (_input,{requestId}) => writes.includes(requestId) ? {output:{url:"found"}} : "not-done");
     const extensions = {...localRegistry()};
     extensions.registerBuiltin("fake","1",{
-        steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object",properties:{text:{type:"string"}}},output:{type:"object",properties:{url:{type:"string"}}},
+        steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object",properties:{text:{type:"string"},checkout:{type:"string"}}},output:{type:"object",properties:{url:{type:"string"}}},
             preview:async input => ({would:input}),execute:(i,c) => write(i,c),reconcile:(i,c) => reconcile(i,c)},
         {id:"fake/blind",title:"확인 불가",effect:"write",input:{type:"object"},output:{type:"object"},execute:(i,c) => write(i,c)},
         {id:"fake/read",title:"읽기",effect:"read",input:{type:"object"},output:{type:"object",properties:{n:{type:"integer"}}},preview:async () => ({n:1}),execute:async () => ({output:{n:1}})}],

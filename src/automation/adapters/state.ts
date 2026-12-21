@@ -1,5 +1,7 @@
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
-import { jsonStore } from "../../server/adapters/json-store.js";
+import { jsonStore, persistentDirectory } from "../../server/adapters/json-store.js";
 import type { Json } from "../domain/json.js";
 import type { Definition, Rule } from "../domain/rule.js";
 import { comparisons } from "../domain/template.js";
@@ -14,14 +16,30 @@ const step = z.strictObject({
 });
 export const definition: z.ZodType<Definition> = z.strictObject({
     trigger:z.strictObject({type:z.string().min(1).max(200),settings:object}),when:z.array(test).max(20).optional(),
-    steps:z.array(step).max(50),limit:z.int().min(1).max(20),
+    steps:z.array(step).max(50),limit:z.int().min(1).max(20),notify:z.boolean().optional(),
 });
 export const name = z.string().trim().min(1).max(200);
 const rule: z.ZodType<Rule> = z.strictObject({
     id:z.uuid(),name,project:z.uuid().optional(),enabled:z.boolean(),revision:z.int(),draft:definition.optional(),active:z.int().optional(),
     versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),deleted:z.boolean().optional(),
 });
-export const ruleStore = () => jsonStore<Rule[]>({file:"automation/rules.json",version:1,schema:z.array(rule),initial:() => []});
+export function ruleStore() {
+    const file = "automation/rules.json", store = jsonStore<Rule[]>({file,version:1,schema:z.array(rule),initial:() => []});
+    let known: {stamp: string; rules: Rule[]} | undefined;
+    return {
+        /** Read for every event, so an unchanged file is not parsed again. Do not change what it returns. */
+        read() {
+            let stamp = "";
+            try { const s = statSync(join(persistentDirectory(),file),{bigint:true}); stamp = [s.ino,s.mtimeNs,s.size,s.mode].join(":"); }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+            if (known?.stamp !== stamp) known = {stamp,rules:store.read()};
+            return known.rules;
+        },
+        update:store.update,
+    };
+}
+/** `chain`: rules that led to it. `parent`: the session that started it. */
+export interface OpenSession { project: string; id: string; runtime: string; chain?: string[]; parent?: string; checkouts?: string[] }
 /** Sessions that were open, to notice the ones that end while no server runs. */
-export const sessionStore = () => jsonStore<{project: string; id: string; runtime: string}[]>({file:"automation/sessions.json",version:1,
-    schema:z.array(z.strictObject({project:z.uuid(),id:z.uuid(),runtime:z.string()})),initial:() => []});
+export const sessionStore = () => jsonStore<OpenSession[]>({file:"automation/sessions.json",version:1,
+    schema:z.array(z.strictObject({project:z.uuid(),id:z.uuid(),runtime:z.string(),chain:z.array(z.uuid()).optional(),parent:z.uuid().optional(),checkouts:z.array(z.uuid()).optional()})),initial:() => []});

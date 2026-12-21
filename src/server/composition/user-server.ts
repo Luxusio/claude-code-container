@@ -114,8 +114,8 @@ async function become(entry: string, folder: string) {
         if (await folderIsServed(root)) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
         throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
     },accounts:() => services.accounts,extended:request => extendedCommand(services.extensions,request),started(session) {
-        const {runtime} = session.refs;
-        events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime}});
+        const {runtime,checkouts,parent} = session.refs;
+        events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime,checkouts,...(session.requestId ? {requestId:session.requestId} : {}),...(parent ? {parent} : {})}});
         observe(session.project,session.id,runtime);
     }});
 
