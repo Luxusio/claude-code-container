@@ -9,14 +9,12 @@ import { pageHtml } from "./page.js";
 export interface PageRoutes {
     /** Requests of the page. Refusals are answers too, so this does not throw. */
     api(request: unknown): Promise<{status: number; body: unknown}>;
-    /** Older requests on the page address itself. */
-    rpc?(action: string, params: Record<string,unknown>): Promise<unknown>;
     image?(project: string, session: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
-    /** Requests that do not come from a page. */
-    control?(req: IncomingMessage, res: ServerResponse, body: () => Promise<unknown>): Promise<void>;
+    /** `/control` and `/hooks/...`: programs of this computer. A browser always sends an Origin and is refused before. */
+    outside?(req: IncomingMessage, res: ServerResponse): Promise<void>;
 }
 
-async function received(req: IncomingMessage, limit: number) {
+export async function received(req: IncomingMessage, limit: number) {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req as AsyncIterable<Buffer>) {
@@ -63,7 +61,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             return void res.writeHead(200,{"Content-Type":assets.type(name)}).end(bytes);
         }
         if (method !== "POST" || !routes) return void res.writeHead(404).end();
-        if (url === "/control" && routes.control) return isJson ? routes.control(req,res,() => json(req,131072)) : void res.writeHead(403).end();
+        if (url === "/control" || url.startsWith("/hooks/")) return req.headers.origin || !routes.outside ? void res.writeHead(403).end() : routes.outside(req,res);
         if (req.headers.origin !== origin) return void res.writeHead(403).end();
         const image = url.startsWith(path + "/image/") ? url.slice(path.length + 7).split("/") : undefined;
         if (image) {
@@ -78,19 +76,12 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             if (typeof challenge !== "string" || !/^[a-f0-9]{64}$/.test(challenge)) return void res.writeHead(400).end();
             return reply(res,200,{proof:createHmac("sha256",path).update(challenge).digest("hex"),instance,build:assets.build});
         }
-        if (url === path + "/api") {
-            let request: unknown;
-            try { request = await json(req,maxRequest); }
-            catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
-            const {status,body} = await routes.api(request);
-            return reply(res,status,body);
-        }
-        if (url !== path || !routes.rpc) return void res.writeHead(404).end();
-        try {
-            const {action,...params} = await json(req,32768) as Record<string,unknown>;
-            if (typeof action !== "string") throw new Error("Invalid request");
-            reply(res,200,await routes.rpc(action,params));
-        } catch { res.writeHead(409).end(); }
+        if (url !== path + "/api") return void res.writeHead(404).end();
+        let request: unknown;
+        try { request = await json(req,maxRequest); }
+        catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
+        const {status,body} = await routes.api(request);
+        reply(res,status,body);
     }
     const server = createServer((req,res) => void answer(req,res).catch(() => { if (res.headersSent) res.destroy(); else res.writeHead(409).end(); }));
     const listen = async (port: number) => { server.listen(port,"127.0.0.1"); await once(server,"listening"); };

@@ -90,8 +90,11 @@ function openTool(id: string, scope?: Scope) {
 }
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
-    loadingDock ??= Promise.all([import("./dock"),loadExternal().catch(() => undefined)]).then(([module]) => {
-        dock = module.mountDock(dockRoot,app,[...tools,...external],id => { for (const [tool,button] of buttons) button.setAttribute("aria-pressed",String(tool === id)); });
+    loadingDock ??= Promise.all([import("./dock"),loadExternal().catch(() => undefined)]).then(async ([module]) => {
+        const made = module.mountDock(dockRoot,app,[...tools,...external],id => { for (const [tool,button] of buttons) button.setAttribute("aria-pressed",String(tool === id)); });
+        // The saved arrangement comes before the first drawing. Without it the default is used.
+        await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
+        dock = made;
         draw();
     }).catch(error => { loadingDock = undefined; failed(error); });
 }
@@ -135,6 +138,9 @@ function draw() {
     usage.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
 }
 store.on(draw);
+/** Notices that wait for the user. The list itself belongs to the Inbox. */
+const readAttention = () => void app.request<{attention: number}>("inboxList").then(({attention}) => sidebar.attention(attention)).catch(() => undefined);
+events.on(["inbox.changed"],readAttention);
 events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
 connection.onChange(({online,replaced,outdated}) => {
@@ -142,7 +148,7 @@ connection.onChange(({online,replaced,outdated}) => {
     setText(link,online ? "연결됨" : "서버 연결 끊김 · 다시 연결하는 중");
     reload.hidden = !outdated;
     if (!online) return;
-    if (!store.ready() || replaced) void store.load();
+    if (!store.ready() || replaced) { void store.load(); readAttention(); }
     if (replaced) app.say("CCC 서버에 다시 연결했습니다.");
 });
 document.addEventListener("keydown",event => {

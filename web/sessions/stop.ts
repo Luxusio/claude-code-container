@@ -16,6 +16,16 @@ export async function stopSession(app: App, session: Session) {
         await terminalFor(session.project,session.id,page().terminal,session.mode !== "pipe").stop();
         forget(session.id);
         return true;
-    } catch (error) { app.say((error as Error).message,"error"); return false; }
+    } catch (error) {
+        const {code,message} = error as {code?: string; message: string};
+        const listed = async () => { await page().store.loadSessions(session.project); return page().store.session(session.project,session.id)?.state; };
+        // Nobody can reach it. Only the user can decide to stop listing it.
+        if (code === "unconfirmed" && await listed() === "unknown" && await app.confirm({title:"종료를 확인할 수 없습니다",text:"프로세스가 아직 실행 중일 수 있습니다. 직접 확인한 뒤 목록에서만 제거하세요. CCC는 아무것도 종료하지 않습니다.",action:"목록에서만 제거",danger:true})) {
+            try { await app.request("sessionForget",{project:session.project,id:session.id}); forget(session.id); return true; }
+            catch (reason) { app.say((reason as Error).message,"error"); return false; }
+        }
+        app.say(message,"error");
+        return false;
+    }
     finally { await page().store.loadSessions(session.project); }
 }

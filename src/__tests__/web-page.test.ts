@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
@@ -26,14 +26,14 @@ function assets() {
 
 it("serves one private address: known files, own origin, strict policy", async () => {
     const page = await startPage({assets:assets()});
-    const api = vi.fn(async () => ({status:200,body:{ok:true}})), rpc = vi.fn(async () => ({old:true}));
+    const api = vi.fn(async () => ({status:200,body:{ok:true}})), outside = vi.fn(async (_req: IncomingMessage, res: ServerResponse) => { res.writeHead(204).end(); });
     const image = vi.fn(async () => ({status:200,body:{path:"/x.png"}}));
     const post = (path: string, headers: Record<string,string> = {}, body: BodyInit = "{\"action\":\"x\"}") =>
         fetch(page.origin + path,{method:"POST",headers:{Origin:page.origin,"Content-Type":"application/json",...headers},body});
     const {path} = page.address;
     try {
         expect((await post(path + "/api")).status).toBe(404); // not ready yet
-        page.serve({api,rpc,image} satisfies PageRoutes);
+        page.serve({api,image,outside} satisfies PageRoutes);
         expect((await fetch(page.origin)).status).toBe(404);
         const html = await fetch(page.url), policy = html.headers.get("content-security-policy")!;
         for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","frame-src data:;","'strict-dynamic'"]) expect(policy).toContain(rule);
@@ -48,7 +48,7 @@ it("serves one private address: known files, own origin, strict policy", async (
         for (const name of ["secret.js","manifest.json","app.js.gz","..%2fmanifest.json","../assets/secret.js",""]) expect((await fetch(page.url + "/" + name)).status,name).toBe(404);
         expect((await fetch(page.origin + "/app.js")).status).toBe(404);
 
-        for (const target of [path,path + "/api",path + "/image/p/s"]) {
+        for (const target of [path + "/api",path + "/image/p/s"]) {
             expect((await post(target,{Origin:"https://example.com"})).status).toBe(403);
             expect((await post(target,{"Content-Type":"text/plain"})).status).toBe(403);
         }
@@ -58,7 +58,13 @@ it("serves one private address: known files, own origin, strict policy", async (
         expect(api).not.toHaveBeenCalled();
         expect(image).not.toHaveBeenCalled();
         expect(await (await post(path + "/api")).json()).toEqual({ok:true});
-        expect(await (await post(path)).json()).toEqual({old:true});
+        expect((await post(path)).status).toBe(404);
+        // Webhooks and other commands of CCC never come from a page.
+        for (const target of ["/control","/hooks/rule/x"]) {
+            expect((await post(target)).status).toBe(403);
+            expect((await fetch(page.origin + target,{method:"POST",body:"x"})).status).toBe(204);
+        }
+        expect(outside).toHaveBeenCalledTimes(2);
         expect((await post(path + "/api",{},"not json")).status).toBe(409);
         expect(await (await post(path + "/image/p/s",{"Content-Type":"image/png"},png)).json()).toEqual({path:"/x.png"});
         expect(image).toHaveBeenCalledWith("p","s",png);

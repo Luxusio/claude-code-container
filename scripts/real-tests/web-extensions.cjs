@@ -71,6 +71,7 @@ sandbox(async t => {
     await page.keyboard.press("Escape");
 
     // The arrangement with the extension survives a reload, and its panel goes away with the extension.
+    await t.until(async () => JSON.stringify((await server.api("dashboardList",{kind:"layout"})).items).includes("test.kit/board"),"the server keeps the arrangement");
     await page.reload();
     await frame.getByText("project " + project.id).waitFor();
     await server.api("extensionEnable",{extension:"test.kit",enabled:false});

@@ -1,14 +1,18 @@
 import { createDockview, themeDark, type AddPanelPositionOptions } from "dockview-core";
 import "dockview-core/dist/styles/dockview.css";
 import "./dock.css";
+import { fromDock, type DockState, type LayoutNode } from "../../src/dashboard/domain/index.js";
+import { connectArrangement } from "../dashboard/arrangement";
 import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon } from "./dom";
 import { createHost, type Host } from "./host";
 import { sessionPanel } from "./workspace";
 
-const storageKey = "ccc.layout.v1";
+/** Groups, tabs and rough proportions. Resizing the window is not a change of the user. */
+const shape = (node?: LayoutNode): string => !node ? "" : "tabs" in node ? node.tabs + "*" + node.active
+    : node.split + "(" + (node.children as LayoutNode[]).map((child,i) => Math.round(((node.sizes as number[] | undefined)?.[i] ?? 0) * 50) + shape(child)) + ")";
 
-/** Free arrangement of the panels around a session. Only panel IDs and sizes are stored. */
+/** Free arrangement of the panels around a session. The server keeps it as a document of panel IDs and sizes. */
 export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], focus: (id: string) => void) {
     const list = (items: PanelEntry[]) => new Map([sessionPanel as PanelEntry,...items].map(e => [e.id,e]));
     let known = list(entries);
@@ -92,15 +96,26 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         sync();
         focus(dock.activePanel?.id ?? "");
     }
-    let desktop: ReturnType<typeof dock.toJSON> | undefined;
-    try {
-        const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-        if (saved) {
-            if (!saved.panels[sessionPanel.id] || saved.popoutGroups?.length || saved.floatingGroups?.length) throw new Error();
-            load(saved);
-        }
-    } catch { dock.clear(); }
-    if (!dock.getPanel(sessionPanel.id)) reset();
+    let desktop: ReturnType<typeof dock.toJSON> | undefined, shown = "";
+    const wide = () => (narrow && desktop ? desktop : dock.toJSON()) as unknown as DockState;
+    reset();
+    const arrangement = connectArrangement(app,{
+        titles:() => new Map([...known.values()].map(e => [e.id,e.title])),
+        state:wide,
+        size:() => ({width:root.clientWidth || 1200,height:root.clientHeight || 800}),
+        /** From the server: another window, the code editor or an imported file. Panels that disappear keep unsaved input. */
+        apply(state) {
+            const next = state as unknown as ReturnType<typeof dock.toJSON>;
+            if (narrow) { desktop = next; return; }
+            changing = true;
+            try { load(next); } catch { dock.clear(); } finally { changing = false; }
+            open(sessionPanel.id);
+            if (active) dock.layout(root.clientWidth,root.clientHeight);
+            shown = shape(fromDock(wide()));
+            settle();
+        },
+    });
+    shown = shape(fromDock(wide()));
 
     function resize() {
         if (!active || !root.clientWidth || !root.clientHeight) return;
@@ -130,12 +145,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     dock.onDidLayoutChange(() => {
         if (changing || !active) return;
         settle();
-        if (narrow) return;
-        try { localStorage.setItem(storageKey,JSON.stringify(dock.toJSON())); }
-        catch { /* The layout still works without browser storage. */ }
+        const now = narrow ? shown : shape(fromDock(wide()));
+        if (now === shown) return;
+        shown = now;
+        arrangement.changed();
     });
     return {
-        open, reset,
+        open, reset, restore:arrangement.load,
         /** Extensions come and go while the page is open. */
         setEntries(next: PanelEntry[]) {
             known = list(next);

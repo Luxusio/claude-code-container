@@ -52,9 +52,9 @@ export async function withProjectFamilyLifecycleLockAsync<T>(projectId: string, 
     return withSharedMutationLockAsync(projectFamilyLifecycleLock(projectId), operation, { waitMs: 180_000 });
 }
 
-export async function withContainerLifecycleLockAsync<T>(containerPrefix: string, operation: () => Promise<T> | T): Promise<T> {
+export async function withContainerLifecycleLockAsync<T>(containerPrefix: string, operation: () => Promise<T> | T, waitMs = 180_000): Promise<T> {
     ensureLocksDirectory();
-    return withSharedMutationLockAsync(containerLifecycleLock(containerPrefix), operation, { waitMs: 180_000 });
+    return withSharedMutationLockAsync(containerLifecycleLock(containerPrefix), operation, { waitMs });
 }
 
 export async function withContainerSetupLockAsync<T>(containerPrefix: string, operation: () => Promise<T> | T): Promise<T> {

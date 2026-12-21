@@ -3,7 +3,7 @@ import { h } from "../app/dom";
 import { onOpen, taken, type FileTarget } from "./selection";
 import "./files.css";
 
-type Editor = ReturnType<typeof import("./editor").edit>;
+type Editor = ReturnType<typeof import("../editor").edit>;
 interface Content { revision: string; text?: string }
 interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: string; saved: string; message: string; outside?: string }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
@@ -48,7 +48,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (before?.target.path === target.path) { taken(); scope = {...scope,project:target.project,checkout:target.checkout}; draw(); return; }
         if (before && dirty(before) && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:before.target.path + "의 변경을 버리고 다른 파일을 열까요?",action:"변경을 버리고 열기",danger:true})) return taken();
         try {
-            const [content,module] = await Promise.all([read(target),import("./editor")]);
+            const [content,module] = await Promise.all([read(target),import("../editor")]);
             // A later choice wins, whatever order the answers arrive in.
             if (request !== wanted) return;
             taken();

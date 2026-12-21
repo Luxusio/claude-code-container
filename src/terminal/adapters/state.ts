@@ -1,9 +1,10 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { inspectDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
-import { cccHome } from "../../home-layout.js";
+import { cccHome, runDir } from "../../home-layout.js";
 import type { SessionRecord } from "../domain/session.js";
 
 export const protocol = 1;
@@ -22,7 +23,7 @@ const record = z.object({
     refs:z.object({checkouts:z.array(z.string()), cwdRef:z.string(), folder:z.string().optional(), environment:z.string(), profile:z.string(), runtime:z.string(), parent:z.string().optional()}),
     cwd:z.string(), cols:z.int(), rows:z.int(), pid:z.int().positive(), started:z.string().optional(), createdAt:z.number(),
     state:z.enum(["running","exited","lost","unknown"]), exitCode:z.int().optional(), completed:z.boolean(), requestId:z.uuid().optional(),
-    cleanup:z.object({file:z.string(), args:z.array(z.string())}).optional(),
+    cleanup:z.object({file:z.string(), args:z.array(z.string()), remains:z.array(z.string()).optional()}).optional(),
 });
 const journal = z.object({version:z.literal(1), owner:z.uuid(), sessions:z.array(record).max(4096)});
 
@@ -85,6 +86,38 @@ export function readJournal(directory: string): SessionRecord[] {
 }
 export function writeJournal(directory: string, owner: string, sessions: SessionRecord[]) {
     writeJsonFileAtomically(journalFile(directory),{version:1,owner,sessions});
+}
+
+/** A second sign of life, kept apart from the state it vouches for. Without it, deleting
+ *  or damaging that state for a moment would let a second process take over. */
+const sign = (name: "terminals" | "server") => join(runDir(),name + ".alive.json");
+export function showLife(name: "terminals" | "server", value: OwnerDescriptor["identity"]) {
+    try { if (JSON.stringify(readPrivate(sign(name),65536)) === JSON.stringify(value)) return; }
+    catch { /* Replace it. */ }
+    mkdirSync(cccHome(),{recursive:true});
+    mkdirSync(runDir(),{recursive:true,mode:0o700});
+    writeJsonFileAtomically(sign(name),value);
+}
+export function endLife(name: "terminals" | "server", pid: number) {
+    try { if (identity.parse(readPrivate(sign(name),65536)).pid === pid) rmSync(sign(name)); }
+    catch { /* Not ours, or already gone. */ }
+}
+export function showsLife(name: "terminals" | "server") {
+    let value;
+    try { value = identity.parse(readPrivate(sign(name),65536)); }
+    catch { return false; }
+    const {status} = inspectDeviceRuntimeProcessIdentity(value,value.pid);
+    return status === "match" || status === "unavailable";
+}
+/** A living owner accepts connections even while it is busy or paused. */
+export async function socketAnswers(directory: string) {
+    if (process.platform === "win32" || !existsSync(directory)) return false;
+    const answers = readdirSync(directory).filter(name => /^[a-f0-9]{6}\.s$/.test(name)).map(name => new Promise<boolean>(done => {
+        const socket = connect(join(directory,name));
+        const finish = (alive: boolean) => { socket.destroy(); done(alive); };
+        socket.once("connect",() => finish(true)).once("error",() => finish(false)).setTimeout(2000,() => finish(true));
+    }));
+    return (await Promise.all(answers)).includes(true);
 }
 
 export function ownerProcess(value: OwnerDescriptor) {

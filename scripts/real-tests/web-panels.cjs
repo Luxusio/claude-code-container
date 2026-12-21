@@ -134,7 +134,8 @@ sandbox(async t => {
     await t.delay(250);
     await page.mouse.up();
     await t.until(async () => await l(".dv-groupview").count() === 3,"three groups");
-    await t.delay(200);
+    // Files and editor share a column now. The server keeps that, whatever browser asks.
+    await t.until(async () => (await server.api("dashboardList",{kind:"layout"})).items[0].doc.root.children?.some(c => c.split === "column"),"the server keeps the arrangement");
     const view = await chosen();
     await page.reload();
     await l('.file-list [data-path="same.txt"]').waitFor();

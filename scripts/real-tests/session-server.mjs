@@ -50,7 +50,7 @@ async function sandbox(name, run) {
             if (status !== 200) throw Object.assign(new Error(action + ": " + JSON.stringify(value)),{code:value?.code});
             return value;
         };
-        return {child,url,text:() => text,stays:child.exitCode === null,post,api:need("/api"),page:need(""),
+        return {child,url,text:() => text,stays:child.exitCode === null,post,api:need("/api"),
             async end(signal) { const closed = once(child,"exit"); child.kill(signal); await closed; }};
     }
     const owner = () => { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; };
@@ -89,9 +89,15 @@ const replacement = () => sandbox("two same-named projects, three shells, server
     assert.equal(new Set(projects.map(p => p.id)).size,2);
     assert.equal(owner(),undefined,"no owner before the first shell");
     // run/ holds disposable files. Deleting it must not allow a second server.
-    rmSync(join(home,".ccc/run"),{recursive:true,force:true});
-    const joined = await serve(roots[1],{TZ:"America/New_York"});
-    assert.deepEqual([joined.stays,joined.url],[false,server.url]);
+    for (const [n,damage] of [
+        () => rmSync(join(home,".ccc/run"),{recursive:true,force:true}),
+        () => rmSync(join(home,".ccc/server/state"),{recursive:true,force:true}),
+        () => writeFileSync(join(home,".ccc/server/state/server.json"),"{",{mode:0o600}),
+    ].entries()) {
+        damage();
+        const joined = await serve(roots[1],{TZ:"America/New_York"});
+        assert.deepEqual([joined.stays,joined.url],[false,server.url],"damage " + n);
+    }
     const project = root => projects.find(p => p.checkouts[0].path === root).id;
 
     const client = randomUUID();
@@ -221,10 +227,9 @@ setTimeout(()=>console.log(JSON.stringify({type:"item.completed",item:{type:"age
     const list = await until(async () => { const t = await tree(); return t[child]?.agent.phase === "completed" && t; },"child completion");
     assert.equal(list[child].parent,agent.id);
     assert.equal(readFileSync(join(home,"runs"),"utf8").trim().split("\n").length,1,"the work ran once");
-    // The ordinary coordinator requests keep working for the existing clients.
-    const {rows} = await server.page("list");
-    assert.deepEqual(rows.map(r => [r.session,r.kind]),[[child,"completed"]]);
-    assert.equal((await server.page("result",{key:rows[0].key,id:child})).result,"작업 끝");
+    const notice = await until(async () => (await server.api("inboxList")).notices.find(n => n.session === child),"notice of the finished job");
+    assert.equal(notice.kind,"completed");
+    assert.equal((await server.api("inboxResult",{id:notice.id})).result,"작업 끝");
     assert(!readFileSync(join(home,".ccc/server/state/coordinator-" + project + ".json"),"utf8").includes("작업"));
 });
 

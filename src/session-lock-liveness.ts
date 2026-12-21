@@ -53,7 +53,7 @@ function observeWindowsProcessPresence(pid: number): ProcessStartObservation {
     return present ? { status: "present" } : { status: "missing" };
 }
 
-function observeProcessStart(pid: number): ProcessStartObservation {
+function observeProcessStart(pid: number, fixed?: true): ProcessStartObservation {
     if (process.platform === "linux") {
         try {
             const stat = readFileSync(`/proc/${pid}/stat`, "utf-8");
@@ -106,13 +106,14 @@ function observeProcessStart(pid: number): ProcessStartObservation {
             encoding: "utf-8",
             timeout: 1000,
             windowsHide: true,
+            ...(fixed ? { env: { LC_ALL: "C", TZ: "UTC" } } : {}),
         });
         if (result.error || result.stderr?.trim()) return { status: "unknown" };
         if (result.status === 1 && !result.stdout?.trim()) return { status: "missing" };
         if (result.status !== 0) return { status: "unknown" };
         const value = result.stdout?.trim() ?? "";
         return value
-            ? { status: "found", token: `ps:${value}` }
+            ? { status: "found", token: `${fixed ? "utc" : "ps"}:${value}` }
             : { status: "unknown" };
     } catch {
         return { status: "unknown" };
@@ -199,7 +200,7 @@ export function sessionLockLiveness(
 ): SessionLockLiveness {
     return createSessionLockLiveness({
         getPlatform: () => process.platform,
-        observeProcessStart: (pid) => observeProcessStart(pid),
+        observeProcessStart: (pid, fixed) => fixed ? observeProcessStart(pid, fixed) : observeProcessStart(pid),
         observeLegacyProcess: (pid) => {
             try {
                 if (process.platform === "linux" && observeProcessStart(pid).status === "missing") {

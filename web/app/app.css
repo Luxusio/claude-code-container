@@ -33,6 +33,7 @@ kbd{font:11px system-ui;color:#aaa;white-space:nowrap}
 .gone{display:flex;align-items:center;color:var(--muted);font-style:italic}
 .tree .archive{color:var(--muted);padding-left:24px}
 .session small{margin-left:auto;font-size:11px;white-space:nowrap}
+.count{margin-left:auto;font-size:11px;background:#e6be6126;color:var(--yellow);padding:0 6px;border-radius:5px}
 .account-nav{border-top:1px solid #ffffff12;padding:8px 0}#settings{height:38px;font-weight:500}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#77777c;flex:none}
 .dot.running{background:var(--green)}.dot.failed{background:var(--red)}.dot.unknown{background:var(--yellow)}

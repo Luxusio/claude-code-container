@@ -8,6 +8,8 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
     const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page").sort((a,b) => Number(b.id === "inbox") - Number(a.id === "inbox"))
         .map(p => h("button",{type:"button",data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
+    const badge = h("span",{class:"count",hidden:true});
+    pages.find(b => b.dataset.key === "v:inbox")?.append(badge);
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC"),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
@@ -76,5 +78,5 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
     }
     store.on(draw);
     draw();
-    return {root,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
+    return {root,attention(count: number) { badge.textContent = String(count); badge.hidden = !count; badge.title = "확인할 알림 " + count + "개"; },find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
 }

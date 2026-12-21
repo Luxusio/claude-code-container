@@ -28,6 +28,7 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
                 await sessions.stop(r.project,r.id,r.client,r.lease);
                 return;
             }
+            case "forget": { const r = requests.forget.parse(input); return sessions.forget(r.project,r.id); }
             case "complete": { const r = requests.complete.parse(input); return sessions.complete(r.project,r.id,r.completed); }
         }
     }
