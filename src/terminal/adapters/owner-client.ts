@@ -11,7 +11,9 @@ import { survivor } from "./node-pty.js";
 import { ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, type OwnerDescriptor } from "./state.js";
 
 export interface OwnerReplies {
-    hello: {id:string; protocol:number; pid:number};
+    /** `release` is missing in owners of earlier versions. */
+    hello: {id:string; protocol:number; pid:number; release?:string};
+    retire: object;
     list: {sessions:TerminalSummary[]};
     start: TerminalSummary;
     read: {data:string; cursor:number; gap:boolean; missing?:{from:number;to:number}; owner:boolean; exited:boolean; state:TerminalState;

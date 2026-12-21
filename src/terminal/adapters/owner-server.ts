@@ -3,19 +3,23 @@ import { createServer, type RequestListener } from "node:http";
 import { ZodError } from "zod";
 import type { TerminalSessions } from "../application/sessions.js";
 import { TerminalError } from "../domain/session.js";
+import { CLI_VERSION } from "../../utils.js";
 import { protocol } from "./state.js";
 import { requests, type OwnerRequests } from "./protocol.js";
 
 const bodyLimit = 4 * 1024 * 1024; // includes the environment of a new shell
 
 /** The socket is private to the user. The key also proves which owner a client means. */
-export function ownerListener(id: string, key: string, sessions: TerminalSessions, active: () => void): RequestListener {
+export function ownerListener(id: string, key: string, sessions: TerminalSessions, active: () => void, retire: () => void): RequestListener {
     const expected = Buffer.from("Bearer " + key);
     async function call(method: string, params: unknown): Promise<unknown> {
         if (!Object.hasOwn(requests,method)) throw new TerminalError("invalid","Unknown terminal request.");
         const input = requests[method as keyof OwnerRequests].parse(params);
         switch (method as keyof OwnerRequests) {
-            case "hello": return {id,protocol,pid:process.pid};
+            case "hello": return {id,protocol,pid:process.pid,release:CLI_VERSION};
+            case "retire":
+                if (sessions.busy()) throw new TerminalError("busy","A session is still running.");
+                return void retire();
             case "list": return sessions.list(requests.list.parse(input).project);
             case "start": return sessions.start(requests.start.parse(input));
             case "read": { const r = requests.read.parse(input); return sessions.read(r.project,r.id,r.after,r.client,r.wait); }

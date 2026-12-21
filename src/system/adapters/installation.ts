@@ -1,0 +1,38 @@
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { z } from "zod";
+import type { Installation, Readiness } from "../domain/update.js";
+
+/** Starts or asks the server of an installation. Every version keeps this path and its two modes. */
+export const serverProcess = (entry: string) => join(dirname(entry),"system","composition","server-process.js");
+
+/** Reads the files next to the running command. Undefined while they are incomplete. */
+export function installation(entry: string): Installation | undefined {
+    try {
+        const manifest = join(dirname(dirname(entry)),"package.json");
+        const {version} = z.object({version:z.string().min(1).max(100)}).parse(JSON.parse(readFileSync(manifest,"utf8")));
+        // npm gives every file the same date, so a new file also counts as a change.
+        const stamp = [manifest,entry].map(path => { const {ino,size,mtimeMs} = statSync(path); return [ino,size,mtimeMs].join("."); }).join("-");
+        return {version,stamp};
+    } catch { return undefined; }
+}
+
+/** The Node.js that runs this server, by a path that survives its next update if PATH has one. */
+export function nodeProgram(path = process.env.PATH ?? "", current = process.execPath) {
+    const found = path.split(delimiter).filter(isAbsolute).map(folder => join(folder,process.platform === "win32" ? "node.exe" : "node")).filter(existsSync);
+    const real = existsSync(current) ? realpathSync(current) : undefined;
+    return found.find(file => !real || realpathSync(file) === real) ?? current;
+}
+
+const answer = z.object({release:z.string(),owner:z.enum(["reachable","absent","incompatible","silent"])});
+/** Asks the installed version, with its own code, whether it can reach the terminals that run now. */
+export function readiness(script: string, loader: string[] = []): Promise<Readiness | undefined> {
+    return new Promise(done => {
+        execFile(nodeProgram(),[...loader,script,"check"],{cwd:homedir(),timeout:20000,killSignal:"SIGKILL",windowsHide:true,maxBuffer:65536},(error,stdout) => {
+            if (error) return done(undefined);
+            try { done(answer.parse(JSON.parse(stdout.trim().split("\n").pop() ?? ""))); } catch { done(undefined); }
+        });
+    });
+}

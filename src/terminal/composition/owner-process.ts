@@ -46,7 +46,7 @@ async function main() {
         catch (error) { console.error("Session journal not saved: " + (error as Error).message); }
     };
     async function listen(manager: TerminalSessions) {
-        const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); }));
+        const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); },() => void shutdown()));
         const socket = process.platform === "win32" ? "\\\\.\\pipe\\ccc-pty-" + randomUUID() : join(directory,randomBytes(3).toString("hex") + ".s");
         if (process.platform !== "win32" && Buffer.byteLength(socket) > 103) throw new Error("The home folder path is too long for a local socket.");
         next.listen(socket);
