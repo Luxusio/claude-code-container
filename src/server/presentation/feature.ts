@@ -13,7 +13,7 @@ export interface Action { input: ZodType; run(input: never): unknown }
 export const action = <T>(input: ZodType<T>, run: (input: T) => unknown): Action => ({input,run:run as Action["run"]});
 
 /** What the agents of one hosted project report, and how an answer of the user reaches them. */
-export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result"> }
+export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result" | "watch" | "exchanges"> }
 
 /** Everything a feature may use. No keys, no database, no process handles. */
 export interface FeatureContext {

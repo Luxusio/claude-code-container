@@ -14,6 +14,9 @@ export interface Known {
 }
 
 export const maximumText = 65536;
+export const maximumDocuments = 50;
+/** Characters of a settings file. Everything that can be saved fits: both kinds, plus the general part. */
+export const maximumFile = 2 * maximumDocuments * (maximumText + 100) + 10000;
 export const maximumRows = 200;
 export const maximumWidgets = 60;
 const documentId = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -39,7 +42,8 @@ export function checkDashboard(value: unknown, known: Known): Problem[] {
     const columns = value.columns;
     if (!whole(columns) || columns < 1 || columns > 24) add("columns","columns는 1에서 24 사이의 정수여야 합니다.");
     if (!Array.isArray(value.widgets)) { add("widgets","widgets 목록이 필요합니다."); return problems; }
-    if (value.widgets.length > maximumWidgets) add("widgets","위젯은 " + maximumWidgets + "개까지 둘 수 있습니다.");
+    // The entries of such a list are not looked at: comparing each with all others would take the server down.
+    if (value.widgets.length > maximumWidgets) { add("widgets","위젯은 " + maximumWidgets + "개까지 둘 수 있습니다."); return problems; }
     const seen = new Set<string>(), placed: {id: string; rect: Rect}[] = [];
     for (const [index,w] of value.widgets.entries()) {
         const at = "widgets[" + index + "]";
@@ -48,16 +52,17 @@ export function checkDashboard(value: unknown, known: Known): Problem[] {
         if (typeof id !== "string" || !entryId.test(id)) add(at + ".id","위젯 ID는 영문자, 숫자, . : - _로 80자까지 쓸 수 있습니다.");
         else if (seen.has(id)) add(at + ".id","위젯 ID가 겹칩니다: " + id);
         else seen.add(id);
-        const name = typeof id === "string" ? id : at;
+        const name = typeof id === "string" && entryId.test(id) ? id : at;
         if (typeof type !== "string" || !type || type.length > 200) add(at + ".type","위젯 종류를 입력하세요.");
         const definition = known.widgets.find(k => k.id === type);
-        if (typeof type === "string" && type && !definition) add(at + ".type","이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다: " + type,"warning",type);
+        if (typeof type === "string" && type && type.length <= 200 && !definition) add(at + ".type","이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다: " + type,"warning",type);
         if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(whole)) add(at + ".rect","rect는 [열, 행, 너비, 높이] 정수 네 개여야 합니다.");
         else {
             const [x,y,width,height] = rect as Rect;
             if (x < 0 || y < 0 || width < 1 || height < 1 || whole(columns) && x + width > columns || y + height > maximumRows) add(at + ".rect","화면 범위를 벗어났습니다: " + name);
             else {
-                for (const other of placed) if (overlap(other.rect,rect as Rect)) add(at + ".rect","위젯이 겹칩니다: " + other.id + ", " + name);
+                const under = placed.find(other => overlap(other.rect,rect as Rect));
+                if (under) add(at + ".rect","위젯이 겹칩니다: " + under.id + ", " + name);
                 placed.push({id:name,rect:rect as Rect});
                 if (definition && (width < definition.minimum[0] || height < definition.minimum[1])) add(at + ".rect","권장 크기보다 작습니다: " + name,"warning");
             }

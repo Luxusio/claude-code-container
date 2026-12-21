@@ -24,12 +24,14 @@ import { agentCommand, createSessions, type HostedProject } from "./sessions.js"
 
 interface Host extends HostedProject { root: string; project: string }
 
-async function body(req: IncomingMessage) {
+/** Characters. The largest request of the page applies a file with every saved screen. */
+const pageLimit = 8 * 1024 * 1024;
+async function body(req: IncomingMessage, limit = 131072) {
     let text = "";
     req.setEncoding("utf8");
     for await (const chunk of req) {
         text += chunk;
-        if (text.length > 131072) throw new Error("Request too large");
+        if (text.length > limit) throw new Error("Request too large");
     }
     return JSON.parse(text) as unknown;
 }
@@ -164,7 +166,7 @@ async function become(entry: string, folder: string) {
         }
         if (req.headers.origin !== page.origin) return res.writeHead(403).end();
         try {
-            const {status,body:value} = await api(await body(req));
+            const {status,body:value} = await api(await body(req,pageLimit));
             return reply(res,status,value);
         } catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
     }

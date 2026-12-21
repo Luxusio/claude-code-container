@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { addWidget, buildGraph, checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, duplicate, formatDocument, overlap, place, removeWidget,
+import { gitSandbox } from "./helpers/git-repository.js";
+import { createAutomationFeature } from "../automation/presentation/feature.js";
+import { maximumDocuments, maximumFile, maximumText, addWidget, buildGraph, checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, duplicate, formatDocument, overlap, place, removeWidget,
     updateWidget, withoutPrivate, type DashboardDocument, type GraphSession, type Known } from "../dashboard/domain/index.js";
 import { createDashboardFeature } from "../dashboard/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -105,10 +107,10 @@ it("the graph keeps one node per session with several repositories and separates
     expect(graph.checkouts.map(c => c.id)).toEqual(["one","two","old"]);
 });
 
-function feature(services: Services = {}) {
+function feature(services: Services = {}, more: object = {}) {
     const events = createEvents(Date.now,() => {}), projects = nativeProjects();
     const forbidden = new Proxy({},{get: (_t,name) => { throw new Error("used " + String(name)); }});
-    const context = {events,services,projects,owner:forbidden,operations:forbidden,sessions:{list:async () => ({sessions:[]}),start:() => { throw new Error("started"); }},report() {},origin:() => ""} as unknown as FeatureContext;
+    const context = {events,services,projects,owner:forbidden,operations:forbidden,sessions:{list:async () => ({sessions:[]}),start:() => { throw new Error("started"); }},report() {},origin:() => "",...more} as unknown as FeatureContext;
     const made = createDashboardFeature(context);
     return {events,projects,call:async (name: string, input: object = {}) => { const a = made.actions![name]; return await a.run(a.input.parse(input) as never) as any; }};
 }
@@ -181,4 +183,80 @@ it("a query of an extension widget is never a request of the dashboard, and the 
     const available = Object.fromEntries(widgets.map((w: any) => [w.id,w.available]));
     expect(available).toMatchObject({"acme.a":true,"acme.b":true,"ccc.issues":false,"ccc.action":false,"ccc.usage":true});
     await expect(call("dashboardQuery",{query:"sessionStop"})).rejects.toThrow();
+});
+
+it("a hostile file is refused with a short answer", async () => {
+    const widgets = (n: number) => Array.from({length:n},(_,i) => ({id:"w" + i,type:"t",rect:[0,0,1,1]})), doc = (n: number) => ({schemaVersion:1,id:"d",columns:1,widgets:widgets(n)});
+    expect(checkDashboard(doc(6300),known).map(p => p.path)).toEqual(["widgets"]);
+    // One overlap for each widget, not one for each pair.
+    expect(checkDashboard(doc(60),known).filter(p => p.path.endsWith("rect"))).toHaveLength(59);
+    expect(JSON.stringify(checkDashboard({...doc(0),widgets:widgets(60).map(w => ({...w,id:"x".repeat(1000),type:"y".repeat(1000)}))},known)).length).toBeLessThan(40000);
+    expect(checkLayout({schemaVersion:1,id:"l",root:{tabs:Array.from({length:5000},(_,i) => "p" + i)}},{...known,panels:[]})).toHaveLength(1);
+    const {call} = feature(), review = await call("settingsReview",{file:{version:2,dashboards:[doc(6300)],layouts:[{schemaVersion:1,id:"default",root:{tabs:["session"]},big:"x".repeat(200000)}]}});
+    expect(review.documents.map((d: any) => [d.problems.length,d.problems[0].level,d.changes.length])).toEqual([[1,"error",0],[1,"error",0]]);
+});
+
+it("the largest possible export fits into what an import accepts", () => {
+    const general = {defaultTool:"opencode",inbox:{showRead:true,refreshSeconds:300},usage:{warningPercent:100}};
+    const entries = Array.from({length:2 * maximumDocuments},() => ({kind:"dashboard",doc:"x".repeat(maximumText - 2),revision:Number.MAX_SAFE_INTEGER}));
+    expect(JSON.stringify({action:"settingsApply",documents:entries,general:{change:general,expected:general}}).length).toBeLessThan(maximumFile);
+    // The server reads the whole request before it knows the action.
+    const [,mib] = /const pageLimit = (\d+) \* 1024 \* 1024;/.exec(readFileSync(new URL("../server/composition/user-server.ts",import.meta.url),"utf8"))!;
+    expect(maximumFile).toBeLessThan(Number(mib) * 1024 * 1024);
+});
+
+it("secret names are found in every spelling, also in lists of variables and addresses", () => {
+    const {value,omitted} = withoutPrivate({secretKey:"a",signingKey:"b",SSHKey:"c",envVars:{API:"x"},environment:["DB_PASSWORD=hunter2"],environmentVariables:{A:"1"},env_file:"x",tokens:["t"],
+        url:"https://tok3n@git.example.com/x",call:"https://x.example.com/?access_token=abc",list:[{name:"API_TOKEN",value:"v"},{name:"PLAIN",value:"v"}],flags:["A=1","DB_PASSWORD=x"],
+        issueKey:"AB-1",sortKey:"n",key:"AB-2",compass:"n",monkey:"m",maxTokens:5,repo:"ssh://git@example.com/a.git",query:"project = AB AND key=AB-1",environmentName:"qa"});
+    expect(value).toEqual({list:[{name:"API_TOKEN"},{name:"PLAIN",value:"v"}],flags:["A=1"],issueKey:"AB-1",sortKey:"n",key:"AB-2",compass:"n",monkey:"m",maxTokens:5,repo:"ssh://git@example.com/a.git",query:"project = AB AND key=AB-1",environmentName:"qa"});
+    expect(omitted).toHaveLength(12);
+    const start = Date.now(); withoutPrivate({a:"a".repeat(60000),b:"a=".repeat(30000)}); expect(Date.now() - start).toBeLessThan(500);
+});
+
+it("the graph shows real messages, also between parent and child, and tells a mere link apart", () => {
+    const s = (id: string, more: Partial<GraphSession> = {}): GraphSession => ({id,project:"p",title:id,runtime:"claude",state:"running",completed:false,external:false,peers:[],checkouts:[],...more});
+    const {edges} = buildGraph([s("a",{peers:["b"]}),s("b",{peers:["a"]}),s("c",{parent:"a"}),s("d",{peers:["a"]})],[],[{from:"a",to:"c"},{from:"d",to:"a"},{from:"a",to:"gone"}]);
+    expect(edges).toEqual([{kind:"talks",from:"a",to:"c"},{kind:"talks",from:"a",to:"d"},{kind:"talks",from:"a",to:"b",silent:true},{kind:"created",from:"a",to:"c"}]);
+});
+
+it("helpers of a session that ended are not shown as running, and rows say how a session ended", async () => {
+    const helper = {id:"h",type:"Explore",state:"running"}, list = ["running","exited","unknown"].map((state,i) => ({id:"s" + i,source:"ccc",title:"T",state,mode:i === 1 ? "pipe" : "pty",exitCode:i === 1 ? 1 : undefined,completed:false,createdAt:3 - i,refs:{runtime:"claude",checkouts:[]},agent:{phase:i === 1 ? "failed" : "open",peers:[]}}));
+    const project = randomUUID(), {call} = feature({},{projects:{list:() => [{id:project,name:"P",checkouts:[]}]},sessions:{list:async () => ({sessions:list})},agents:() => [{project,registry:{list:() => list.map(s => ({id:s.id,subagents:[helper]})),exchanges:() => []}}]});
+    const graph = await call("dashboardQuery",{query:"graph"});
+    expect(graph.sessions.map((s: any) => s.subagents?.[0].state)).toEqual(["running","ended",undefined]);
+    expect((await call("dashboardQuery",{query:"recentSessions"})).rows.map((r: any) => [r.phase,r.job,r.exitCode])).toEqual([["open",false,undefined],["failed",true,1],["open",false,undefined]]);
+});
+
+it("the button and the run list work with the real automation feature", async () => {
+    const projects = nativeProjects(), events = createEvents(Date.now,() => {}), services: Services = {};
+    const context = {events,projects,services,sessions:{list:async () => ({sessions:[]})},owner:{},operations:{},origin:() => "",report() {}} as unknown as FeatureContext;
+    const automation = createAutomationFeature(context), {call} = feature(services);
+    await automation.start!();
+    try {
+        const ask = async (name: string, input: object) => { const a = automation.actions![name]; return await a.run(a.input.parse(input) as never) as any; };
+        const draft = {trigger:{type:"manual",settings:{}},steps:[{id:"note",type:"transform",input:{a:1}}],limit:1};
+        const rule = await ask("automationCreate",{requestId:randomUUID(),name:"검토 시작",draft});
+        expect((await call("dashboardCatalog")).automations).toEqual([]); // nothing can start before a version exists
+        await ask("automationActivate",{rule:rule.id,revision:rule.revision});
+        const {automations,widgets} = await call("dashboardCatalog");
+        expect(automations).toEqual([{id:rule.id,title:"검토 시작",enabled:true}]);
+        expect(widgets.filter((w: any) => ["ccc.action","ccc.automationRuns"].includes(w.id)).map((w: any) => w.available)).toEqual([true,true]);
+        const requestId = randomUUID(), {run} = await call("dashboardStart",{automation:rule.id,requestId});
+        expect((await call("dashboardStart",{automation:rule.id,requestId})).run).toBe(run);
+        await vi.waitFor(async () => expect((await call("dashboardQuery",{query:"automationRuns"})).rows).toMatchObject([{id:run,rule:rule.id,title:"검토 시작",state:"done"}]));
+    } finally { await automation.stop!(); }
+    // An automation feature without these answers offers nothing that cannot work.
+    const {widgets} = await feature({automations:{receive:vi.fn(),start:vi.fn()} as never}).call("dashboardCatalog");
+    expect(widgets.filter((w: any) => !w.available).map((w: any) => w.id)).toEqual(["ccc.automationRuns","ccc.issues","ccc.action"]);
+});
+
+it("a connected folder without Git is neither a failure nor a repository without changes", async () => {
+    const box = gitSandbox();
+    try {
+        const f = box.feature(), plain = join(box.home,"plain");
+        mkdirSync(plain); f.projects.connect(f.base.project,plain);
+        const {call} = feature(f.services,{projects:f.projects}), changed = () => call("dashboardQuery",{query:"changedRepositories"});
+        expect(await changed()).toEqual({rows:[],checked:1,failed:0});
+    } finally { box.close(); }
 });
