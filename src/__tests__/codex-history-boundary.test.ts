@@ -19,7 +19,7 @@ it("package assembly removes stale executable history repair artifacts and prese
     put("dist/index.js", 'export const nativeExit = 1;\n');
     put("dist/codex-launch.js", 'export const retained = true;\n');
     put("dist/unrelated-runtime.cjs", 'module.exports = "preserve";\n');
-    for (const name of ["device-lab", "hyper-v"]) {
+    for (const name of ["device-lab", "hyper-v", "extension-sdk", "environment-local", "runtime-shell"]) {
         put(`packages/${name}/package.json`, JSON.stringify({ name: `@ccc/${name}`, version: "1.0.0", type: "module", exports: "./dist/index.js" }));
         put(`packages/${name}/dist/index.js`, "export {};\n");
         mkdirSync(join(root, "packages", name, "powershell"));

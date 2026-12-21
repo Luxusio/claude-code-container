@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, openSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessStartToken } from "@ccc/device-lab/device-lab-process-identity.js";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 
@@ -37,8 +37,8 @@ function signal(pid: number, name: NodeJS.Signals) {
     catch { return false; }
 }
 function run(file: string, args: string[]) {
-    return new Promise<string>(done => {
-        execFile(file,args,{timeout:5000,killSignal:"SIGKILL",windowsHide:true},(error,stdout) => done(error ? "" : stdout.trim()));
+    return new Promise<string | undefined>(done => {
+        execFile(file,args,{timeout:8000,killSignal:"SIGKILL",windowsHide:true},(error,stdout) => done(error ? undefined : stdout.trim()));
     });
 }
 
@@ -53,16 +53,17 @@ async function foreground(pid: number) {
 async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
     const job = windows ? undefined : await foreground(pid);
     hangup();
-    if (windows) return;
+    if (windows) return true;
     const jobAlive = () => job !== undefined && signal(-job,0 as unknown as NodeJS.Signals);
     for (let waited = 0; waited < graceMs && (!exited() || jobAlive()); waited += 50) await new Promise(next => setTimeout(next,50));
     if (!exited()) signal(pid,"SIGKILL");
     if (job !== undefined && jobAlive()) signal(-job,"SIGKILL");
-    for (let waited = 0; waited < graceMs && !exited(); waited += 20) await new Promise(next => setTimeout(next,20));
+    for (let waited = 0; waited < graceMs && (!exited() || jobAlive()); waited += 20) await new Promise(next => setTimeout(next,20));
+    return exited() && !jobAlive();
 }
 
-function clean(command: Pick<Command,"cleanup">) {
-    return command.cleanup ? run(command.cleanup.file,command.cleanup.args) : Promise.resolve("");
+async function clean(command: Pick<Command,"cleanup">) {
+    return !command.cleanup || await run(command.cleanup.file,command.cleanup.args) !== undefined;
 }
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
@@ -76,17 +77,20 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
     if (!child.pid) throw new TerminalError("invalid","The command could not be started.");
     const pid = child.pid;
     return {
-        pid, started:readDeviceRuntimeProcessStartToken(pid) ?? undefined,
+        pid, started:readStableProcessStart(pid) ?? undefined,
         write() { throw new TerminalError("invalid","This session does not accept terminal input."); },
         resize() { /* no terminal */ },
         async kill() {
-            await clean(command);
+            const cleaned = await clean(command);
             // Let CCC release its container claim. Its helpers end with it.
             child.kill("SIGTERM");
             for (let waited = 0; waited < 5000 && !ended; waited += 50) await new Promise(next => setTimeout(next,50));
-            if (ended) return;
-            if (windows) child.kill("SIGKILL");
-            else signal(-pid,"SIGKILL");
+            if (!ended) {
+                if (windows) child.kill("SIGKILL");
+                else signal(-pid,"SIGKILL");
+                for (let waited = 0; waited < graceMs && !ended; waited += 20) await new Promise(next => setTimeout(next,20));
+            }
+            return cleaned && ended;
         },
     };
 }
@@ -113,21 +117,23 @@ export async function nativeTerminalHost(changed: () => void): Promise<TerminalH
                 exit(ending ? 128 + ending : exitCode);
             });
             return {
-                pid:pty.pid, started:readDeviceRuntimeProcessStartToken(pty.pid) ?? undefined,
+                pid:pty.pid, started:readStableProcessStart(pty.pid) ?? undefined,
                 write:text => pty.write(text),
                 resize:(width,height) => pty.resize(width,height),
                 async kill() {
                     const cleaning = clean(command);
-                    await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },() => ended);
-                    await cleaning;
+                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },() => ended);
+                    return await cleaning && done;
                 },
             };
         },
         async reclaim(record: SessionRecord) {
-            await clean(record);
-            if (survivor(record) !== "alive") return;
-            await hangUp(record.pid,() => signal(record.pid,"SIGHUP"),() => survivor(record) !== "alive");
+            const cleaned = await clean(record);
+            const state = survivor(record);
+            if (state !== "alive") return cleaned && state === "gone";
+            return await hangUp(record.pid,() => signal(record.pid,"SIGHUP"),() => survivor(record) === "gone") && cleaned;
         },
+        survivor,
         timeout(notify, milliseconds) {
             const timer = setTimeout(notify,milliseconds);
             return () => clearTimeout(timer);
@@ -139,7 +145,7 @@ export async function nativeTerminalHost(changed: () => void): Promise<TerminalH
 export function survivor(record: Pick<SessionRecord,"pid" | "started">): "alive" | "gone" | "unverifiable" {
     const liveness = probeDeviceRuntimeProcessLiveness(record.pid);
     if (liveness === "exited") return "gone";
-    const started = readDeviceRuntimeProcessStartToken(record.pid);
+    const started = readStableProcessStart(record.pid);
     if (!record.started || !started) return "unverifiable";
     return started === record.started ? "alive" : "gone";
 }

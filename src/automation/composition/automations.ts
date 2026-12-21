@@ -1,4 +1,4 @@
-import type { AutomationStep, AutomationTrigger } from "@ccc/extension-sdk";
+import type { AutomationStep, AutomationTrigger, Contributed } from "@ccc/extension-sdk";
 import type { FeatureContext, HookRequest } from "../../server/presentation/feature.js";
 import { hash, invalid, knownZone, stableUuid, zoned } from "../adapters/platform.js";
 import { fileRuns } from "../adapters/run-store.js";
@@ -22,8 +22,6 @@ const session: Schema = {type:"object",properties:{session:{type:"string"},runti
 export const eventTypes: {type: string; title: string; output: Schema}[] = [
     {type:"session.ended",title:"세션이 끝남",output:session},
     {type:"session.started",title:"세션이 시작됨",output:session},
-    {type:"issue.assigned",title:"이슈가 배정됨",output:{type:"object",additionalProperties:true,properties:{issue:{type:"object",additionalProperties:true,
-        properties:{key:{type:"string"},title:{type:"string"},url:{type:"string"},status:{type:"string"}}}}}},
     {type:"git.changed",title:"저장소가 바뀜",output:{type:"object",additionalProperties:true,properties:{}}},
 ];
 const triggers: TriggerInfo[] = [
@@ -38,14 +36,15 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const registry = services.extensions ?? localRegistry();
     const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context)});
 
-    function operation(id: string): Operation | undefined {
+    const extensionOf = (id: string) => registry.get("steps",id)?.extension.id;
+    const settings = (operation: string) => { const extension = extensionOf(operation); return extension ? registry.settings(extension) : {}; };
+    function operation(id: string, revisions: Record<string,string> = {}): Operation | undefined {
         const control = controls.find(c => c.id === id);
         if (control) return {...control,version:"1",execute:() => Promise.reject(new Error("Control steps run in the engine."))};
-        const [extension,step] = id.split("/");
-        const found = registry.list("steps").find(s => s.extension.id === extension && s.id === step);
+        const found = registry.get("steps",id,revisions[id.split("/")[0]]);
         if (!found) return undefined;
-        const s = found as AutomationStep;
-        return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.extension.version,
+        const s = found as AutomationStep, {revision} = found.extension;
+        return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.extension.version,...(revision ? {source:{extension:found.extension.id,revision}} : {}),
             ...(s.preview ? {preview:s.preview.bind(s)} : {}),execute:s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
             async target(input,{project}) {
                 if (!project) return undefined;
@@ -54,7 +53,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 return {checkout:checkout.id,...(git ? {head:git.head,...(git.branch ? {branch:git.branch} : {})} : {})};
             }};
     }
-    const triggerOf = (type: string) => { const [extension,id] = type.split("/"); return registry.list("triggers").find(t => t.extension.id === extension && t.id === id); };
+    const triggerOf = (type: string) => registry.get("triggers",type);
+    /** Copies that a new run stays with, for its own steps and for those its code may ask for. */
+    const revisionsOf = (d: Definition) => Object.fromEntries(d.steps.flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.extension,source.revision]] : []; }));
+    const holder = (run: Run) => "automation:" + run.id;
+    const hold = (run: Run) => { for (const [extension,revision] of Object.entries(run.revisions)) try { registry.hold(holder(run),extension,revision); } catch (error) { report(error); } };
+    const release = (run: Run) => { if (Object.keys(run.revisions).length) try { registry.release(holder(run)); } catch (error) { report(error); } };
     const catalog: Catalog = {
         operation,
         trigger(type,settings) {
@@ -69,12 +73,15 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     };
     const code = sandbox(), runs = fileRuns(now,report), aborter = () => new AbortController();
     const rules = createRules({store:ruleStore(),catalog,codeError:source => code.check(source),hash,uuid:stableUuid,now});
-    const engine = createEngine({runs,code,operation,invalid,now,uuid:stableUuid,report,aborter,settings:() => ({}),
+    const engine = createEngine({runs,code,operation,invalid,now,uuid:stableUuid,report,aborter,settings,
         raise(run,{id,key,...notice}) {
             try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id}}); } catch (error) { report(error); }
         },
         close(key) { try { services.inbox?.close(key); } catch (error) { report(error); } },
-        changed(run) { events.publish({type:"automation.run",...(run.project ? {project:run.project} : {}),data:{run:run.id,rule:run.rule,status:status(run).status}}); },
+        changed(run) {
+            if (run.ended) release(run); else if (!run.admitted) hold(run);
+            events.publish({type:"automation.run",...(run.project ? {project:run.project} : {}),data:{run:run.id,rule:run.rule,status:status(run).status}});
+        },
     });
 
     function begin(event: Incoming, chain: string[] = [], only?: string) {
@@ -84,7 +91,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         // Two processes may count the open runs at the same time. The storage still decides who creates a run.
         const matched = rules.matches(given,chain,runs.list,only);
         for (const m of matched) engine.create(m.run,{rule:m.rule.id,name:m.rule.name,version:m.version,...(m.project ? {project:m.project} : {}),
-            event:{id:event.id,type:event.type,at,data:given.data},definition:m.definition,chain:[...chain,m.rule.id]});
+            event:{id:event.id,type:event.type,at,data:given.data},definition:m.definition,chain:[...chain,m.rule.id],revisions:revisionsOf(m.definition)});
         return {runs:matched.map(m => m.run)};
     }
     /** Rules that led to a session, so that its end does not start them again. */
@@ -93,11 +100,11 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     const watchers = new Map<string,{key: string; abort: AbortController}>();
     /** Extension triggers run exactly while a rule that uses them is on. */
     function watch() {
-        const wanted = new Map<string,{key: string; rule: Rule; settings: JsonObject; trigger: AutomationTrigger; type: string}>();
+        const wanted = new Map<string,{key: string; rule: Rule; settings: JsonObject; trigger: Contributed<AutomationTrigger>; type: string}>();
         for (const rule of rules.list()) {
             const {type,settings} = activeVersion(rule)?.definition.trigger ?? {type:"",settings:{}};
-            const trigger = rule.enabled && type.includes("/") ? triggerOf(type) : undefined;
-            if (trigger) wanted.set(rule.id,{key:rule.active + "@" + trigger.extension.version,rule,settings,trigger,type});
+            const trigger = rule.enabled ? triggerOf(type) : undefined;
+            if (trigger) wanted.set(rule.id,{key:rule.active + "@" + (trigger.extension.revision ?? trigger.extension.version),rule,settings,trigger,type});
         }
         for (const [id,{key,abort}] of watchers) if (wanted.get(id)?.key !== key) { abort.abort(); watchers.delete(id); }
         for (const [id,{key,settings,trigger,type}] of wanted) {
@@ -105,7 +112,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             const abort = new AbortController();
             watchers.set(id,{key,abort});
             try {
-                trigger.watch(settings,event => {
+                trigger.watch({...registry.settings(trigger.extension.id),...settings},event => {
                     if (!abort.signal.aborted) try { begin({id:type + ":" + event.id,type,data:event.data as Json},[],id); } catch (error) { report(error); }
                 },abort.signal);
             } catch (error) { report(error); }
@@ -148,12 +155,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     return {
         rules,engine,runs,catalog,publishRules,begin,
         describe: () => ({
-            operations:[...controls,...registry.list("steps").map(s => ({id:s.extension.id + "/" + s.id,title:s.title,effect:s.effect,input:s.input,output:s.output}))],
-            triggers:[...triggers,...registry.list("triggers").map(t => ({id:t.extension.id + "/" + t.id,title:t.title,output:t.output,settings:t.settings.filter(s => s.type !== "secret")}))],
+            operations:[...controls,...registry.list("steps").map(s => ({id:s.id,title:s.title,effect:s.effect,input:s.input,output:s.output}))],
+            triggers:[...triggers,...registry.list("triggers").map(t => ({id:t.id,title:t.title,output:t.output,settings:t.settings.filter(s => s.type !== "secret")}))],
             events:eventTypes,codeError:code.check("export default 1") ?? null,
         }),
         preview(d: Definition, project: string | undefined, event: {type: string; data: Json}, reviewed: string[]) {
-            return preview(d,{id:"preview",at:now(),...event},project,{operation,settings:() => ({}),invalid,code,aborter,now,reviewed:text => reviewed.includes(hash(text))});
+            return preview(d,{id:"preview",at:now(),...event},project,{operation,settings,invalid,code,aborter,now,reviewed:text => reviewed.includes(hash(text))});
         },
         nextDue(rule: Rule) {
             const trigger = activeVersion(rule)?.definition.trigger;
@@ -209,6 +216,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             timer = setInterval(() => { schedules(); engine.tick(); },5000);
             timer.unref();
             runs.trim();
+            // The server may have ended between a run and the note about its extensions.
+            for (const run of runs.list()) if (run.ended) release(run); else hold(run);
             engine.recover();
             watch();
             schedules();

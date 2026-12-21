@@ -17,6 +17,8 @@ export type StepOutcome = {output: unknown} | {wait: Omit<Wait,"id" | "reason"> 
 /** A step of an extension or of CCC itself, as the engine sees it. */
 export interface Operation extends OperationInfo {
     version: string;
+    /** Installed extension that provides it. Built-in steps have no copies. */
+    source?: {extension: string; revision: string};
     preview?(input: unknown, context: StepCall): Promise<unknown>;
     execute(input: unknown, context: StepCall): Promise<StepOutcome>;
     reconcile?(input: unknown, context: StepCall): Promise<StepOutcome | "not-done" | undefined>;
@@ -50,7 +52,8 @@ export interface CodeRunner { run(request: CodeRequest): Promise<Json>; check(so
 export interface EnginePorts {
     runs: RunStore;
     code: CodeRunner;
-    operation(id: string): Operation | undefined;
+    /** `revisions`: copies that a run is bound to. */
+    operation(id: string, revisions?: Record<string,string>): Operation | undefined;
     settings(operation: string): Readonly<Record<string,unknown>>;
     /** Message if the value does not match. */
     invalid(schema: Schema, value: unknown): string | undefined;

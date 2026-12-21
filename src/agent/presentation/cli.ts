@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as pause } from "node:timers/promises";
-import { readDeviceRuntimeProcessStartToken } from "@ccc/device-lab/device-lab-process-identity.js";
+import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { coordinatorFile } from "../../server/adapters/state.js";
 import { isProvider, type Provider } from "../domain/session.js";
@@ -42,7 +42,7 @@ export async function agentCli(args: string[], entry: string) {
     }
     if (action === "open" && (target === "claude" || target === "codex")) {
         const {id, key} = await (await post("open", {provider: target,
-            process: {pid: process.pid, started: readDeviceRuntimeProcessStartToken(process.pid) ?? undefined}})).json() as {id: string; key: string};
+            process: {pid: process.pid, started: readStableProcessStart(process.pid) ?? undefined}})).json() as {id: string; key: string};
         console.error("CCC session " + id + " (bell signals pending inbox)");
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
         let ended = false;

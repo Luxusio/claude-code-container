@@ -40,11 +40,11 @@ beforeEach(() => {
     reconcile = vi.fn<NonNullable<AutomationStep["reconcile"]>>(async (_input,{requestId}) => writes.includes(requestId) ? {output:{url:"found"}} : "not-done");
     const extensions = {...localRegistry()};
     extensions.registerBuiltin("fake","1",{
-        steps:[{id:"write",title:"쓰기",effect:"write",input:{type:"object",properties:{text:{type:"string"}}},output:{type:"object",properties:{url:{type:"string"}}},
+        steps:[{id:"fake/write",title:"쓰기",effect:"write",input:{type:"object",properties:{text:{type:"string"}}},output:{type:"object",properties:{url:{type:"string"}}},
             preview:async input => ({would:input}),execute:(i,c) => write(i,c),reconcile:(i,c) => reconcile(i,c)},
-        {id:"blind",title:"확인 불가",effect:"write",input:{type:"object"},output:{type:"object"},execute:(i,c) => write(i,c)},
-        {id:"read",title:"읽기",effect:"read",input:{type:"object"},output:{type:"object",properties:{n:{type:"integer"}}},preview:async () => ({n:1}),execute:async () => ({output:{n:1}})}],
-        triggers:[{id:"issues",title:"이슈",settings:[{key:"token",title:"",type:"secret"}],output:{type:"object",properties:{key:{type:"string"}}},watch(_s,e,signal) { emit = e; stopped = signal; }}]});
+        {id:"fake/blind",title:"확인 불가",effect:"write",input:{type:"object"},output:{type:"object"},execute:(i,c) => write(i,c)},
+        {id:"fake/read",title:"읽기",effect:"read",input:{type:"object"},output:{type:"object",properties:{n:{type:"integer"}}},preview:async () => ({n:1}),execute:async () => ({output:{n:1}})}],
+        triggers:[{id:"fake/issues",title:"이슈",settings:[{key:"token",title:"",type:"secret"}],output:{type:"object",properties:{key:{type:"string"}}},watch(_s,e,signal) { emit = e; stopped = signal; }}]});
     context = {projects,owner:undefined as never,sessions:{list:async () => ({sessions:[]}),start:vi.fn()} as never,events:createEvents(() => clock,report),operations:undefined as never,
         services:{extensions:extensions as never,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer(_f,handle) { answer = handle; }}},origin:() => "http://127.0.0.1:1",report};
 });
@@ -65,7 +65,7 @@ async function serve() {
 }
 type Server = Awaited<ReturnType<typeof serve>>;
 const step = (id: string, type: string, input: StepDefinition["input"] = {}, more: Partial<StepDefinition> = {}): StepDefinition => ({id,type,input,...more});
-const define = (steps: StepDefinition[], more: Partial<Definition> = {}): Definition => ({trigger:{type:"event",settings:{event:"issue.assigned"}},steps,limit:3,...more});
+const define = (steps: StepDefinition[], more: Partial<Definition> = {}): Definition => ({trigger:{type:"event",settings:{event:"issue.found"}},steps,limit:3,...more});
 function enable(s: Server, d: Definition) {
     const rule = s.rules.create(randomUUID(),{name:"규칙",project,draft:d});
     s.rules.review(rule.id,s.rules.unread(rule,d).map(u => u.hash));
@@ -73,7 +73,7 @@ function enable(s: Server, d: Definition) {
     s.publishRules();
     return rule.id;
 }
-const issue = (key: string) => ({id:"jira:" + key,type:"issue.assigned",project,data:{issue:{key}}});
+const issue = (key: string) => ({id:"jira:" + key,type:"issue.found",project,data:{issue:{key}}});
 async function send(s: Server, key = "A-1") { const {runs:[run]} = await s.receive(issue(key)); await s.engine.idle(); return run; }
 const state = (s: Server, run: string) => status(s.run(run)).status;
 
@@ -247,8 +247,8 @@ it("waits for a session end that happened while no server ran, and does not feed
     context.sessions = {list:async () => ({sessions:[{id,project,state:current,refs:{runtime:"shell",cwdRef:checkout},requestId:"r",exitCode:0}]}),
         start:vi.fn(async () => ({id,project,refs:{cwdRef:checkout}}))} as never;
     const s = await serve();
-    const rule = enable(s,define([step("go","ccc-automation/session-start",{runtime:"shell",environment:"local"}),step("wait","ccc-automation/session-wait",{session:"{{steps.go.session}}"}),step("make","fake/write")]));
-    const loop = enable(s,define([step("go","ccc-automation/session-start",{runtime:"shell",environment:"local"})],{trigger:{type:"event",settings:{event:"session.ended"}}}));
+    const rule = enable(s,define([step("go","session.start",{runtime:"shell",environment:"local"}),step("wait","session.wait",{session:"{{steps.go.session}}"}),step("make","fake/write")]));
+    const loop = enable(s,define([step("go","session.start",{runtime:"shell",environment:"local"})],{trigger:{type:"event",settings:{event:"session.ended"}}}));
     const run = await send(s);
     expect(status(s.run(run))).toMatchObject({status:"event",wait:{key:"session.ended:" + id}});
     s.stop();
@@ -326,10 +326,10 @@ it.skipIf(!codeSupported())("runs code with the same history, permissions and wa
 it("previews without a single write", async () => {
     const s = await serve();
     context.sessions.start = vi.fn();
-    const d = define([step("git","fake/read"),step("make","fake/write",{text:"{{issue.key}}"}),step("go","ccc-automation/session-start",{runtime:"claude",environment:"local",prompt:"/talos:develop {{issue.key}}"}),
-        step("wait","ccc-automation/session-wait",{session:"{{steps.go.session}}"}),step("no","fake/write",{},{when:[{value:"{{steps.git.n}}",is:"equals",to:2}]}),step("code","code",{},{code:"export default async (ccc) => ccc.call('fake/write',{text:'z'})",grants:["fake/write"]})]);
+    const d = define([step("git","fake/read"),step("make","fake/write",{text:"{{issue.key}}"}),step("go","session.start",{runtime:"claude",environment:"local",prompt:"/talos:develop {{issue.key}}"}),
+        step("wait","session.wait",{session:"{{steps.go.session}}"}),step("no","fake/write",{},{when:[{value:"{{steps.git.n}}",is:"equals",to:2}]}),step("code","code",{},{code:"export default async (ccc) => ccc.call('fake/write',{text:'z'})",grants:["fake/write"]})]);
     const before = s.runs.list().length;
-    const show = (reviewed: string[]) => s.preview(d,project,{type:"issue.assigned",data:{issue:{key:"A-9"}}},reviewed);
+    const show = (reviewed: string[]) => s.preview(d,project,{type:"issue.found",data:{issue:{key:"A-9"}}},reviewed);
     const {steps} = await show([]);
     expect(steps.map(x => [x.step,x.state])).toEqual([["git","ready"],["make","ready"],["go","ready"],["wait","later"],["no","skipped"],["code","unavailable"]]);
     expect(steps[2].shows).toMatchObject({folder:join(home,"app"),runtime:"claude",arguments:["/talos:develop A-9"]});
@@ -353,7 +353,7 @@ it.skipIf(process.platform === "win32")("finds a real shell again after its star
         }) as typeof owner.call},entry:"/ccc/index.js",hosted:() => undefined});
         context.sessions = real;
         const s = await serve();
-        enable(s,define([step("go","ccc-automation/session-start",{runtime:"shell",environment:"local"})]));
+        enable(s,define([step("go","session.start",{runtime:"shell",environment:"local"})]));
         const run = await send(s);
         const {sessions} = await real.list(project);
         expect(lose).toBe(false);

@@ -10,8 +10,9 @@ const largest = 262144, maxCalls = 200, maxTries = 3;
 class Suspended extends Error {}
 
 const described = (error: unknown) => {
-    const {code,message} = error as {code?: unknown; message?: unknown};
-    return {code:typeof code === "string" ? code : "failed",message:String(message ?? "알 수 없는 오류").slice(0,1000)};
+    const {code,message,details} = error as {code?: unknown; message?: unknown; details?: unknown};
+    const text = details === undefined ? undefined : JSON.stringify(details);
+    return {...(text && text.length < 4096 ? {details:JSON.parse(text) as Json} : {}),code:typeof code === "string" ? code : "failed",message:String(message ?? "알 수 없는 오류").slice(0,1000)};
 };
 const output = (value: unknown): Json => {
     const text = JSON.stringify(value ?? {});
@@ -53,8 +54,8 @@ export function createEngine(ports: EnginePorts) {
         question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + path,
         choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
     function fail(id: string, path: string, error: unknown, operation: string) {
-        const {code,message} = described(error);
-        const run = change(id,r => [{type:"failed",path,code,message,operation,requestId:r.activities[path]?.requestId ?? ports.uuid(id + "|" + path + "|1")}]);
+        const {code,message,details} = described(error);
+        const run = change(id,r => [{type:"failed",path,code,message,...(details === undefined ? {} : {details}),operation,requestId:r.activities[path]?.requestId ?? ports.uuid(id + "|" + path + "|1")}]);
         ports.raise(run,{key:noticeKey(id,"failed"),id:id + "|failed",kind:"failed",title:run.name,text:message});
     }
     /** Waits for the work, unless the run is cancelled or this server ends. */
@@ -88,7 +89,7 @@ export function createEngine(ports: EnginePorts) {
             const step = run.definition.steps.find(s => s.id === path);
             return settle(id,path,control(a.operation,a.input,{startedAt:a.startedAt,now:ports.now(),answer:a.answer,passed:holds(step?.when ?? [],lookup(run))}) as StepOutcome,"executed");
         }
-        const operation = ports.operation(a.operation);
+        const operation = ports.operation(a.operation,run.revisions);
         if (!operation) {
             const missing = "단계를 제공하던 Extension을 찾을 수 없습니다: " + a.operation;
             return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing),a.operation);
@@ -116,9 +117,14 @@ export function createEngine(ports: EnginePorts) {
             }
             try { return settle(id,path,await interruptible(operation.execute(a.input,call(run,path,operation,a.requestId,signal,a.answer)),signal),"executed"); }
             catch (error) {
-                if (error instanceof Suspended) throw error;
+                // While this server ends, an error may only say that its helpers ended first.
+                if (error instanceof Suspended || closing || signal.aborted) throw new Suspended();
                 // The effect of a write may exist. Look before anything is said or repeated.
-                if (operation.effect === "read") return fail(id,path,error,a.operation);
+                if (operation.effect === "read") {
+                    // Nothing changed outside. Another step may have taken the process of the extension down.
+                    if (["unconfirmed","crashed"].includes(described(error).code) && a.tries < maxTries) { how = "recover"; continue; }
+                    return fail(id,path,error,a.operation);
+                }
                 if (described(error).code !== "unconfirmed") {
                     const found = await reality(a.requestId);
                     return found && found !== "not-done" ? settle(id,path,found,"reconciled") : fail(id,path,error,a.operation);
@@ -129,7 +135,7 @@ export function createEngine(ports: EnginePorts) {
     }
 
     async function begin(run: Run, path: string, operation: string, input: JsonObject, signal: AbortSignal) {
-        const found = isControl(operation) || operation === "code" ? undefined : ports.operation(operation);
+        const found = isControl(operation) || operation === "code" ? undefined : ports.operation(operation,run.revisions);
         const requestId = ports.uuid(run.id + "|" + path + "|1");
         const target = found?.target && await interruptible(found.target(input,call(run,path,found,requestId,signal)),signal).catch(error => {
             if (error instanceof Suspended) throw error;
@@ -139,9 +145,9 @@ export function createEngine(ports: EnginePorts) {
             : [{type:"started",path,operation,requestId,input,...(found ? {operationVersion:found.version} : {}),...(target ? {target} : {})}]);
         if (after.ended || after.paused) throw new Suspended();
     }
-    function checked(operation: string, input: unknown): JsonObject {
+    function checked(run: Run, operation: string, input: unknown): JsonObject {
         if (!isObject(input)) throw new AutomationError("input","입력은 이름과 값의 묶음이어야 합니다.");
-        const info = ports.operation(operation);
+        const info = ports.operation(operation,run.revisions);
         if (!info) throw new AutomationError("step-missing","단계를 찾을 수 없습니다. Extension이 켜져 있는지 확인하세요: " + operation);
         const problem = ports.invalid(info.input,input);
         if (problem) throw new AutomationError("input",problem);
@@ -166,7 +172,7 @@ export function createEngine(ports: EnginePorts) {
                     throw new AutomationError("replay","코드가 이어서 실행할 때 다른 작업을 요청했습니다. 시각이나 난수 대신 ccc.now와 입력만 사용하세요.");
             } else {
                 if (!callable(operation) || !step.grants?.includes(operation)) throw new AutomationError("not-allowed","이 코드에 허용하지 않은 작업입니다: " + operation.slice(0,100));
-                await begin(current,path,operation,checked(operation,input),signal);
+                await begin(current,path,operation,checked(current,operation,input),signal);
             }
             if (current.ended || current.paused || signal.aborted) throw new Suspended();
             if (!known || known.state === "ready") await perform(id,path,known ? "ready" : "first",signal);
@@ -213,7 +219,7 @@ export function createEngine(ports: EnginePorts) {
                 try {
                     if (step.type !== "condition" && step.when && !holds(step.when,lookup(run))) { change(id,() => [{type:"skipped",path:step.id}]); return true; }
                     const input = resolve(step.input,lookup(run)) as JsonObject;
-                    await begin(run,step.id,step.type,step.type === "code" ? input : checked(step.type,input),signal);
+                    await begin(run,step.id,step.type,step.type === "code" ? input : checked(run,step.type,input),signal);
                 } catch (error) {
                     if (error instanceof Suspended) throw error;
                     fail(id,step.id,error,step.type);

@@ -21,7 +21,8 @@ export function sameFolder(a: FolderIdentity, b: FolderIdentity) {
 }
 export function checkoutState(checkout: Checkout, observe: Observe): CheckoutState {
     const current = observe(checkout.path);
-    return !current ? "missing" : sameFolder(current,checkout.identity) ? "ready" : "replaced";
+    // The device number of an external volume changes when it is mounted again.
+    return !current ? "missing" : current.inode === checkout.identity.inode && current.born === checkout.identity.born ? "ready" : "replaced";
 }
 
 export function projectOf(registry: Registry, id: string) {

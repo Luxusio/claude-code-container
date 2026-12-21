@@ -93,7 +93,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
     function trigger(parent: HTMLElement) {
         const {settings} = d.trigger, row = (label: string) => { const r = add(parent,"div","auto-field"); add(r,"span","",label); return add(r,"div"); };
         select(row("시작"),"시작 조건",catalog.triggers.map(t => ({id:t.id,label:t.title})),d.trigger.type,type => {
-            d.trigger = {type,settings:type === "schedule" ? {zone:Intl.DateTimeFormat().resolvedOptions().timeZone,time:"09:00",days:[1,2,3,4,5],missed:"once"} : type === "event" ? {event:"issue.assigned"} : {}};
+            d.trigger = {type,settings:type === "schedule" ? {zone:Intl.DateTimeFormat().resolvedOptions().timeZone,time:"09:00",days:[1,2,3,4,5],missed:"once"} : type === "event" ? {event:"session.ended"} : {}};
             redraw();
         });
         if (d.trigger.type === "event") select(row("이벤트"),"이벤트",catalog.events.map(e => ({id:e.type,label:e.title})),written(settings.event),v => { settings.event = v; redraw(); });

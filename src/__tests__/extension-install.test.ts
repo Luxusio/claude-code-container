@@ -1,0 +1,129 @@
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { decodePackage, encodePackage } from "../extension/adapters/copies.js";
+import { checkRepository } from "../extension/adapters/git-source.js";
+import { compatible, parseManifest, readOperations } from "../extension/domain/index.js";
+import { copySample, manifest, serverWith, until, writeExtension } from "./helpers/extensions.js";
+import { gitServer } from "./helpers/git-http.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+let home: string;
+const cleanup: (() => unknown)[] = [];
+beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("GIT_CONFIG_NOSYSTEM","1"); vi.stubEnv("GIT_CONFIG_GLOBAL",join(home,"gitconfig")); });
+afterEach(async () => {
+    for (const end of cleanup.splice(0)) await end();
+    vi.unstubAllEnvs();
+    rmSync(home,{recursive:true,force:true});
+});
+function server() { const s = serverWith(); cleanup.push(() => s.feature.stop?.()); return s; }
+const code = (v: string) => `export function activate(c) { c.register("queries",{id:"who",run:async () => ${JSON.stringify(v)}}); }`;
+const who = async (s: ReturnType<typeof serverWith>) => (await s.call("extensionQuery",{extension:"test.one",query:"who"})).value;
+async function upload(s: ReturnType<typeof serverWith>, content: string, name = "one.cccext") {
+    const id = randomUUID();
+    for (let i = 0; i * 90000 < content.length; i++) await s.call("extensionUpload",{upload:id,index:i,data:content.slice(i * 90000,(i + 1) * 90000)});
+    return s.call("extensionInstallFile",{upload:id,name});
+}
+
+it("installs from a Git server without running anything of the repository, updates, and returns", async () => {
+    const root = join(home,"repos"), work = join(home,"work"), proof = join(home,"proof");
+    const git = (...args: string[]) => execFileSync("git",["-C",work,"-c","user.name=T","-c","user.email=t@t.test","-c","protocol.file.allow=always",...args],{stdio:"pipe",encoding:"utf8"});
+    // Would run on a checkout: a filter from the user's own settings, and a hook folder.
+    mkdirSync(join(home,"hooks"));
+    for (const hook of ["post-checkout","reference-transaction","post-index-change"]) writeFileSync(join(home,"hooks",hook),"#!/bin/sh\necho hook >> " + proof + "\n",{mode:0o755});
+    mkdirSync(work);
+    git("init","-q","-b","main");
+    writeExtension(work,code("git 1"),{},{".gitattributes":"*.txt filter=run\n","note.txt":"note","package.json":JSON.stringify({scripts:{install:"touch " + proof,postinstall:"touch " + proof}})});
+    git("add","."); git("commit","-qm","one"); git("tag","v1");
+    mkdirSync(root);
+    execFileSync("git",["clone","-q","--bare",work,join(root,"ext.git")],{stdio:"pipe"});
+    writeFileSync(join(home,"gitconfig"),`[core]\n\thooksPath = ${join(home,"hooks")}\n[filter "run"]\n\tsmudge = sh -c 'echo filter >> ${proof}; cat'\n\trequired = true\n`);
+    const http = await gitServer(root);
+    cleanup.push(http.close);
+    const s = server(), url = http.url + "/ext.git", requestId = randomUUID(), before = readdirSync(tmpdir()).filter(n => n.startsWith("ccc-extension-")).length;
+    const first = await s.call("extensionInstallGit",{url,ref:"v1",requestId});
+    expect(first).toMatchObject({status:200});
+    expect(first.extensions[0]).toMatchObject({state:"review",source:{type:"git",url,ref:"v1",commit:git("rev-parse","HEAD").trim()}});
+    const asked = http.requests.length;
+    await s.call("extensionInstallGit",{url,ref:"v1",requestId});
+    expect(http.requests).toHaveLength(asked);
+    await s.call("extensionApprove",{extension:"test.one",revision:first.extensions[0].waiting!.revision,permissions:[]});
+    expect(await who(s)).toBe("git 1");
+    expect(existsSync(proof)).toBe(false);
+    expect(readdirSync(tmpdir()).filter(n => n.startsWith("ccc-extension-")).length).toBe(before);
+
+    // A moved tag is an update the user asked for.
+    writeExtension(work,code("git 2"),{version:"1.1.0"});
+    vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null");
+    git("commit","-qam","two"); git("tag","-f","v1"); git("push","-qf",join(root,"ext.git"),"v1","main");
+    vi.stubEnv("GIT_CONFIG_GLOBAL",join(home,"gitconfig"));
+    await s.call("extensionReload",{extension:"test.one"});
+    expect(await who(s)).toBe("git 2");
+    const old = (await s.find("test.one")).versions.find(v => v.version === "1.0.0")!;
+    await s.call("extensionRestore",{extension:"test.one",revision:old.revision});
+    expect(await who(s)).toBe("git 1");
+
+    vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null");
+    symlinkSync("/etc/hosts",join(work,"link"));
+    git("add","."); git("commit","-qm","link"); git("branch","linked"); git("push","-q",join(root,"ext.git"),"linked");
+    expect(await s.call("extensionInstallGit",{url,ref:"linked",requestId:randomUUID()})).toMatchObject({status:409,code:"package-unsafe"});
+    expect(await s.call("extensionInstallGit",{url,ref:"missing",requestId:randomUUID()})).toMatchObject({status:409,code:"git-failed"});
+    expect(await who(s)).toBe("git 1");
+});
+
+it("installs a package file made on another computer, and refuses damage and unsafe paths", async () => {
+    const s = server();
+    await s.connect(copySample(join(home,"sample")));
+    const [{id,active}] = await s.list();
+    const {content,name} = await s.call("extensionExport",{extension:id,revision:active}) as unknown as {content: string; name: string};
+    expect(name).toBe("example.session-notes-1.0.0.cccext");
+    await s.feature.stop?.();
+
+    const other = temporaryHome();
+    vi.stubEnv("HOME",other);
+    cleanup.push(() => rmSync(other,{recursive:true,force:true}));
+    const t = server();
+    const installed = await upload(t,content,name);
+    expect(installed.extensions[0]).toMatchObject({state:"review",source:{type:"file",name},waiting:{revision:active}});
+    await t.call("extensionApprove",{extension:id,revision:active,permissions:installed.extensions[0].waiting!.permissions});
+    expect(await t.service.get("steps",id + "/sentence")!.preview!({text:"x"},{signal:new AbortController().signal} as never)).toEqual({text:"기록: x"});
+    expect(await t.call("extensionReload",{extension:id})).toMatchObject({status:409,code:"unsupported"});
+
+    const change = (edit: (value: {revision: string; files: {path: string; sha256: string; content: string}[]}) => void) => { const value = JSON.parse(content); edit(value); return JSON.stringify(value); };
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    expect(await upload(t,change(v => { v.files[0].content = Buffer.from("other").toString("base64"); }))).toMatchObject({status:409,code:"integrity"});
+    expect(await upload(t,change(v => { v.files[0].content = Buffer.from("other").toString("base64"); v.files[0].sha256 = sha("other"); }))).toMatchObject({status:409,code:"integrity"});
+    expect(await upload(t,change(v => { v.files.pop(); }))).toMatchObject({status:409,code:"integrity"});
+    for (const path of ["/etc/x","../x","a/../../x","a\\x","C:/x","a//x","./x","nul.js","x.","a\u0000b"])
+        expect(await upload(t,change(v => { v.files[0].path = path; })),path).toMatchObject({status:409,code:"package-unsafe"});
+    expect(await upload(t,"not json")).toMatchObject({status:409,code:"package-invalid"});
+    expect(await t.call("extensionInstallFile",{upload:randomUUID(),name:"x"})).toMatchObject({status:409,code:"upload-incomplete"});
+    // A new package of the same extension is always shown first. The active one keeps running.
+    const files = decodePackage(content).map(f => f.path === "ccc-extension.json" ? {path:f.path,bytes:Buffer.from(Buffer.from(f.bytes).toString().replace("1.0.0","1.1.0"))} : f);
+    expect((await upload(t,encodePackage(files))).extensions[0]).toMatchObject({state:"running",active,waiting:{version:"1.1.0",added:[]}});
+    const folder = join(other,"same");
+    copySample(folder);
+    expect(await t.call("extensionConnect",{path:folder})).toMatchObject({status:409,code:"duplicate"});
+});
+
+it("refuses links, incompatible versions and unclear manifests before running anything", async () => {
+    const s = server(), folder = writeExtension(join(home,"one"),code("a"));
+    symlinkSync("/etc",join(folder,"linked"));
+    expect(await s.call("extensionConnect",{path:folder})).toMatchObject({status:409,code:"package-unsafe"});
+    rmSync(join(folder,"linked"));
+    writeExtension(folder,code("a"),{sdk:"2.0"});
+    expect(await s.call("extensionConnect",{path:folder})).toMatchObject({status:409,code:"incompatible"});
+    expect(await s.list()).toEqual([]);
+    const host = {sdk:"1.4",platform:"linux",queries:readOperations}, parse = (change: object) => () => parseManifest(JSON.stringify(manifest(change)),host);
+    expect([compatible("1.0","1.4"),compatible("1.5","1.4"),compatible("2.0","1.4")]).toEqual([true,false,false]);
+    expect(parse({sdk:"1.4",platforms:["linux"]})()).toMatchObject({id:"test.one"});
+    for (const change of [{platforms:["win32"]},{id:"ccc.git"},{id:"A"},{version:"1"},{main:"../main.mjs"},{main:"main.ts"},{permissions:["root"]},{capabilities:["everything"]},{queries:["sessions.start"]},{extra:1},{manifest:2},{name:" "}])
+        expect(parse(change),JSON.stringify(change)).toThrow();
+    for (const url of ["https://user:pw@example.test/x.git","https://token@example.test/x.git","file:///etc","ext::sh -c id","--upload-pack=x","/tmp/x","https://-oProxy/x","ssh://-oProxyCommand=x/y","git@host:a b"]) expect(() => checkRepository(url),url).toThrow();
+    for (const url of ["https://git.example.test/team/x.git","ssh://git@example.test:22/x","git@example.test:team/x.git"]) expect(() => checkRepository(url)).not.toThrow();
+    for (const ref of ["-x","a..b","a b","--exec=x"]) expect(() => checkRepository("https://a.test/x",ref)).toThrow();
+    await until(async () => (await s.list()).length === 0,"nothing installed");
+});

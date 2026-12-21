@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
-import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
+import { nativeArguments } from "../../agent/adapters/native.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
@@ -18,16 +18,19 @@ export interface StartSession {
     project: string;
     checkout?: string;
     folder?: string;
-    environment: "local" | "docker";
-    runtime: "shell" | Provider;
+    /** Further folders of the project that this session works in. It starts in `checkout`. */
+    checkouts?: string[];
+    /** A name with a slash belongs to an extension. */
+    environment: "local" | "docker" | `${string}/${string}`;
+    runtime: "shell" | Provider | `${string}/${string}`;
     profile?: string;
     parent?: string;
     client: string;
     cols: number;
     rows: number;
     requestId: string;
-    /** First words for an agent. The process receives them as one argument. */
-    prompt?: Prompt;
+    /** First input of Claude or Codex. Set by features of this server, never by the page. Neither stored nor logged. */
+    prompt?: string;
 }
 export interface HostedProject { coordinator: Coordinator; port: number; watch(id: string): void }
 export interface SessionPorts {
@@ -38,6 +41,8 @@ export interface SessionPorts {
     hosted(project: string): HostedProject | undefined;
     container?: (root: string, cwd: string, profile?: string) => PreparedDocker;
     claim?: typeof claimContainer;
+    /** Command of a runtime or environment that an extension adds. `failed` is called if no session came out of it. */
+    extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}): Promise<{command: Command; failed(): void}>;
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
 }
@@ -49,20 +54,24 @@ export function profileId(value = process.env.CCC_PROFILE || "default") {
 }
 
 /** Turns the choice of environment and runtime into one command. Decides nothing about accounts. */
-export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: Prompt; entry: string}): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,entry} = request;
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; folders?: string[]; entry: string}): Command {
+    const {environment,provider,cwd,profile,port,key,task,prompt,folders = [],entry} = request;
+    if (prompt !== undefined && (provider === "antigravity" || !prompt.trim() || prompt.startsWith("-"))) throw new ServerError("unsupported","This CLI cannot start with this input.");
+    const first = prompt === undefined ? [] : [prompt];
+    // A container sees only the folder it was created with.
+    if (environment !== "local" && folders.length) throw new ServerError("unsupported","Agents in Docker can use one folder of the project. Select Local, or start one session per folder.");
     const env = terminalEnvironment(cwd);
-    const mode = task === undefined && prompt?.mode !== "job" ? "pty" as const : "pipe" as const;
+    const mode = task === undefined ? "pty" as const : "pipe" as const;
     if (environment === "local") {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
-        const [name,...args] = nativeArguments(provider,url,task,prompt);
-        return {file:executable(name,env),args,cwd,mode,env:{...env,...agentIdentity(key,url)}};
+        const [name,...args] = nativeArguments(provider,url,task,folders);
+        return {file:executable(name,env),args:[...args,...first],cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
     if (profile === "default") delete env.CCC_PROFILE; else env.CCC_PROFILE = profile;
-    const command = containerAgent(entry,provider,port,key,task,prompt);
-    return {...command,cwd,mode,env:{...env,...command.env}};
+    const command = containerAgent(entry,provider,port,key,task);
+    return {...command,args:[...command.args,...first],cwd,mode,env:{...env,...command.env}};
 }
 
 export function createSessions(ports: SessionPorts) {
@@ -89,34 +98,47 @@ export function createSessions(ports: SessionPorts) {
                 agent:links.get(a.id)})),
         ]};
     }
+    /** Keeps other ccc commands from stopping the container under a web shell. */
+    async function protect(session: OwnerReplies["start"]) {
+        if (session.refs.environment !== "docker" || session.refs.runtime !== "shell" || session.state !== "running") return;
+        const {profile} = session.refs;
+        await (ports.claim ?? claimContainer)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id);
+    }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
-        const {prompt} = request;
-        if (prompt && (!isProvider(request.runtime) || request.runtime === "antigravity" && prompt.mode === "terminal"))
-            throw new ServerError("unsupported","This runtime cannot be opened with a first message.");
-        if (prompt && (!prompt.text.trim() || prompt.text.startsWith("-") || prompt.text.length > 32768 || prompt.text.includes("\0")))
-            throw new ServerError("invalid","The first message is empty, too long or looks like an option.");
         const profile = profileId(request.profile);
         const {environment,runtime,parent,client,requestId} = request;
         if (parent && !(await list(project.id)).sessions.some(s => s.id === parent)) throw new ServerError("invalid","The parent session is not in this project.");
-        const refs = {checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime,...(parent ? {parent} : {})};
+        const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
+        if (others.length && runtime === "shell" && environment === "docker") throw new ServerError("unsupported","A Docker shell can use one folder of the project.");
+        const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),environment,profile,runtime,...(parent ? {parent} : {})};
         const start = (id: string, command: Command) => owner.call("start",{project:project.id,client,id,requestId,
-            size:{cols:request.cols,rows:request.rows},label:labels[runtime],refs,command},true);
+            size:{cols:request.cols,rows:request.rows},label:labels[runtime as keyof typeof labels] ?? "Extension",refs,command},true);
 
+        if (runtime.includes("/") || environment.includes("/")) {
+            // Agents exchange messages over a link that only the built-in environments provide.
+            if (isProvider(runtime) || environment === "docker" || !ports.extended) throw new ServerError("unsupported","This runtime cannot run in this environment.");
+            if (others.length || request.prompt !== undefined) throw new ServerError("unsupported","This runtime takes one folder and no first input.");
+            const id = randomUUID();
+            const {command,failed} = await ports.extended({session:id,project:project.id,checkout:checkout.id,path:cwd,environment,runtime});
+            try { return await start(id,command); }
+            catch (error) { if (!(error instanceof TerminalError && error.code === "unconfirmed")) failed(); throw error; }
+        }
         if (!isProvider(runtime)) {
+            if (request.prompt !== undefined) throw new ServerError("unsupported","A shell takes no first input.");
             if (environment === "local") return start(randomUUID(),localShell(cwd));
             const id = randomUUID(), named = profile === "default" ? undefined : profile;
             const env = terminalEnvironment(checkout.path);
             const session = await start(id,{...dockerTerminal((ports.container ?? preparedContainer)(checkout.path,cwd,named),id,env),cwd:checkout.path,mode:"pty"} as Command);
-            await (ports.claim ?? claimContainer)(checkout.path,named,session.pid);
+            await protect(session);
             return session;
         }
         const host = ports.hosted(project.id);
         if (!host) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
         const {id,key} = host.coordinator.open(runtime,parent);
         try {
-            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,prompt,entry:ports.entry}));
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,folders:others.map(o => o.cwd),...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             host.watch(id);
             return session;
         } catch (error) {
@@ -137,8 +159,10 @@ export function createSessions(ports: SessionPorts) {
                 const earlier = (await terminals(request.project)).find(s => s.requestId === request.requestId);
                 if (!earlier) { const session = await open(request); ports.started?.(session); return session; }
                 const r = earlier.refs;
-                if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent
+                if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== profileId(request.profile) || r.folder !== request.folder
+                    || (request.checkouts ?? []).some(c => !r.checkouts.includes(c))
                     || (request.checkout !== undefined && r.cwdRef !== request.checkout)) throw new TerminalError("conflict","This request ID already started a different session.");
+                await protect(earlier);
                 return earlier;
             })().finally(() => pending.delete(JSON.stringify(choice)));
             pending.set(JSON.stringify(choice),task);

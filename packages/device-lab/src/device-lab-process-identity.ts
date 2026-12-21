@@ -7,6 +7,10 @@ export type DeviceRuntimeProcessIdentity = {
     pid: number;
     startToken: string;
     commandHash: string;
+    /** Only in what a process records about itself: the same facts in a fixed locale and
+     *  time zone. `ps` words the other two in those of its caller, so a live process
+     *  looked like a different one to a caller with other settings. */
+    stable?: string;
 };
 
 export type DeviceRuntimeProcessObservation = {
@@ -157,6 +161,29 @@ async function windowsProcessIdentityAsync(pid: number, remainingMs?: () => numb
     return output ? parseWindowsProcessIdentity(pid, output) : null;
 }
 
+const stablePsEnvironment = { LC_ALL: "C", TZ: "UTC" };
+
+function stableProcessFacts(pid: number, timeout: number): string | undefined {
+    if (process.platform !== "darwin" || timeout < 1) return undefined;
+    const result = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="], { ...identityProbeOptions(timeout), env: stablePsEnvironment });
+    const facts = result.status === 0 ? result.stdout?.trim() : "";
+    return facts ? createHash("sha256").update(facts).digest("hex") : undefined;
+}
+
+let ownFacts: string | undefined;
+function withOwnFacts(identity: DeviceRuntimeProcessIdentity | null): DeviceRuntimeProcessIdentity | null {
+    if (!identity || identity.pid !== process.pid) return identity;
+    ownFacts ??= stableProcessFacts(process.pid, 5000);
+    return ownFacts ? { ...identity, stable: ownFacts } : identity;
+}
+
+/** Second look before a recorded process is taken for a different one. */
+export function sameProcessInAnyLocale(expected: unknown, pid: unknown, remainingMs?: () => number): boolean {
+    const record = expected as Partial<DeviceRuntimeProcessIdentity> | null;
+    return validPid(pid) && record?.pid === pid && typeof record.stable === "string"
+        && record.stable === stableProcessFacts(pid, processIdentityProbeTimeoutMs(remainingMs));
+}
+
 function psProcessIdentity(pid: number, platform: NodeJS.Platform, remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
     const executable = psExecutable(platform);
     const timeout = processIdentityProbeTimeoutMs(remainingMs);
@@ -205,7 +232,7 @@ function readNativeDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessId
 
 export function readDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessIdentityOptions = {}): DeviceRuntimeProcessIdentity | null {
     const current = readNativeDeviceRuntimeProcessIdentity(pid, options);
-    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? current : null;
+    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? withOwnFacts(current) : null;
 }
 
 async function readNativeDeviceRuntimeProcessIdentityAsync(pid: number, options: ProcessIdentityAsyncOptions): Promise<DeviceRuntimeProcessIdentity | null> {
@@ -218,7 +245,7 @@ async function readNativeDeviceRuntimeProcessIdentityAsync(pid: number, options:
 export async function readDeviceRuntimeProcessIdentityAsync(pid: unknown, options: ProcessIdentityAsyncOptions = {}): Promise<DeviceRuntimeProcessIdentity | null> {
     if (!validPid(pid) || !processIdentityProbeTimeoutMs(options.remainingMs)) return null;
     const current = await (options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentityAsync(value, options)))(pid);
-    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? current : null;
+    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? withOwnFacts(current) : null;
 }
 
 export function deviceRuntimeProcessIdentityMatches(expected: unknown, current: unknown): boolean {
@@ -266,7 +293,7 @@ function classifyCurrentIdentity(
 ): DeviceRuntimeProcessObservation | null {
     const hasTime = processIdentityProbeTimeoutMs(remainingMs) > 0;
     if (current) {
-        const matches = deviceRuntimeProcessIdentityMatches(expected, current);
+        const matches = deviceRuntimeProcessIdentityMatches(expected, current) || hasTime && sameProcessInAnyLocale(expected, current.pid, remainingMs);
         if (matches && !hasTime) return { status: "unavailable", current: null, liveness: "unknown" };
         return {
             status: matches ? "match" : "mismatch",
@@ -292,7 +319,7 @@ export async function inspectDeviceRuntimeProcessIdentityAsync(
     if (!validPid(pid) || !processIdentityProbeTimeoutMs(options.remainingMs)) return { status: "unavailable", current: null, liveness: "unknown" };
     const expectedRecord = expected as Partial<DeviceRuntimeProcessIdentity> | null;
     const saved = expectedRecord && typeof expectedRecord === "object" && !Array.isArray(expectedRecord)
-        ? { pid: expectedRecord.pid, startToken: expectedRecord.startToken, commandHash: expectedRecord.commandHash } : expected;
+        ? { pid: expectedRecord.pid, startToken: expectedRecord.startToken, commandHash: expectedRecord.commandHash, stable: expectedRecord.stable } : expected;
     const readIdentity = options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentityAsync(value, options));
     const current = await readIdentity(pid);
     const observation = classifyCurrentIdentity(saved, current, options.remainingMs);
@@ -363,4 +390,12 @@ export async function signalDeviceRuntimeProcessAsync(runtime: unknown, signal: 
     const observation = await inspectDeviceRuntimeProcessIdentityAsync(processIdentity, pid, options);
     // No yield between the final allowance check and the caller's authority-checking kill.
     return signalObservedRuntimeProcess(pid, signal, observation, options);
+}
+
+/** Start time of a process, the same for every caller. For values that this version alone writes. */
+export function readStableProcessStart(pid: number): string | null {
+    if (process.platform !== "darwin") return readDeviceRuntimeProcessStartToken(pid);
+    const result = spawnSync("/bin/ps", psArgs(pid, "lstart="), { ...identityProbeOptions(5000), env: stablePsEnvironment });
+    const value = result.status === 0 ? result.stdout?.trim() : "";
+    return value ? `utc:${value}` : null;
 }

@@ -47,7 +47,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             cancelled = true;
             void ready.then(async () => {
                 await owner.call("claim",{project,id,client});
-                await owner.call("stop",{project,id,client,settle:true});
+                await owner.call("stop",{project,id,client});
             }).catch(() => { /* `ended` reports what really happened. */ });
         }};
     }

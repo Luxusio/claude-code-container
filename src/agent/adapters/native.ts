@@ -17,28 +17,26 @@ const hookIdentity = JSON.stringify({
 });
 const trust = "sha256:" + createHash("sha256").update(hookIdentity).digest("hex");
 
-/** Text of the user's own rule. `terminal` opens the usual screen with it, `job` ends with the answer. */
-export interface Prompt { text: string; mode: "terminal" | "job" }
-
-export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt) {
-    const prompt = given?.text ?? (task && "Delegated task:\n" + task);
-    const job = prompt !== undefined && prompt !== "" && given?.mode !== "terminal";
-    const opening = prompt && !job ? [prompt] : [];
+/** `folders`: further folders the CLI may use besides the one it starts in. */
+export function nativeArguments(provider: Provider, url: string, task?: string, folders: string[] = []) {
+    // `=` keeps the option of Claude from also taking the arguments that follow.
+    const more = folders.map(folder => "--add-dir=" + folder);
+    const prompt = task && "Delegated task:\n" + task;
     if (provider === "claude") {
         const server = {type: "http", url: url + "/mcp", headers: {Authorization: "Bearer ${CCC_AGENT_KEY}"}};
         const settings = {hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: hook}]}]}};
-        return ["claude", "--mcp-config", JSON.stringify({mcpServers: {ccc_agent: server}}),
-            "--settings", JSON.stringify(settings), ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
+        return ["claude", ...more, "--mcp-config", JSON.stringify({mcpServers: {ccc_agent: server}}),
+            "--settings", JSON.stringify(settings), ...(prompt ? ["-p", "--output-format", "json", prompt] : [])];
     }
     if (provider === "codex") {
-        return ["codex", ...(job ? ["exec", "--json"] : []),
+        return ["codex", ...(prompt ? ["exec", "--json"] : []), ...more,
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
             "-c", 'hooks.UserPromptSubmit=[{hooks=[{type="command",command=' + JSON.stringify(hook) + '}]}]',
             "-c", 'hooks.state={"/<session-flags>/config.toml:user_prompt_submit:0:0"={trusted_hash="' + trust + '"}}',
             ...(prompt ? [prompt] : [])];
     }
-    return ["agy", ...(job ? ["--output-format", "json", "-p", prompt] : [])];
+    return ["agy", ...more, ...(prompt ? ["--output-format", "json", "-p", prompt] : [])];
 }
 
 export function finalText(provider: Provider, stdout: string): string | undefined {

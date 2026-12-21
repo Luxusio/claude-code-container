@@ -17,6 +17,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | What is stored? | A list of facts in `~/.ccc/server/automation-runs/<run>.json`: intent before a step, result after it. State is computed from it. |
 | Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. |
 | Failed step? | The run stops there. Retrying creates a new request ID, after `reconcile` looked for a late result of the old one. |
+| Extension updated meanwhile? | A run notes the copy of each extension it uses and holds it until it ends. |
 | Limit of open runs? | Counted under a lock per rule. Waiting and paused runs keep their place, failed ones give it up. Oldest first. |
 
 A rule never reacts to the end of a session that it, or a rule before it in the same chain, started.
@@ -43,4 +44,4 @@ This is not a virtual machine:
 
 ## Tests
 
-`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` and `scripts/real-tests/automation-panel.cjs`.
+`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` and `scripts/real-tests/automation-panel.cjs`. The part `services` of the first one uses the real extension host, repositories and integrations.

@@ -1,0 +1,108 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { IntegrationError, type Connection } from "../domain/index.js";
+
+const loopback = new Set(["127.0.0.1","[::1]","localhost"]);
+/** The only addresses a token is ever sent to. */
+export function serviceAddress(value: string) {
+    let url: URL;
+    try { url = new URL(value.trim()); }
+    catch { throw new IntegrationError("invalid","https://로 시작하는 주소를 입력하세요."); }
+    if (url.username || url.password || url.search || url.hash) throw new IntegrationError("invalid","주소에 로그인 정보나 매개변수를 넣지 마세요.");
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback.has(url.hostname))) throw new IntegrationError("invalid","https 주소만 사용할 수 있습니다.");
+    return url.origin + url.pathname.replace(/\/+$/,"");
+}
+
+export interface Call {
+    /** Fixed path of the service API. Values from outside belong in `segments` or `query`. */
+    path: string;
+    segments?: string[];
+    query?: Record<string,string | undefined>;
+    body?: unknown;
+    /** A lost answer to a write is `unconfirmed`. */
+    write?: boolean;
+    signal?: AbortSignal;
+}
+export interface HttpOptions { timeoutMs?: number; now?: () => number; shortWaitMs?: number }
+const maxBytes = 8 * 1024 * 1024;
+
+/** Untrusted text for display: no control or direction characters, limited length. */
+export const plain = (value: unknown, length = 500) => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim().slice(0,length);
+
+function retryTime(headers: Headers, now: number) {
+    const after = headers.get("retry-after");
+    if (after && /^\d+$/.test(after.trim())) return now + Number(after) * 1000;
+    const date = after ? Date.parse(after) : NaN;
+    if (!Number.isNaN(date)) return date;
+    const reset = headers.get("x-ratelimit-reset") ?? headers.get("ratelimit-reset");
+    if (reset && /^\d+$/.test(reset)) return Number(reset) * 1000;
+}
+async function text(response: Response) {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+        size += (chunk as Uint8Array).length;
+        if (size > maxBytes) throw new IntegrationError("refused","응답이 너무 큽니다.");
+        chunks.push(chunk as Uint8Array);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+}
+/** Why the service refused. Shown as text, for example an error in a JQL query. */
+function reason(body: string) {
+    try {
+        const value = JSON.parse(body) as {message?: unknown; errorMessages?: unknown; errors?: unknown};
+        const parts = [value.errorMessages,value.message].flat().concat(Array.isArray(value.errors) ? value.errors.map(e => (e as {message?: unknown})?.message) : []);
+        return plain(parts.filter(p => typeof p === "string").join(" "),300);
+    } catch { return ""; }
+}
+
+/** Requests to one configured service. Errors never contain the address, headers or token. */
+export function httpClient(connection: Connection, api: string, headers: () => Record<string,string>, options: HttpOptions = {}) {
+    const {timeoutMs = 15000,now = Date.now,shortWaitMs = 5000} = options;
+    const root = serviceAddress(api);
+    let blockedUntil = 0;
+    async function once(call: Call): Promise<{value: unknown; headers: Headers}> {
+        const {path,segments = [],query = {},body,write,signal} = call;
+        if (segments.some(s => !s || s === "." || s === "..")) throw new IntegrationError("invalid","잘못된 이름입니다.");
+        const url = new URL(root + path.replace(/\{(\d)\}/g,(_all,n: string) => encodeURIComponent(segments[Number(n)])));
+        if (url.href !== root && !url.href.startsWith(root + "/")) throw new IntegrationError("invalid","설정한 주소 밖으로 요청할 수 없습니다.");
+        for (const [name,value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(name,value);
+        if (blockedUntil > now()) throw limited(blockedUntil);
+        const authorization = headers();
+        const timeout = AbortSignal.timeout(timeoutMs);
+        let response: Response, content: string;
+        try {
+            response = await fetch(url,{method:body === undefined ? "GET" : "POST",redirect:"manual",signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
+                headers:{Accept:"application/json","User-Agent":"ccc",...(body === undefined ? {} : {"Content-Type":"application/json"}),...authorization},
+                ...(body === undefined ? {} : {body:JSON.stringify(body)})});
+            content = await text(response);
+        } catch (error) {
+            if (error instanceof IntegrationError && !write) throw error;
+            if (write) throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
+            throw new IntegrationError("unreachable",timeout.aborted ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다.");
+        }
+        const {status} = response;
+        if (status >= 300 && status < 400) throw new IntegrationError("redirected",connection.name + "이 다른 주소로 이동시킵니다. 연결 주소를 확인하세요.");
+        if (status === 429 || (status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")))) {
+            blockedUntil = Math.min(Math.max(retryTime(response.headers,now()) ?? now() + 60000,now()),now() + 6 * 3600000);
+            throw limited(blockedUntil);
+        }
+        if (status === 401 || status === 403) throw new IntegrationError("login",connection.name + "의 토큰이 거부되었습니다. 토큰과 권한을 확인하세요.");
+        if (status === 404) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
+        if (status >= 500) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError("unreachable",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
+        if (!response.ok) throw new IntegrationError(status === 409 || status === 422 ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
+        try { return {value:JSON.parse(content) as unknown,headers:response.headers}; }
+        catch { throw write ? new IntegrationError("unconfirmed","응답을 읽지 못해 결과를 알 수 없습니다.") : new IntegrationError("refused",connection.name + "의 응답을 읽을 수 없습니다. 주소를 확인하세요."); }
+    }
+    const limited = (until: number) => new IntegrationError("limited",connection.name + "의 요청 한도에 도달했습니다. " + new Date(until).toLocaleTimeString("ko-KR",{hour12:false}) + " 이후 다시 시도하세요.",until);
+    return async (call: Call) => {
+        for (let attempt = 0;; attempt++) try { return await once(call); }
+        catch (error) {
+            // A short pause that the service asked for. A 429 means that nothing was done, so a write may repeat too.
+            const pause = error instanceof IntegrationError && error.code === "limited" ? error.retryAt! - now() : Infinity;
+            if (attempt >= 2 || pause > shortWaitMs) throw error;
+            await delay(Math.max(pause,0) + 20,undefined,call.signal ? {signal:call.signal} : {});
+        }
+    };
+}
+export type Http = ReturnType<typeof httpClient>;

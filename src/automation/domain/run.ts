@@ -17,14 +17,14 @@ export interface RunEvent { id: string; type: string; at: number; data: Json }
 
 /** What is stored. The state of a run is only ever computed from this list. */
 export type Fact = {at: number} & (
-    | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]}
+    | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]; revisions?: Record<string,string>}
     | {type: "admitted"}
     /** Stored before the step does anything. */
     | {type: "started"; path: string; operation: string; operationVersion?: string; requestId: string; input: JsonObject; target?: Target}
     | {type: "again"; path: string}
     | {type: "finished"; path: string; output: Json; how: "executed" | "reconciled" | "confirmed"; stop?: string}
     | {type: "skipped"; path: string}
-    | {type: "failed"; path: string; code: string; message: string; operation: string; requestId: string}
+    | {type: "failed"; path: string; code: string; message: string; details?: Json; operation: string; requestId: string}
     | {type: "waiting"; path: string; wait: Wait}
     | {type: "raised"; wait: string}
     | {type: "answered"; path: string; wait: string; choice?: string; text?: string}
@@ -64,7 +64,7 @@ export interface Activity {
     answer?: Answer;
     output?: Json;
     how?: "executed" | "reconciled" | "confirmed";
-    error?: {code: string; message: string};
+    error?: {code: string; message: string; details?: Json};
 }
 export interface Run {
     id: string;
@@ -76,6 +76,8 @@ export interface Run {
     definition: Definition;
     /** Rules whose sessions led to this event, so that rules cannot start each other forever. */
     chain: string[];
+    /** Exact copy of each extension whose steps this run uses, also after an update. */
+    revisions: Record<string,string>;
     createdAt: number;
     admitted: boolean;
     paused: boolean;
@@ -88,8 +90,8 @@ export interface Run {
 export function fold(id: string, facts: Fact[]): Run {
     const first = facts[0];
     if (first?.type !== "created") throw new Error("Damaged run: " + id);
-    const {rule,name,version,project,event,definition,chain} = first;
-    const run: Run = {id,rule,name,version,project,event,definition,chain,createdAt:first.at,admitted:false,paused:false,retried:false,activities:{}};
+    const {rule,name,version,project,event,definition,chain,revisions = {}} = first;
+    const run: Run = {id,rule,name,version,project,event,definition,chain,revisions,createdAt:first.at,admitted:false,paused:false,retried:false,activities:{}};
     for (const fact of facts.slice(1)) apply(run,fact);
     return run;
 }
@@ -114,12 +116,14 @@ function apply(run: Run, fact: Fact) {
         case "skipped":
             run.activities[fact.path] = {path:fact.path,operation:"",requestId:"",group:1,input:{},state:"skipped",startedAt:fact.at,attempts:[],tries:0,waits:0};
             return;
-        case "failed":
+        case "failed": {
+            const error = {code:fact.code,message:fact.message,...(fact.details === undefined ? {} : {details:fact.details})};
             // A step whose input could not be prepared fails without ever having started.
             if (!a) run.activities[fact.path] = {path:fact.path,operation:fact.operation,requestId:fact.requestId,group:1,input:{},unprepared:true,state:"failed",startedAt:fact.at,
-                attempts:[{at:fact.at,endedAt:fact.at,result:"failed",message:fact.message}],tries:1,waits:0,error:{code:fact.code,message:fact.message}};
-            else { a.state = "failed"; a.error = {code:fact.code,message:fact.message}; close("failed",fact.message); }
+                attempts:[{at:fact.at,endedAt:fact.at,result:"failed",message:fact.message}],tries:1,waits:0,error};
+            else { a.state = "failed"; a.error = error; close("failed",fact.message); }
             return;
+        }
     }
     if (!a) return;
     switch (fact.type) {

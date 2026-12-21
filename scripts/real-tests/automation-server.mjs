@@ -1,5 +1,5 @@
 // Automations on real servers, processes, shells and files from a built checkout, in temporary HOMEs.
-// Stand-ins: the provider CLI on PATH, and in `processes` the server around the engine and one outside service (a file).
+// `services` uses the real extension host, repositories and integrations. Stand-ins: Jira and GitLab, the provider CLI on PATH, and in `processes` the server around the engine and one outside service (a file).
 //   node scripts/real-tests/automation-server.mjs
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
@@ -9,6 +9,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gitlab, jira } from "./integration-standins.mjs";
 
 const self = fileURLToPath(import.meta.url), dist = join(self,"../../../dist");
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -34,8 +35,8 @@ async function worker(folder, at, command, argument) {
     const execute = async (input,{requestId}) => { appendFileSync(file,requestId + "\n"); if (input.hang && command === "crash") await new Promise(() => {}); return {output:{}}; };
     const extensions = localRegistry();
     extensions.registerBuiltin("fake","1",{steps:[
-        {id:"write",title:"",effect:"write",input:{type:"object"},output:{type:"object"},execute,reconcile:async (_i,{requestId}) => lines().includes(requestId) ? {output:{found:true}} : "not-done"},
-        {id:"blind",title:"",effect:"write",input:{type:"object"},output:{type:"object"},execute}]});
+        {id:"fake/write",title:"",effect:"write",input:{type:"object"},output:{type:"object"},execute,reconcile:async (_i,{requestId}) => lines().includes(requestId) ? {output:{found:true}} : "not-done"},
+        {id:"fake/blind",title:"",effect:"write",input:{type:"object"},output:{type:"object"},execute}]});
     const s = createAutomations({projects,sessions:{list:async () => ({sessions:[]})},events:createEvents(Date.now,report),services:{extensions},origin:() => "",report});
     if (command === "rule") {
         const {id,revision} = s.rules.create(stableUuid("r" + argument),{name:argument,project:project.id,draft:{trigger:{type:"event",settings:{event:argument}},limit:20,
@@ -83,7 +84,7 @@ async function sandbox(name, run) {
         for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
         const pid = owner();
         if (pid && alive(pid)) { process.kill(pid,"SIGTERM"); await until(() => !alive(pid),"owner exit").catch(() => process.kill(pid,"SIGKILL")); }
-        rmSync(home,{recursive:true,force:true});
+        rmSync(home,{recursive:true,force:true,maxRetries:10,retryDelay:200});
     }
 }
 async function enable(server, project, name, draft) {
@@ -93,7 +94,11 @@ async function enable(server, project, name, draft) {
     return server.api("automationActivate",{rule:rule.id,revision:rule.revision});
 }
 const hook = (server, rule, delivery, body, headers) => fetch(server.origin + "/hooks/automation/" + rule,{method:"POST",body,headers:{"X-CCC-Delivery":delivery,...headers}});
-const settled = (server, run, wanted) => until(async () => { const value = await server.api("automationRun",{run}); return wanted.includes(value.status) && value; },"run state " + wanted);
+async function settled(server, run, wanted) {
+    let value;
+    return until(async () => { value = await server.api("automationRun",{run}); return wanted.includes(value.status) && value; },"run state " + wanted)
+        .catch(error => { throw new Error(error.message + " " + JSON.stringify([value.status,value.wait,value.steps.map(s => [s.id,s.activity?.state,s.activity?.error])])); });
+}
 
 const processes = () => sandbox("two processes, the same events at the same moment; killed during a write",async ({home,root,start}) => {
     const work = async (...args) => { const child = start(self,"worker",root,...args.map(String)); return {child,done:once(child,"exit").then(([code]) => { assert.equal(code,0,child.text); assert(!child.text.includes("REPORT"),child.text); return child.text; })}; };
@@ -128,7 +133,7 @@ const processes = () => sandbox("two processes, the same events at the same mome
 const crashes = () => sandbox("kill -9 of the server before, during and after a session start",async ({home,serve}) => {
     let server = await serve();
     const project = (await server.api("projectList")).projects[0].id;
-    const rule = await enable(server,project,"세션",{trigger:{type:"webhook",settings:{}},limit:3,steps:[step("go","ccc-automation/session-start",{runtime:"shell",environment:"local"}),step("note","transform",{id:"{{steps.go.session}}"})]});
+    const rule = await enable(server,project,"세션",{trigger:{type:"webhook",settings:{}},limit:3,steps:[step("go","session.start",{runtime:"shell",environment:"local"}),step("note","transform",{id:"{{steps.go.session}}"})]});
     const {secret} = await server.api("automationWebhook",{rule:rule.id});
     const client = randomUUID(), auth = {Authorization:"Bearer " + secret}, seen = [];
     const runFile = () => readdirSync(join(home,".ccc/server/automation-runs")).filter(f => /^[a-f0-9-]{36}\.json$/.test(f));
@@ -162,13 +167,13 @@ const crashes = () => sandbox("kill -9 of the server before, during and after a 
 
 const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt as one argument, preview, hostile code",async ({home,bin,root,serve}) => {
     const cli = join(bin,"claude");
-    writeFileSync(cli,"#!" + process.execPath + `\nrequire("node:fs").appendFileSync(process.env.HOME+"/argv",JSON.stringify(process.argv.slice(-3))+"\\n");console.log(JSON.stringify({type:"result",result:"끝"}));`);
+    writeFileSync(cli,"#!" + process.execPath + `\nrequire("node:fs").appendFileSync(process.env.HOME+"/argv",JSON.stringify(process.argv.slice(-1))+"\\n")`);
     chmodSync(cli,0o755);
     let server = await serve();
     const project = (await server.api("projectList")).projects[0].id;
     const rule = await enable(server,project,"질문",{trigger:{type:"webhook",settings:{}},limit:3,steps:[
-        step("ask","ask",{question:"{{issue.key}} 시작?"}),step("go","ccc-automation/session-start",{runtime:"claude",environment:"local",mode:"job",prompt:"/talos:develop {{issue.key}}"}),step("end","ccc-automation/session-wait",{session:"{{steps.go.session}}"}),
-        step("text","ccc-automation/session-start",{runtime:"claude",environment:"local",mode:"job",prompt:"정리: {{issue.title}}"})]});
+        step("ask","ask",{question:"{{issue.key}} 시작?"}),step("go","session.start",{runtime:"claude",environment:"local",prompt:"/talos:develop {{issue.key}}"}),step("end","session.wait",{session:"{{steps.go.session}}"}),
+        step("text","session.start",{runtime:"claude",environment:"local",prompt:"정리: {{issue.title}}"})]});
     const {secret,url} = await server.api("automationWebhook",{rule:rule.id});
     assert.equal(url,server.origin + "/hooks/automation/" + rule.id);
     const title = '$(touch pwned) `touch pwned` "; touch pwned #', body = key => JSON.stringify({issue:{key,title}});
@@ -199,8 +204,8 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
     assert.deepEqual(replies.map(r => r.value.result).sort(),["accepted","repeated","repeated"]);
     await settled(server,responses[0],["done"]);
     await until(async () => (await states()).join() === "done,answer,answer,answer","the fourth run takes the free place");
-    const argv = await until(() => { const l = existsSync(join(home,"argv")) ? readFileSync(join(home,"argv"),"utf8").trim().split("\n") : []; return l.length === 2 && l.map(JSON.parse); },"two jobs");
-    assert.deepEqual(argv,[["--output-format","json","/talos:develop K-1"],["--output-format","json","정리: " + title]]);
+    const argv = await until(() => { const l = existsSync(join(home,"argv")) ? readFileSync(join(home,"argv"),"utf8").trim().split("\n") : []; return l.length === 2 && l.map(JSON.parse); },"two sessions");
+    assert.deepEqual(argv,[["/talos:develop K-1"],["정리: " + title]]);
     assert(!existsSync(join(root,"pwned")) && !existsSync(join(home,"pwned")));
 
     // Preview: count everything it could have changed.
@@ -236,8 +241,123 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
     for (const file of stored) assert.equal(statSync(file).mode & 0o077,0,file);
 });
 
+const services = () => sandbox("with the real extension host, repositories, issue trigger and merge requests",async ({home,bin,root,env,serve}) => {
+    const token = "tok-" + randomUUID(), tracker = await jira(token,[1,2].map(n => ({key:"AB-" + n,title:"이슈 " + n,versions:["TMF 5.1"],cycle:"정기"}))), lab = await gitlab(token);
+    try {
+        Object.assign(env,{GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"});
+        const git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8"}).trim();
+        git("init","-q","-b","develop"); git("commit","-q","--allow-empty","-m","first");
+        writeFileSync(join(bin,"claude"),"#!/bin/sh\nfor last; do :; done\nprintf '%s|%s\\n' \"$PWD\" \"$last\" >> \"$HOME/argv\"\nexec /bin/cat\n",{mode:0o755});
+        const source = join(home,"publish"), file = join(home,"published");
+        mkdirSync(source);
+        // Its outside service is a file. `crash` ends the process after the write, before the answer.
+        const release = version => {
+            writeFileSync(join(source,"main.mjs"),`import { appendFileSync, existsSync, readFileSync } from "node:fs";
+const file = ${JSON.stringify(file)};
+export function activate(c) {
+  c.register("steps",{id:"write",title:"쓰기",effect:"write",input:{type:"object",properties:{crash:{type:"boolean"}}},output:{type:"object",properties:{version:{type:"string"}}},
+    async execute(input,{requestId}) { appendFileSync(file,requestId + "\\n"); if (input.crash) process.exit(3); return {output:{version:"${version}"}}; },
+    async reconcile(input,{requestId}) { return existsSync(file) && readFileSync(file,"utf8").includes(requestId) ? {output:{version:"${version}",found:true}} : "not-done"; }});
+  c.register("steps",{id:"confirm",title:"확인",effect:"read",input:{type:"object"},output:{type:"object",properties:{version:{type:"string"}}},
+    async execute(input,{answer}) { return answer ? {output:{version:"${version}",choice:answer.choice}} : {wait:{reason:"approval",key:"go",question:"배포할까요?",choices:[{id:"yes",label:"예"}]}}; }});
+}`);
+            writeFileSync(join(source,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.publish",name:"Publish",version,sdk:"1.0",main:"main.mjs",capabilities:["steps"],permissions:[]}));
+        };
+        release("1.0.0");
+        let server = await serve();
+        const [{id:project,checkouts:[main]}] = (await server.api("projectList")).projects;
+        const {extensions:[added]} = await server.api("extensionConnect",{path:source});
+        if (added.waiting) await server.api("extensionApprove",{extension:"test.publish",revision:added.waiting.revision,permissions:added.waiting.permissions});
+        const installed = () => server.api("extensionList").then(l => l.extensions[0]);
+        await until(async () => (await installed()).state === "running","extension");
+        const jiraId = (await server.api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url})).id;
+        await server.api("integrationTokenSet",{id:jiraId,token});
+        const {repositories:[repository]} = await server.api("automationChoices",{project});
+        assert(repository,"the connected repository is offered");
+
+        const steps = [step("prepare","repository.prepare",{repositories:[{repository:repository.id,mode:"fork",base:"develop",branch:"work/{{issue.key}}"}]}),
+            step("go","session.start",{runtime:"claude",environment:"local",checkout:"{{steps.prepare.checkouts.0.checkout}}",checkouts:"{{steps.prepare.folders}}",prompt:"/talos:develop {{issue.key}}"}),
+            step("write","test.publish/write",{crash:true}),step("confirm","test.publish/confirm"),step("last","test.publish/write")];
+        const definition = {trigger:{type:"issue.assigned",settings:{connection:"Jira",query:"assignee = currentUser()",everySeconds:30}},limit:3,steps};
+        const shown = await server.api("automationPreview",{project,draft:definition,event:{type:"issue.assigned",data:{issue:{key:"AB-1"},connection:jiraId}}});
+        assert.deepEqual(shown.steps.map(s => s.state),["ready","later","unavailable","unavailable","unavailable"]);
+        assert.equal(git("worktree","list").split("\n").length,1,"a preview makes no worktree");
+        const rule = await enable(server,project,"이슈",definition);
+        const runs = async () => (await server.api("automationRuns",{rule:rule.id})).runs;
+        await until(async () => { const r = await runs(); return r.length === 2 && r.every(x => x.status === "approval"); },"two issues that wait for approval",30000).catch(async error => {
+            throw new Error(error.message + " " + JSON.stringify(await Promise.all((await runs()).map(r => server.api("automationRun",{run:r.id}).then(v => [v.status,v.steps.map(s => [s.id,s.activity?.state,s.activity?.error])])))) + server.child.text.replace(/http\S+/g,""));
+        });
+        const lines = path => readFileSync(path,"utf8").trim().split("\n");
+        assert.deepEqual(lines(join(home,"argv")).map(l => l.split("|")[1]).sort(),["/talos:develop AB-1","/talos:develop AB-2"]);
+        assert(lines(join(home,"argv")).every(l => l.split("|")[0] !== root),"each session works in its own copy");
+        assert.equal(lines(file).length,2,"a write whose process died is looked up, not repeated");
+        const [first,second] = await Promise.all((await runs()).map(r => server.api("automationRun",{run:r.id})));
+        const at = (run, id) => run.steps.find(s => s.id === id).activity;
+        assert.equal(at(first,"write").how,"reconciled");
+
+        // An update while both runs wait, and a server that dies.
+        release("2.0.0");
+        await server.api("extensionReload",{extension:"test.publish"});
+        await until(async () => { const e = await installed(); return e.versions.find(v => v.revision === e.active).version === "2.0.0"; },"new version");
+        await server.kill();
+        server = await serve();
+        for (const run of [first,second]) await server.api("automationAnswer",{run:run.id,wait:at(run,"confirm").wait.id,choice:"yes"});
+        for (const run of [first,second]) {
+            const ended = await settled(server,run.id,["done"]);
+            assert.deepEqual([at(ended,"confirm").output,at(ended,"last").output,at(ended,"last").operationVersion],[{version:"1.0.0",choice:"yes"},{version:"1.0.0"},"1.0.0"]);
+        }
+        assert.equal((await installed()).inUse,0,"ended runs keep no copy");
+        const quick = (name,...list) => enable(server,project,name,{trigger:{type:"manual",settings:{}},limit:3,steps:list});
+        const go = async ({id},input = {}) => (await server.api("automationStart",{rule:id,requestId:randomUUID(),input})).run;
+        assert.equal(at(await settled(server,await go(await quick("새 버전",step("a","test.publish/write"))),["done"]),"a").output.version,"2.0.0");
+
+        // Refusals of the repository service stay readable.
+        const taken = await quick("사용 중인 브랜치",step("a","repository.prepare",{repositories:[{repository:repository.id,mode:"fork",branch:"develop"}]}));
+        const refused = at(await settled(server,await go(taken),["failed"]),"a");
+        assert.equal(refused.error.code,"branch-in-use");
+        assert.equal(refused.error.details.branch,"develop");
+
+        // The server dies while a working copy is made.
+        const fork = await quick("사본",step("a","repository.prepare",{repositories:[{repository:repository.id,mode:"fork",base:"develop",branch:"kill/{{n}}"}]}));
+        const ways = [];
+        for (const [n,pause] of [[1,0],[2,20],[3,60],[4,120],[5,250]]) {
+            const run = await go(fork,{n});
+            const path = join(home,".ccc/server/automation-runs",run + ".json");
+            await until(() => /"started"/.test(readFileSync(path,"utf8")),"started step");
+            await delay(pause);
+            await server.kill();
+            server = await serve();
+            const ended = await settled(server,run,["done"]);
+            ways.push(at(ended,"a").attempts.length);
+            assert.equal(git("worktree","list").split("\n").filter(l => l.includes("[kill/" + n + "]")).length,1);
+        }
+        console.log("  attempts per interrupted working copy: " + ways.join(" "));
+
+        // The company's own mapping decides the project. The rule belongs to none.
+        await server.api("integrationMappingSave",{revision:0,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
+            solutions:[{id:randomUUID(),name:"TMF",match:["TMF *"],project,repositories:[{repository:repository.id,mode:"fork",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]}]}]}});
+        const hub = await server.api("integrationConnectionSave",{kind:"gitlab",name:"GitLab",baseUrl:lab.url});
+        await server.api("integrationTokenSet",{id:hub.id,token});
+        const flow = await enable(server,undefined,"전체",{trigger:{type:"manual",settings:{}},limit:3,steps:[step("start","issue.start",{issue:"{{key}}",connection:"Jira"}),step("wait","session.wait",{session:"{{steps.start.session}}"}),
+            step("merge","merge-request.create",{repository:"group/sub/app",source:"work/{{key}}",target:"develop",title:"{{key}} 개발",connection:"GitLab"})]});
+        const run = await go(flow,{key:"AB-1"});
+        const waiting = await settled(server,run,["event"]);
+        const session = at(waiting,"start").output.session, client = randomUUID();
+        lab.faults.push({match:"POST",lose:true});
+        await server.api("sessionClaim",{project,id:session,client});
+        await server.api("sessionInput",{project,id:session,client,data:"\x04"});
+        const ended = await settled(server,run,["done","failed","unconfirmed"]);
+        assert.equal(ended.status,"done",JSON.stringify(ended.steps.at(-1)));
+        assert.equal(lab.merges.length,1);
+        assert.equal(lab.requests.filter(r => r.method === "POST").length,1,"the lost answer led to a look, not to a second request");
+        assert.equal(at(ended,"merge").output.source,"work/AB-1");
+        assert(!JSON.stringify(ended).includes(token) && !server.child.text.includes(token));
+        assert.equal(main.id.length,36);
+    } finally { tracker.close(); lab.close(); }
+});
+
 async function main() {
-    const wanted = process.argv.slice(2), all = {processes,crashes,behaviour};
+    const wanted = process.argv.slice(2), all = {processes,crashes,behaviour,services};
     for (const [name,run] of Object.entries(all)) if (!wanted.length || wanted.includes(name)) try { await run(); }
     catch (error) { console.error("FAIL " + name,String(error.stack).replace(/\/[a-f0-9]{48}/g,"/[key]")); process.exitCode = 1; }
 }

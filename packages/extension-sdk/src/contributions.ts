@@ -66,6 +66,28 @@ export interface RepositoryProvider {
 }
 export interface SessionListener { id: string; events: string[]; handle(event: {type: string; project?: string; session?: string; data?: object}): void | Promise<void> }
 
+/** Reads something for a page or widget of the same extension. Must not change anything. */
+export interface ExtensionQuery { id: string; title?: string; run(parameters: unknown, context: {project?: string; signal: AbortSignal}): Promise<unknown> }
+/** An extra command that Git and Graph offer for a checkout or for selected commits. */
+export interface GitAction {
+    id: string;
+    title: string;
+    target: "checkout" | "commit";
+    effect: "read" | "write";
+    /** `path` is the folder of the checkout on this computer. The text is shown to the user. */
+    run(target: {project: string; checkout: string; path: string; commits: string[]; requestId: string}, signal: AbortSignal): Promise<{text: string}>;
+}
+/** What a session starts. Literal arguments, never a shell string. */
+export interface SessionCommand { argv: string[]; env?: Record<string, string> }
+export interface SessionPlace { project: string; checkout: string; path: string }
+export interface SessionRuntime { id: string; title: string; command(place: SessionPlace): Promise<SessionCommand> }
+/** Wraps a command, so that it runs elsewhere through a program of this computer such as `ssh -t` or `podman exec -it`. */
+export interface SessionEnvironment {
+    id: string;
+    title: string;
+    command(place: SessionPlace, inner: SessionCommand): Promise<SessionCommand & {/** Ends what the direct child leaves behind. */ cleanup?: string[]}>;
+}
+
 export interface Contributions {
     settings: Setting & {id: string};
     widgets: Widget;
@@ -75,5 +97,11 @@ export interface Contributions {
     issueTrackers: IssueTracker;
     repositoryProviders: RepositoryProvider;
     sessionListeners: SessionListener;
+    queries: ExtensionQuery;
+    gitActions: GitAction;
+    runtimes: SessionRuntime;
+    environments: SessionEnvironment;
 }
-export type Contributed<T> = T & {extension: {id: string; version: string}};
+/** Contributions of an installed extension have the ID `<extension>/<id>`. Built-in IDs stay as written.
+ *  `revision` names the exact copy. Pass it to `ExtensionService.get` to keep using the same code. */
+export type Contributed<T> = T & {extension: {id: string; version: string; revision?: string}};

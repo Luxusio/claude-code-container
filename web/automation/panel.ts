@@ -12,8 +12,8 @@ interface Work { rule?: RuleDetail; requestId: string; name: string; project?: s
 /** Until the user writes an example, it follows the chosen event. */
 function example({sample,draft:{trigger}}: Work) {
     const {event} = trigger.settings;
-    return sample ?? JSON.stringify(trigger.type === "schedule" ? {scheduled:Date.now(),late:false} : trigger.type !== "event" ? {} : String(event).startsWith("session.")
-        ? {session:"00000000-0000-4000-8000-000000000000",runtime:"claude",known:true,exitCode:0} : event === "issue.assigned" ? {issue:{key:"ABC-123",title:"예시 이슈"}} : {},null,2);
+    return sample ?? JSON.stringify(trigger.type === "schedule" ? {scheduled:Date.now(),late:false} : trigger.type === "issue.assigned" ? {issue:{key:"ABC-123",title:"예시 이슈",url:"",status:"Open",fields:{}},connection:""} : trigger.type !== "event" ? {} : String(event).startsWith("session.")
+        ? {session:"00000000-0000-4000-8000-000000000000",runtime:"claude",known:true,exitCode:0} : {},null,2);
 }
 
 export const mount: PanelModule["mount"] = (root, app: App, scope) => {
@@ -239,7 +239,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             const state = !a ? "실행 전" : a.state === "waiting" ? states[a.wait!.reason] : {started:r.endedAt ? "결과 확인 안 됨" : "실행 중",ready:"실행 대기",done:a.how === "reconciled" ? "완료 · 이전 결과 확인" : a.how === "confirmed" ? "완료 · 사용자가 확인" : "완료",failed:"실패",skipped:"건너뜀"}[a.state];
             add(head,"span","auto-state",state).dataset.state = a?.wait?.reason ?? a?.state ?? "";
             if (!a || a.state === "skipped") continue;
-            if (a.error) add(box,"p","auto-error",a.error.message);
+            if (a.error) { add(box,"p","auto-error",a.error.message); if (a.error.details !== undefined) json(box,"자세한 내용",a.error.details); }
             if (a.wait) {
                 if (a.wait.question) add(box,"p","",a.wait.question);
                 if (a.wait.until) add(box,"p","auto-muted","다시 확인: " + time(a.wait.until));
@@ -251,8 +251,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 }
             }
             if (a.state === "failed" && !r.endedAt) button(box,"이 단계부터 다시 실행",() => act("automationRetry",{step:s.id,group:a.group}),"primary");
-            const session = (a.output as {session?: unknown} | undefined)?.session;
-            if (typeof session === "string" && session && r.project) button(box,"세션 열기",() => app.select({project:r.project,session}));
+            // A step such as the start of an issue may choose the project itself.
+            const {session,project:place = r.project} = (a.output ?? {}) as {session?: unknown; project?: unknown};
+            if (typeof session === "string" && session && typeof place === "string") button(box,"세션 열기",() => app.select({project:place,session}));
             if (a.target) add(box,"p","auto-muted",`대상 ${a.target.branch ?? ""} ${a.target.head ?? "SHA 확인 안 됨"} · 작업 폴더 ${a.target.checkout}`);
             const more = add(box,"details"); add(more,"summary","",`기록 · 시도 ${a.attempts.length}회`);
             json(more,"입력",a.input);

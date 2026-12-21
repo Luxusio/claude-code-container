@@ -44,18 +44,18 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         await page.goto("http://127.0.0.1:" + web.address().port);
         await click("새 자동화");
         await page.getByLabel("자동화 이름").fill("셸 열기");
-        await page.getByLabel("시작 조건").selectOption("event");
+        await page.getByLabel("시작 조건").selectOption("issue.assigned");
         await addStep("ask");
         await page.getByLabel("질문 *",{exact:true}).fill("진행할까요? ");
         await page.getByLabel("질문 * 연결").selectOption("issue.key");
         assert.equal(await page.getByLabel("질문 *",{exact:true}).inputValue(),"진행할까요? {{issue.key}}");
-        await addStep("ccc-automation/session-start");
+        await addStep("session.start");
         // Applying an incomplete rule names the missing values and starts nothing.
         await click("적용하고 켜기");
         await page.getByText("runtime: 값이 필요합니다.").waitFor();
         await page.getByLabel("도구 *",{exact:true}).selectOption("shell");
         await page.getByLabel("실행 환경 *",{exact:true}).selectOption("local");
-        await addStep("ccc-automation/session-wait");
+        await addStep("session.wait");
         const offered = await page.getByLabel("세션 * 연결").locator("option").allTextContents();
         assert(offered.some(o => o.includes("session")) && !offered.some(o => o.includes("dirty")));
         await page.getByLabel("세션 * 연결").selectOption("steps.session-start.session");
