@@ -156,7 +156,8 @@ keeps these IDs and names, because the terminal owner forgets ended sessions. If
 the place of a parent is unknown, such as one that ended under an earlier
 version, the child is refused. Below an agent that the user opened with `ccc agent open`,
 a child uses the first folder and the profile of the server, through the ordinary command. In Docker it joins the container that already
-runs, or is refused. An account that was chosen for it is released if it does not
+runs, or is refused, also below a parent that works in a subfolder, which has no
+container of its own. An account that was chosen for it is released if it does not
 start, also if that becomes known later. A refused request started nothing and can be repeated
 with the same ID. If the server ended while a terminal was being opened and the
 terminal owner does not know it, the child is `unknown`, the parent is told, and

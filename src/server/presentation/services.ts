@@ -10,6 +10,7 @@ export interface Services {
     inbox?: InboxService;
     automations?: AutomationService;
     delegation?: DelegationService;
+    environments?: EnvironmentService;
 }
 
 /** Work of a feature. It runs one task without a terminal and ends with an answer. */
@@ -48,6 +49,18 @@ export interface DelegationService {
     wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
     /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. For `unknown` work: ends its process if it still runs, or throws. */
     cancel(project: string, session: string): Promise<void>;
+}
+
+export interface EnvironmentChoice { environment: string; profile: string }
+/** src/environment */
+export interface EnvironmentService {
+    /** Where new sessions of this project run if nobody chooses otherwise. Never a guess: the user's choice for the project, or for all projects. */
+    standard(project: string): EnvironmentChoice;
+    /** Whether a session can start there now. Takes about a second for Docker, prepares and starts nothing. Without `environment` and `profile` it answers for `standard`.
+     *  `busy`: the user is preparing, stopping or replacing the container. `environment.changed` reports the end.
+     *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
+    ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
+        | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing"})>;
 }
 
 /** src/extension */

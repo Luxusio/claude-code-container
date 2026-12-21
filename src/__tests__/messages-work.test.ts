@@ -58,7 +58,7 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
         events.publish({type:"session.started",project,session:s.id,data:{checkouts:s.refs.checkouts}});
     }});
     const jobs = delegatedJobs(used,project,client);
-    const work = delegation({projects,events,entry:join(home,"entry.cjs"),client,sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,claim,
+    const work = delegation({projects,events,entry:join(home,"entry.cjs"),client,sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,
         observe:(p,session) => void jobs.ended(session).then(end => { if (end) events.publish({type:"session.ended",project:p,session}); }),report:e => { throw e; }});
     let port = 0;
     const coordinator = work.coordinate(project,jobs,readCoordinator(project),() => port);
@@ -163,14 +163,17 @@ it.skipIf(process.platform === "win32")("settles the account of delegated work i
     }}) as unknown as OwnerClient);
     const account = randomUUID(), docker = {environment:"docker" as const,profile:"work",account};
     // Ended.
-    const {session} = await s.service.start(work({...docker,folder:"sub"}));
+    const {session} = await s.service.start(work(docker));
     expect(await s.service.wait(project,session)).toMatchObject({state:"completed"});
     expect(given[0]).toMatchObject({session,account});
     expect(given[0].started).toHaveBeenCalledExactlyOnceWith(runs()[0].pid);
     expect(given[0].failed).not.toHaveBeenCalled();
-    // It joins the container that the user prepared, which nobody may stop meanwhile.
+    // It joins the container that the user prepared. The ccc command in it claims that itself.
     expect(runs()[0].env).toMatchObject({[preparedContainerVariable]:"c".repeat(64),CCC_PROFILE:"work",CCC_SESSION_ACCOUNT:"a"});
-    expect(s.claim).toHaveBeenCalledWith(join(home,"app/sub"),"work",runs()[0].pid,session);
+    expect(s.claim).not.toHaveBeenCalled();
+    // A subfolder has no container of its own, so nothing is started.
+    await expect(s.service.start(work({...docker,folder:"sub"}))).rejects.toMatchObject({code:"unsupported"});
+    expect(given).toHaveLength(1);
     // Not started.
     await expect(s.service.start(work({...docker,checkouts:[more]}))).rejects.toMatchObject({code:"unsupported"});
     expect([given[1].started.mock.calls.length,given[1].failed.mock.calls.length]).toEqual([0,1]);
@@ -201,6 +204,10 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
     for (const id of [job,seat]) expect(await listed(id)).toMatchObject({parent:parent.id,refs});
     expect(s.seen.find(e => e.type === "session.started" && e.session === job)!.data).toMatchObject({parent:parent.id,checkouts:[checkout,more],requestId:expect.any(String)});
     await vi.waitFor(() => expect(s.seen.some(e => e.type === "session.ended" && e.session === job)).toBe(true));
+
+    // Docker has no container for that subfolder. Another folder instead would be a surprise.
+    await registry.adopt(parent.id,{provider:"codex",task:"other place",environment:"docker"}).then(id => vi.waitFor(() => expect(registry.outcome(id)).toMatchObject({state:"failed",reason:expect.stringContaining("하위 폴더")})));
+    expect(by("other place")).toBeUndefined();
 
     const box = await open({environment:"docker",profile:"work",prompt:{text:"hold box",mode:"terminal"}});
     const inside = await registry.delegate(box.id,{provider:"codex",task:"three"});

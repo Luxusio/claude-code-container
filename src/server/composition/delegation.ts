@@ -4,13 +4,12 @@ import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { claimContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
 import type { AccountAssignment, AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
-import { agentCommand, agentContainer, agentProfile, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
+import { agentCommand, agentContainer, agentProfile, checkAgentFolder, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
 
 export interface DelegationPorts {
     projects: Projects;
@@ -24,7 +23,6 @@ export interface DelegationPorts {
     observe(project: string, session: string, runtime: string): void;
     report(error: unknown): void;
     container?: SessionPorts["container"];
-    claim?: typeof claimContainer;
 }
 interface Beginning { task: Promise<void>; done(): void; fail(error: Error): void }
 
@@ -54,6 +52,7 @@ export function delegation(ports: DelegationPorts) {
         const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default" : (from?.environment === environment && from.profile) || process.env.CCC_PROFILE || "default";
         const folder = at?.folder, {project:known,checkout,cwd} = projects.resolve(project,at?.checkout,folder);
         if (work && known.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+        if (environment === "docker") checkAgentFolder(checkout.path,cwd);
         const others = [...new Set(at?.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
         return {environment,profile,checkout,cwd,folder,others,inherited:from?.checkout !== undefined} as const;
     }
@@ -62,7 +61,7 @@ export function delegation(ports: DelegationPorts) {
     function coordinate(project: string, jobs: ReturnType<typeof delegatedJobs>, saved: SavedCoordinator | undefined, port: () => number) {
         const agents = coordinator((key,provider,task,finish,session,parent,wanted,request) => {
             const work = request?.work;
-            let account: AccountAssignment | undefined, checkouts: string[] = [], protect: ((pid: number) => void) | undefined;
+            let account: AccountAssignment | undefined, checkouts: string[] = [];
             const beginning = work && begin(session);
             return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async () => {
                 const {environment,profile,checkout,cwd,folder,others,inherited} = await place(project,parent,wanted,work);
@@ -75,14 +74,11 @@ export function delegation(ports: DelegationPorts) {
                 checkouts = [checkout.id,...others.map(o => o.checkout.id)];
                 const refs = {checkouts,cwdRef:checkout.id,...(folder ? {folder} : {}),environment,profile,runtime:provider,...(parent ? {parent} : {})};
                 agents.registry.placed(session,placeOf(refs));
-                // The command would stop a container that nobody else uses.
-                if (joins) protect = pid => { (ports.claim ?? claimContainer)(cwd,profile === "default" ? undefined : profile,pid,session).catch(() => undefined); };
                 return {size:{cols:80,rows:24},label:"Task",...(request?.id ? {requestId:request.id} : {}),refs,
                     command:agentCommand({environment,provider,cwd,profile,port:port(),key,...(work ? {prompt:{text:task,mode:"job"}} : {task}),folders:others.map(o => o.cwd),entry,account,container})};
             },(pid,error) => {
                 try { if (pid === undefined) account?.failed(); else account?.started(pid); } catch (failure) { report(failure); }
                 if (pid !== undefined) {
-                    protect?.(pid);
                     // The same facts as for a session of the page. Rules recognise by them what they caused themselves.
                     events.publish({type:"session.started",project,session,data:{runtime:provider,checkouts,...(request?.id ? {requestId:request.id} : {}),...(parent ? {parent} : {})}});
                     observe(project,session,provider);

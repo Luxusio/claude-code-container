@@ -54,12 +54,14 @@ function server() {
 }
 
 it("combines claims with page sessions and says what stays of each", () => {
-    const rows = affected([{key:"1",session:"s1"},{key:"2",pid:7,tool:"claude"},{key:"3",tool:"command"},{key:"4"}],
+    const rows = affected([{key:"1",session:"s1"},{key:"2",pid:7,tool:"codex"},{key:"2s",session:"s2",pid:7},{key:"3",tool:"command"},{key:"4"}],
         [{id:"s1",title:"Shell",runtime:"shell"},{id:"s2",title:"Codex",runtime:"codex",pid:7},{id:"s3",title:"Shell",runtime:"shell",pid:9}]);
-    expect(rows.map(r => [r.key,r.session,r.from,r.conversation])).toEqual([["1","s1","page","lost"],["2","s2","page","kept"],
-        ["3",undefined,"terminal","lost"],["4",undefined,"terminal","unknown"],["s3","s3","page","lost"]]);
-    expect(unseen(rows,["1","2","3","4"]).map(r => r.key)).toEqual(["s3"]);
-    expect(unseen(rows.slice(0,1),["1","gone"])).toEqual([]);
+    expect(rows.map(r => [r.key,r.session,r.from,r.conversation])).toEqual([["s1","s1","page","lost"],["s2","s2","page","kept"],["s3","s3","page","lost"],
+        ["3",undefined,"terminal","lost"],["4",undefined,"terminal","unknown"]]);
+    // A session of the page stays one row, even with a claim that an earlier server added to that of its process.
+    expect(rows.map(r => r.claims)).toEqual([["1"],["2","2s"],[],["3"],["4"]]);
+    expect(unseen(rows,["s1","s2","3","4"]).map(r => r.key)).toEqual(["s3"]);
+    expect(unseen(rows.slice(0,1),["s1","gone"])).toEqual([]);
 });
 
 it("counts files that a replacement loses, without folders, mounts and files CCC writes again", () => {
@@ -149,21 +151,21 @@ it("stops and replaces only what the user has seen", async () => {
         {id:randomUUID(),source:"ccc",state:"running",title:"Shell",pid:7,refs:{...refs,profile:"work"}}];
     container({state:"running",id,kept:true,claims:[{key:"web",session}]});
     const stop = await ask("environmentReview",{project,purpose:"stop"});
-    expect(stop).toEqual({container:{state:"running",id,kept:true},sessions:[{key:"web",session,title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
+    expect(stop).toEqual({container:{state:"running",id,kept:true},sessions:[{key:session,claims:["web"],session,title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
     expect((await ask("environmentReview",{project,purpose:"replace"})).files).toEqual({total:1,groups:[{path:"/tmp",count:1}]});
 
-    container({state:"running",id,kept:true,claims:[{key:"web",session},{key:"late",tool:"claude"}]});
-    const late = await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:["web"]});
+    container({state:"running",id,kept:true,claims:[{key:"web",session},{key:"own",pid:5,tool:"claude"},{key:"late",tool:"claude"}]});
+    const late = await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[session]});
     expect(late.refused).toBe("changed");
-    expect(late.details.sessions.map((s: {key: string}) => s.key)).toEqual(["web","late"]);
-    expect((await ask("environmentReplace",{project,requestId:randomUUID(),container:other,accepted:["web","late"]})).refused).toBe("changed");
+    expect(late.details.sessions.map((s: {key: string}) => s.key)).toEqual([session,"late"]);
+    expect((await ask("environmentReplace",{project,requestId:randomUUID(),container:other,accepted:[session,"late"]})).refused).toBe("changed");
     expect(jobs()).toEqual([]);
     expect(operationStore().read()).toEqual([]);
 
     const requestId = randomUUID();
-    expect((await ask("environmentReplace",{project,requestId,container:id,accepted:["web","late","ended"]})).operation).toBe(requestId);
+    expect((await ask("environmentReplace",{project,requestId,container:id,accepted:[session,"late","ended"]})).operation).toBe(requestId);
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
-    expect(jobs()[0]).toMatchObject({action:"replace",expected:id,accepted:["web","late","ended"]});
+    expect(jobs()[0]).toMatchObject({action:"replace",expected:id,accepted:["web","own","late"]});
 
     container({state:"unavailable",reason:"engine",claims:[]});
     expect((await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("engine-unavailable");
@@ -212,4 +214,11 @@ it("keeps an environment while Docker does not answer and leaves only after a pr
     await untilEnded({waited:async () => undefined,running:() => answers.shift(),pause:async ms => { pauses.push(ms); }});
     expect(answers).toEqual([]);
     expect(pauses).toEqual([1000,2000,4000,8000,16000,30000,30000,1000,2000]);
+});
+
+it("uses class names in the page that no other area uses", () => {
+    const text = readFileSync(join(import.meta.dirname,"../../web/environments/panel.ts"),"utf8"), css = /const css = `([^`]*)`/.exec(text)![1];
+    const styled = new Set([...css.matchAll(/\.([a-z][\w-]*)/g)].map(m => m[1]));
+    expect([...styled].filter(name => !name.startsWith("env"))).toEqual([]);
+    expect([...text.matchAll(/"((?:danger|warning|state|row|review|env-[a-z]+))"/g)].map(m => m[1]).filter(name => !styled.has(name))).toEqual([]);
 });

@@ -1,0 +1,148 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Coordinator } from "../agent/adapters/server.js";
+import { getContainerName } from "../docker.js";
+import { operationStore } from "../environment/adapters/state.js";
+import { environmentFeature } from "../environment/presentation/feature.js";
+import { gitFeature } from "../git/presentation/feature.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { createEvents } from "../server/application/events.js";
+import { nativeOperations } from "../server/composition/operations.js";
+import { createSessions } from "../server/composition/sessions.js";
+import { sessionApi } from "../server/presentation/api.js";
+import { askBeforeDisconnect, type Feature, type FeatureContext } from "../server/presentation/feature.js";
+import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+const id = "a".repeat(64);
+let home: string, features: Feature[] = [];
+beforeEach(() => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    // Never asks the Docker of this computer.
+    vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
+    vi.stubEnv("GIT_CONFIG_GLOBAL",join(home,"gitconfig"));
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM","1");
+    writeFileSync(join(home,"gitconfig"),"[user]\nname=t\nemail=t@example.org\n[init]\ndefaultBranch=main\n");
+    writeFileSync(join(home,"worker.mjs"),`import {appendFileSync,readFileSync} from "node:fs";appendFileSync(${JSON.stringify(join(home,"asked"))},process.argv.slice(2).join(" ")+"\\n");console.log(readFileSync(${JSON.stringify(join(home,"container.json"))},"utf8"));`);
+    container({state:"none",claims:[]});
+});
+afterEach(() => {
+    for (const feature of features.splice(0)) void feature.stop?.();
+    vi.unstubAllEnvs();
+    rmSync(home,{recursive:true,force:true});
+});
+const container = (value: object) => writeFileSync(join(home,"container.json"),JSON.stringify(value));
+const git = (cwd: string, ...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+function repository(name: string) {
+    const path = join(home,name);
+    mkdirSync(path);
+    git(path,"init","-q");
+    writeFileSync(join(path,"a.txt"),"a");
+    git(path,"add",".");
+    git(path,"commit","-qm","first");
+    return path;
+}
+/** The real environment, repository and Git features together, connected as in the server. The container is a stand-in. */
+function server() {
+    const projects = nativeProjects(), events = createEvents(Date.now,vi.fn()), made: Feature[] = [];
+    const sessions = {list:async () => ({sessions:[]})};
+    const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "",report:vi.fn(),
+        beforeDisconnect:(project: string, checkout: string) => askBeforeDisconnect(made,project,checkout)} as unknown as FeatureContext;
+    made.push(...[createRepositoryFeature,gitFeature(async () => 0),environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})].map(create => create(context)));
+    features.push(...made);
+    const api = sessionApi({projects,sessions,events,features:made,changed:async () => undefined} as unknown as Parameters<typeof sessionApi>[0]);
+    return {projects,services:context.services,async ask(action: string, params: object = {}) {
+        const {status,body} = await api({action,...params});
+        return status === 200 ? body as Record<string,any> : {refused:(body as {code: string}).code,...(body as object)} as Record<string,any>;
+    }};
+}
+/** The page once prepared a container here, and it keeps running. */
+function keep(project: string, checkout: string, root: string) {
+    operationStore().update(all => { all.push({id:randomUUID(),container:getContainerName(root),project,checkout,profile:"default",root,action:"prepare",state:"done",phase:"setup",at:1,updated:1}); });
+    container({state:"running",id,kept:true,claims:[]});
+}
+
+it("neither cleaning a working copy nor removing a worktree takes a running container out of sight", async () => {
+    const {ask,projects} = server(), project = projects.open(repository("app")).project.id;
+    const {repositories:[{id:source}]} = await ask("repositoryList",{project});
+    const copies: Record<string,any>[] = [];
+    for (const branch of ["one","two"]) copies.push(await ask("repositoryFork",{project,requestId:randomUUID(),repository:source,branch,offline:true}));
+    for (const {checkout,path} of copies) keep(project,checkout,path);
+    // The folder was deleted by hand, so nothing but the saved preparation points to its container.
+    rmSync(copies[0].path,{recursive:true});
+    const listed = await ask("repositoryList",{project});
+    const clean = (path: string) => ask("repositoryClean",{project,requestId:randomUUID(),copy:listed.folders.find((f: {path: string}) => f.path === path).copy,head:git(join(home,"app"),"rev-parse","HEAD")});
+    const connected = () => projects.list()[0].checkouts.map(c => c.id);
+    expect((await clean(copies[0].path)).refused).toBe("environment-running");
+    expect(connected()).toHaveLength(3);
+    const main = projects.list()[0].checkouts[0].id;
+    const {worktrees} = await ask("gitReferences",{project,checkout:main});
+    const remove = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === copies[1].path).id};
+    expect((await ask("gitPreview",{project,checkout:main,request:remove})).blocked).toMatchObject({code:"in-use",message:expect.stringContaining("컨테이너")});
+    expect(existsSync(copies[1].path)).toBe(true);
+    container({state:"stopped",id,claims:[]});
+    expect((await clean(copies[0].path)).removed).toBe(copies[0].path);
+    expect((await ask("gitPreview",{project,checkout:main,request:remove})).blocked).toBeUndefined();
+    expect(connected()).toHaveLength(2);
+},30000);
+
+it("tells other features where new sessions run and whether one could start there now", async () => {
+    mkdirSync(join(home,"app"));
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    const {ask,projects,services} = server(), {project:{id:project}} = projects.open(join(home,"app")), {standard,ready} = services.environments!;
+    const asked = () => { try { return readFileSync(join(home,"asked"),"utf8").trim().split("\n").length; } catch { return 0; } };
+    expect(standard(project)).toEqual({environment:"docker",profile:"default"});
+    expect(await ready({project})).toEqual({environment:"docker",profile:"default",ready:false,reason:"none"});
+    await ask("environmentChoose",{project,choice:{environment:"docker",profile:"work"}});
+    container({state:"running",id,claims:[]});
+    expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:true});
+    expect(await ask("environmentReady",{project,profile:"default"})).toEqual({environment:"docker",profile:"default",ready:true});
+    const before = asked();
+    // Local needs no preparation and uses no profile of CCC. Docker is not asked.
+    expect(await ready({project,environment:"local"})).toEqual({environment:"local",profile:"default",ready:true});
+    expect(await ready({project,profile:"gone"})).toMatchObject({ready:false,reason:"profile-missing"});
+    operationStore().update(all => { all.push({id:randomUUID(),container:getContainerName(join(home,"app"),"work"),project,checkout:randomUUID(),profile:"work",action:"replace",state:"running",phase:"removing",at:1,updated:Date.now()}); });
+    expect(await ready({project})).toMatchObject({ready:false,reason:"busy"});
+    expect(asked()).toBe(before);
+    rmSync(join(home,"app"),{recursive:true});
+    for (const environment of ["docker","local"]) expect((await ask("environmentReady",{project,environment})).refused).toBe("folder-missing");
+});
+
+it("never calls a start ready that is always refused", async () => {
+    mkdirSync(join(home,"app"));
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    const {ask,projects,services} = server(), {project:{id:project}} = projects.open(join(home,"app"));
+    const {ready} = services.environments!, refused = async (choice: object) => ready({project,...choice}).then(() => "ready",error => error.code);
+    container({state:"running",id,claims:[]});
+    expect(await refused({environment:"dokcer"})).toBe("invalid");
+    expect(await refused({environment:"local",profile:"work"})).toBe("unsupported");
+    // Only an extension that is switched on can start something in its environment.
+    expect(await refused({environment:"kit/box"})).toBe("invalid");
+    services.extensions = {get:(kind: string, name: string) => kind === "environments" && name === "kit/box" ? {} : undefined} as never;
+    expect(await refused({environment:"kit/box"})).toBe("ready");
+    await ask("environmentChoose",{project,choice:{environment:"local",profile:"default"}});
+    expect(await refused({profile:"work"})).toBe("unsupported");
+    expect((await ask("environmentReady",{project,profile:"work"})).refused).toBe("unsupported");
+    projects.archive(project,true);
+    for (const environment of ["docker","local"]) expect(await refused({environment})).toBe("archived");
+});
+
+it("refuses a Docker agent in a subfolder or with several folders and says what to do", async () => {
+    for (const path of ["app/part","other"]) mkdirSync(join(home,path),{recursive:true});
+    const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id, other = projects.connect(project,join(home,"other")).checkouts[1].id;
+    const host = {coordinator:{open:() => ({id:randomUUID(),key:"k"}),close:vi.fn(),registry:{list:() => []}} as unknown as Coordinator,port:1,watch:vi.fn()};
+    const call = vi.fn(async (action: string, request: object) => action === "list" ? {sessions:[]} : {...request,pid:1,refs:{},cwd:home,id:"s"});
+    const find = vi.fn((_root: string, cwd: string) => ({invocation:{runtime:"docker"},containerId:id,cwd:cwd === join(home,"app/part") ? "/project/app/part" : "/project/app"}));
+    const sessions = createSessions({projects,owner:{call} as unknown as OwnerClient,entry:"/ccc.js",hosted:() => host,host:async () => host,container:find as never,claim:async () => undefined});
+    const start = (more: object) => sessions.start({project,environment:"docker",runtime:"codex",client:randomUUID(),cols:80,rows:24,requestId:randomUUID(),...more} as never);
+    await expect(start({folder:"part"})).rejects.toMatchObject({code:"unsupported",message:expect.stringContaining("하위 폴더")});
+    for (const runtime of ["codex","shell"]) await expect(start({checkouts:[other],runtime})).rejects.toMatchObject({code:"unsupported",message:expect.stringContaining("상위 폴더")});
+    expect(call.mock.calls.filter(([action]) => action === "start")).toEqual([]);
+    await start({folder:"."});
+    expect(find).toHaveBeenCalledTimes(1);
+});

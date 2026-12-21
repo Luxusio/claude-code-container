@@ -18,7 +18,7 @@ import { ServerError } from "../adapters/errors.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
-import type { FeatureContext } from "../presentation/feature.js";
+import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
 import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
 import { createPageFeature } from "../../web/presentation/feature.js";
@@ -130,8 +130,8 @@ async function become(entry: string, folder?: string) {
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
-        events,operations:nativeOperations(),services,origin:() => page.origin,report};
-    const features = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
+        events,operations:nativeOperations(),services,origin:() => page.origin,report,beforeDisconnect:(project,checkout) => askBeforeDisconnect(features,project,checkout)};
+    const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});

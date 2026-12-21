@@ -66,6 +66,7 @@ sandbox(async t => {
     assert.equal(await l("#usage").isVisible(),false);
     await open();
     await select("runtime").selectOption("claude");
+    await select("environment").selectOption("local");
     assert.equal(await offered("test.kit/wrap"),true);
     // Refusals of the core are shown in Korean.
     await dialog.getByRole("button",{name:"시작"}).click();
