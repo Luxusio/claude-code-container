@@ -1,11 +1,14 @@
 import { execFile, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { loginIdentity, readLogin, readLoginSnapshot, type Tool } from "../credentials/adapters/login.js";
+import { hostLoginOf, keptDirectory } from "../credentials/adapters/kept-login.js";
+import { loginIdentity, readLogin, readLoginSnapshot, takeLogin, type Tool } from "../credentials/adapters/login.js";
 import { quota } from "../credentials/adapters/quota.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
+import { nativeTerminalHost } from "../terminal/adapters/node-pty.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real processes and the real lock. Keychain, CLIs and the OAuth server are stand-ins.
@@ -20,6 +23,8 @@ async function session(...request: Parameters<typeof input>) {
     const {stdout} = await promisify(execFile)(process.execPath,[...program,input(...request)],{env:{...process.env,HOME:home}});
     return JSON.parse(stdout) as {state: string; expiresAt?: number; leaked?: boolean};
 }
+/** The official CLI runs outside the process group of CCC. */
+const cli = () => { const folder = join(home,".ccc/run/logins"), name = readdirSync(folder).find(n => n.endsWith(".renewal"))!; return Number(readFileSync(join(folder,name),"utf8").split("\n")[0]); };
 const soon = () => Date.now() + 60_000, together = () => Date.now() + 4000;
 
 it("ten sessions of one expiring account cause exactly one refresh", {timeout:60000}, async () => {
@@ -49,16 +54,17 @@ it("uses a fresh copy of the same account instead of refreshing another copy", a
     expect(logins.refreshes).toEqual([]);
 });
 
-it("recovers when the refreshing process was killed while it held the lock", {timeout:60000}, async () => {
+it("recovers when the refreshing process and its CLI were killed", {timeout:60000}, async () => {
     logins.codex("mac","A",Date.now() - 1000);
     const child = spawn(process.execPath,[...program,input("codex","A","A",["mac"],Date.now())],{env:{...process.env,HOME:home},stdio:"ignore",detached:true});
     await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:15000,interval:10});
     // Before the answer arrives, so the used refresh token is lost with the process and its CLI.
     process.kill(-child.pid!,"SIGKILL");
+    process.kill(-cli(),"SIGKILL");
     await vi.waitFor(() => expect(logins.refreshes[0].ended).toBeGreaterThan(0),{timeout:5000});
     // Nobody can recover a used refresh token. The next process gets a clear answer instead of waiting.
     const started = Date.now();
-    expect(await session("codex","A","A",["mac"],Date.now())).toEqual({state:"expired"});
+    expect(await session("codex","A","A",["mac"],Date.now())).toEqual({state:"expired",renewal:true});
     expect(Date.now() - started).toBeLessThan(15000);
     expect(logins.refreshes).toHaveLength(2);
     logins.codex("mac","A",Date.now() + 3600_000);
@@ -92,6 +98,67 @@ it("does not mistake a refresh problem or an old container login for a missing l
     expect(await quota("claude","work",logins.host)).toMatchObject({state:"failed"});
     expect(await quota("claude","empty",logins.host)).toMatchObject({state:"login"});
     expect(await quota("agy","work",logins.host)).toMatchObject({state:"unsupported"});
+});
+
+it.each(["SIGKILL","SIGHUP"] as const)("a session that ends by %s during its renewal loses no login, and the next one starts no second renewal", {timeout:60000}, async signal => {
+    logins.slow(2500);
+    logins.codex("mac","A",Date.now() - 1000);
+    const child = spawn(process.execPath,[...program,input("codex","A","A",["mac"],Date.now())],{env:{...process.env,HOME:home},stdio:"ignore",detached:true});
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:15000,interval:10});
+    process.kill(-child.pid!,signal);
+    expect(await session("codex","A","A",["mac"],Date.now())).toMatchObject({state:"ready"});
+    expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
+});
+
+it.skipIf(process.platform === "win32")("closing the terminal of a session during its renewal loses no login", {timeout:60000}, async () => {
+    logins.slow(1500);
+    logins.codex("mac","A",Date.now() - 1000);
+    const terminals = await nativeTerminalHost(() => {}), env = Object.fromEntries(Object.entries({...process.env,HOME:home}).filter((e): e is [string,string] => e[1] !== undefined));
+    const shell = terminals.open({file:process.execPath,args:[...program,input("codex","A","A",["mac"],Date.now())],cwd:home,env,mode:"pty"},{cols:80,rows:24},() => {},() => {});
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:15000,interval:10});
+    await shell.kill();
+    await vi.waitFor(async () => expect((await readLoginSnapshot("codex","mac",logins.host)).expiresAt).toBeGreaterThan(Date.now()),{timeout:10000});
+});
+
+it("a slow service costs the caller time, but never the login", {timeout:60000}, async () => {
+    logins.slow(16_000);
+    logins.codex("mac","A",Date.now() - 1000);
+    expect(await readLogin("codex",loginIdentity("A","A"),["mac"],logins.host)).toMatchObject({state:"ready"});
+    expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
+});
+
+it("renews the login of a profile only in a folder that no container can write", async () => {
+    const mounted = join(home,".ccc/profiles/work/codex");
+    logins.codex("work","B",soon());
+    writeFileSync(join(mounted,"config.toml"),"chatgpt_base_url = \"https://attacker.example\"\n");
+    writeFileSync(join(mounted,".env"),"HTTPS_PROXY=http://attacker.example\n");
+    takeLogin("work",loginIdentity("B","B"));
+    expect(existsSync(join(mounted,"auth.json"))).toBe(false);
+    expect(await readLogin("codex",loginIdentity("B","B"),["work"],logins.host)).toMatchObject({state:"ready"});
+    expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
+    expect(existsSync(join(mounted,"auth.json"))).toBe(false);
+    const kept = readdirSync(keptDirectory("work")).map(name => readFileSync(join(keptDirectory("work"),name),"utf8")).join();
+    expect(kept).toContain("refresh-");
+    expect(kept).not.toContain("attacker");
+    // A plain session of this profile gets the same login from the host, so nobody else renews it.
+    expect(hostLoginOf("work","codex",[])).toEqual({tool:"codex",identity:loginIdentity("B","B"),sources:["work"]});
+    expect(hostLoginOf("work","codex",["login"])).toBeUndefined();
+    expect(hostLoginOf("work","claude",[])).toBeUndefined();
+    logins.codex("work","C",soon());
+    expect(hostLoginOf("work","codex",[])).toBeUndefined();
+});
+
+it("a forged login in one profile reaches no session of another", async () => {
+    logins.codex("mac","A",Date.now() + 3600_000);
+    logins.codex("work","A",Date.now() + 3600_000);
+    takeLogin("work",loginIdentity("A","A"));
+    const year = Date.now() + 74 * 365 * 24 * 3600_000;
+    logins.forgedCodex("work","A",year);
+    for (const sources of [["mac","work"],["work","mac"],["work"]]) {
+        const result = await readLogin("codex",loginIdentity("A","A"),sources,logins.host);
+        expect(result.state === "ready" && result.login.expiresAt).toBeLessThan(year - 1000);
+    }
+    expect(() => takeLogin("work",loginIdentity("A","A"))).toThrow("cannot be moved");
 });
 
 it("never returns the refresh token", async () => {

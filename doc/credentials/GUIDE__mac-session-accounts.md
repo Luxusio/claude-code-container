@@ -17,7 +17,8 @@ when CCC is killed. The web page connects accounts to profiles and keeps the pro
 mounted for settings: [Profiles and accounts](../account/GUIDE__profiles-and-accounts.md).
 Keep the refresh credential with the host. The Mac route drops the profile
 directories and Claude onboarding bind. Other provider and asset binds remain.
-Existing CCC profiles still own native renewal and retain their binds.
+Existing CCC profiles still own native renewal and retain their binds, except a Codex
+login that is connected on the web page. CCC holds that one on the host.
 
 ## Evidence and limits
 

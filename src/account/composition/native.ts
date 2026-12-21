@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
-import { accountsInUse, leaseAccount, profileLogin, reserveIdentity } from "../../credentials/adapters/account-routing.js";
-import { nativeLoginHost, readLogin, readLoginSnapshot, renewsOnHost, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
+import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
+import { keptLogin, mountedLogin } from "../../credentials/adapters/kept-login.js";
+import { failedRenewal, nativeLoginHost, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
-import { formatSessionAccount, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
+import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Quota } from "../../credentials/domain/index.js";
 import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { dropHomeMcpServers, homeMcpServers } from "../adapters/profile-settings.js";
+import { forgetProfile } from "../adapters/forget.js";
+import { dropHomeMcpServers, homeMcpServers, mcpServersOf } from "../adapters/profile-settings.js";
 import { bindingStore, connectionStore } from "../adapters/store.js";
 import type { Runtime } from "../domain/index.js";
-import type { AccountPorts, Usage } from "../ports/index.js";
+import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
 const tools: Record<Runtime, Tool> = {claude:"claude",codex:"codex",antigravity:"agy"};
 const fresh = 60_000;
@@ -24,68 +26,94 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         const name = key(runtime,identity), known = answers.get(name);
         if (known && Date.now() - known.checkedAt < fresh) return Promise.resolve(known);
         const running = asking.get(name) ?? ask(tools[runtime],source,identity).then(({state,windows}) => {
-            const usage = {state,windows,checkedAt:Date.now()};
+            const at = Date.now(), last = answers.get(name);
+            // A failed lookup says nothing about the limit. What was measured before stays valid until its reset.
+            const usage: Usage = state === "ready" || !last?.measuredAt ? {state,windows,checkedAt:at,...(state === "ready" ? {measuredAt:at} : {})}
+                : {state,windows:last.windows,checkedAt:at,measuredAt:last.measuredAt};
             answers.set(name,usage);
             return usage;
         }).finally(() => asking.delete(name));
         asking.set(name,running);
         return running;
     }
-    async function find(runtime: Runtime, source: string) {
+    async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined> {
         const tool = tools[runtime];
         const renewal = renewsOnHost(tool,source,host) ? "host" as const : "cli" as const;
+        const described = (login: {identity: string; expiresAt: number}): FoundLogin => {
+            const failedAt = failedRenewal(tool,login);
+            return {identity:login.identity,expiresAt:login.expiresAt,stable:true,renewal,...(failedAt === undefined ? {} : {failedAt})};
+        };
         if (source === "mac") {
             const login = await readLoginSnapshot(tool,source,host).catch(() => undefined);
-            return login && {identity:login.identity,stable:true,renewal};
+            return login && described(login);
+        }
+        const kept = tool === "codex" ? keptLogin(source) : undefined;
+        if (kept) {
+            const mounted = mountedLogin(source);
+            return {...described(kept),held:true,...(mounted ? {mounted:{identity:mounted.identity,expiresAt:mounted.expiresAt,stable:true,renewal}} : {})};
         }
         const login = profileLogin(tool,source);
-        return login && {identity:login.identity,stable:login.stable,renewal};
+        return login && {...described(login),stable:login.stable};
     }
+    /** Containers never see these. */
+    const onHost = (tool: Tool, source: string) => renewsOnHost(tool,source,host) || (tool === "codex" && source !== "mac" && keptLogin(source) !== undefined);
     return {
         connections:connectionStore,bindings:bindingStore,
-        profiles:{list:listProfiles,valid:validateProfileName,create:name => createProfile(name),homeServers:homeMcpServers,dropHomeServers:dropHomeMcpServers},
+        profiles:{list:listProfiles,valid:validateProfileName,create:name => { forgetProfile(name); createProfile(name); },homeServers:homeMcpServers,servers:mcpServersOf,dropHomeServers:dropHomeMcpServers},
         logins:{
             sources:runtime => [...(host.platform === "darwin" ? ["mac"] : []),...(runtime === "antigravity" ? [] : listProfiles().filter(name => name !== "mac"))],
             find,
             async usable(account,profile) {
                 const tool = tools[account.runtime];
-                const shared = account.sources.filter(source => renewsOnHost(tool,source,host));
-                if (shared.length && (await readLogin(tool,account.identity,shared,host)).state === "ready") return "host";
+                const shared = account.sources.filter(source => onHost(tool,source));
+                const login = shared.length ? await readLogin(tool,account.identity,shared,host) : undefined;
+                if (login?.state === "ready") return {usable:"host"};
                 // Its own container renews this one. Another profile must not mount it.
-                return account.sources.includes(profile) && !shared.includes(profile) && profileLogin(tool,profile)?.identity === account.identity ? "cli" : undefined;
+                if (account.sources.includes(profile) && !shared.includes(profile) && profileLogin(tool,profile)?.identity === account.identity) return {usable:"cli"};
+                return login?.state === "expired" && login.renewal ? {notRenewed:true} : {};
+            },
+            hold(runtime,source,identity) {
+                if (runtime !== "codex" || source === "mac" || !renewsOnHost("codex",source,host)) return;
+                if (keptLogin(source)?.identity === identity && !mountedLogin(source)) return;
+                try { takeLogin(source,identity); }
+                catch { throw new ServerError("account-login","CCC could not take over this login. Sign in again in that profile, then try once more."); }
             },
             routedElsewhere:(runtime,profile) => profile === "default" && sessionPool(tools[runtime],[],{...process.env,CCC_PROFILE:undefined}) !== undefined,
         },
         usage:{
-            known:(runtime,_source,identity) => answers.get(key(runtime,identity)),
+            known:(runtime,identity) => answers.get(key(runtime,identity)),
             read(runtime,source,identity,within) {
                 const answer = read(runtime,source,identity);
                 if (within === undefined) return answer;
                 return new Promise((done,failed) => {
-                    const timer = setTimeout(() => done(undefined),within);
+                    const timer = setTimeout(() => done(answers.get(key(runtime,identity))),within);
                     answer.then(done,failed).finally(() => clearTimeout(timer));
                 });
             },
         },
         sessions:{
             active:runtime => accountsInUse(tools[runtime]),
-            reserve(runtime,choose) {
+            count(runtime,identity,pid,session) { leaseAccount(tools[runtime],identity,pid,session); },
+            ended(runtime,session) { releaseSession(tools[runtime],session); },
+            reserve(runtime,session,choose) {
                 const tool = tools[runtime];
                 let lease = reserveIdentity(tool,choose);
                 return {
                     // From now on the session's own process counts, also after this server ended.
                     started(pid) {
-                        try { const next = leaseAccount(tool,lease.identity,pid); lease.dispose(); lease = next; }
+                        try { const next = leaseAccount(tool,lease.identity,pid,session); lease.dispose(); lease = next; }
                         catch { /* This server keeps counting it. The session itself is not affected. */ }
                     },
                     release:() => lease.dispose(),
                 };
             },
             variables:(profile,{account,usable}) => ({CCC_PROFILE:profile,...(usable === "host" ? {[sessionAccountVariable]:formatSessionAccount({tool:tools[account.runtime],
-                identity:account.identity,sources:account.sources.filter(source => renewsOnHost(tools[account.runtime],source,host))})} : {})}),
+                identity:account.identity,sources:account.sources.filter(source => onHost(tools[account.runtime],source))})} : {})}),
+            ownVariables:profile => ({CCC_PROFILE:profile,[sessionAccountVariable]:ownLogin}),
         },
         digest:value => createHash("sha256").update(value).digest("hex"),
-        id:randomUUID,now:Date.now,changed,
+        id:randomUUID,now:() => Date.now(),changed,
+        pause:milliseconds => new Promise(done => { setTimeout(done,milliseconds).unref(); }),
         refuse:(code,message,details) => new ServerError(code,message,details),
     };
 }
