@@ -1462,6 +1462,17 @@ describe("native clipboard session handoff", () => {
     });
 });
 
+it("keeps the profile prepared when only the login of the session is separate", async () => {
+    const f = fixture();
+    f.ports.prepareContainer = vi.fn(f.ports.prepareContainer);
+    const macLogin = {tool: "codex" as const, identity: "fixture", sources: ["mac"], shared: true, profile: "work"};
+    await expect(f.exec("/repo", ["codex"], {routed: true, macLogin}, "work")).resolves.toBe(0);
+    expect(f.ports.prepareContainer).toHaveBeenCalledWith();
+    expect(f.ports.buildMcpConfig).toHaveBeenCalledWith("work", expect.any(Function));
+    expect(f.ports.prepareCodexConfig).toHaveBeenCalled();
+    expect(f.ports.prepareCommand).toHaveBeenCalledWith(expect.objectContaining({routed: true, macLogin}));
+});
+
 it("pins Mac credentials to the final container and bypasses host profile preparation", async () => {
     const f = fixture({replace: true});
     f.ports.prepareContainer = vi.fn(f.ports.prepareContainer);

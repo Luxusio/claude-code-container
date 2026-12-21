@@ -1,0 +1,94 @@
+import { sdkVersion, type Contributed, type Contributions, type StepContext } from "@ccc/extension-sdk";
+import type { FeatureContext } from "../../server/presentation/feature.js";
+import type { ExtensionService } from "../../server/presentation/services.js";
+import { copies, readFolder, revisionOf } from "../adapters/copies.js";
+import { coreOperations } from "../adapters/core-operations.js";
+import { folderWatches } from "../adapters/folder-watch.js";
+import { readRepository } from "../adapters/git-source.js";
+import { extensionHost } from "../adapters/host.js";
+import { defaultLimits, type Launcher, type Limits } from "../adapters/process.js";
+import { secretStore, stateStore } from "../adapters/state.js";
+import { createLifecycle, createRegistry, type Lifecycle } from "../application/index.js";
+import { admit, ExtensionError, manifestFile, parseManifest, readOperations, writes, type Installed, type SourceFile } from "../domain/index.js";
+import type { LifecyclePorts } from "../ports/index.js";
+
+export interface ExtensionOptions { launcher?: Launcher; limits?: Partial<Limits> }
+const minute = 60000;
+const timeouts: Record<string,number> = {execute:30 * minute,run:5 * minute,preview:minute,reconcile:minute,createMergeRequest:minute};
+
+function parse(files: SourceFile[]) {
+    const file = files.find(f => f.path === manifestFile);
+    if (!file) throw new ExtensionError("manifest-invalid",manifestFile + " 파일이 없습니다.");
+    const manifest = parseManifest(new TextDecoder().decode(file.bytes),{sdk:sdkVersion,platform:process.platform,queries:readOperations});
+    if (!files.some(f => f.path === manifest.main)) throw new ExtensionError("manifest-invalid","main 파일이 없습니다: " + manifest.main);
+    return manifest;
+}
+
+export function createExtensions(context: Pick<FeatureContext,"projects" | "sessions" | "services" | "events" | "report">, options: ExtensionOptions = {}) {
+    const {events,report} = context;
+    const registry = createRegistry(report), secrets = secretStore(), carryOut = coreOperations(context);
+    const limits = {...defaultLimits,...options.limits};
+
+    const bind: LifecyclePorts["bind"] = (extension,version,items,host) => items.map(({kind,id,data,methods}) => {
+        const functions = Object.fromEntries(methods.map(method => [method,kind === "triggers"
+            ? (settings: unknown, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal) => lifecycle.watch(extension,id,settings,emit,signal)
+            : (...args: unknown[]) => {
+                const last = args.at(-1) as AbortSignal | StepContext | undefined;
+                const signal = last instanceof AbortSignal ? last : last && typeof last === "object" && (last as StepContext).signal instanceof AbortSignal ? (last as StepContext).signal : undefined;
+                // A step sees the settings of its extension. Values of the step itself win.
+                const sent = kind === "steps" ? args.map(a => a === last && signal ? {...last,settings:{...lifecycle.settings(extension),...(last as StepContext).settings}} : a) : args;
+                return host.invoke({kind,id,method,args:sent,signal,timeout:timeouts[method],write:writes({kind,data},method)});
+            }]));
+        return {kind,id:extension + "/" + id,value:{...data,...functions,id:extension + "/" + id,extension:{id:extension,version:version.manifest.version,revision:version.revision}}};
+    });
+    const lifecycle: Lifecycle = createLifecycle({
+        store:stateStore(),secrets,copies,parse,bind,report,now:Date.now,
+        open(id,version,settings,hostEvents) {
+            const {revision,manifest} = version;
+            let files: string[] = [];
+            return extensionHost({id,version:manifest.version,directory:copies.directory(id,revision),main:manifest.main,settings,limits,launcher:options.launcher,events:hostEvents,
+                secrets:() => Object.values(secrets.read(id)),
+                async verify() { files = (await copies.verify(id,revision)).map(f => f.path); },
+                admit:items => admit(manifest,files,items),
+                call:(operation,input) => carryOut(manifest,operation,input)});
+        },
+        follow:folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem */),
+            // Reading it says what is wrong, for example that the folder is gone.
+            id => void renew(id,true).catch(() => undefined)),
+        changed:id => events.publish({type:"extension.changed",data:{extension:id,running:registry.has(id)}}),
+    },registry);
+
+    async function read({source}: Installed) {
+        if (source.type === "folder") { const {files} = await readFolder(source.path); return {source,files}; }
+        if (source.type === "git") { const {files,commit} = await readRepository(source.url,source.ref); return {source:{...source,commit},files}; }
+        throw new ExtensionError("unsupported","패키지 파일로 설치했습니다. 새 파일을 선택하세요.");
+    }
+    const renew = (id: string, automatic = false) => lifecycle.renew(id,read,automatic ? {revision:revisionOf} : undefined);
+
+    const service: ExtensionService = {
+        list:kind => registry.list(kind) as Contributed<Contributions[typeof kind]>[],
+        get(kind,id,revision) {
+            const current = registry.get(kind,id) as Contributed<Contributions[typeof kind]> | undefined;
+            if (!revision || !id.includes("/") || current?.extension.revision === revision) return current;
+            return lifecycle.pinned(id.split("/")[0],revision).find(r => r.kind === kind && r.id === id)?.value as typeof current;
+        },
+        registerBuiltin(id,version,contributions) {
+            if (registry.has(id)) throw new ExtensionError("duplicate","Already registered: " + id);
+            registry.replace(id,Object.entries(contributions).flatMap(([kind,items]) => (items as {id?: string; key?: string}[]).map(item => {
+                const own = item.id ?? item.key!;
+                return {kind,id:own,value:{...item,id:own,extension:{id,version}}};
+            })));
+            return () => registry.remove(id);
+        },
+        changed:registry.changed,
+        hold:lifecycle.hold,release:lifecycle.release,settings:lifecycle.settings,
+    };
+    const unsubscribe = events.subscribe(event => {
+        lifecycle.dispatch(event);
+        for (const listener of service.list("sessionListeners")) if (!listener.extension.revision && listener.events.includes(event.type))
+            void Promise.resolve().then(() => listener.handle(event)).catch(report);
+    });
+    return {service,registry,lifecycle,renew,carryOut,
+        async stop() { unsubscribe(); await lifecycle.stop(); }};
+}
+export type Extensions = ReturnType<typeof createExtensions>;

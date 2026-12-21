@@ -18,7 +18,7 @@ export function createHostCredentialPaths(ports: HostCredentialPathPorts, codexP
         }
         if (mount.containerDir === "/home/ccc/.claude") return ports.claudeProfilePath(profile);
         if (mount.containerDir === "/home/ccc/.codex") return ports.codexProfilePath(profile);
-        return ports.joinHostPath(ports.homeDirectory(), mount.hostDir);
+        return ports.separateProfilePath?.(mount.hostDir, profile) ?? ports.joinHostPath(ports.homeDirectory(), mount.hostDir);
     }
 
     function ensureCredentialHostDir(mount: CredentialMount, profile?: string): string {

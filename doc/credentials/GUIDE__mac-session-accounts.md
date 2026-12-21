@@ -11,8 +11,10 @@ Start with Claude and Codex. Drop profile binds only for verified login paths.
 The optional pools in [README](../../README.md#optional-account-routing) compare
 active routed CLI processes by account identity. Explicit CCC_PROFILE wins.
 A session stays on the chosen account even if the Mac login changes.
-Use the native host CLI to renew, serialized by provider. Pass access material
-through stdin to a private in-memory guest directory and remove it on exit.
+Use the native host CLI to renew, serialized by login. Pass access material
+through stdin to a private in-memory guest directory and remove it on exit, also
+when CCC is killed. The web page connects accounts to profiles and keeps the profile
+mounted for settings: [Profiles and accounts](../account/GUIDE__profiles-and-accounts.md).
 Keep the refresh credential with the host. The Mac route drops the profile
 directories and Claude onboarding bind. Other provider and asset binds remain.
 Existing CCC profiles still own native renewal and retain their binds.

@@ -1,0 +1,111 @@
+/** Problems the user has to know about. Input is never sent a second time. */
+export type InputProblem = "undelivered" | "unknown" | "too-large" | "offline" | "image";
+export interface InputPorts {
+    send(data: string, lease: number, sequence: number): Promise<{duplicate?: boolean}>;
+    /** Stores an image where the program can read it, and returns what to paste for it. */
+    image(image: Blob): Promise<string>;
+    /** Time for the program to take one image before the next one arrives. */
+    settle(): Promise<void>;
+    problem(kind: InputProblem, error?: unknown): void;
+    /** The last request may or may not have arrived. A read now tells which. */
+    ask(): void;
+}
+const maxPending = 131072, chunk = 4096;
+
+/** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
+export function createInput(ports: InputPorts) {
+    let items: (string | Blob)[] = [];
+    let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
+    let doubt: {sequence: number; lease: number} | undefined;
+    let ready = true;
+
+    function next(): string | Blob | undefined {
+        const first = items[0];
+        if (typeof first !== "string") return items.shift();
+        let text = "";
+        while (typeof items[0] === "string" && text.length < chunk) text += items.shift() as string;
+        if (text.length > chunk) {
+            // Never cut a character in half.
+            const end = /[\uD800-\uDBFF]/.test(text.charAt(chunk - 1)) ? chunk - 1 : chunk;
+            items.unshift(text.slice(end));
+            text = text.slice(0,end);
+        }
+        return text;
+    }
+    async function deliver(data: string) {
+        const now = {lease:lease!,sequence:++sequence};
+        try {
+            if (!(await ports.send(data,now.lease,now.sequence)).duplicate) return true;
+            // An earlier request that looked lost arrived first and used this number.
+            ports.problem("undelivered");
+        } catch (error) {
+            const {code} = error as {code?: string};
+            if (code === "unconfirmed") {
+                doubt = now;
+                ports.problem("unknown");
+            } else ports.problem(code === "offline" ? "offline" : "undelivered",error);
+        }
+        items = [];
+        lease = undefined;
+        ready = false; // nothing typed now may surprise the user later
+        since = ++clock;
+        ports.ask();
+        return false;
+    }
+    async function flush() {
+        if (running) return;
+        running = true;
+        try {
+            while (lease !== undefined && items.length) {
+                const item = next()!;
+                if (typeof item === "string") { if (!await deliver(item)) break; continue; }
+                let text: string;
+                try { text = await ports.image(item); }
+                catch (error) { ports.problem("image",error); continue; }
+                if (lease === undefined || !await deliver(text)) break;
+                await ports.settle();
+            }
+        } finally { running = false; }
+        if (lease !== undefined && items.length) void flush();
+    }
+    return {
+        push(item: string | Blob) {
+            if (!ready) return ports.problem("offline");
+            const size = items.reduce((n,i) => n + (typeof i === "string" ? i.length : 0),0);
+            if (typeof item === "string" && size + item.length > maxPending) return ports.problem("too-large");
+            items.push(item);
+            void flush();
+        },
+        /** Call before a read, and pass the result to `accept`, so an answer from before a failure is not believed. */
+        mark: () => clock,
+        /** The server's view of the input right. */
+        accept(mark: number, current: number, seen: number) {
+            if (mark < since || running || (lease === current && !doubt)) return;
+            if (doubt && doubt.lease === current && seen < doubt.sequence) ports.problem("undelivered");
+            doubt = undefined;
+            ready = true;
+            lease = current;
+            sequence = seen;
+            void flush();
+        },
+        /** Another window took the input right, or the program ended. */
+        revoke(mark: number) {
+            if (mark < since) return;
+            lease = undefined;
+            items = [];
+            doubt = undefined;
+            ready = false;
+            since = ++clock;
+        },
+        claimed(current: number) { since = ++clock; lease = current; sequence = 0; doubt = undefined; ready = true; void flush(); },
+        lease: () => lease,
+        busy: () => running || items.length > 0,
+    };
+}
+export type Input = ReturnType<typeof createInput>;
+
+/** A path as terminals insert it for a dropped file. Programs that attach images recognise it. */
+export const droppedPath = (path: string, bracketed: boolean) => {
+    const text = path.replace(/[\s'"\\$`!&;()<>|*?[\]{}#~]/g,"\\$&") + " ";
+    return bracketed ? "\x1b[200~" + text + "\x1b[201~" : text;
+};

@@ -1,0 +1,38 @@
+import type { Described } from "../domain/index.js";
+
+export interface Invocation {
+    kind: string;
+    id: string;
+    method: string;
+    args: unknown[];
+    signal?: AbortSignal;
+    /** Milliseconds. */
+    timeout?: number;
+    /** A lost answer is reported as `unconfirmed`. */
+    write?: boolean;
+}
+/** One version of an extension in its own process. The process starts with the first use. */
+export interface Host {
+    start(): Promise<Described[]>;
+    invoke(invocation: Invocation): Promise<unknown>;
+    /** In order, one at a time, with a bounded queue. */
+    deliver(listener: string, event: unknown): void;
+    watch(trigger: string, settings: unknown, emit: (event: {id: string; data: unknown}) => void): () => void;
+    configure(settings: Record<string,unknown>): void;
+    /** Restart after a crash without being asked. Only the active version does. */
+    resident(value: boolean): void;
+    idle(): boolean;
+    /** Resolves once the process is gone. */
+    stop(): Promise<void>;
+    pid(): number | undefined;
+    /** Last lines the extension printed, without known secrets. Kept in memory only. */
+    output(): string;
+}
+export interface HostEvents {
+    /** The extension added or removed something while running. */
+    contributions(items: Described[]): void;
+    problem(code: string, message: string): void;
+    /** It failed too often and stays off. */
+    gaveUp(code: string, message: string): void;
+    idle(): void;
+}
