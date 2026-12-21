@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, copyFile, lstat, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
@@ -261,11 +261,24 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
         const {full,stat} = await working(repo,row.path);
         // Git would delete a folder in this place with everything in it.
         if (row.submodule ? remove : stat?.isDirectory()) throw new ServerError("whole-file","서브모듈이나 폴더의 충돌은 터미널에서 해결하세요.");
-        if (remove) await rm(full,{force:true});
+        // And a file or link in the place of a parent folder.
+        for (let at = dirname(row.path); at !== "." && !remove && choice !== "file"; at = dirname(at)) {
+            const parent = await lstat(join(repo.cwd,at)).catch(() => undefined);
+            if (parent && !parent.isDirectory()) throw new ServerError("whole-file","폴더가 있던 자리에 파일이 있습니다. 먼저 다른 곳으로 옮기세요: " + at);
+        }
+        if (remove) { if (stat) await rm(full,{force:true}); }
         else if (choice === "ours" || choice === "theirs") {
+            const side = choice === "ours" ? 1 : 2;
+            if (modes[side] === "160000") {
+                // Only the commit is recorded. Git would take the one the folder is at now, or with submodule.recurse replace the files in there.
+                await must(repo,["update-index","-z","--index-info"],"stage-failed",busy(repo),{input:`160000 ${row.entry.hashes[side]}\t${row.path}\0`});
+                return {state:"done"};
+            }
+            if (row.submodule) throw new ServerError("whole-file","서브모듈이나 폴더의 충돌은 터미널에서 해결하세요.");
             await must(repo,["checkout","--" + choice,"--",":(literal)" + row.path],"resolve-failed","선택한 내용을 파일에 쓰지 못했습니다.");
         } else if (choice === "content") {
             if (stat && !stat.isFile()) throw new ServerError("whole-file","일반 파일이 아닙니다. 터미널에서 해결하세요.");
+            await mkdir(dirname(full),{recursive:true});
             const next = join(dirname(full),"." + basename(full).slice(0,100) + ".ccc-" + randomUUID());
             // A complete new file replaces the old one, so an interruption never leaves half of it.
             try { await writeFile(next,request.content ?? "",{flag:"wx",mode:stat ? stat.mode & 0o777 : 0o644}); await rename(next,full); }

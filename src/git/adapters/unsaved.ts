@@ -24,9 +24,9 @@ export async function written(repo: Repository, from: string, to: string, env?: 
     const base = from || (await maybe(repo.cwd,["hash-object","-t","tree","--stdin"],{input:""}))!;
     return targets(await text(repo.cwd,["diff-tree","-r",...format,"--diff-filter=d","--end-of-options",base,to],{...large,env}),"after");
 }
-/** Files that single commits add, although a later one may delete them again. */
-export const added = async (repo: Repository, range: string[]) =>
-    targets(await text(repo.cwd,["log","--format=",...format,"--diff-filter=A",...range,"--"],large),"after");
+/** Files that single commits write, although a later one may delete them again. Also a changed file counts: where it is gone, Git writes it for the conflict. */
+export const applied = async (repo: Repository, range: string[]) =>
+    targets(await text(repo.cwd,["log","--format=",...format,"--diff-filter=d",...range,"--"],large),"after");
 /** Files of a commit that are not in the index. Going back to that commit writes them again. */
 export const absent = async (repo: Repository, commit: string) =>
     targets(await text(repo.cwd,["diff-index","--cached",...format,"--diff-filter=D",commit,"--"],large),"before");
