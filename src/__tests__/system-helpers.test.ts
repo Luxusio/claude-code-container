@@ -1,0 +1,118 @@
+// Programs that a running server starts after its installed files were replaced.
+// scripts/real-tests/system-install.mjs replaces them for real.
+import { randomUUID } from "node:crypto";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { sandbox } from "../automation/adapters/sandbox.js";
+import { environmentFeature } from "../environment/presentation/feature.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { ServerError } from "../server/adapters/errors.js";
+import { createEvents } from "../server/application/events.js";
+import { nativeOperations } from "../server/composition/operations.js";
+import { createSessions, type SessionPorts } from "../server/composition/sessions.js";
+import type { Action, FeatureContext } from "../server/presentation/feature.js";
+import * as helpers from "../system/adapters/helpers.js";
+import { helperProtocols } from "../system/domain/helpers.js";
+import { TerminalError } from "../terminal/domain/session.js";
+import { serverWith, until, writeExtension } from "./helpers/extensions.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+const guarded = vi.hoisted(() => ({refused:[] as string[],asked:[] as string[]}));
+vi.mock("../system/adapters/helpers.js",async original => ({...await original<typeof helpers>(),async requireHelper(name: string) {
+    guarded.asked.push(name);
+    if (guarded.refused.includes(name)) throw new ServerError("restart-needed","다시 시작하세요.");
+}}));
+
+let home: string;
+beforeEach(() => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    guarded.refused = [];
+    guarded.asked = [];
+});
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true,maxRetries:5}); });
+
+it("refuses only the programs that an installed version changed incompatibly",async () => {
+    const file = join(home,"helpers.js"), install = (protocols: object) => { rmSync(file,{force:true}); writeFileSync(file,"export const helperProtocols = " + JSON.stringify(protocols) + ";"); };
+    writeFileSync(join(home,"package.json"),'{"type":"module"}');
+    install(helperProtocols);
+    const need = helpers.helperGuard(file), refused = {code:"restart-needed",message:expect.stringContaining("서버를 다시 시작")};
+    await need("extension");
+    install({...helperProtocols,later:7});
+    await need("extension");
+    install({...helperProtocols,extension:helperProtocols.extension + 1});
+    await expect(need("extension")).rejects.toMatchObject(refused);
+    await need("environment");
+    // An installer removes the old files first. Later versions may have no such program.
+    renameSync(file,file + ".old");
+    await expect(need("environment")).rejects.toMatchObject(refused);
+    writeFileSync(file,"export {};");
+    await expect(need("session")).rejects.toMatchObject(refused);
+    writeFileSync(file,"not code");
+    await expect(need("session")).rejects.toMatchObject(refused);
+    // The running version was put back.
+    install(helperProtocols);
+    await need("session");
+    await expect(helpers.helperGuard(file,join(home,"removed/node"))("session")).rejects.toMatchObject(refused);
+});
+
+it("an extension that ended asks for the restart instead of starting again and again",async () => {
+    const s = serverWith();
+    try {
+        await s.connect(writeExtension(join(home,"one"),`export function activate(context) { context.register("queries",{id:"who",run:async () => ({pid:process.pid})}); }`));
+        const ask = () => s.call("extensionQuery",{extension:"test.one",query:"who"});
+        const {pid} = (await ask()).value as {pid: number};
+        guarded.refused = ["extension"];
+        guarded.asked = [];
+        process.kill(pid,"SIGKILL");
+        await until(async () => (await s.find("test.one")).problem?.code === "restart-needed","reason");
+        await new Promise(next => setTimeout(next,600)); // longer than the first two waits
+        expect(guarded.asked).toEqual(["extension"]);
+        for (let i = 0; i < 4; i++) expect(await ask()).toMatchObject({status:409,code:"restart-needed",message:"다시 시작하세요."});
+        // Nothing was given up: it works as soon as the files fit again.
+        guarded.refused = [];
+        expect((await ask()).value).toMatchObject({pid:expect.any(Number)});
+    } finally { await s.feature.stop?.(); }
+},30000);
+
+it("the container process is not asked and nothing is recorded",async () => {
+    mkdirSync(join(home,"app"));
+    const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id, started = join(home,"started");
+    writeFileSync(join(home,"worker.mjs"),`import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(started)},""); console.log('{"state":"none","claims":[]}');`);
+    const feature = environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})({projects,sessions:{list:async () => ({sessions:[]})},events:createEvents(Date.now,vi.fn()),
+        operations:nativeOperations(),services:{},origin:() => "",report:vi.fn()} as unknown as FeatureContext);
+    const ask = (name: string, input: object) => { const {input:schema,run} = (feature.actions as Record<string,Action>)[name]; return Promise.resolve().then(() => run(schema.parse(input) as never)); };
+    guarded.refused = ["environment"];
+    await expect(ask("environmentState",{project})).rejects.toMatchObject({code:"restart-needed"});
+    await expect(ask("environmentPrepare",{project,requestId:randomUUID()})).rejects.toMatchObject({code:"restart-needed"});
+    expect(await ask("environmentOperation",{project})).toEqual({operation:null});
+    expect(() => renameSync(started,started)).toThrow();
+    guarded.refused = [];
+    expect(await ask("environmentState",{project})).toMatchObject({container:{state:"none"}});
+    await feature.stop?.();
+});
+
+it("an agent in Docker is refused before it exists, a local one is not affected",async () => {
+    mkdirSync(join(home,"app"));
+    const projects = nativeProjects(), {id} = projects.open(join(home,"app")).project;
+    const host = vi.fn(async () => { throw new ServerError("older-server",""); });
+    const owner = {call:async () => { throw new TerminalError("owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
+    const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => undefined,host});
+    const start = (environment: "local" | "docker") => sessions.start({project:id,environment,runtime:"claude",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    guarded.refused = ["session"];
+    await expect(start("docker")).rejects.toMatchObject({code:"restart-needed"});
+    expect(host).not.toHaveBeenCalled();
+    await expect(start("local")).rejects.toMatchObject({code:"older-server"});
+});
+
+it("a code step uses no installed file, and says when Node.js itself was removed",async () => {
+    const run = () => sandbox().run({source:"export default async () => ({ok:true})",input:{},event:{},now:0,signal:new AbortController().signal,call:async () => ({})} as never);
+    expect(await run()).toEqual({ok:true});
+    expect(guarded.asked).toEqual([]);
+    const real = process.execPath;
+    try {
+        process.execPath = join(home,"removed/node");
+        expect(run).toThrow(expect.objectContaining({code:"restart-needed"}));
+    } finally { process.execPath = real; }
+});

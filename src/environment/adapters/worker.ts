@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { inspectDeviceRuntimeProcessIdentityAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { cccHome } from "../../home-layout.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import type { Files, Job, Observation, Operation } from "../domain/environment.js";
 
@@ -22,6 +23,7 @@ const files: z.ZodType<Files | null> = z.object({total:count,groups:z.array(z.ob
 export function worker(launcher = defaultLauncher()) {
     const options = () => ({cwd:cccHome(),env:terminalEnvironment(cccHome()),windowsHide:true});
     async function read<T>(schema: z.ZodType<T>, args: string[]) {
+        await requireHelper("environment");
         const {stdout} = await run(launcher.command,[...launcher.args,...args],{...options(),timeout:90000,killSignal:"SIGKILL",maxBuffer:4 * 1024 * 1024});
         return schema.parse(JSON.parse(stdout));
     }

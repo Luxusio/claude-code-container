@@ -12,6 +12,7 @@ import { ProjectError } from "../../project/domain/registry.js";
 import type { OwnerClient, OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { TerminalError } from "../../terminal/domain/session.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { claimContainer, executable, preparedContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
@@ -171,6 +172,8 @@ export function createSessions(ports: SessionPorts) {
             return session;
         }
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
+        // Agents in Docker are started by the installed `ccc` command.
+        if (environment === "docker") await requireHelper("session");
         const host = await ports.host(project.id);
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;

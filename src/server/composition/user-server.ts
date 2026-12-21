@@ -7,6 +7,7 @@ import { coordinator } from "../../agent/adapters/server.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
 import { serverProcess } from "../../system/adapters/installation.js";
 import { replaceServer } from "../../system/adapters/supervisor.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
@@ -56,7 +57,10 @@ async function become(entry: string, folder?: string) {
                 const {checkout} = projects.resolve(project,from?.cwdRef);
                 const others = (from?.checkouts ?? []).filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
                 const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-                if (environment === "docker") account = await context.services.accounts?.assign({session,profile,runtime:provider});
+                if (environment === "docker") {
+                    await requireHelper("session");
+                    account = await context.services.accounts?.assign({session,profile,runtime:provider});
+                }
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const container = environment === "docker" && from ? agentContainer({provider,cwd:checkout.path,profile,account}) : undefined;
                 return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},

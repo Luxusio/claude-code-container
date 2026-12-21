@@ -1,4 +1,6 @@
 import { sdkVersion, type Contributed, type Contributions, type StepContext } from "@ccc/extension-sdk";
+import type { ServerError } from "../../server/adapters/errors.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { copies, readFolder, revisionOf } from "../adapters/copies.js";
@@ -54,7 +56,10 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
             let files: string[] = [];
             return extensionHost({id,data:copies.data(id),version:manifest.version,directory:copies.directory(id,revision),main:manifest.main,settings,limits,launcher:options.launcher,events:hostEvents,
                 secrets:() => Object.values(secrets.read(id)),
-                async prepare() { files = (await copies.verify(id,revision)).map(f => f.path); await copies.prepareData(id); },
+                async prepare() {
+                    await requireHelper("extension").catch(({code,message}: ServerError) => { throw new ExtensionError(code,message); });
+                    files = (await copies.verify(id,revision)).map(f => f.path); await copies.prepareData(id);
+                },
                 admit:items => admit(manifest,files,items),
                 call:(operation,input) => carryOut(manifest,operation,input)});
         },
