@@ -1,9 +1,9 @@
 import { RequestError, type PanelModule } from "../app/contract";
 
 type Runtime = "claude" | "codex" | "antigravity";
-interface Usage { state: "ready" | "unsupported" | "failed" | "login" | "limited"; checkedAt: number; windows: {label: string; remaining: number; reset?: number}[] }
-interface Account { id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; state: "ready" | "changed" | "login"; sessions: number; limit?: {until?: number}; usage?: Usage }
-interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[] }
+interface Usage { state: "ready" | "unsupported" | "failed" | "login" | "limited"; checkedAt: number; measuredAt?: number; windows: {label: string; remaining: number; reset?: number}[] }
+interface Account { id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; state: "ready" | "expired" | "changed" | "login"; renewalFailedAt?: number; sessions: number; limit?: {until?: number}; usage?: Usage }
+interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[]; routed: Runtime[] }
 interface Login { runtime: Runtime; source: string; stable: boolean; renewal: "host" | "cli"; account?: string; connected: boolean; usage?: Usage }
 interface Resume { kept: "profile" | "container"; survivesContainer: boolean; otherAccount: boolean; readsRenewedLogin: boolean }
 interface List { accounts: Account[]; logins: Login[]; profiles: Profile[]; resume: Record<Runtime, Resume> }
@@ -12,20 +12,23 @@ type Change = {kind: string} & Record<string, unknown>;
 
 const names: Record<Runtime, string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 const place = (source: string) => source === "mac" ? "이 Mac의 로그인" : "Profile " + source + "의 로그인";
-const states = {ready:"로그인됨",changed:"다른 계정으로 바뀜",login:"로그인 필요"};
+const states = {ready:"로그인 저장됨",expired:"만료됨 · 다음에 쓸 때 갱신",changed:"다른 계정으로 바뀜",login:"로그인 필요"};
+const pools: Record<Runtime, string> = {claude:"CCC_CLAUDE_ACCOUNTS",codex:"CCC_CODEX_ACCOUNTS",antigravity:"CCC_AGY_ACCOUNTS"};
 const renewals = {host:"이 컴퓨터에서 한 번만 갱신",cli:"컨테이너 안의 CLI가 갱신"};
 const missing = {ready:"",unsupported:"사용량 조회를 지원하지 않는 로그인",failed:"조회 실패. 한도에 도달했다는 뜻은 아닙니다",login:"다시 로그인해야 조회할 수 있음",limited:"조회 횟수 제한. 잠시 뒤 다시 확인하세요"};
 const facts: Record<string, (value: string) => string> = {
     "same-login":v => "이미 연결한 " + v + "과(와) 같은 계정입니다. 하나로 합치고 한도와 세션 수를 함께 셉니다.",
-    "replaces-login":v => "이 자리에 있던 " + v + " 계정은 여기서 더 이상 로그인을 찾지 않습니다.",
+    "replaces-login":v => "이 자리에 있던 " + v + " 계정의 연결을 대신합니다. CCC가 옮겨 보관하던 로그인이면 지워지므로, 다시 쓰려면 새로 로그인해야 합니다.",
     "chooses-connected":v => "이제 이 Profile의 새 " + v + " 세션은 연결한 계정 중에서만 고릅니다. Profile 자체 로그인도 쓰려면 따로 연결하세요.",
     "renewal-host":() => "로그인은 이 컴퓨터에서 갱신하고 세션에는 단기 인증만 전달합니다.",
     "renewal-cli":() => "로그인은 컨테이너 안의 CLI가 직접 갱신합니다. 여러 세션이 동시에 만료되면 한 세션이 실패할 수 있습니다.",
+    "login-moves":v => "Profile " + v + "의 Codex 로그인을 컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다. 그 Profile의 세션도 이제 이 컴퓨터가 갱신한 단기 인증을 받습니다. 지금 이 로그인으로 실행 중인 Codex가 있으면 먼저 끝내세요. 끝내지 않으면 다시 로그인해야 할 수 있습니다.",
     "login-stays":() => "저장된 로그인은 지우거나 바꾸지 않습니다.",
-    "running-stay":() => "실행 중인 세션은 지금 계정을 그대로 씁니다.",
+    "running-stay":() => "실행 중인 세션의 계정은 바뀌지 않습니다.",
     "own-login-again":v => "새 " + v + " 세션은 다시 이 Profile 자체 로그인을 씁니다.",
     "home-servers-leave":v => "홈 폴더에서 복사한 MCP 서버를 이 Profile에서 뺍니다: " + v,
     "home-servers-return":v => "홈 폴더의 MCP 서버를 이 Profile에도 다시 복사합니다: " + v,
+    "own-servers-stay":v => "이 Profile에 남는 MCP 서버: " + v + ". 필요 없으면 분리한 뒤 세션에서 지우세요.",
     "own-servers-leave":() => "이 Profile에만 등록한 Claude MCP 서버는 다음 시작 때 지워집니다.",
     "own-folders":() => "Codex Skill 폴더와 Antigravity 폴더도 바뀝니다. 기존 폴더의 내용은 지우지 않습니다.",
     "container-replaced":() => "이 Profile의 컨테이너는 세션을 모두 끝낸 뒤 다시 만들어야 합니다. 그 전에는 새 세션이 시작되지 않을 수 있습니다.",
@@ -39,6 +42,7 @@ const codes: Record<string, string> = {
     "account-unidentified":"어느 계정인지 아직 알 수 없습니다. 그 Profile에서 CLI를 한 번 실행한 뒤 다시 시도하세요.",
     unsupported:"이 로그인은 컨테이너만 갱신할 수 있어 자기 Profile에서만 쓸 수 있습니다.",
     conflict:"이미 쓰는 Profile 이름입니다.",
+    "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 맡고 있습니다. 그 서버를 끝낸 뒤 다시 시도하세요.",
     invalid:"소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다.",
     "state-unreadable":"저장된 계정 설정이 손상되어 그대로 두었습니다.",
 };
@@ -59,9 +63,10 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", class
 function row(...nodes: Node[]) { const node = element("div","","row"); node.append(...nodes); return node; }
 const time = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 
-export const mount: PanelModule["mount"] = (root, app) => {
+export const mount: PanelModule["mount"] = (root, app, first) => {
     const css = element("style",style), page = element("div","","accounts");
     root.append(css,page);
+    let scope = first ?? {};
     let visible = false, disposed = false, stale = true, busy = false, list: List | undefined, problem = "", controller: AbortController | undefined;
     let pending: {change: Change; title: string; preview: Preview; requestId: string} | undefined;
     const typed = new Map<string,string>();
@@ -134,15 +139,31 @@ export const mount: PanelModule["mount"] = (root, app) => {
             node.append(line);
         }
         if (value.state !== "ready") node.append(element("small",missing[value.state] + " · "));
-        node.append(element("small","마지막 확인 " + time(value.checkedAt)));
+        node.append(element("small","마지막 확인 " + time(value.checkedAt) + (value.windows.length && value.measuredAt && value.state !== "ready" ? " · 위 수치는 " + time(value.measuredAt) + " 기준" : "")));
         return node;
     }
-    function accountRow(profile: Profile, account: Account, index: number) {
+    /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. */
+    async function signIn(profile: string, runtime: Runtime) {
+        try {
+            const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean}[]}>("projectList");
+            const open = projects.filter(p => !p.archived), project = open.find(p => p.id === scope.project) ?? open[0];
+            if (!project) return app.say("먼저 프로젝트를 추가하세요.","error");
+            if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:"프로젝트 " + project.name + "의 Docker 컨테이너에서 Profile " + profile + "의 " + names[runtime] + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요."})) return;
+            const {id} = await app.request<{id: string}>("sessionStart",{project:project.id,environment:"docker",runtime,profile,signIn:true,client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30});
+            app.select({project:project.id,session:id});
+        } catch (error) { app.say(explain(error),"error"); }
+    }
+    function accountRow(data: List, profile: Profile, account: Account, index: number) {
         const node = element("div","","account");
-        const status = element("span",states[account.state],account.state === "ready" ? "" : "bad");
+        const failed = account.renewalFailedAt === undefined ? "" : "갱신 실패 (" + time(account.renewalFailedAt) + ")";
+        const status = element("span",account.state === "expired" && failed ? failed : states[account.state] + (account.state === "ready" && failed ? " · " + failed : ""),account.state === "ready" && !failed ? "" : "bad");
         const title = element("div","","grow");
         title.append(element("b",account.alias),document.createTextNode(" " + names[account.runtime] + " · "),status,document.createTextNode(" · 실행 중 " + account.sessions + "개"));
         const actions = [];
+        // The place where a sign-in helps, and a sign-in that already happened there.
+        const signInAt = account.sources.find(source => source !== "mac"), fresh = data.logins.find(l => l.account === account.id && !l.connected && account.sources.includes(l.source));
+        if (fresh) actions.push(button("새 로그인 사용",() => void ask({kind:"connect",profile:profile.name,runtime:account.runtime,source:fresh.source,alias:account.alias},account.alias + "에 새 로그인 사용")));
+        else if (signInAt && (account.state !== "ready" || failed)) actions.push(button("로그인",() => void signIn(signInAt,account.runtime)));
         if (index > 0) actions.push(button("먼저 선택",() => {
             const accounts = [account.id,...profile.accounts.filter(id => id !== account.id)];
             void ask({kind:"order",profile:profile.name,accounts},account.alias + "을(를) 먼저 선택");
@@ -156,6 +177,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         actions.push(button("연결 해제",() => void ask({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제")));
         if (account.limit) title.append(element("div","한도에 도달해 자동 선택에서 제외" + (account.limit.until ? " · " + time(account.limit.until) + "까지" : ""),"bad"));
         node.append(row(title,...actions),element("small",(account.sources.map(place).join(", ") || "로그인 위치 없음") + (account.renewal ? " · " + renewals[account.renewal] : "")),usage(account.usage));
+        if (!signInAt && (account.state !== "ready" || failed)) node.append(element("small","이 Mac에서 " + names[account.runtime] + " CLI로 다시 로그인하세요."));
         return node;
     }
     function profileCard(data: List, profile: Profile) {
@@ -163,8 +185,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
         node.append(row(heading,element("small",profile.separate ? "별도 설정" : "홈 폴더와 설정 공유"),
             button(profile.separate ? "홈 폴더 설정 공유" : "설정 분리",() => void ask({kind:"separate",profile:profile.name,separate:!profile.separate},profile.name + (profile.separate ? " 설정을 홈 폴더와 공유" : " 설정 분리")))));
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
-        if (!accounts.length) node.append(element("small","연결한 계정이 없습니다. 이 Profile 자체 로그인을 그대로 씁니다."));
-        accounts.forEach((account,index) => node.append(accountRow(profile,account,index)));
+        for (const runtime of profile.routed) node.append(element("p",names[runtime] + "는 환경 변수 " + pools[runtime] + "가 계정을 고릅니다. 여기에 계정을 연결하면 연결이 우선합니다."));
+        if (!accounts.length && !profile.routed.length) node.append(element("small","연결한 계정이 없습니다. 이 Profile 자체 로그인을 그대로 씁니다."));
+        accounts.forEach((account,index) => node.append(accountRow(data,profile,account,index)));
         const choices = data.logins.filter(l => l.stable && !(l.account && profile.accounts.includes(l.account) && l.connected) && (l.renewal === "host" || l.source === profile.name));
         if (choices.length) {
             const select = element("select"), key = "connect:" + profile.name;
@@ -179,6 +202,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 if (login) void ask({kind:"connect",profile:profile.name,runtime:login.runtime,source:login.source,alias:alias.value.trim()},alias.value.trim() + " 계정을 " + profile.name + "에 연결");
             })));
         }
+        const elsewhere = data.logins.filter(l => l.stable && l.renewal === "cli" && l.source !== profile.name && l.source !== "mac");
+        if (elsewhere.length) node.append(element("small","여기에 연결할 수 없음: " + elsewhere.map(l => names[l.runtime] + " · " + place(l.source)).join(", ") + ". 자기 Profile의 컨테이너만 갱신할 수 있는 로그인입니다."));
         return node;
     }
     function previewCard() {
@@ -195,9 +220,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
         line("th","CLI","대화 파일 위치","컨테이너를 새로 만들면","다른 계정으로 이어가기","실행 중 갱신된 로그인");
         for (const runtime of Object.keys(names) as Runtime[]) {
             const r = data.resume[runtime];
-            line("td",names[runtime],r.kept === "profile" ? "Profile" : "계정별 컨테이너 폴더",r.survivesContainer ? "파일이 남음" : "파일이 사라짐",r.otherAccount ? "가능" : "확인되지 않아 막음",r.readsRenewedLogin ? "읽음" : "대화 재개 필요");
+            line("td",names[runtime],r.kept === "profile" ? "Profile" : "계정별 컨테이너 폴더",r.survivesContainer ? "파일이 남음" : "파일이 사라짐",r.otherAccount ? "가능" : "확인되지 않음",r.readsRenewedLogin ? "읽음" : "대화 재개 필요");
         }
-        node.append(table);
+        node.append(table,element("p","이전 세션을 이어갈 때 CCC는 그 세션의 계정만 허용합니다. 터미널에서 CLI의 재개 명령을 직접 쓰면 계정을 확인하거나 막지 않습니다."));
         return node;
     }
     function draw() {
@@ -247,6 +272,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             draw();
             if (stale) void reload();
         },
+        setScope(next) { scope = next; },
         dirty:() => pending !== undefined || [...typed].some(([key,value]) => value.trim() !== "" && !key.endsWith(":login") && !key.startsWith("alias:")),
         dispose() { disposed = true; controller?.abort(); off(); page.remove(); css.remove(); },
     };

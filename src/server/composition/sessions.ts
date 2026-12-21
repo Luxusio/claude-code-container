@@ -14,6 +14,7 @@ import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { claimContainer, executable, preparedContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
+import { settleStart } from "../adapters/jobs.js";
 import type { AccountAssignment, AccountService } from "../presentation/services.js";
 
 export interface StartSession {
@@ -28,6 +29,10 @@ export interface StartSession {
     profile?: string;
     /** A connected account. Without it the profile chooses. */
     account?: string;
+    /** Continues a conversation of this earlier session in a new one, with the account it had. The CLI shows its own list. */
+    resumeOf?: string;
+    /** Opens the CLI with the login of the profile itself, so the user can sign in there. */
+    signIn?: boolean;
     parent?: string;
     client: string;
     cols: number;
@@ -67,11 +72,14 @@ function withProfile(env: Record<string,string>, profile: string) {
     return profile === "default" ? rest : {...rest,CCC_PROFILE:profile};
 }
 
+/** Claude and Codex let the user pick the conversation. Antigravity opens the last one. */
+const resumeArguments: Record<Provider,string[]> = {claude:["--resume"],codex:["resume"],antigravity:["--continue"]};
+
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
-export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; folders?: string[]; entry: string; account?: AccountAssignment}): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,folders = [],entry,account} = request;
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; resume?: boolean; folders?: string[]; entry: string; account?: AccountAssignment}): Command {
+    const {environment,provider,cwd,profile,port,key,task,prompt,resume,folders = [],entry,account} = request;
     if (prompt !== undefined && (provider === "antigravity" || !prompt.trim() || prompt.startsWith("-"))) throw new ServerError("unsupported","This CLI cannot start with this input.");
-    const first = prompt === undefined ? [] : [prompt];
+    const first = resume ? resumeArguments[provider] : prompt === undefined ? [] : [prompt];
     // A container sees only the folder it was created with.
     if (environment !== "local" && folders.length) throw new ServerError("unsupported","Agents in Docker can use one folder of the project. Select Local, or start one session per folder.");
     const env = terminalEnvironment(cwd);
@@ -124,7 +132,9 @@ export function createSessions(ports: SessionPorts) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
         const profile = profileId(request.profile);
-        const {environment,runtime,parent,client,requestId} = request;
+        const {environment,runtime,parent,client,requestId,resumeOf,signIn} = request;
+        if ((resumeOf || signIn) && (!isProvider(runtime) || request.prompt !== undefined || (resumeOf && signIn))) throw new ServerError("unsupported","This runtime cannot be opened this way.");
+        if (signIn && (environment !== "docker" || request.account)) throw new ServerError("unsupported","Sign in on this computer with the CLI itself. Select Docker for the login of a profile.");
         if (parent && !(await list(project.id)).sessions.some(s => s.id === parent)) throw new ServerError("invalid","The parent session is not in this project.");
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
         if (others.length && runtime === "shell" && environment === "docker") throw new ServerError("unsupported","A Docker shell can use one folder of the project.");
@@ -157,15 +167,17 @@ export function createSessions(ports: SessionPorts) {
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;
         try {
-            if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account});
-            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,folders:others.map(o => o.cwd),...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
+            if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account,resumeOf,signIn});
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,folders:others.map(o => o.cwd),resume:resumeOf !== undefined,...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             account?.started(session.pid);
             host.watch(id);
             return session;
         } catch (error) {
             // Without an answer the terminal may exist. Its key stays valid until its end is seen.
-            if (error instanceof TerminalError && error.code === "unconfirmed") host.watch(id);
-            else { host.coordinator.close(id); account?.failed(); }
+            if (error instanceof TerminalError && error.code === "unconfirmed") {
+                host.watch(id);
+                if (account) { const {started,failed} = account; void settleStart(owner,project.id,id,pid => pid === undefined ? failed() : started(pid)); }
+            } else { host.coordinator.close(id); account?.failed(); }
             throw error;
         }
     }
