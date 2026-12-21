@@ -14,9 +14,10 @@ An extension is a folder with `ccc-extension.json` and an ES module. [examples/e
 - Do not write next to your own code. The copy then no longer matches its hash and is refused at the next start.
 - React to `signal`. It is the last argument, or a field of the context argument. Code that ignores a cancelled call for 4 seconds is ended.
 - A session listener has 10 seconds per event. After that its signal is aborted and the next event follows. The process is not ended for it.
+- A write step or action whose result cannot be sent, for example because it is larger than 1 MB, counts as unconfirmed: the work was done. Return a short result. A write step or action that returns nothing counts as done, with an empty output or the text "완료했습니다.".
 - Limits: 1 MB for one input or answer, 100 characters for an operation name, 1 to 300 characters for the ID of a trigger event. A trigger event that breaks a limit is skipped and reported.
 - Changes of what is registered are sent at most four times per second. More than 220 changes or problems in a minute end the process.
-- A saved setting is used only if it fits the current definition, otherwise the default. A saved secret is never used for a setting of another type.
+- A saved setting is used only if it fits the current definition, otherwise the default. A saved secret is never used for a setting of another type. This also holds during `activate`: `context.settings` contains a setting as soon as it is registered, not before.
 - `sessions.start` takes `prompt` as the first input of Claude or Codex, `checkouts` for further folders, and runtimes and environments of extensions as `<extension>/<id>`.
 
 ## Versions
@@ -27,11 +28,12 @@ An extension is a folder with `ccc-extension.json` and an ES module. [examples/e
 | The new version fails to load | The earlier one keeps running and the reason is shown. |
 | It asks for more permissions | It waits for the user. The earlier one keeps running. |
 | A session started with an earlier version | That version hears about this session until it ends. |
-| The user returns to an earlier version | The folder is not followed until the user reloads it or accepts the newest version. |
+| The user returns to an earlier version | The folder is not followed, also not a change made meanwhile, until the user reloads it or accepts the newest version. |
 | The user declines a version | It is offered again only after an explicit reload. |
 | A Git server does not answer | The running version stays, and it can be turned off or removed at once. |
 | A copy differs from its hash | It is not run. |
 | The process crashes, floods or hangs | It is ended and restarted up to three times in ten minutes. After that it stays off, and waiting events are dropped. |
+| CCC stops | Every process and folder watch ends, also if the saved state cannot be read. Work under way starts nothing more. |
 | A built-in module has the same ID | The built-in module is used. The extension stays off with a message. |
 
 A process boundary contains errors. It does not limit what the code may access: it runs with the rights of the user. The hash of a package proves that it is undamaged, not who made it. Pages cannot load or send anything by script or navigation, but their own extension code can use the network.
@@ -41,10 +43,11 @@ A process boundary contains errors. It does not limit what the code may access: 
 - Read contributions through `context.services.extensions`. Listen to `changed` and read the list again.
 - For work that outlives a reload, keep `extension.revision`, call `hold(holder, extension, revision)`, pass the revision to `get`, and call `release(holder)` at the end.
 - A lost answer of a write has the code `unconfirmed`. Ask `reconcile` or the user.
+- An automation step that queues work elsewhere and answers with `wait` needs `cancel`. CCC calls it when the user cancels or pauses the run.
 - Trigger watches move to a new version by themselves. They end when the extension is turned off.
 - Issue trackers of extensions can be registered and read with `list("issueTrackers")`, but the integration area does not use them yet. The panel says so. Of repository providers only `search` is used.
 - Show pages only with `mountExtensionPage` from [web/extensions/frame.ts](../../web/extensions/frame.ts).
 
 ## Tests
 
-`npx vitest run src/__tests__/extension-lifecycle.test.ts src/__tests__/extension-install.test.ts src/__tests__/extension-recovery.test.ts` uses real processes and a local Git server. `scripts/real-tests/extension-web.mjs` uses a built server and Chromium.
+`npx vitest run src/__tests__/extension-lifecycle.test.ts src/__tests__/extension-install.test.ts src/__tests__/extension-recovery.test.ts` uses real processes and a local Git server. `scripts/real-tests/extension-web.mjs` uses a built server and Chromium. `scripts/real-tests/extension-page.mjs` checks the panel inside the real page, next to the style sheets of all other panels.

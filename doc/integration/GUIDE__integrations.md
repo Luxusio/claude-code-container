@@ -24,6 +24,8 @@ Optional. Without a connection nothing is polled and projects, sessions and Git 
 | `github`, `gitlab` | issue tracker, repository provider |
 | `issue-work` | trigger `issue.assigned`; steps `issue.start`, `issue.merge-requests`, `merge-request.create` |
 
+Cancelling or pausing an automation run takes its waiting issue out of the queue, unless the user or a watch wants it too. The record stays `dismissed` with its prepared folders. Only an automation that asks again, or the user, starts it.
+
 The setting `connection` is the name or ID of a connection. It may be empty when only one fits. With several connections of one kind the repository search lists each of them.
 
 `issue.merge-requests` takes only the issue key. Repositories, branches and targets come from the start of the issue. Folders it cannot propose are listed in `skipped` with the reason.

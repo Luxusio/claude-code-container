@@ -82,6 +82,8 @@ export interface IssueRecord {
     /** One mapped name that stands for several commits, and the exact names to choose from. */
     bases?: {base: string; choices: string[]};
     session?: string;
+    /** The automation that queued it was cancelled or paused. It is `dismissed` until an automation asks again. */
+    withdrawn?: boolean;
 }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";
 export interface PlannedRepository { repository: string; mode: "shared" | "fork"; base?: string }

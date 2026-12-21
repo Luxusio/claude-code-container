@@ -1,6 +1,6 @@
 import { ServerError } from "../../server/adapters/errors.js";
 import { place, type Lanes } from "../domain/lanes.js";
-import type { Branch, CommitDetail, CommitInfo, FileChange, GraphPage, GraphRow, ReflogEntry, References, Stash, Tag } from "../domain/model.js";
+import type { Branch, CommitDetail, CommitInfo, FileChange, GraphPage, GraphRow, LostCommit, ReflogEntry, References, Stash, Tag } from "../domain/model.js";
 import { parseNames, records } from "../domain/porcelain.js";
 import { digest, requireCommit, type Repository } from "./repository.js";
 import { maybe, read, text } from "./run.js";
@@ -159,6 +159,18 @@ export async function stashList(repo: Repository): Promise<Stash[]> {
     const raw = await maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=200","--format=%H%x00%gd%x00%gs%x00%ct%x00","refs/stash","--"]);
     return raw === undefined ? [] : records(raw + "\n",4).map(([sha,name,message,at],i) => ({sha,name:"stash@{" + i + "}",message:message || name,at:Number(at)}));
 }
+/**
+ * Newest ends of history that nothing leads to: deleted branches, commits of a removed working copy, deleted stashes.
+ * Git looks at every object for this, so it is only done when the user asks.
+ */
+export async function lostCommits(repo: Repository): Promise<{entries: LostCommit[]; truncated: boolean}> {
+    const {out,truncated} = await read(repo.cwd,["fsck","--no-reflogs","--connectivity-only","--no-progress"],{limit:16 * 1024 * 1024,timeout:110000,codes:Array.from({length:32},(_,i) => i)});
+    const shas = [...out.toString("utf8").matchAll(/^dangling commit ([0-9a-f]{40,64})$/gm)].map(match => match[1]);
+    if (!shas.length) return {entries:[],truncated};
+    const raw = await text(repo.cwd,["log","--no-walk=sorted","--no-show-signature","--stdin","--format=" + infoFormat + "%P%x00"],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024});
+    return {entries:records(raw,5).slice(0,200).map(([sha,subject,author,at,parents]) => ({sha,subject:subject.slice(0,1000),author:author.slice(0,200),at:Number(at),stash:parents.includes(" ") && /^(WIP on|On) /.test(subject)})),
+        truncated:truncated || shas.length > 200};
+}
 /** Earlier positions of HEAD or a branch. `lost`: no branch, tag or stash leads there any more. */
 export async function reflog(repo: Repository, ref = "HEAD"): Promise<ReflogEntry[]> {
     const raw = await maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=300","--format=%H%x00%gs%x00%gd%x00%ct%x00%s%x00","--date=unix",ref,"--"]);
@@ -167,5 +179,5 @@ export async function reflog(repo: Repository, ref = "HEAD"): Promise<ReflogEntr
     const shas = [...new Set(rows.map(r => r[0]))];
     const stashes = (await stashList(repo)).map(entry => entry.sha);
     const lost = new Set(shas.length ? (await text(repo.cwd,["rev-list","--stdin","--not","--branches","--remotes","--tags",...stashes],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024})).split("\n") : []);
-    return rows.map(([sha,action,when,at,subject],i) => ({sha,name:ref.replace(/^refs\/heads\//,"") + "@{" + i + "}",action,at:Number(/\{(\d+)/.exec(when)?.[1] ?? at),subject,lost:lost.has(sha)}));
+    return rows.map(([sha,action,when,at,subject],i) => ({sha,name:ref.replace(/^refs\/heads\//,"") + "@{" + i + "}",action:action.replace(/ \[ccc [0-9a-f]{8}\]/,""),at:Number(/\{(\d+)/.exec(when)?.[1] ?? at),subject,lost:lost.has(sha)}));
 }

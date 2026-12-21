@@ -46,7 +46,9 @@ beforeEach(async () => {
     feature = accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"})))(context);
     agents = coordinator(() => () => {},20000);
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
-    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts});
+    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,
+        // Docker agents join a container that the user prepared before.
+        container:(_root,cwd) => ({invocation:{} as never,containerId:"a".repeat(64),cwd})});
 });
 afterEach(() => { void feature.stop?.(); agents.shutdown(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 

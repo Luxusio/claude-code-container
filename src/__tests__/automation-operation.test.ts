@@ -1,0 +1,503 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { AutomationStep, AutomationTrigger, StepResult } from "@ccc/extension-sdk";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { codeSupported } from "../automation/adapters/sandbox.js";
+import { localRegistry } from "../automation/adapters/steps.js";
+import { createAutomations } from "../automation/composition/automations.js";
+import type { Definition, StepDefinition } from "../automation/domain/rule.js";
+import { status } from "../automation/domain/run.js";
+import { createAutomationFeature } from "../automation/presentation/feature.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { createEvents } from "../server/application/events.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
+import { sessionApi } from "../server/presentation/api.js";
+import type { InboxAnswer, InboxService, NewNotice } from "../server/presentation/services.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+/** The real engine, storage and rules. Stand-ins: sessions, Inbox, Git and the extension `fake`. */
+type Session = {id: string; project: string; state: string; completed: boolean; requestId?: string; parent?: string; refs: {runtime: string; cwdRef: string; checkouts: string[]}};
+let home: string, clock: number, project: string, checkout: string, other: string;
+let context: FeatureContext, sessions: Session[], notices: Map<string,NewNotice>, raised: NewNotice[];
+let answer: Parameters<InboxService["onAnswer"]>[1], reconcile: NonNullable<Parameters<InboxService["onAnswer"]>[2]>;
+let execute: ReturnType<typeof vi.fn<AutomationStep["execute"]>>, lookup: ReturnType<typeof vi.fn<NonNullable<AutomationStep["reconcile"]>>>, cancel: ReturnType<typeof vi.fn<NonNullable<AutomationStep["cancel"]>>>;
+let emit: Parameters<AutomationTrigger["watch"]>[1], watched = 0;
+const report = vi.fn(), servers: ReturnType<typeof createAutomations>[] = [];
+
+/** Publishes its start before it returns, as the real server does. */
+function open(requestId?: string, parent?: string, at = checkout) {
+    if (sessions.length >= 30) throw Object.assign(new Error("Stop an open terminal first."),{code:"limit"});
+    const s: Session = {id:randomUUID(),project,state:"running",completed:false,requestId,parent,refs:{runtime:"shell",cwdRef:at,checkouts:[at]}};
+    sessions.push(s);
+    context.events.publish({type:"session.started",project,session:s.id,data:{runtime:"shell",checkouts:[at],...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
+    return s;
+}
+beforeEach(() => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    for (const name of ["app","other"]) mkdirSync(join(home,name));
+    const projects = nativeProjects();
+    ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
+    other = projects.connect(project,join(home,"other")).checkouts[1].id;
+    clock = Date.parse("2026-12-21T00:00:00Z");
+    sessions = []; notices = new Map(); raised = []; watched = 0;
+    execute = vi.fn<AutomationStep["execute"]>(async () => ({output:{}}));
+    lookup = vi.fn<NonNullable<AutomationStep["reconcile"]>>(async () => "not-done");
+    cancel = vi.fn<NonNullable<AutomationStep["cancel"]>>(async () => undefined);
+    const extensions = localRegistry(), object = {type:"object"};
+    extensions.registerBuiltin("fake","1",{
+        steps:[{id:"fake/write",title:"",effect:"write",input:object,output:object,execute:(i,c) => execute(i,c),reconcile:(i,c) => lookup(i,c),cancel:(i,c) => cancel(i,c)}],
+        triggers:[{id:"fake/issues",title:"",settings:[],output:object,watch(_s,e) { emit = e; watched++; }}]});
+    context = {projects,owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
+        sessions:{list:async (p: string) => ({sessions:sessions.filter(s => s.project === p)}),start:async ({requestId,checkout:at}: {requestId: string; checkout?: string}) => open(requestId,undefined,at)} as never,
+        services:{extensions:extensions as never,inbox:{raise(n) { notices.set(n.key,n); raised.push(n); return n.key; },close(key) { notices.delete(key); },
+            onAnswer(_f,handle,look) { answer = handle; reconcile = look!; }}}};
+});
+afterEach(async () => {
+    for (const s of servers.splice(0)) { s.stop(); await s.engine.idle(); }
+    vi.unstubAllEnvs();
+    expect(report.mock.calls).toEqual([]);
+    report.mockReset();
+    rmSync(home,{recursive:true,force:true});
+});
+async function serve(options?: Parameters<typeof createAutomations>[2]) {
+    const s = createAutomations(context,() => clock,options);
+    servers.push(s);
+    await s.open();
+    await s.engine.idle();
+    return s;
+}
+type Server = Awaited<ReturnType<typeof serve>>;
+const step = (id: string, type: string, input: StepDefinition["input"] = {}, more: Partial<StepDefinition> = {}): StepDefinition => ({id,type,input,...more});
+const shell = (id = "go", input: StepDefinition["input"] = {}) => step(id,"session.start",{runtime:"shell",environment:"local",...input});
+const on = (event: string, steps: StepDefinition[], more: Partial<Definition> = {}): Definition => ({trigger:{type:"event",settings:{event}},steps,limit:3,...more});
+const manual = (steps: StepDefinition[], more: Partial<Definition> = {}): Definition => ({trigger:{type:"manual",settings:{}},steps,limit:3,...more});
+function enable(s: Server, draft: Definition, name = "규칙", within: string | undefined = project) {
+    const rule = s.rules.create(randomUUID(),{name,...(within ? {project:within} : {}),draft});
+    s.rules.review(rule.id,s.rules.unread(rule,draft).map(u => u.hash));
+    s.rules.activate(rule.id,rule.revision);
+    s.publishRules();
+    return rule.id;
+}
+async function start(s: Server, rule: string, input = {}) { const {run} = s.start(rule,randomUUID(),input); await s.engine.idle(); clock++; return run; }
+const state = (s: Server, run: string) => status(s.run(run)).status;
+const runsOf = (s: Server, rule: string) => s.runs.list().filter(r => r.rule === rule);
+const later = async (s: Server, ms: number) => { clock += ms; await s.engine.tick(); await s.engine.idle(); };
+const settled = async (s: Server) => { for (let i = 0; i < 5; i++) { await new Promise(setImmediate); await s.engine.idle(); } };
+
+it("does not let rules start each other forever through the start, the completion or the children of a session",async () => {
+    const s = await serve();
+    const own = enable(s,on("session.started",[shell()]));
+    open();
+    await s.engine.idle();
+    expect([sessions.length,runsOf(s,own).length]).toEqual([2,1]);
+    const second = enable(s,on("session.started",[shell()]),"둘째");
+    open();
+    await s.engine.idle();
+    // Each rule reacts to the user, and once to the other rule.
+    expect(sessions.length).toBeLessThanOrEqual(2 + 5);
+    const before = [runsOf(s,own).length,runsOf(s,second).length];
+    // A session that delegates: its children belong to the same rules, also after a restart.
+    s.stop();
+    const next = await serve();
+    const [mine] = sessions.filter(x => next.run(runsOf(next,second).at(-1)!.id).activities.go.output && x.id === (runsOf(next,second).at(-1)!.activities.go.output as {session: string}).session);
+    const chain = runsOf(next,second).at(-1)!.chain;
+    open(undefined,mine.id);
+    await next.engine.idle();
+    expect(runsOf(next,second)).toHaveLength(before[1]);
+    if (chain.includes(own)) expect(runsOf(next,own)).toHaveLength(before[0]);
+});
+
+it("takes back what a waiting step queued when the run is cancelled or paused",async () => {
+    const s = await serve();
+    const rule = enable(s,manual([step("start","fake/write",{issue:"A-1"}),step("after","ask",{question:"?"})]));
+    execute.mockResolvedValue({wait:{reason:"limit",key:"issues",question:"자리가 없습니다",cause:"places"}});
+    const first = await start(s,rule);
+    expect(state(s,first)).toBe("limit");
+    s.engine.cancel(first);
+    await vi.waitFor(() => expect(s.run(first).activities.start.withdrawn).toBe(true));
+    expect(cancel.mock.calls.map(([input,c]) => [input,c.run])).toEqual([[{issue:"A-1"},first]]);
+
+    const second = await start(s,rule);
+    s.engine.pause(second);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(2));
+    const asked = execute.mock.calls.length;
+    await later(s,86400000);
+    expect([state(s,second),execute.mock.calls.length]).toEqual(["paused",asked]);
+    execute.mockResolvedValueOnce({output:{}});
+    s.engine.resume(second);
+    await s.engine.idle();
+    expect([state(s,second),execute.mock.calls.length]).toEqual(["answer",asked + 1]);
+    // A question stays open during a pause.
+    s.engine.pause(second); s.engine.resume(second);
+    await s.engine.idle();
+    expect(state(s,second)).toBe("answer");
+
+    // Cancelled while the step was still queueing.
+    let finish = (_: StepResult) => { /* set below */ };
+    execute.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+    const {run:third} = s.start(rule,randomUUID(),{});
+    await vi.waitFor(() => expect(s.run(third).activities.start?.state).toBe("started"));
+    s.engine.cancel(third);
+    await s.engine.idle();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    finish({wait:{reason:"limit",key:"issues"}});
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(3));
+
+    // The server ends before it could take it back.
+    const fourth = await start(s,rule);
+    cancel.mockRejectedValueOnce(new Error("offline"));
+    s.engine.cancel(fourth);
+    await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(1));
+    report.mockReset();
+    s.stop();
+    const next = await serve();
+    await vi.waitFor(() => expect(next.run(fourth).activities.start.withdrawn).toBe(true));
+    expect(cancel).toHaveBeenCalledTimes(5);
+});
+
+it("gives the place of a run away while only a setting is missing, and queues again afterwards",async () => {
+    const s = await serve();
+    const rule = enable(s,manual([step("start","fake/write",{issue:"{{key}}"}),step("work","ask",{question:"?"})],{limit:1}));
+    const mapped = new Set(["B-1"]);
+    execute.mockImplementation(async input => mapped.has((input as {issue: string}).issue) ? {output:{}} : {wait:{reason:"time",cause:"setup",key:"m",question:"매핑이 없습니다",until:clock + 300000}});
+    const missing = [await start(s,rule,{key:"A-1"}),await start(s,rule,{key:"A-2"})], ready = await start(s,rule,{key:"B-1"});
+    expect([...missing,ready].map(r => state(s,r))).toEqual(["time","time","answer"]);
+    // Its setting is there now, but the only place is taken.
+    mapped.add("A-1");
+    await later(s,300000);
+    expect([...missing,ready].map(r => state(s,r))).toEqual(["queued","queued","answer"]);
+    s.engine.answer(ready,"work#1",{text:"끝"});
+    await s.engine.idle();
+    expect([...missing,ready].map(r => state(s,r))).toEqual(["answer","queued","done"]);
+
+    // A run that already changed something keeps its place.
+    execute.mockImplementation(async (_i,{step}) => step === "one" ? {output:{}} : {wait:{reason:"time",cause:"setup",key:"m",until:clock + 300000}});
+    const busy = enable(s,manual([step("one","fake/write"),step("two","fake/write")],{limit:1}));
+    expect([state(s,await start(s,busy)),state(s,await start(s,busy))]).toEqual(["time","queued"]);
+});
+
+it("offers its rules and runs to the dashboard",async () => {
+    const feature = createAutomationFeature(context);
+    const run = (name: string, input: object) => feature.actions![name].run(input as never) as Promise<{id: string; revision: number; run: string}>;
+    await feature.start!();
+    const make = async (name: string, draft: Definition) => { const {id,revision} = await run("automationCreate",{requestId:randomUUID(),name,project,draft}); await run("automationActivate",{rule:id,revision}); return id; };
+    const hand = await make("직접",manual([step("ask","ask",{question:"?"})]));
+    const event = await make("이벤트",on("session.ended",[step("ask","ask",{question:"?"})]));
+    const {automations} = context.services;
+    expect(automations!.rules!()).toEqual([{id:hand,title:"직접",enabled:true,project},{id:event,title:"이벤트",enabled:true,project}]);
+    const first = (await run("automationStart",{rule:hand,requestId:randomUUID()})).run;
+    await new Promise(done => setTimeout(done,5));
+    const second = (await run("automationStart",{rule:hand,requestId:randomUUID()})).run;
+    await vi.waitFor(() => expect(automations!.runs!(10).map(r => [r.id,r.title,r.state])).toEqual([[second,"직접","answer"],[first,"직접","answer"]]));
+    expect(automations!.runs!(1,project)).toMatchObject([{id:second,rule:hand,project}]);
+    expect(automations!.runs!(10,randomUUID())).toEqual([]);
+    feature.stop!();
+});
+
+it("tells the Inbox after a crash whether an answer arrived, and refuses one that nobody receives",async () => {
+    const s = await serve();
+    const rule = enable(s,manual([step("a","ask",{question:"?"}),step("b","ask",{question:"?"})]));
+    const run = await start(s,rule), [question] = notices.values();
+    const reply: InboxAnswer = {notice:"n",id:question.source.id,text:"네"};
+    expect(await reconcile(reply)).toBe("not-done");
+    await answer(reply,() => undefined);
+    await s.engine.idle();
+    s.stop();
+    const next = await serve();
+    expect(await reconcile(reply)).toBe("done");
+    // The run was answered in the panel, or is over: another answer must not count as delivered.
+    expect(await reconcile({...reply,text:"아니요"})).toBe("not-done");
+    await expect((async () => answer({...reply,text:"아니요"},() => undefined))()).rejects.toMatchObject({code:"gone"});
+    const open = [...notices.values()].at(-1)!;
+    next.engine.cancel(run);
+    await expect((async () => answer({notice:"n",id:open.source.id,text:"늦음"},() => undefined))()).rejects.toMatchObject({code:"gone"});
+    await expect((async () => answer({notice:"n",id:randomUUID() + "|a#1",text:"없음"},() => undefined))()).rejects.toMatchObject({code:"gone"});
+});
+
+it("shows one notice for a limit, says what kind it is, and announces a finished run only if asked",async () => {
+    let room: {available: true} | {available: false; reason: "login" | "limit"} = {available:false,reason:"login"};
+    context.services.accounts = {capacity:async () => room} as never;
+    const s = await serve();
+    const rule = enable(s,manual([step("go","session.start",{runtime:"claude",environment:"docker"})],{notify:true}));
+    const ids = [await start(s,rule),await start(s,rule)];
+    expect(status(s.run(ids[0]))).toMatchObject({status:"limit",wait:{cause:"login",question:"로그인이 필요합니다."}});
+    expect([...notices.values()]).toMatchObject([{kind:"limit",title:"규칙",text:"로그인이 필요합니다.",project}]);
+    // Looking again neither repeats the notice nor lets the record grow.
+    const facts = s.runs.facts(ids[0]).length;
+    for (let i = 0; i < 5; i++) await later(s,900000);
+    expect([raised.length,s.runs.facts(ids[0]).length]).toEqual([1,facts]);
+    room = {available:false,reason:"limit"};
+    await later(s,900000);
+    expect([...notices.values()].map(n => n.text)).toEqual(["계정 한도가 풀리기를 기다립니다."]);
+    s.engine.cancel(ids[1]);
+    expect(notices.size).toBe(1);
+    room = {available:true};
+    context.events.publish({type:"account.changed"});
+    await s.engine.idle();
+    expect(state(s,ids[0])).toBe("done");
+    expect([...notices.values()].map(n => n.kind)).toEqual(["completed"]);
+    const quiet = enable(s,manual([step("t","transform",{a:1})]));
+    expect(state(s,await start(s,quiet))).toBe("done");
+    expect(notices.size).toBe(1);
+});
+
+it("raises a question again that the Inbox could not store",async () => {
+    const s = await serve(), inbox = context.services.inbox!, raise = inbox.raise;
+    const rule = enable(s,manual([step("a","ask",{question:"?"})]));
+    inbox.raise = () => { throw new Error("full"); };
+    const run = await start(s,rule);
+    expect([state(s,run),s.run(run).activities.a.raised,report.mock.calls.length]).toEqual(["answer",false,1]);
+    report.mockReset();
+    inbox.raise = raise;
+    await later(s,60000);
+    expect([...notices.values()]).toMatchObject([{kind:"question",source:{id:run + "|a#1"}}]);
+    expect(s.run(run).activities.a.raised).toBe(true);
+    await later(s,60000);
+    expect(raised).toHaveLength(1);
+});
+
+it("records only folders that a step really names, before it starts or from its result",async () => {
+    const summary = vi.fn(async (_p: string, c: string) => ({head:c === other ? "0ther" : "app",branch:"b",dirty:false}));
+    context.services.git = {summary};
+    context.services.repositories = {list:() => [],prepare:async () => ({checkouts:[{repository:"r",checkout:other,path:"",branch:"b",base:""}]})};
+    const s = await serve();
+    execute.mockResolvedValue({output:{url:"x"}});
+    const rule = enable(s,manual([step("prepare","repository.prepare",{repositories:[{repository:"r",mode:"fork"}]}),step("write","fake/write"),shell("go",{checkout:"{{steps.prepare.folders.0}}"}),shell("plain"),
+        step("wait","session.wait",{session:"{{steps.go.session}}"})]));
+    const run = await start(s,rule), [there] = sessions;
+    there.state = "exited";
+    context.events.publish({type:"session.ended",project,session:there.id,data:{runtime:"shell"}});
+    await s.engine.idle();
+    const {prepare,write,go,plain,wait} = s.run(run).activities, at = {checkout:other,head:"0ther",branch:"b"};
+    expect([prepare.target,prepare.targets,write.target,write.targets,go.target,plain.target,wait.target,wait.targets]).toEqual([undefined,[at],undefined,undefined,at,{checkout,head:"app",branch:"b"},undefined,[at]]);
+});
+
+it("refuses a rule for every project whose step needs one, unless its start names it",async () => {
+    const s = await serve(), all = undefined;
+    const problems = (type: string, settings = {}, within: string | undefined = all) => s.rules.check({trigger:{type,settings},limit:1,steps:[shell()]},within).map(p => p.step);
+    expect(problems("webhook")).toEqual(["go"]);
+    expect(problems("schedule",{zone:"UTC",every:5})).toEqual(["go"]);
+    expect(problems("fake/issues")).toEqual(["go"]);
+    expect([problems("webhook",{},project),problems("manual"),problems("event",{event:"session.ended"})]).toEqual([[],[],[]]);
+    const rule = s.rules.create(randomUUID(),{name:"전체",draft:manual([shell()])});
+    s.rules.activate(rule.id,1);
+    expect(() => s.start(rule.id,randomUUID(),{})).toThrow(expect.objectContaining({code:"project-needed"}));
+    const {run} = s.start(rule.id,randomUUID(),{},project);
+    await s.engine.idle();
+    expect(state(s,run)).toBe("done");
+    // A rule that lost its project cannot simply be turned on again.
+    const hooked = enable(s,{trigger:{type:"webhook",settings:{}},limit:1,steps:[shell()]}), saved = s.rules.save(hooked,s.rules.read(hooked).revision,{name:"x",draft:s.rules.read(hooked).versions[0].definition});
+    expect(saved.enabled).toBe(false);
+    expect(() => s.rules.enable(hooked,true)).toThrow(/프로젝트/);
+});
+
+it("starts rules and ends a wait when the user marks the work of a session as completed",async () => {
+    const s = await serve(), it = open();
+    const rule = enable(s,on("session.completed",[step("t","transform",{id:"{{session}}"})]));
+    const waiting = enable(s,manual([step("wait","session.wait",{session:it.id,until:"completed"}),step("t","transform",{state:"{{steps.wait.state}}"})]));
+    const run = await start(s,waiting);
+    expect(state(s,run)).toBe("event");
+    const owner = {leftovers:() => [],call:async (_m: string, {completed}: {completed: boolean}) => { it.completed = completed; return it; }};
+    const api = sessionApi({projects:context.projects,owner:owner as never,sessions:context.sessions,events:context.events,changed:async () => undefined});
+    const mark = async (completed: boolean) => { expect((await api({action:"sessionComplete",project,id:it.id,completed})).status).toBe(200); await s.engine.idle(); };
+    await mark(true); await mark(true);
+    expect(runsOf(s,rule).map(r => r.event.data)).toEqual([{runtime:"shell",session:it.id}]);
+    expect(s.run(run).activities.t.output).toEqual({state:"completed"});
+    await mark(false); clock++; await mark(true);
+    expect(runsOf(s,rule)).toHaveLength(2);
+});
+
+it("keeps other rules going when one of them has too many waiting runs, and tells the user",async () => {
+    const s = await serve({maxQueued:2});
+    const slow = enable(s,on("session.ended",[step("a","ask",{question:"?"})],{limit:1}),"느린 규칙"), quick = enable(s,on("session.ended",[step("t","transform",{})]),"빠른 규칙");
+    for (let i = 0; i < 5; i++) context.events.publish({type:"session.ended",project,session:randomUUID(),data:{}});
+    await s.engine.idle();
+    expect([runsOf(s,slow).length,runsOf(s,quick).length]).toEqual([3,5]);
+    expect([...notices.values()].filter(n => n.kind === "failed")).toMatchObject([{title:"느린 규칙"}]);
+    // A single addressed rule says that it is full. A trigger is asked again when there is room.
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:1,steps:[step("a","ask",{question:"?"})]});
+    const all = ["1","2","3","4"];
+    for (const id of all) emit({id,data:{}});
+    await settled(s);
+    expect(() => s.begin({id:"x",type:"manual",data:{}},undefined,issues)).toThrow(expect.objectContaining({code:"busy"}));
+    await s.engine.idle();
+    expect([runsOf(s,issues).length,watched]).toEqual([3,1]);
+    s.round();
+    expect(watched).toBe(1);
+    for (const run of runsOf(s,issues).slice(0,2)) s.engine.cancel(run.id);
+    s.round();
+    expect(watched).toBe(2);
+    for (const id of all) emit({id,data:{}});
+    await settled(s);
+    expect(runsOf(s,issues).map(r => r.event.id.slice(-1)).sort()).toEqual(all);
+});
+
+it("offers events that something publishes, and warns about others without forbidding them",async () => {
+    const s = await serve(), types = () => s.describe().events.map(e => e.type);
+    expect(types()).toEqual(["session.ended","session.completed","session.started"]);
+    context.services.git = {summary:async () => ({head:"1",dirty:false})};
+    context.services.repositories = {list:() => [],prepare:async () => ({checkouts:[]})};
+    expect(types()).toEqual(expect.arrayContaining(["git.changed","repository.changed"]));
+    const check = (event: string) => s.rules.check(on(event,[step("t","transform",{})]),project);
+    expect(check("git.changed")).toEqual([]);
+    expect(check("session.endd")).toMatchObject([{warning:true,text:expect.stringContaining("session.endd")}]);
+    expect(check("inbox.changed")).toMatchObject([{text:expect.stringContaining("시작 조건")}]);
+    enable(s,on("session.endd",[step("t","transform",{})]));
+});
+
+it("notices commits of a terminal without an open Git page, but not those of its own session",async () => {
+    const heads = new Map([[checkout,"1"],[other,"1"]]);
+    context.services.git = {summary:async (_p,c) => ({head:heads.get(c)!,branch:"main",dirty:false})};
+    const s = await serve();
+    const rule = enable(s,on("git.changed",[shell("go",{checkout:"{{checkout}}"})]));
+    await settled(s);
+    const look = async () => { clock += 30000; s.round(); await settled(s); };
+    await look();
+    expect(runsOf(s,rule)).toHaveLength(0);
+    heads.set(checkout,"2");
+    await look(); await look();
+    expect(runsOf(s,rule).map(r => r.event.data)).toEqual([{checkout,outside:true,head:"2",branch:"main",dirty:false}]);
+    // The session it started commits in the same folder. The other folder still counts.
+    heads.set(checkout,"3");
+    await look();
+    expect(runsOf(s,rule)).toHaveLength(1);
+    heads.set(other,"2");
+    await look();
+    expect(runsOf(s,rule)).toHaveLength(2);
+    // The Git page saw the change first, and CCC's own commit: one run each.
+    for (const x of sessions) { x.state = "exited"; context.events.publish({type:"session.ended",project,session:x.id,data:{}}); }
+    clock += 300000;
+    await look();
+    heads.set(checkout,"4");
+    context.events.publish({type:"git.changed",project,data:{checkout,repository:"r",outside:true}});
+    await settled(s);
+    await look();
+    expect(runsOf(s,rule)).toHaveLength(3);
+    for (const x of sessions) x.state = "exited";
+    heads.set(checkout,"5");
+    context.events.publish({type:"git.changed",project,data:{checkout,repository:"r",action:"commit"}});
+    await settled(s);
+    await look();
+    expect(runsOf(s,rule).slice(3).map(r => r.event.data)).toEqual([{checkout,repository:"r",action:"commit",outside:false,head:"5",branch:"main",dirty:false}]);
+});
+
+it("does not touch queued runs while no place is free",async () => {
+    const s = await serve();
+    const rule = enable(s,manual([step("a","ask",{question:"?"})],{limit:1}));
+    const ids = [];
+    for (let i = 0; i < 6; i++) ids.push(await start(s,rule));
+    const folder = join(home,".ccc/server/automation-runs"), stamps = () => readdirSync(folder).filter(f => f.endsWith(".json")).map(f => { const x = statSync(join(folder,f)); return [f,x.ino,x.mtimeMs]; });
+    const before = stamps(), admission = vi.spyOn(s.runs,"admission");
+    for (let i = 0; i < 3; i++) await later(s,5000);
+    expect(stamps()).toEqual(before);
+    expect(admission).not.toHaveBeenCalled();
+    s.engine.answer(ids[0],"a#1",{text:"끝"});
+    await s.engine.idle();
+    expect(ids.map(id => state(s,id))).toEqual(["done","answer","queued","queued","queued","queued"]);
+});
+
+it("removes old runs while it works, and still knows their events",async () => {
+    const s = await serve({kept:{runs:4,atOnce:50,ids:100}});
+    const rare = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("t","transform",{})]});
+    clock += 300000; s.round(); await s.engine.idle();
+    const rule = enable(s,on("issue.found",[step("t","transform",{})]));
+    const send = async (id: string) => { const {runs:[run]} = await s.receive({id,type:"issue.found",project,data:{}}); await s.engine.idle(); clock++; return run; };
+    const first = await send("0");
+    for (let i = 1; i < 12; i++) await send(String(i));
+    s.rules.enable(rare,false);
+    s.round();
+    const files = readdirSync(join(home,".ccc/server/automation-runs")).filter(f => f.endsWith(".json"));
+    expect(files).toHaveLength(5);
+    expect(s.runs.read(first)).toBeUndefined();
+    // The newest run of a rule stays, however old it is.
+    expect(runsOf(s,rare)).toHaveLength(1);
+    expect(await send("0")).toBe(first);
+    expect(s.runs.read(first)).toBeUndefined();
+    expect(files.includes(first + ".json")).toBe(false);
+    expect(runsOf(s,rule).every(r => r.ended?.outcome === "done")).toBe(true);
+});
+
+it("does not miss an event that comes while a step is still looking",async () => {
+    const s = await serve(), it = open(), list = context.sessions.list;
+    context.sessions.list = (async (p: string) => {
+        const {sessions:[seen]} = structuredClone(await list(p));
+        if (it.state === "running") { it.state = "exited"; context.events.publish({type:"session.ended",project,session:it.id,data:{}}); }
+        return {sessions:[seen]};
+    }) as never;
+    const run = await start(s,enable(s,manual([step("wait","session.wait",{session:it.id})])));
+    expect(state(s,run)).toBe("done");
+    // A step that causes its own event looks once more, not forever.
+    execute.mockImplementation(async () => { context.events.publish({type:"project.changed",project}); return {wait:{reason:"event",key:"project.changed"}}; });
+    const loop = await start(s,enable(s,manual([step("a","fake/write")])));
+    expect([state(s,loop),execute.mock.calls.length]).toEqual(["event",2]);
+    // Nothing is left to an event alone.
+    execute.mockResolvedValue({output:{}});
+    await later(s,900000);
+    expect(state(s,loop)).toBe("done");
+});
+
+it("stores the small values of a result that is too large, and never repeats the write",async () => {
+    const s = await serve(), value = {output:{url:"https://example.invalid/1",log:"x".repeat(300000)}};
+    execute.mockResolvedValue(value); lookup.mockResolvedValue(value);
+    const run = await start(s,enable(s,manual([step("a","fake/write"),step("b","transform",{link:"{{steps.a.url}}"})])));
+    expect(s.run(run)).toMatchObject({ended:{outcome:"done"},activities:{a:{output:{url:"https://example.invalid/1"},note:expect.stringContaining("너무 커서")},b:{output:{link:"https://example.invalid/1"}}}});
+    expect([execute.mock.calls.length,lookup.mock.calls.length]).toEqual([1,0]);
+});
+
+it.skipIf(!codeSupported())("waits for requests that the code did not wait for",async () => {
+    const s = await serve();
+    const code = `export default async (ccc: any) => { ccc.call("fake/write",{}); return {ok:true}; }`;
+    const rule = enable(s,manual([step("a","code",{},{code,grants:["fake/write"]}),step("b","ask",{question:"?"})]));
+    execute.mockImplementationOnce(async () => { await new Promise(done => setTimeout(done,100)); throw Object.assign(new Error("거절됨"),{code:"refused"}); });
+    const run = await start(s,rule);
+    expect(status(s.run(run))).toEqual({status:"failed",step:"a/0"});
+    expect(s.run(run).activities.b).toBeUndefined();
+    s.engine.retry(run,"a/0",1);
+    await s.engine.idle();
+    expect(status(s.run(run))).toMatchObject({status:"answer",step:"b"});
+    expect(execute).toHaveBeenCalledTimes(2);
+},30000);
+
+it("counts only existing rules, and keeps nothing but the ID of a deleted one",async () => {
+    const s = await serve(), request = randomUUID(), value = {name:"x",project,draft:manual([step("t","transform",{big:"x".repeat(1000)})])};
+    const first = s.rules.create(request,value);
+    s.rules.remove(first.id);
+    expect(() => s.rules.create(request,value)).toThrow(expect.objectContaining({code:"changed"}));
+    for (let i = 0; i < 505; i++) s.rules.remove(s.rules.create(randomUUID(),value).id);
+    expect(s.rules.list()).toEqual([]);
+    expect(s.rules.create(randomUUID(),value).name).toBe("x");
+    const saved = readFileSync(join(home,".ccc/server/automation/rules.json"),"utf8");
+    expect(saved.split("xxxxxxxxxx").length).toBeLessThan(150);
+    expect(JSON.parse(saved).content).toHaveLength(501);
+},60000);
+
+it("applies a new limit to runs that already wait",async () => {
+    const s = await serve(), steps = [step("a","ask",{question:"?"})];
+    const rule = enable(s,manual(steps,{limit:1}));
+    const ids = [await start(s,rule),await start(s,rule),await start(s,rule),await start(s,rule)];
+    const limit = async (n: number) => { const {revision} = s.rules.save(rule,s.rules.read(rule).revision,{name:"x",project,draft:manual(steps,{limit:n})}); s.rules.activate(rule,revision); s.publishRules(); await s.engine.idle(); };
+    await limit(3);
+    expect(ids.map(id => state(s,id))).toEqual(["answer","answer","answer","queued"]);
+    await limit(1);
+    s.engine.answer(ids[0],"a#1",{text:"끝"});
+    await s.engine.idle();
+    expect(state(s,ids[3])).toBe("queued");
+    // A deleted rule still finishes what it began.
+    s.remove(rule);
+    s.engine.answer(ids[1],"a#1",{text:"끝"}); s.engine.answer(ids[2],"a#1",{text:"끝"});
+    await s.engine.idle();
+    expect(state(s,ids[3])).toBe("answer");
+});
+
+it("ends the oldest failed runs when a rule fails all the time",async () => {
+    const s = await serve();
+    execute.mockRejectedValue(Object.assign(new Error("거절됨"),{code:"refused"}));
+    const rule = enable(s,manual([step("a","fake/write")],{limit:20}));
+    for (let i = 0; i < 103; i++) s.start(rule,randomUUID(),{});
+    await s.engine.idle();
+    await later(s,5000);
+    expect(runsOf(s,rule).filter(r => !r.ended)).toHaveLength(100);
+    expect(notices.size).toBe(100);
+},30000);

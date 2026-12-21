@@ -24,7 +24,7 @@ export const createAutomationFeature: FeatureFactory = context => {
 
     const detail = (r: Rule) => {
         const d = rules.definitionOf(r);
-        return {...r,definition:d,problems:d ? rules.check(d) : [],unread:d ? rules.unread(r,d) : [],next:automations.nextDue(r),
+        return {...r,definition:d,problems:d ? rules.check(d,r.project) : [],needsProject:!r.project && !!d && rules.needsProject(d),unread:d ? rules.unread(r,d) : [],next:automations.nextDue(r),
             ...(d?.trigger.type === "webhook" ? {webhook:automations.webhook.address(r.id)} : {})};
     };
     const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{id:r.event.id,type:r.event.type},...status(r),
@@ -59,7 +59,7 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationRead:action(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
             automationCreate:action(z.strictObject({...request,...content}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
             automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
-            automationCheck:action(z.strictObject({draft:definition}),guarded(({draft}) => ({problems:rules.check(draft)}))),
+            automationCheck:action(z.strictObject({draft:definition,project:z.uuid().optional()}),guarded(input => ({problems:rules.check(input.draft,input.project)}))),
             automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => detail(rules.review(input.rule,input.hashes)))),
             automationActivate:action(z.strictObject({...rule,...revision}),guarded(input => changed(detail(rules.activate(input.rule,input.revision))))),
             automationEnable:action(z.strictObject({...rule,enabled:z.boolean()}),guarded(input => changed(detail(rules.enable(input.rule,input.enabled))))),

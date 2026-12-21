@@ -1,14 +1,15 @@
 import type { Socket } from "node:net";
 import { z } from "zod";
 import { kinds, type Described, type Kind } from "../domain/index.js";
+import type { Stored } from "../ports/index.js";
 
 /** Limits of single values. The process of the extension checks them first, so that a mistake does not end it. */
 export const nameLimit = 100, eventIdLimit = 300;
 /** One JSON value per line over a private pipe. Both sides may be of different age, so unknown lines end the connection. */
 export const lineLimit = 1024 * 1024;
 export type ToExtension =
-    | {t: "start"; directory: string; main: string; id: string; version: string; settings: object}
-    | {t: "settings"; settings: object}
+    | {t: "start"; directory: string; main: string; id: string; version: string; settings: Stored}
+    | {t: "settings"; settings: Stored}
     | {t: "invoke"; n: number; kind: string; id: string; method: string; args: unknown[]}
     | {t: "cancel"; n: number}
     | {t: "result"; n: number; ok: boolean; value?: unknown; error?: {code?: string; message: string}}
@@ -46,7 +47,8 @@ export const fromExtension = z.discriminatedUnion("t",[
     z.strictObject({t:z.literal("failed"),message:z.string()}),
     z.strictObject({t:z.literal("fatal"),message:z.string()}),
     z.strictObject({t:z.literal("problem"),message:z.string()}),
-    z.strictObject({t:z.literal("done"),n,ok:z.boolean(),value:z.unknown().optional(),error:failure.optional()}),
+    /** `finished` with an error: the code did its work, only its result could not be sent. */
+    z.strictObject({t:z.literal("done"),n,ok:z.boolean(),value:z.unknown().optional(),error:failure.optional(),finished:z.literal(true).optional()}),
     z.strictObject({t:z.literal("call"),n,operation:z.string().max(nameLimit),input:z.unknown().optional()}),
     z.strictObject({t:z.literal("emit"),n,event:z.strictObject({id:z.string().min(1).max(eventIdLimit),data:z.unknown().optional()})}),
     z.strictObject({t:z.literal("pong")}),

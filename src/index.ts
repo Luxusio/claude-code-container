@@ -6,6 +6,8 @@ import { plainLogin, readLogin } from "./credentials/adapters/login.js";
 import { forgetProfile } from "./account/adapters/forget.js";
 import { ownLogin, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
+import { preparedContainerPorts } from "./environment/composition/prepared-container.js";
+import { preparedContainerVariable } from "./environment/domain/environment.js";
 import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
 import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./container/composition/container-exec.js";
@@ -205,7 +207,7 @@ export function containerReplacementBlockReason(
 
 
 // === Helpers ===
-function ensureDirs(profile?: string): void {
+export function ensureDirs(profile?: string): void {
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     const claudeDir = getClaudeDir(profile);
     // A new default-profile folder is marked as the no-profile account (home-layout.ts).
@@ -363,15 +365,19 @@ export async function ensureMiseConfig(projectPath: string): Promise<void> {
     return miseConfigSetup.ensure(projectPath);
 }
 
-const containerExec = createContainerExec(createNativeContainerExecPorts({
+const containerExecPorts = createNativeContainerExecPorts({
     ensureDirectories: ensureDirs,
     ensureProjectTools: ensureMiseConfig,
     assetDirectory: __dirname,
     trustedCliPath: __filename,
-}));
+});
+const containerExec = createContainerExec(containerExecPorts);
 
 async function exec(projectPath: string, cmd: string[], options: ContainerExecOptions = {}, profile?: string): Promise<void> {
     const invocation = getRuntimeInvocation();
+    // The CCC server starts agents only in the container that the user prepared.
+    const prepared = process.env[preparedContainerVariable];
+    delete process.env[preparedContainerVariable];
     // The CCC server already chose and counts the account of this session.
     const given = process.env[sessionAccountVariable];
     delete process.env[sessionAccountVariable];
@@ -407,7 +413,8 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
             options.macLogin = { ...held, shared: true, profile };
             options.routed = true;
         }
-        status = await runWithNativeRuntimeInvocation(invocation, () => containerExec.exec(projectPath, cmd, options, profile));
+        const command = prepared ? createContainerExec(preparedContainerPorts(containerExecPorts, lease ? undefined : prepared)) : containerExec;
+        status = await runWithNativeRuntimeInvocation(invocation, () => command.exec(projectPath, cmd, options, profile));
     } finally {
         lease?.dispose();
     }

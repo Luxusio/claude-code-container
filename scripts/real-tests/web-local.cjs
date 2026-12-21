@@ -120,10 +120,11 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     // The server is replaced while the page stays open. Input typed meanwhile is not sent later.
     await t.line(page,"i=0; while :; do i=$((i+1)); echo \"n$i;\"; sleep 0.05; done");
     await t.sees(page,"n10;");
-    const before = server.url;
+    let before;
     const latest = async () => Number([...(await t.screen(page)).matchAll(/n(\d+);/g)].at(-1)?.[1] ?? 0);
     for (const signal of ["SIGTERM","SIGKILL"]) {
         const began = Date.now();
+        before = server.url;
         await server.end(signal);
         await page.locator(center + " .note").getByText(/서버에 연결할 수 없습니다/).waitFor();
         await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
@@ -131,9 +132,11 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         await page.locator(center + " .note").getByText(/입력을 보내지 않았습니다/).waitFor();
         await t.delay(300);
         server = await t.serve(one);
-        assert.equal(server.url,before,"an open page finds the next server");
+        assert.equal(new URL(server.url).port,new URL(before).port,"the next server keeps the port");
+        assert.notEqual(server.url,before,"and gets a new private path");
         const seen = await latest();
         await t.until(async () => await latest() > seen + 20,"output after the change");
+        assert.equal(page.url().split("#")[0],server.url,"an open page finds the next server");
         console.log("  " + signal + ": the open page continued after",Date.now() - began,"ms");
     }
     await page.locator(center + " .term-screen:not([hidden]) textarea").focus();

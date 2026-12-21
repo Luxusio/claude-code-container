@@ -96,7 +96,11 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             d.trigger = {type,settings:type === "schedule" ? {zone:Intl.DateTimeFormat().resolvedOptions().timeZone,time:"09:00",days:[1,2,3,4,5],missed:"once"} : type === "event" ? {event:"session.ended"} : {}};
             redraw();
         });
-        if (d.trigger.type === "event") select(row("이벤트"),"이벤트",catalog.events.map(e => ({id:e.type,label:e.title})),written(settings.event),v => { settings.event = v; redraw(); });
+        if (d.trigger.type === "event") {
+            const cell = row("이벤트"), current = written(settings.event), known = catalog.events.find(e => e.type === current);
+            select(cell,"이벤트",catalog.events.map(e => ({id:e.type,label:e.title})),current,v => { settings.event = v; redraw(); });
+            if (known?.note) add(cell,"p","auto-muted",known.note);
+        }
         if (d.trigger.type === "schedule") {
             const every = settings.every !== undefined;
             select(row("주기"),"주기",[{id:"time",label:"정한 요일과 시각"},{id:"every",label:"일정한 간격"}],every ? "every" : "time",v => {
@@ -176,6 +180,10 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const limit = add(row,"label","","동시 실행 ");
         const count = input(limit,"동시 실행 수",String(d.limit),v => { d.limit = Number(v); changed(); },"number");
         count.min = "1"; count.max = "20";
+        const notify = add(row,"label"), box = input(notify,"완료 알림","",() => undefined,"checkbox");
+        notify.append(" 완료되면 Inbox에 알림");
+        box.checked = !!d.notify;
+        box.onchange = () => { if (box.checked) d.notify = true; else delete d.notify; changed(); };
         if (root.parentElement) root.parentElement.scrollTop = scroll;
     }
     draw();

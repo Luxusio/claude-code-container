@@ -51,6 +51,7 @@ export const css = `
 .g-sheet form{width:min(560px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px;background:#222225;border:1px solid #4a4a50;border-radius:9px;padding:14px}
 .g-sheet-body{overflow:auto;display:flex;flex-direction:column;gap:6px;min-height:0}.g-sheet label{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.g-sheet label>:is(input:not([type=checkbox],[type=radio]),select,textarea){flex:1 1 170px}.g-sheet textarea{min-height:80px}
 .g-fact{display:flex;gap:9px}.g-fact span{flex:0 0 112px;color:#94949d}.g-fact b{font-weight:500;overflow-wrap:anywhere;min-width:0}.g-facts ul{max-height:170px;overflow:auto;padding:5px 0 0 14px;list-style:none;font:12px/1.6 ui-monospace,monospace}.g-facts li{white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.g-change pre{font:12px/18px ui-monospace,monospace;background:#111113;max-height:200px;overflow:auto;padding:6px;margin-top:4px}.g-change .plus{color:#a0dfba}.g-change .minus{color:#f1acb4}
 .g-shape{font:12px/1.6 ui-monospace,monospace;background:#111113;padding:8px;overflow:auto}.g-news{background:#40351c;border:1px solid #6b592b;border-radius:6px;padding:8px;overflow-wrap:anywhere}.g-confirm{background:#432529;padding:8px;border-radius:6px;flex-wrap:nowrap!important}
 .g-message:empty{display:none}.g-message{color:#f2a5aa}
 .g-pad{padding:10px;overflow:auto;display:flex;flex-direction:column;gap:9px}

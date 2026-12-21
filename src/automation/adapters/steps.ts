@@ -13,6 +13,9 @@ const projectOf = (context: StepContext) => {
     return context.project;
 };
 
+/** Steps that work in the project of their run. */
+export const inProject: ReadonlySet<string> = new Set(["session.start","repository.prepare","git.summary"]);
+
 /** Steps that use other parts of CCC. They go through the same services as the page. */
 export function builtinSteps({projects,sessions,services}: FeatureContext): AutomationStep[] {
     const result = (s: {id: string; project: string; refs: object}, input: Start) =>
@@ -39,7 +42,7 @@ export function builtinSteps({projects,sessions,services}: FeatureContext): Auto
             // An agent on this computer uses the login of the computer. No CCC profile tells its limit.
             if (isProvider(input.runtime) && input.environment !== "local" && services.accounts) {
                 const room = await services.accounts.capacity(input.profile ?? "default",input.runtime);
-                if (!room.available) return {wait:{reason:"limit",key:"account:" + input.runtime,question:room.reason === "login" ? "로그인이 필요합니다." : "계정 한도가 풀리기를 기다립니다.",
+                if (!room.available) return {wait:{reason:"limit",cause:room.reason === "login" ? "login" : "account",key:"account:" + input.runtime,question:room.reason === "login" ? "로그인이 필요합니다." : "계정 한도가 풀리기를 기다립니다.",
                     ...(room.retryAt ? {until:room.retryAt} : {})}};
             }
             const session = await sessions.start({...input,project,client,cols:120,rows:32,requestId:context.requestId});
@@ -52,15 +55,17 @@ export function builtinSteps({projects,sessions,services}: FeatureContext): Auto
         },
     };
     const wait: AutomationStep = {
-        id:"session.wait",title:"세션이 끝날 때까지 기다리기",effect:"read",
-        input:{type:"object",additionalProperties:false,required:["session"],properties:{session:{...uuid,title:"세션"}}},
+        id:"session.wait",title:"세션을 기다리기",effect:"read",
+        input:{type:"object",additionalProperties:false,required:["session"],properties:{session:{...uuid,title:"세션"},
+            until:{type:"string",title:"기다릴 때",description:"ended: 세션이 끝날 때까지. completed: 작업을 완료로 표시할 때까지. 그 전에 세션이 끝나도 다음으로 갑니다.",enum:["ended","completed"]}}},
         output:{type:"object",properties:{session:uuid,state:{type:"string"},exitCode:{type:"integer"}}},
         async execute(value,context) {
-            const {session} = value as {session: string};
+            const {session,until} = value as {session: string; until?: "ended" | "completed"};
             // Without a project, as in a rule for issues of every project, an earlier step chose it.
             const lists = await Promise.all((context.project ? [context.project] : projects.list(true).map(p => p.id)).map(p => sessions.list(p)));
             const found = lists.flatMap(l => l.sessions).find(s => s.id === session);
             if (!found) throw new ServerError("not-found","세션이 목록에 없습니다. 결과를 확인할 수 없습니다.");
+            if (found.state === "running" && until === "completed") return "completed" in found && found.completed ? {output:{session,state:"completed"}} : {wait:{reason:"event",key:"session:" + session}};
             if (found.state === "running") return {wait:{reason:"event",key:"session.ended:" + session}};
             if (found.state === "unknown") throw new ServerError("unknown-state","세션이 끝났는지 확인할 수 없습니다. 세션을 확인한 뒤 다시 시도하세요.");
             return {output:{session,state:found.state,..."exitCode" in found && found.exitCode !== undefined ? {exitCode:found.exitCode} : {}}};
