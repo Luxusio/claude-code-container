@@ -127,7 +127,8 @@ async function become(entry: string, folder: string) {
 
     const dashboard = await startInbox(undefined,undefined,first.checkout.path);
     const page = new URL(dashboard.url);
-    const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services,origin:() => page.origin,report};
+    const context: FeatureContext = {projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
+        events,operations:nativeOperations(),services,origin:() => page.origin,report};
     const features = factories.map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
