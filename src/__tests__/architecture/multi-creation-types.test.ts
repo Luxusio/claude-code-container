@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createMultiWorkspaceCreation } from "../../application/workspace/multi-creation.js";
-import type { MultiCreationPorts, MultiCreationRequest } from "../../ports/workspace/multi-creation.js";
-import type { WorkspaceEntry } from "../../domain/workspace/source-entry.js";
+import { createMultiWorkspaceCreation } from "../../workspace/application/multi-creation.js";
+import type { MultiCreationPorts, MultiCreationRequest } from "../../workspace/ports/multi-creation.js";
+import type { WorkspaceEntry } from "../../workspace/domain/source-entry.js";
 import type { WorkspaceEntry as LegacyEntry, WorktreeResult as LegacyResult } from "../../worktree.js";
-import type { WorktreeResult } from "../../domain/workspace/creation-result.js";
-import type { WorktreeAdditionPorts } from "../../ports/workspace/worktree-addition.js";
+import type { WorktreeResult } from "../../workspace/domain/creation-result.js";
+import type { WorktreeAdditionPorts } from "../../workspace/ports/worktree-addition.js";
 import { createWorkspace } from "../../worktree.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;

@@ -1,6 +1,6 @@
-import { parseRuntimeOverride, type RuntimeName } from "../../domain/container-runtime.js";
-import { createContainerRuntimeSelector } from "../../application/container-runtime-selection.js";
-import type { ContainerRuntimeSelectionPorts } from "../../ports/container-runtime-selection.js";
+import { parseRuntimeOverride, type RuntimeName } from "../../runtime/domain/container-runtime.js";
+import { createContainerRuntimeSelector } from "../../runtime/application/container-runtime-selection.js";
+import type { ContainerRuntimeSelectionPorts } from "../../runtime/ports/container-runtime-selection.js";
 
 const explicit: RuntimeName | null = parseRuntimeOverride("podman", "cli");
 const environment: RuntimeName | null = parseRuntimeOverride(undefined, "environment");

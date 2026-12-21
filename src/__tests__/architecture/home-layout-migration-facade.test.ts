@@ -20,8 +20,8 @@ vi.mock("fs", async original => {
         }];
     })) };
 });
-vi.mock("../../application/home-layout-migration.js", async original => {
-    const actual = await original<typeof import("../../application/home-layout-migration.js")>();
+vi.mock("../../home/application/home-layout-migration.js", async original => {
+    const actual = await original<typeof import("../../home/application/home-layout-migration.js")>();
     return { ...actual, createHomeLayoutMigration: (...args: Parameters<typeof actual.createHomeLayoutMigration>) => {
         interception.factory(...args); return actual.createHomeLayoutMigration(...args);
     } };

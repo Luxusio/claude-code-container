@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { createContainerDestructiveLifecycle } from "../../application/container-destructive-lifecycle.js";
+import { createContainerDestructiveLifecycle } from "../../container/application/container-destructive-lifecycle.js";
 import type {
     ContainerDestructiveLifecycleOptions,
     ContainerDestructiveLifecyclePorts,
     ContainerDeviceCleanupObservation,
     ContainerDestructiveCommandObservation,
     DestructiveContainerIdentity,
-} from "../../ports/container-destructive-lifecycle.js";
+} from "../../container/ports/container-destructive-lifecycle.js";
 
 const clean = { kind: "observed", stopped: 0, skipped: 0, failed: 0 } as const;
 const acknowledged = { kind: "completed" } as const;

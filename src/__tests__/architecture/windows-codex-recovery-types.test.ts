@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { createWindowsCodexRecovery } from "../../application/credentials/windows-codex-recovery.js";
-import type { WindowsCodexRecoveryPeer, WindowsCodexRecoveryPorts, WindowsCodexRecoveryUser } from "../../ports/credentials/windows-codex-recovery.js";
-import type * as Native from "../../adapters/windows-credential-access.js";
+import { createWindowsCodexRecovery } from "../../credentials/application/windows-codex-recovery.js";
+import type { WindowsCodexRecoveryPeer, WindowsCodexRecoveryPorts, WindowsCodexRecoveryUser } from "../../credentials/ports/windows-codex-recovery.js";
+import type * as Native from "../../credentials/adapters/windows-credential-access.js";
 
 type PrivateContext = { readonly privateContext: unique symbol };
 type SocketContext = { readonly socketContext: unique symbol };

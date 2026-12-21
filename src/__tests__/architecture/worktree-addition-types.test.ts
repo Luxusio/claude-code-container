@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createWorktreeAddition } from "../../application/workspace/worktree-addition.js";
-import type { WorktreeAdditionAction, WorktreeAdditionObservation, WorktreeAdditionPorts, WorktreeAdditionRequest, WorktreeAdditionResult } from "../../ports/workspace/worktree-addition.js";
-import type { WorktreeAdditionPorts as ApplicationPorts } from "../../application/workspace/worktree-addition.js";
+import { createWorktreeAddition } from "../../workspace/application/worktree-addition.js";
+import type { WorktreeAdditionAction, WorktreeAdditionObservation, WorktreeAdditionPorts, WorktreeAdditionRequest, WorktreeAdditionResult } from "../../workspace/ports/worktree-addition.js";
+import type { WorktreeAdditionPorts as ApplicationPorts } from "../../workspace/application/worktree-addition.js";
 import { createWorkspace } from "../../worktree.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;

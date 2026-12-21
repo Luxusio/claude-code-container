@@ -10,9 +10,9 @@ vi.mock("fs", async original => {
     } };
 });
 vi.mock("os", async original => ({ ...await original<typeof import("node:os")>(), homedir: native.home }));
-const adapter = await import("../../adapters/credentials/host-refresh.js");
-const { createHostCredentialRefresh } = await import("../../application/credentials/host-refresh.js");
-const assets = await import("../../adapters/credentials/ssh-material.js");
+const adapter = await import("../../credentials/adapters/host-refresh.js");
+const { createHostCredentialRefresh } = await import("../../credentials/application/host-refresh.js");
+const assets = await import("../../credentials/adapters/ssh-material.js");
 const genericSshWarning = "[ccc] WARNING: failed to refresh copied SSH credentials inside container";
 function fixturePorts(selectRuntime: () => string) {
     let cli: string;
@@ -28,8 +28,8 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 describe("actual native host credential refresh composition", () => {
     it("uses an explicitly bound native runner for both staged Git effects after the selector changes", async () => {
-        const { bindNativeRuntimeInvocation, validateNativeRuntimeInvocation } = await import("../../adapters/container-runtime-invocation.js");
-        const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../ports/container-runtime-invocation.js");
+        const { bindNativeRuntimeInvocation, validateNativeRuntimeInvocation } = await import("../../runtime/adapters/container-runtime-invocation.js");
+        const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../runtime/ports/container-runtime-invocation.js");
         const invocation = validateNativeRuntimeInvocation({
             version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
             transport: { kind: "docker", host: "unix:///fixture/engine-a.sock", configDirectory: "/fixture/config",

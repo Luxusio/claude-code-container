@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
     sessionLockOwner,
     type ProcessStartObservation, type SessionLockLiveness,
-} from "../../domain/session-lock.js";
-import { createSessionLockLiveness } from "../../application/session-lock-liveness.js";
-import type { SessionLockLivenessPorts } from "../../ports/session-lock-liveness.js";
+} from "../../session/domain/session-lock.js";
+import { createSessionLockLiveness } from "../../session/application/session-lock-liveness.js";
+import type { SessionLockLivenessPorts } from "../../session/ports/session-lock-liveness.js";
 
 const pid = 42;
 const token = "opaque:start";

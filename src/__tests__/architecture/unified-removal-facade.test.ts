@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { UnifiedRemovalRequest } from "../../ports/workspace/unified-removal.js";
+import type { UnifiedRemovalRequest } from "../../workspace/ports/unified-removal.js";
 const interception = vi.hoisted(() => ({
     calls: [] as UnifiedRemovalRequest[],
     lateContent: false,
@@ -13,8 +13,8 @@ const interception = vi.hoisted(() => ({
     successorSnapshot: undefined as { head: string; refs: string; config: string; file: string } | undefined,
     successorFiles: undefined as Record<string, string> | undefined,
 }));
-vi.mock("../../application/workspace/unified-removal.js", async () => {
-    const actual = await vi.importActual<typeof import("../../application/workspace/unified-removal.js")>("../../application/workspace/unified-removal.js");
+vi.mock("../../workspace/application/unified-removal.js", async () => {
+    const actual = await vi.importActual<typeof import("../../workspace/application/unified-removal.js")>("../../workspace/application/unified-removal.js");
     const wrapped: typeof actual.createUnifiedWorkspaceRemoval = ports => {
         const remove = actual.createUnifiedWorkspaceRemoval({
             ...ports,

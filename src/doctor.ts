@@ -18,10 +18,10 @@ import { observeActiveSessionsForContainer } from "./session.js";
 import { getRuntimeInfo, runtimeCli } from "./container-runtime.js";
 import { buildClaudeLauncherReportCommand, sanitizeForTerminal, CLAUDE_BIN_PATH } from "./container-setup.js";
 
-import { createDoctor } from "./application/doctor.js";
+import { createDoctor } from "./doctor/application/doctor.js";
 
-import type { DoctorReport } from "./domain/doctor.js";
-import type { DoctorPorts } from "./ports/doctor.js";
+import type { DoctorReport } from "./doctor/domain/doctor.js";
+import type { DoctorPorts } from "./doctor/ports/doctor.js";
 
 function renderDoctorReport(report: DoctorReport): void {
     for (const check of report.checks) {

@@ -1,7 +1,7 @@
-import { createBrokenWorkspaceRepair } from "../../application/workspace/repair-broken.js";
-import type { BrokenWorkspaceRepairPorts } from "../../ports/workspace/repair-broken.js";
-import type { WorkspaceRepairAuthority } from "../../domain/workspace/repair-authority.js";
-import type { WorktreeRepoResult } from "../../domain/workspace/creation-result.js";
+import { createBrokenWorkspaceRepair } from "../../workspace/application/repair-broken.js";
+import type { BrokenWorkspaceRepairPorts } from "../../workspace/ports/repair-broken.js";
+import type { WorkspaceRepairAuthority } from "../../workspace/domain/repair-authority.js";
+import type { WorktreeRepoResult } from "../../workspace/domain/creation-result.js";
 
 function contracts(ports: BrokenWorkspaceRepairPorts<WorkspaceRepairAuthority>) {
     const add: ReturnType<typeof ports.runPreparedWorktreeAdd> = { result: { succeeded: true }, registrationFence: null };

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDefaultToolCatalog, findToolByName, type ToolDefinition } from "../../domain/tool-registry.js";
-import { createToolPreferences } from "../../application/tool-preferences.js";
-import type { ToolPreferencePorts } from "../../ports/tool-preferences.js";
+import { createDefaultToolCatalog, findToolByName, type ToolDefinition } from "../../tooling/domain/tool-registry.js";
+import { createToolPreferences } from "../../tooling/application/tool-preferences.js";
+import type { ToolPreferencePorts } from "../../tooling/ports/tool-preferences.js";
 
 const catalog = createDefaultToolCatalog();
 const tool = (name: string) => findToolByName(catalog, name)!;

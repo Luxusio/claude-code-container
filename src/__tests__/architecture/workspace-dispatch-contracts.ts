@@ -1,6 +1,6 @@
-import { createWorkspaceCreationDispatch, createWorkspaceRemovalDispatch } from "../../application/workspace/dispatch.js";
-import type { WorkspaceCreationDispatchPorts, WorkspaceRemovalDispatchPorts } from "../../ports/workspace/dispatch.js";
-import type { WorktreeResult } from "../../domain/workspace/creation-result.js";
+import { createWorkspaceCreationDispatch, createWorkspaceRemovalDispatch } from "../../workspace/application/dispatch.js";
+import type { WorkspaceCreationDispatchPorts, WorkspaceRemovalDispatchPorts } from "../../workspace/ports/dispatch.js";
+import type { WorktreeResult } from "../../workspace/domain/creation-result.js";
 
 function contracts(create: WorkspaceCreationDispatchPorts, remove: WorkspaceRemovalDispatchPorts<object, { entries: number }, { receipt: symbol }>) {
     const made: WorktreeResult = createWorkspaceCreationDispatch(create).createWorkspace("source", "branch");

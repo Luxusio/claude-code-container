@@ -5,7 +5,7 @@ repair. [The owning requirement](REQ__codex-history-nonmutation.md) supersedes
 the former automatic resume recovery behavior.
 
 Container execution launches the prepared native Codex command once through
-`src/composition/container-exec.ts` and the existing container command runner.
+`src/container/composition/container-exec.ts` and the existing container command runner.
 Arguments, terminal input/output and exit behavior follow that runner. A failed
 resume does not cause CCC to inspect rollout errors, run migration, call thread
 metadata APIs or retry the session. The repair implementation, bundle and old

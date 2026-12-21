@@ -11,9 +11,9 @@ import {
     assertRuntimeBindAuthorityCurrent, beginRuntimeBindCreation, prepareRuntimeBindHome,
     readRuntimeBindAuthority, recordRuntimeBindAuthority, settleRuntimeBindCreation,
     withRuntimeBindGuard, withRuntimeBindGuardAsync,
-} from "../adapters/runtime-bind-authority.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeSelector } from "../ports/container-runtime-invocation.js";
-import type { RuntimeBindCreationTicket, RuntimeBindGuard } from "../ports/runtime-bind-authority.js";
+} from "../runtime/adapters/runtime-bind-authority.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeSelector } from "../runtime/ports/container-runtime-invocation.js";
+import type { RuntimeBindCreationTicket, RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 
 let fixture: string;
@@ -390,7 +390,7 @@ describe("retained runtime bind authority on private native files", () => {
         freshHome();
         const script = `
             import { writeSync } from "node:fs";
-            const { withRuntimeBindGuard, beginRuntimeBindCreation } = await import(${JSON.stringify(new URL("../adapters/runtime-bind-authority.ts", import.meta.url).href)});
+            const { withRuntimeBindGuard, beginRuntimeBindCreation } = await import(${JSON.stringify(new URL("../runtime/adapters/runtime-bind-authority.ts", import.meta.url).href)});
             withRuntimeBindGuard(process.argv[1], guard => {
                 beginRuntimeBindCreation(guard, JSON.parse(process.argv[2]));
                 writeSync(1, "PENDING-PUBLISHED\\n");
@@ -482,7 +482,7 @@ describe("retained runtime bind authority on private native files", () => {
         expect(fifo.error).toBeUndefined();
         expect(fifo.status, fifo.stderr).toBe(0);
         const script = `
-            const { withRuntimeBindGuard, readRuntimeBindAuthority } = await import(${JSON.stringify(new URL("../adapters/runtime-bind-authority.ts", import.meta.url).href)});
+            const { withRuntimeBindGuard, readRuntimeBindAuthority } = await import(${JSON.stringify(new URL("../runtime/adapters/runtime-bind-authority.ts", import.meta.url).href)});
             let rejected = false;
             try {
                 withRuntimeBindGuard(process.argv[1], guard => {

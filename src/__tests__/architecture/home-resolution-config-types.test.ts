@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createHomeLayoutPaths } from "../../application/home/layout-paths.js";
-import { createCccConfig } from "../../application/home/config.js";
-import type { HomePathPorts } from "../../ports/home/layout-paths.js";
-import type { CccConfigPorts } from "../../ports/home/config.js";
+import { createHomeLayoutPaths } from "../../home/application/layout-paths.js";
+import { createCccConfig } from "../../home/application/config.js";
+import type { HomePathPorts } from "../../home/ports/layout-paths.js";
+import type { CccConfigPorts } from "../../home/ports/config.js";
 import type * as Native from "../../home-layout.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createSessionCleanup } from "../application/session-cleanup.js";
-import { createSessionOwnershipGuardian } from "../application/session-ownership.js";
-import type { SessionCleanupPorts } from "../ports/session-cleanup.js";
-import type { SessionOwnershipGuardianPorts, SessionOwnershipMessage } from "../ports/session-ownership.js";
+import { createSessionCleanup } from "../session/application/session-cleanup.js";
+import { createSessionOwnershipGuardian } from "../session/application/session-ownership.js";
+import type { SessionCleanupPorts } from "../session/ports/session-cleanup.js";
+import type { SessionOwnershipGuardianPorts, SessionOwnershipMessage } from "../session/ports/session-ownership.js";
 
-import { validateNativeRuntimeInvocation } from "../adapters/container-runtime-invocation.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../ports/container-runtime-invocation.js";
+import { validateNativeRuntimeInvocation } from "../runtime/adapters/container-runtime-invocation.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../runtime/ports/container-runtime-invocation.js";
 
 const runtimeInvocation: NativeRuntimeInvocation = validateNativeRuntimeInvocation({
     version: 1, runtime: "docker", executable: process.execPath,

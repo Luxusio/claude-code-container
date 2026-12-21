@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SpawnSyncOptions, SpawnSyncReturns } from "child_process";
 import { basename, resolve } from "node:path";
-import { createClean } from "../application/clean.js";
-import type { CleanPorts, CleanRuntimePorts } from "../ports/clean.js";
-import type { CleanOutcome, CleanProgress, ContainerInfo } from "../domain/clean.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation } from "../ports/container-runtime-invocation.js";
+import { createClean } from "../clean/application/clean.js";
+import type { CleanPorts, CleanRuntimePorts } from "../clean/ports/clean.js";
+import type { CleanOutcome, CleanProgress, ContainerInfo } from "../clean/domain/clean.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation } from "../runtime/ports/container-runtime-invocation.js";
 
 // Mock child_process before importing
 const spawnSyncMock = vi.fn<(command: string, args: string[], options: SpawnSyncOptions) => SpawnSyncReturns<string>>();

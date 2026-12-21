@@ -8,7 +8,7 @@
 // On Linux, this is unnecessary because --network host works natively.
 
 import * as net from "net";
-import { createLocalhostProxy } from "./application/localhost-proxy.js";
+import { createLocalhostProxy } from "./network/application/localhost-proxy.js";
 
 export const PROXY_PORT = 19999;
 const CONNECT_TIMEOUT = 3000;

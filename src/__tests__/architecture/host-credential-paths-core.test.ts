@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createHostCredentialPaths } from "../../application/credentials/host-paths.js";
-import type { HostCredentialPathPorts, CredentialDirectoryOptions } from "../../ports/credentials/host-paths.js";
-import type { CredentialMount } from "../../domain/tool-registry.js";
+import { createHostCredentialPaths } from "../../credentials/application/host-paths.js";
+import type { HostCredentialPathPorts, CredentialDirectoryOptions } from "../../credentials/ports/host-paths.js";
+import type { CredentialMount } from "../../tooling/domain/tool-registry.js";
 
 const packages = "/home/ccc/.codex/packages";
 function fixture() {

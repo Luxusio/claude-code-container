@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createMultiWorkspaceRemoval } from "../../application/workspace/multi-removal.js";
-import type { MultiRemovalPorts, MultiRemovalRequest } from "../../ports/workspace/multi-removal.js";
-import type { WorkspaceEntry } from "../../domain/workspace/source-entry.js";
+import { createMultiWorkspaceRemoval } from "../../workspace/application/multi-removal.js";
+import type { MultiRemovalPorts, MultiRemovalRequest } from "../../workspace/ports/multi-removal.js";
+import type { WorkspaceEntry } from "../../workspace/domain/source-entry.js";
 
 const names = ["scanSource", "destinationPath", "pathExists", "assertWorkspaceIdentity", "worktreeMatches", "unmanagedPathRefusal", "captureWorktreeIdentity", "captureRegistration", "removeRegisteredEntry", "scanWorkspace", "captureCopiedIdentity", "quarantineCopiedEntry", "remainingNames", "quarantineWorkspace", "relayEntryError"] as const;
 const request: MultiRemovalRequest = { repositoryPath: "source", destinationPath: "workspace", branch: "topic", options: undefined };

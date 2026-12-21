@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createWindowsCodexRecovery } from "../../application/credentials/windows-codex-recovery.js";
-import type { WindowsCodexRecoveryPorts } from "../../ports/credentials/windows-codex-recovery.js";
+import { createWindowsCodexRecovery } from "../../credentials/application/windows-codex-recovery.js";
+import type { WindowsCodexRecoveryPorts } from "../../credentials/ports/windows-codex-recovery.js";
 
 const otherUser = "Codex private state is still used by a container with another user; stop that container before retrying";
 const runningServer = "A different container may still use this Codex control socket; its running server was preserved";

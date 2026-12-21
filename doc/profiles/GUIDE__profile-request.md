@@ -1,6 +1,6 @@
 # Profile request policy
 
-[`src/domain/profile-request.ts`](../../src/domain/profile-request.ts) owns the
+[`src/home/domain/profile-request.ts`](../../src/domain/profile-request.ts) owns the
 canonical `DEFAULT_PROFILE_NAME` literal (`"default"`) and the pure
 `normalizeProfile(profile?: string): string | undefined` rule. It has no imports,
 host observations, filesystem effects or name validation.

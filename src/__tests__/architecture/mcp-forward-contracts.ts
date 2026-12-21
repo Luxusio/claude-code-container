@@ -3,9 +3,9 @@ type Claude = { readonly claude: unique symbol };
 type Codex = { readonly codex: unique symbol };
 
 import { buildMcpConfig, readHostMcpServers, rewriteLocalhostUrl, processServerForContainer } from '../../mcp-forward.js';
-import { createMcpConfigRegenerator } from '../../application/mcp-forward.js';
-import type { McpConfigRegenerationPorts } from '../../ports/mcp-forward.js';
-import type { McpServerConfig } from '../../domain/mcp-forward.js';
+import { createMcpConfigRegenerator } from '../../mcp/application/mcp-forward.js';
+import type { McpConfigRegenerationPorts } from '../../mcp/ports/mcp-forward.js';
+import type { McpServerConfig } from '../../mcp/domain/mcp-forward.js';
 
 function contracts(c: Claude, d: Codex) {
     const bare: string[] = buildMcpConfig();

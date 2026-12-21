@@ -2,25 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { armSessionOwnership, createSessionOwnershipGuardian } from "../../application/session-ownership.js";
+import { armSessionOwnership, createSessionOwnershipGuardian } from "../../session/application/session-ownership.js";
 import {
     captureNativeSessionOwnership, nativeSessionOwnershipMatches, removeCapturedNativeSessionOwnership,
-} from "../../adapters/session-ownership.js";
+} from "../../session/adapters/session-ownership.js";
 import {
     assertNativeSessionOwnership, cleanupCapturedNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership,
-} from "../../composition/session-ownership.js";
+} from "../../session/composition/session-ownership.js";
 import { getProjectId } from "../../utils.js";
 import { setRuntimeOverride } from "../../container-runtime.js";
 import { fileSymlinkOrSkip } from "../helpers/file-symlink-fixture.js";
-import { createNativeSessionClaimObservationStore } from "../../adapters/session-claim-observation.js";
-import { encodeSessionClaim, sessionClaimPrefix } from "../../domain/session-claims.js";
+import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
+import { encodeSessionClaim, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import type {
     SessionOwnershipBinding, SessionOwnershipChannel, SessionOwnershipGuardianPorts,
     SessionOwnershipMessage, SessionOwnershipPorts, SessionOwnershipReceipt, SessionOwnershipPublication,
-} from "../../ports/session-ownership.js";
+} from "../../session/ports/session-ownership.js";
 
-import { validateNativeRuntimeInvocation } from "../../adapters/container-runtime-invocation.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../ports/container-runtime-invocation.js";
+import { validateNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
 
 const nativeEnvironment = vi.hoisted(() => ({ home: "" }));
 vi.mock("os", async original => ({ ...await original<typeof import("node:os")>(), homedir: () => nativeEnvironment.home }));
@@ -152,7 +152,7 @@ describe("native Windows receipt capture when named device is unavailable", () =
             closeSync: (fd: number) => { closed.push(fd); },
         }));
         try {
-            const api = await import("../../adapters/session-ownership.js");
+            const api = await import("../../session/adapters/session-ownership.js");
             if (outcome === "valid") {
                 const captured = api.captureNativeSessionOwnership("fixture.lock");
                 expect(captured).toEqual({ path: "fixture.lock", bytes: Buffer.from("42").toString("base64"), device: "11", inode: "7", birthtime: "9", ownerPid: 42 });

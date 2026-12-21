@@ -1,11 +1,11 @@
 import {describe, expect, it, vi} from "vitest";
-import {createContainerExec, containerExecReplacementBlockReason} from "../../application/container-exec.js";
-import type {ContainerExecPorts} from "../../ports/container-exec.js";
-import type {RuntimeBindGuard} from "../../ports/runtime-bind-authority.js";
-import {createDefaultToolCatalog} from "../../domain/tool-registry.js";
-import {createContainerExistingLifecycle} from "../../application/container-existing-lifecycle.js";
-import {createNativeContainerExecPorts} from "../../composition/container-exec.js";
-import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../../adapters/container-mount-observations.js";
+import {createContainerExec, containerExecReplacementBlockReason} from "../../container/application/container-exec.js";
+import type {ContainerExecPorts} from "../../container/ports/container-exec.js";
+import type {RuntimeBindGuard} from "../../runtime/ports/runtime-bind-authority.js";
+import {createDefaultToolCatalog} from "../../tooling/domain/tool-registry.js";
+import {createContainerExistingLifecycle} from "../../container/application/container-existing-lifecycle.js";
+import {createNativeContainerExecPorts} from "../../container/composition/container-exec.js";
+import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../../container/adapters/container-mount-observations.js";
 import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
 import {getProjectId} from "../../utils.js";

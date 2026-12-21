@@ -1,9 +1,9 @@
-import { createDeviceAdminSetup } from "../../application/device-admin-setup.js";
-import type { DeviceAdminSetupPorts } from "../../ports/device-admin-setup.js";
-import { createDeviceAdminDiagnostics } from "../../application/device-admin-diagnostics.js";
-import type { DeviceAdminDiagnosticsPorts } from "../../ports/device-admin-diagnostics.js";
-import type { DeviceAdminBackend } from "../../domain/device-admin-inventory.js";
-import type { DiagnosticRow } from "../../domain/device-admin-diagnostics.js";
+import { createDeviceAdminSetup } from "../../device-admin/application/device-admin-setup.js";
+import type { DeviceAdminSetupPorts } from "../../device-admin/ports/device-admin-setup.js";
+import { createDeviceAdminDiagnostics } from "../../device-admin/application/device-admin-diagnostics.js";
+import type { DeviceAdminDiagnosticsPorts } from "../../device-admin/ports/device-admin-diagnostics.js";
+import type { DeviceAdminBackend } from "../../device-admin/domain/device-admin-inventory.js";
+import type { DiagnosticRow } from "../../device-admin/domain/device-admin-diagnostics.js";
 
 function consumedDiagnosticCapabilities<Backend extends DeviceAdminBackend, Evidence>(ports: DeviceAdminDiagnosticsPorts<Backend, Evidence>): void {
     const diagnostics = createDeviceAdminDiagnostics(ports);
@@ -72,9 +72,9 @@ async function consumedSetupCapabilities<Evidence>(ports: DeviceAdminSetupPorts<
 }
 void consumedSetupCapabilities;
 
-import { createDeviceAdminCleanup, createDeviceAdminAllProjectCleanup } from "../../application/device-admin-cleanup.js";
-import type { DeviceAdminAllProjectCleanupPorts } from "../../ports/device-admin-cleanup.js";
-import type { CleanupBackend, CleanupStopEffect, CleanupDeviceResult } from "../../domain/device-admin-cleanup.js";
+import { createDeviceAdminCleanup, createDeviceAdminAllProjectCleanup } from "../../device-admin/application/device-admin-cleanup.js";
+import type { DeviceAdminAllProjectCleanupPorts } from "../../device-admin/ports/device-admin-cleanup.js";
+import type { CleanupBackend, CleanupStopEffect, CleanupDeviceResult } from "../../device-admin/domain/device-admin-cleanup.js";
 
 function consumedCleanupCapabilities<Backend extends CleanupBackend>(ports: DeviceAdminAllProjectCleanupPorts<Backend>): void {
     const effects: readonly CleanupStopEffect[] = [

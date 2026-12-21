@@ -23,16 +23,16 @@ import * as sharedState from "@ccc/device-lab/device-lab-shared-state.js";
 import * as session from "../session.js";
 import * as nativeCleanup from "../device-lab-cleanup.js";
 import { getProjectId } from "../utils.js";
-import { createDeviceAdminCleanup, createDeviceAdminAllProjectCleanup } from "../application/device-admin-cleanup.js";
-import type { DeviceAdminCleanupPorts, DeviceAdminAllProjectCleanupPorts } from "../ports/device-admin-cleanup.js";
-import type { CleanupBackend, CleanupRecord, CleanupCommandResult } from "../domain/device-admin-cleanup.js";
-import { createDeviceAdminDelete } from "../application/device-admin-delete.js";
-import type { DeviceAdminDeletePorts } from "../ports/device-admin-delete.js";
+import { createDeviceAdminCleanup, createDeviceAdminAllProjectCleanup } from "../device-admin/application/device-admin-cleanup.js";
+import type { DeviceAdminCleanupPorts, DeviceAdminAllProjectCleanupPorts } from "../device-admin/ports/device-admin-cleanup.js";
+import type { CleanupBackend, CleanupRecord, CleanupCommandResult } from "../device-admin/domain/device-admin-cleanup.js";
+import { createDeviceAdminDelete } from "../device-admin/application/device-admin-delete.js";
+import type { DeviceAdminDeletePorts } from "../device-admin/ports/device-admin-delete.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { nativeRuntimeInvocationFixture } from "./helpers/native-runtime-fixture.js";
 import { runWithNativeRuntimeInvocation } from "../container-runtime.js";
-import { captureNativeSessionOwnership } from "../adapters/session-ownership.js";
-import { createNativeSessionClaimObservationStore } from "../adapters/session-claim-observation.js";
+import { captureNativeSessionOwnership } from "../session/adapters/session-ownership.js";
+import { createNativeSessionClaimObservationStore } from "../session/adapters/session-claim-observation.js";
 
 describe("semantic device deletion authority", () => {
     function deletionTrace(outcome: "success" | "failure" | "no-result" = "success", matched = true) {

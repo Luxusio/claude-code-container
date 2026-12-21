@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createSessionAcquisition } from "../../application/session-acquisition.js";
-import type { SessionAcquisitionPorts, SessionAcquisitionRequest } from "../../ports/session-acquisition.js";
+import { createSessionAcquisition } from "../../session/application/session-acquisition.js";
+import type { SessionAcquisitionPorts, SessionAcquisitionRequest } from "../../session/ports/session-acquisition.js";
 
 const own = "/claims/project--p--work--new.lock";
 const predecessor = "/claims/project--p--work--old.lock";

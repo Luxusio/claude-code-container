@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLAUDE_BIN_PATH } from "../../domain/tool-layout.js";
+import { CLAUDE_BIN_PATH } from "../../tooling/domain/tool-layout.js";
 import { CLAUDE_BIN_PATH as publicPath, type ClaudeLayoutPaths } from "../../container-setup.js";
 import type { CredentialMount, ToolDefinition } from "../../tool-registry.js";
 

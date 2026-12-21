@@ -5,7 +5,7 @@ import { join } from "path";
 import { type ChildProcess } from "child_process";
 import { createHash } from "crypto";
 import {tmpdir} from "node:os";
-import {NATIVE_RUNTIME_SELECTOR_KEYS} from "../ports/container-runtime-invocation.js";
+import {NATIVE_RUNTIME_SELECTOR_KEYS} from "../runtime/ports/container-runtime-invocation.js";
 
 const portBacking = vi.hoisted(() => ({root: "", file: "", descriptors: new Set<number>()}));
 const nativeWindowsHost = process.platform === "win32";
@@ -21,7 +21,7 @@ vi.mock("../clipboard-bind-users.js", () => ({
 }));
 // Application order is covered separately with real claims and native files.
 // This HTTP/clipboard owner isolates that boundary without opening a host root.
-vi.mock("../adapters/runtime-bind-authority.js", () => ({
+vi.mock("../runtime/adapters/runtime-bind-authority.js", () => ({
     prepareRuntimeBindHome: (root: string) => ({root}),
     withRuntimeBindGuardAsync: async <T>(home: string | {root: string}, operation: (guard: {root: string}) => Promise<T>) => operation({root: typeof home === "string" ? home : home.root}),
     readRuntimeBindAuthority: () => ({coverage: "complete", pending: false, authorities: []}),
@@ -165,16 +165,17 @@ const DATA_DIR = join("/home/testuser", ".ccc", "run");
 const LOCKS_DIR = join(DATA_DIR, "locks");
 const POLICY_HASH_FILES = [
     "clipboard-server.js",
-    "domain/clipboard/snapshot.js",
-    "domain/clipboard/text-write.js",
-    "domain/clipboard/server-lifecycle.js",
-    "application/clipboard/snapshot.js",
-    "application/clipboard/text-write.js",
-    "application/clipboard/server-lifecycle.js",
+    "clipboard/domain/snapshot.js",
+    "clipboard/domain/text-write.js",
+    "clipboard/domain/server-lifecycle.js",
+    "clipboard/application/snapshot.js",
+    "clipboard/application/change-feed.js",
+    "clipboard/application/text-write.js",
+    "clipboard/application/server-lifecycle.js",
     "clipboard-bind-users.js",
-    "adapters/runtime-bind-authority.js",
-    "adapters/runtime-bind-users.js",
-    "application/runtime-bind-admission.js",
+    "runtime/adapters/runtime-bind-authority.js",
+    "runtime/adapters/runtime-bind-users.js",
+    "runtime/application/runtime-bind-admission.js",
     "../scripts/clipboard-helper-darwin.m",
 ];
 function currentPolicyVersion(): string {

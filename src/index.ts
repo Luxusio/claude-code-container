@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "child_process";
-import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./application/container-exec.js";
-import { createMiseConfigSetup } from "./application/tooling/mise-config.js";
-import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./composition/container-exec.js";
-import type { ContainerExecOptions } from "./ports/container-exec.js";
-import { createWorkspaceOpen } from "./application/workspace/open.js";
-import { createWorkspaceOpenPresentation } from "./adapters/workspace/open-presentation.js";
-import * as workspaceCliRemoval from "./application/workspace/cli-removal.js";
-import * as workspaceRemovalPresentation from "./adapters/workspace-removal-presentation.js";
-import { createNativeWorkspaceCliContainerRuntime } from "./adapters/workspace-cli-container-runtime.js";
-import { createWorkspaceContentRepairAdmission } from "./application/workspace/content-repair-admission.js";
+import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
+import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
+import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./container/composition/container-exec.js";
+import type { ContainerExecOptions } from "./container/ports/container-exec.js";
+import { createWorkspaceOpen } from "./workspace/application/open.js";
+import { createWorkspaceOpenPresentation } from "./workspace/presentation/open-presentation.js";
+import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
+import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
+import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
+import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
 import { basename, dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -31,8 +31,8 @@ import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR,
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
 import { DEFAULT_PROFILE_NAME, defaultProfileDir, ensureDefaultProfileDir, migrateHomeLayout, normalizeProfile } from "./home-layout.js";
 import { hasLegacyHomeLayoutContainerMounts } from "./home-layout-container-guard.js";
-import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./adapters/runtime-bind-authority.js";
-import type { RuntimeBindHomePreparation } from "./ports/runtime-bind-authority.js";
+import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
+import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage } from "./codex-clipboard-image.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
@@ -95,7 +95,7 @@ import {
 import { getToolByName, getAllTools, getAllCredentialMounts, getDefaultTool, type ToolDefinition } from "./tool-registry.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
-import { parseRuntimeOverride } from "./domain/container-runtime.js";
+import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
 import { devicesCliAsync } from "./device-lab-admin.js";
 import { labsCli } from "./lab-runner-admin.js";
 

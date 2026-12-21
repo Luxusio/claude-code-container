@@ -1,8 +1,8 @@
-import { createContainerCreateLifecycle } from "../../application/container-create-lifecycle.js";
+import { createContainerCreateLifecycle } from "../../container/application/container-create-lifecycle.js";
 import type {
     ContainerCreateFailure, ContainerCreateLifecycleOutcome, ContainerCreateLifecyclePorts,
     ContainerCreateLifecycleRequest, ContainerCreateResult, CreatedContainerRejection, RejectedContainerCleanup,
-} from "../../ports/container-create-lifecycle.js";
+} from "../../container/ports/container-create-lifecycle.js";
 
 interface Prepared { readonly fixture: unique symbol }
 declare const ports: ContainerCreateLifecyclePorts<Prepared>;

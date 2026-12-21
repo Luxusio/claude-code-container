@@ -16,7 +16,7 @@ vi.mock("@ccc/device-lab/windows-system-powershell.js", () => ({
     canonicalWindowsPowerShellPath: () => "trusted-powershell.exe",
     hiddenWindowsPowerShellArgs: (args: string[]) => args,
 }));
-import { prepareWindowsCredentialAccess, repairWindowsCodexPrivateState } from "../adapters/windows-credential-access.js";
+import { prepareWindowsCredentialAccess, repairWindowsCodexPrivateState } from "../credentials/adapters/windows-credential-access.js";
 
 const directory = "/home/ccc/.claude";
 const target = "pinned-container";

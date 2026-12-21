@@ -1,6 +1,6 @@
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLAUDE_BIN_PATH } from "../../domain/tool-layout.js";
+import { CLAUDE_BIN_PATH } from "../../tooling/domain/tool-layout.js";
 
 afterEach(() => { vi.doUnmock("../../container-setup.js"); vi.doUnmock("child_process"); vi.restoreAllMocks(); vi.resetModules(); });
 

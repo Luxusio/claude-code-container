@@ -3,11 +3,11 @@ import { ensureDockerRunning } from "./docker.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "./container-runtime.js";
 import { prompt, DOCKER_REGISTRY_IMAGE } from "./utils.js";
 import { getSessionLockClaimsForContainer, withContainerLifecycleLock } from "./session.js";
-import { createClean } from "./application/clean.js";
-import type { CleanPorts, CleanRuntimePorts } from "./ports/clean.js";
-import type { CleanFailure, CleanInventoryResult, CleanOptions, CleanProgress, ContainerInfo, ImageInfo } from "./domain/clean.js";
+import { createClean } from "./clean/application/clean.js";
+import type { CleanPorts, CleanRuntimePorts } from "./clean/ports/clean.js";
+import type { CleanFailure, CleanInventoryResult, CleanOptions, CleanProgress, ContainerInfo, ImageInfo } from "./clean/domain/clean.js";
 
-export type { CleanOptions } from "./domain/clean.js";
+export type { CleanOptions } from "./clean/domain/clean.js";
 
 function formatCleanProgress(progress: CleanProgress): string {
     switch (progress.kind) {

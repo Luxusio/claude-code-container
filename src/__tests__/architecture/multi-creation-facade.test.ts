@@ -4,15 +4,15 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MultiCreationRequest } from "../../ports/workspace/multi-creation.js";
+import type { MultiCreationRequest } from "../../workspace/ports/multi-creation.js";
 
 const interception = vi.hoisted(() => ({
     calls: [] as MultiCreationRequest[],
     rejectRegistration: false,
     partialCopy: false,
 }));
-vi.mock("../../application/workspace/multi-creation.js", async () => {
-    const actual = await vi.importActual<typeof import("../../application/workspace/multi-creation.js")>("../../application/workspace/multi-creation.js");
+vi.mock("../../workspace/application/multi-creation.js", async () => {
+    const actual = await vi.importActual<typeof import("../../workspace/application/multi-creation.js")>("../../workspace/application/multi-creation.js");
     const wrapped: typeof actual.createMultiWorkspaceCreation = ports => {
         const operation = actual.createMultiWorkspaceCreation({
             ...ports,

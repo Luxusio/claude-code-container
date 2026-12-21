@@ -1,5 +1,5 @@
-import { createSessionCleanup } from "../../application/session-cleanup.js";
-import type { SessionCleanupOutcome, SessionCleanupPeerVetoes, SessionCleanupPorts, SessionCleanupSettlement } from "../../ports/session-cleanup.js";
+import { createSessionCleanup } from "../../session/application/session-cleanup.js";
+import type { SessionCleanupOutcome, SessionCleanupPeerVetoes, SessionCleanupPorts, SessionCleanupSettlement } from "../../session/ports/session-cleanup.js";
 
 const noPeers: SessionCleanupPeerVetoes = {
     sharedDeviceCleanupBlocked: false, exactContainerStopBlocked: false, responsibilityTransferred: false,

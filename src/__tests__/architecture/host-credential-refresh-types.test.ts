@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createHostCredentialRefresh } from "../../application/credentials/host-refresh.js";
-import { createNativeHostCredentialRefreshPorts } from "../../adapters/credentials/host-refresh.js";
-import type { CredentialCommandObservation, HostCredentialRefreshPorts, SshCredentialCopyFailureStage, SshCredentialCopyObservation } from "../../ports/credentials/host-refresh.js";
+import { createHostCredentialRefresh } from "../../credentials/application/host-refresh.js";
+import { createNativeHostCredentialRefreshPorts } from "../../credentials/adapters/host-refresh.js";
+import type { CredentialCommandObservation, HostCredentialRefreshPorts, SshCredentialCopyFailureStage, SshCredentialCopyObservation } from "../../credentials/ports/host-refresh.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 function contracts(ports: HostCredentialRefreshPorts, observation: CredentialCommandObservation, sshObservation: SshCredentialCopyObservation) {
     const refresh = createHostCredentialRefresh(ports);

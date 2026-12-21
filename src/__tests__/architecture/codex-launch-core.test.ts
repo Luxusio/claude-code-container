@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createCodexLaunchPreparation } from "../../application/tool-session/codex-launch.js";
-import type { CodexLaunchPorts } from "../../ports/tool-session/codex-launch.js";
+import { createCodexLaunchPreparation } from "../../tooling/application/tool-session/codex-launch.js";
+import type { CodexLaunchPorts } from "../../tooling/ports/tool-session/codex-launch.js";
 
 function fixture() {
     const handle = Symbol("start");

@@ -1,6 +1,6 @@
 # Doctor architecture
 
-The synchronous public `runDoctor(projectPath): boolean` in `src/doctor.ts` resolves the project context, composes the diagnostic application, renders its report, and returns the report's success. `src/application/doctor.ts` accepts a `DoctorRequest` and returns a `DoctorReport`. The domain declares semantic checks; `src/ports/doctor.ts` supplies finite observations without process receipts, filesystem capabilities or terminal publication callbacks.
+The synchronous public `runDoctor(projectPath): boolean` in `src/doctor.ts` resolves the project context, composes the diagnostic application, renders its report, and returns the report's success. `src/doctor/application/doctor.ts` accepts a `DoctorRequest` and returns a `DoctorReport`. The domain declares semantic checks; `src/doctor/ports/doctor.ts` supplies finite observations without process receipts, filesystem capabilities or terminal publication callbacks.
 
 The application owns check order and severity: runtime readiness, image, container, identity-scoped mise cache, active sessions, stale project locks and the launcher. An absent daemon returns only a runtime error and performs no downstream observations. Warnings allow success; errors make the report unsuccessful. Container running state is observed independently for the container check and the later launcher check, so a transition can change whether the launcher is examined.
 

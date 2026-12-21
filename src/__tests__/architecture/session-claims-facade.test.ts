@@ -4,10 +4,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as runtimeFacade from "../../container-runtime.js";
 import { nativeRuntimeInvocationFixture, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
-import { sessionLockOwner } from "../../domain/session-lock.js";
-import { captureNativeSessionOwnership } from "../../adapters/session-ownership.js";
-import { createNativeSessionClaimObservationStore } from "../../adapters/session-claim-observation.js";
-import { createNativeSessionClaims } from "../../composition/session-claims.js";
+import { sessionLockOwner } from "../../session/domain/session-lock.js";
+import { captureNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
+import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
+import { createNativeSessionClaims } from "../../session/composition/session-claims.js";
 
 const effects = vi.hoisted(() => ({
     directory: "", stat: vi.fn(), random: vi.fn(), token: vi.fn(), observe: vi.fn(), classify: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock("@ccc/device-lab/device-lab-shared-state.js", () => ({
 const nativeFs = await vi.importActual<typeof import("node:fs")>("node:fs");
 const { lstatSync } = nativeFs;
 const session = await import("../../session.js");
-const { createSessionClaimsStore } = await import("../../adapters/session-claims-store.js");
+const { createSessionClaimsStore } = await import("../../session/adapters/session-claims-store.js");
 const id = "a".repeat(32), containerId = "b".repeat(64);
 let root: string;
 let held = false;
@@ -59,6 +59,46 @@ beforeEach(() => {
 afterEach(() => { session.clearSession(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); });
 
 describe("session claims compatibility facade", () => {
+    it("isolates direct ownership receipts and cleanup hooks across host sessions", () => {
+        const releaseA = vi.fn(), releaseB = vi.fn();
+        const a = session.createHostSession({ registerCleanup: () => releaseA, ownershipLost: vi.fn() });
+        const b = session.createHostSession({ registerCleanup: () => releaseB, ownershipLost: vi.fn() });
+        const path = a.createSessionLock("project");
+        a.setupSignalHandlers();
+        b.setupSignalHandlers();
+        expect(() => b.setSession(path, "/project")).toThrow(/receipt/);
+        const recreate = vi.fn();
+        expect(b.recreateContainerWithoutInterruptingSessions("project", path, recreate)).toBe(false);
+        expect(recreate).not.toHaveBeenCalled();
+        expect(() => b.removeSessionLock(path)).toThrow(/receipt/);
+        expect(existsSync(path)).toBe(true);
+        b.cleanupSession();
+        b.clearSession();
+        expect(releaseB).toHaveBeenCalledOnce();
+        expect(releaseA).not.toHaveBeenCalled();
+        a.removeSessionLock(path);
+        a.clearSession();
+        expect(releaseA).toHaveBeenCalledOnce();
+        expect(existsSync(path)).toBe(false);
+    });
+
+    it("settles pending cancellation even if rollback disposal throws", async () => {
+        let cancellation: Promise<void> | void = undefined;
+        const dispose = vi.fn(() => { throw new Error("dispose failed"); });
+        const scope = session.createHostSession({
+            registerCleanup(cleanup) {
+                cancellation = cleanup();
+                return dispose;
+            },
+            ownershipLost: vi.fn(),
+        });
+        await expect(scope.acquireHostSessionOwnership({ projectId: "project", projectPath: "/project" },
+            () => ({ known: true, containerId: null, runtime: "docker" }))).rejects.toThrow(/disposal failed/);
+        await expect(cancellation).resolves.toBeUndefined();
+        scope.clearSession();
+        expect(dispose).toHaveBeenCalledOnce();
+    });
+
     it("keeps the deprecated query alias behavior", () => {
         writeClaim("project--current.lock", { version: 3, pid: process.pid, startToken: null, ownershipKind: "direct" });
         writeClaim("project--p--work--other.lock", "123");

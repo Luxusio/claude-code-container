@@ -2,10 +2,10 @@
 import * as net from 'node:net';
 import { PROXY_PORT, tryConnect, proxyConnection, startProxy, stopProxy } from '../../localhost-proxy.js';
 import { setupLocalhostProxy } from '../../localhost-proxy-setup.js';
-import { createLocalhostProxy } from '../../application/localhost-proxy.js';
-import { createLocalhostProxyVerifier } from '../../application/localhost-proxy-setup.js';
-import type { ForwardingStream } from '../../ports/localhost-proxy.js';
-import type { LocalhostProxyVerifierPorts } from '../../ports/localhost-proxy-setup.js';
+import { createLocalhostProxy } from '../../network/application/localhost-proxy.js';
+import { createLocalhostProxyVerifier } from '../../network/application/localhost-proxy-setup.js';
+import type { ForwardingStream } from '../../network/ports/localhost-proxy.js';
+import type { LocalhostProxyVerifierPorts } from '../../network/ports/localhost-proxy-setup.js';
 
 // A previously accepted structural caller: no native destroyed observation and
 // no lifecycle-listener removal capability. Its overloads deliberately stay narrow.

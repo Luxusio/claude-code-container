@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { prepareIdentityImage } from "../../application/container/identity-image.js";
-import { identityImageLabels, type ContainerIdentity, type IdentityImageObservation } from "../../domain/container/identity-image.js";
-import type { IdentityImagePorts } from "../../ports/container/identity-image.js";
+import { prepareIdentityImage } from "../../container/application/identity-image.js";
+import { identityImageLabels, type ContainerIdentity, type IdentityImageObservation } from "../../container/domain/identity-image.js";
+import type { IdentityImagePorts } from "../../container/ports/identity-image.js";
 
 const base = "a".repeat(64);
 const builtId = "b".repeat(64);

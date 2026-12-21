@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createHomeLayoutMigration } from "../../application/home-layout-migration.js";
-import type { ClipboardStartupSlot, HomeLayoutMigrationNotice, HomeLayoutMigrationPorts, ManagedHomeEntry } from "../../ports/home-layout-migration.js";
+import { createHomeLayoutMigration } from "../../home/application/home-layout-migration.js";
+import type { ClipboardStartupSlot, HomeLayoutMigrationNotice, HomeLayoutMigrationPorts, ManagedHomeEntry } from "../../home/ports/home-layout-migration.js";
 
 const entries: ManagedHomeEntry[] = ["clipboard.port", "claude", "claude.json", "codex", "locks", "clipboard-files", "bin"];
 const slots: ClipboardStartupSlot[] = ["legacy", "run"].flatMap(namespace =>

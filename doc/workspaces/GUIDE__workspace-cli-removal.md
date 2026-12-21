@@ -8,7 +8,7 @@ The application owns removal order, session-claim refusal, inventory matching,
 identity and duplicate checks, stop and plain removal decisions, result
 presentation, recovery advice, and stranded-registration notice formatting.
 
-`src/adapters/workspace-cli-container-runtime.ts` owns runtime argv, name-list
+`src/workspace/adapters/workspace-cli-container-runtime.ts` owns runtime argv, name-list
 newline/trim decoding, process receipts and native stop/removal errors. The
 application receives `listed`/`unavailable` inventory facts and finite synchronous
 `stop(id)`/`remove(id)` effects. It selects a native runtime at the original

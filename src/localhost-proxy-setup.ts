@@ -13,7 +13,7 @@
 //      If it isn't, surface a single actionable warning pointing at the
 //      docker logs.
 
-import { createLocalhostProxyVerifier } from "./application/localhost-proxy-setup.js";
+import { createLocalhostProxyVerifier } from "./network/application/localhost-proxy-setup.js";
 import { PROXY_PORT } from "./localhost-proxy.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, isContainerHostRemote } from "./container-runtime.js";
 import { detectHostNetworkReach } from "./network-reach.js";

@@ -5,16 +5,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getProjectId } from "@ccc/device-lab/project-identity.js";
-import { encodeSessionClaim, sessionClaimPrefix } from "../../domain/session-claims.js";
+import { encodeSessionClaim, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import {
     canTransferSessionClaimObligation, currentSessionClaimAuthority, decodeSessionClaimObservation,
     selectSessionClaimRecoverySurvivor, sessionClaimPeerVetoes, type SessionClaimObservation,
-} from "../../domain/session-claim-observation.js";
-import { createSessionClaimsStore } from "../../adapters/session-claims-store.js";
-import { createNativeSessionClaimObservationStore } from "../../adapters/session-claim-observation.js";
-import { validateNativeRuntimeInvocation } from "../../adapters/container-runtime-invocation.js";
-import { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } from "../../adapters/session-ownership.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeSelectors } from "../../ports/container-runtime-invocation.js";
+} from "../../session/domain/session-claim-observation.js";
+import { createSessionClaimsStore } from "../../session/adapters/session-claims-store.js";
+import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
+import { validateNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
+import { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
 import { fileSymlinkOrSkip } from "../helpers/file-symlink-fixture.js";
 
 const fullId = "a".repeat(64);
@@ -220,7 +220,7 @@ describe("private native guardian evidence store", () => {
             } };
         });
         try {
-            const { createSessionClaimsStore: create } = await import("../../adapters/session-claims-store.js");
+            const { createSessionClaimsStore: create } = await import("../../session/adapters/session-claims-store.js");
             create({ directory: () => root, platform: () => process.platform }).retireStaleClaim(f.receipt);
             expect(readFileSync(path, "utf8")).toBe(bytes);
             expect(existsSync(snapshot.runtimeReceipt.path)).toBe(successor === "main");

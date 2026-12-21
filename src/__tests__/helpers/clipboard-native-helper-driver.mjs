@@ -75,7 +75,7 @@ export async function runNativeHelperCompilerCase(entry, source, fixtureRoot, ki
     const log = join(area, "spawn-events.jsonl"), runtimeLog = join(area, "inert-runtime-invoked");
     const inertRuntime = join(area, "inert-native-runtime");
     writeFileSync(inertRuntime, `#!/bin/sh\n: > ${shellQuote(runtimeLog)}\nexit 96\n`, {mode: 0o700});
-    const {NATIVE_RUNTIME_SELECTOR_KEYS} = await import(pathToFileURL(join(dirname(entry), "ports/container-runtime-invocation.js")).href);
+    const {NATIVE_RUNTIME_SELECTOR_KEYS} = await import(pathToFileURL(join(dirname(entry), "runtime/ports/container-runtime-invocation.js")).href);
     const invocation = {version: 1, runtime: "docker", executable: inertRuntime,
         transport: {kind: "docker", host: `unix://${join(area, "nonengine.sock")}`, configDirectory: join(area, "inert-config"),
             tls: {enabled: false, verify: false, caFile: null, certFile: null, keyFile: null}},

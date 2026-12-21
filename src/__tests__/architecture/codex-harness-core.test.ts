@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createCodexHarness } from "../../application/codex-harness.js";
-import type { CodexHarnessPorts } from "../../ports/codex-harness.js";
+import { createCodexHarness } from "../../codex/application/codex-harness.js";
+import type { CodexHarnessPorts } from "../../codex/ports/codex-harness.js";
 
 function fixture(overrides: Partial<CodexHarnessPorts> = {}) {
     const trace: string[] = [];

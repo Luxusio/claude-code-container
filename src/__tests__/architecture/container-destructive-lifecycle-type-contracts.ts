@@ -1,5 +1,5 @@
-import { createContainerDestructiveLifecycle } from "../../application/container-destructive-lifecycle.js";
-import { createNativeContainerDestructiveLifecycle } from "../../composition/container-destructive-lifecycle.js";
+import { createContainerDestructiveLifecycle } from "../../container/application/container-destructive-lifecycle.js";
+import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
 import { removeProjectContainer, stopProjectContainer } from "../../docker.js";
 import type {
     ContainerDestructiveCommandObservation,
@@ -9,7 +9,7 @@ import type {
     ContainerDestructiveLifecyclePorts,
     ContainerDeviceCleanupObservation,
     DestructiveContainerIdentity,
-} from "../../ports/container-destructive-lifecycle.js";
+} from "../../container/ports/container-destructive-lifecycle.js";
 
 declare const ports: ContainerDestructiveLifecyclePorts;
 declare const evidence: ContainerDestructiveLifecycleEvidence;

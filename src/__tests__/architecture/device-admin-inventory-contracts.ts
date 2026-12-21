@@ -1,10 +1,10 @@
 // Checked by the normal strict architecture compiler; never invoked.
 import {deviceLabSnapshot,deviceLabAllOwnersSnapshot,formatDevicesStatus,formatDevicesList,formatDevicesAllProjectsList,devicesCli,devicesCliAsync,DeviceLabProjectEnumerationError,cleanupOwnerDevices,DEVICE_BACKENDS} from "../../device-lab-admin.js";
 import {cleanupOwnerDevices as nativeCleanup,DEVICE_BACKENDS as nativeBackends} from "../../device-lab-cleanup.js";
-import {createDeviceAdminInventory} from "../../application/device-admin-inventory.js";
-import {classifyDeviceAdminTools,deviceAdminLabel,admitDeviceAdminInventoryCommand} from "../../domain/device-admin-inventory.js";
-import type {DeviceAdminInventoryCommand} from "../../domain/device-admin-inventory.js";
-import type {DeviceAdminInventoryPorts,DeviceAdminBackend,DeviceAdminRecord} from "../../ports/device-admin-inventory.js";
+import {createDeviceAdminInventory} from "../../device-admin/application/device-admin-inventory.js";
+import {classifyDeviceAdminTools,deviceAdminLabel,admitDeviceAdminInventoryCommand} from "../../device-admin/domain/device-admin-inventory.js";
+import type {DeviceAdminInventoryCommand} from "../../device-admin/domain/device-admin-inventory.js";
+import type {DeviceAdminInventoryPorts,DeviceAdminBackend,DeviceAdminRecord} from "../../device-admin/ports/device-admin-inventory.js";
 
 function contracts(ports: DeviceAdminInventoryPorts) {
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SpawnSyncReturns } from "node:child_process";
-import { createContainerSocketAccess } from "../../application/container-socket-access.js";
-import type { ContainerSocketAccessPorts, ContainerSocketAccessProbe } from "../../ports/container-socket-access.js";
+import { createContainerSocketAccess } from "../../container/application/container-socket-access.js";
+import type { ContainerSocketAccessPorts, ContainerSocketAccessProbe } from "../../container/ports/container-socket-access.js";
 
 // Negative contracts are compiled but never invoked.
 function compileContracts(ports: ContainerSocketAccessPorts, native: SpawnSyncReturns<string>) {

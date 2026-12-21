@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { prepareRuntimeBindHome, withRuntimeBindGuard } from "../adapters/runtime-bind-authority.js";
+import { prepareRuntimeBindHome, withRuntimeBindGuard } from "../runtime/adapters/runtime-bind-authority.js";
 
 const fixture = vi.hoisted(() => ({ home: "", spawn: vi.fn(), capture: vi.fn() }));
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => fixture.home }));
@@ -19,8 +19,8 @@ vi.mock("@ccc/device-lab/device-lab-process-identity.js", async original => ({
         return { pid: process.pid, startToken: "runtime-layout-fixture", commandHash: "a".repeat(64) };
     },
 }));
-vi.mock("../adapters/container-runtime-invocation.js", async original => {
-    const actual = await original<typeof import("../adapters/container-runtime-invocation.js")>();
+vi.mock("../runtime/adapters/container-runtime-invocation.js", async original => {
+    const actual = await original<typeof import("../runtime/adapters/container-runtime-invocation.js")>();
     const {nativeRuntimeInvocationFixture} = await import("./helpers/native-runtime-fixture.js");
     fixture.capture.mockImplementation((runtime: "docker" | "podman") => actual.validateNativeRuntimeInvocation(nativeRuntimeInvocationFixture(runtime)));
     return {...actual, captureNativeRuntimeInvocation: fixture.capture};

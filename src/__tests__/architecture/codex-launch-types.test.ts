@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { createCodexLaunchPreparation } from "../../application/tool-session/codex-launch.js";
+import { createCodexLaunchPreparation } from "../../tooling/application/tool-session/codex-launch.js";
 import { prepareCodexLaunch, presentCodexLaunchPreparation, type CodexLaunchPreparation } from "../../codex-launch.js";
-import type { CodexLaunchSemanticPreparation } from "../../domain/tool-session/codex-launch.js";
-import type { CodexLaunchPorts } from "../../ports/tool-session/codex-launch.js";
+import type { CodexLaunchSemanticPreparation } from "../../tooling/domain/tool-session/codex-launch.js";
+import type { CodexLaunchPorts } from "../../tooling/ports/tool-session/codex-launch.js";
 import type { spawnSync } from "node:child_process";
 
 function contract(ports: CodexLaunchPorts<symbol>) {

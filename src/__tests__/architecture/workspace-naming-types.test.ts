@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { WORKTREE_SEPARATOR, formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../../domain/workspace-naming.js";
+import { WORKTREE_SEPARATOR, formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../../workspace/domain/workspace-naming.js";
 import { WORKTREE_SEPARATOR as facadeSeparator, getWorkspacePath } from "../../worktree.js";
 
 function contracts() {

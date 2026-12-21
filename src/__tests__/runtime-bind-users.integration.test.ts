@@ -46,8 +46,8 @@ const consumer = String.raw`
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-const { prepareRuntimeBindHome, recordRuntimeBindAuthority, withRuntimeBindGuard } = await import(${JSON.stringify(new URL("../../dist/adapters/runtime-bind-authority.js", import.meta.url).href)});
-const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import(${JSON.stringify(new URL("../../dist/ports/container-runtime-invocation.js", import.meta.url).href)});
+const { prepareRuntimeBindHome, recordRuntimeBindAuthority, withRuntimeBindGuard } = await import(${JSON.stringify(new URL("../../dist/runtime/adapters/runtime-bind-authority.js", import.meta.url).href)});
+const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import(${JSON.stringify(new URL("../../dist/runtime/ports/container-runtime-invocation.js", import.meta.url).href)});
 const api = await import(${JSON.stringify(new URL("../../dist/container-runtime.js", import.meta.url).href)});
 const { clipboardPortMayHaveBindUsers } = await import(${JSON.stringify(new URL("../../dist/clipboard-bind-users.js", import.meta.url).href)});
 const { hasLegacyHomeLayoutContainerMounts } = await import(${JSON.stringify(new URL("../../dist/home-layout-container-guard.js", import.meta.url).href)});

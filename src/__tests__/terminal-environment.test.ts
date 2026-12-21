@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { terminalEnvironment } from "../domain/terminal-environment.js";
+import { terminalEnvironment } from "../tooling/domain/terminal-environment.js";
 
 describe("interactive terminal capabilities", () => {
     it("preserves host color depth, background and terminal identity", () => {

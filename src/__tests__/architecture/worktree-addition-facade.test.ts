@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { WorktreeAdditionRequest } from "../../ports/workspace/worktree-addition.js";
+import type { WorktreeAdditionRequest } from "../../workspace/ports/worktree-addition.js";
 
 const interception = vi.hoisted(() => ({ requests: [] as WorktreeAdditionRequest[], receipts: [] as unknown[], snapshot: undefined as undefined | ((request: WorktreeAdditionRequest) => void), removeReceipt: true, processError: false }));
 vi.mock("child_process", async () => {
@@ -17,8 +17,8 @@ vi.mock("child_process", async () => {
             : result;
     }) as typeof actual.spawnSync };
 });
-vi.mock("../../application/workspace/worktree-addition.js", async () => {
-    const actual = await vi.importActual<typeof import("../../application/workspace/worktree-addition.js")>("../../application/workspace/worktree-addition.js");
+vi.mock("../../workspace/application/worktree-addition.js", async () => {
+    const actual = await vi.importActual<typeof import("../../workspace/application/worktree-addition.js")>("../../workspace/application/worktree-addition.js");
     const wrapped: typeof actual.createWorktreeAddition = ports => {
         const add = actual.createWorktreeAddition(ports);
         return request => {

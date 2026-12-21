@@ -4,10 +4,10 @@ import { join } from "path";
 import { getRuntimeInfo, getRuntimeInvocation, runWithNativeRuntimeInvocation, runtimeSpawnSync, runtimeExtraRunArgs, type RuntimeInfo } from "./container-runtime.js";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 
-import { prepareIdentityImage } from "./application/container/identity-image.js";
-import { resolveIdentity, type ContainerIdentity, type IdentityImageObservation } from "./domain/container/identity-image.js";
-export { IDENTITY_CONTRACT_VERSION, normalizeImageId, getIdentityLabels, getIdentityMiseVolumeName, getIdentityCodexPackagesVolumeName } from "./domain/container/identity-image.js";
-export type { ContainerIdentity } from "./domain/container/identity-image.js";
+import { prepareIdentityImage } from "./container/application/identity-image.js";
+import { resolveIdentity, type ContainerIdentity, type IdentityImageObservation } from "./container/domain/identity-image.js";
+export { IDENTITY_CONTRACT_VERSION, normalizeImageId, getIdentityLabels, getIdentityMiseVolumeName, getIdentityCodexPackagesVolumeName } from "./container/domain/identity-image.js";
+export type { ContainerIdentity } from "./container/domain/identity-image.js";
 
 const IDENTITY_BUILD_TIMEOUT_MS = 1_200_000;
 // Cold ownership copy-up and layer export can exceed ten minutes. Give

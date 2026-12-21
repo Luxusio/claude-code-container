@@ -1,8 +1,8 @@
 import { expectTypeOf, it } from "vitest";
-import { createDoctor } from "../../application/doctor.js";
+import { createDoctor } from "../../doctor/application/doctor.js";
 import { runDoctor } from "../../doctor.js";
-import type { DoctorReport, DoctorRequest } from "../../domain/doctor.js";
-import type { DoctorPorts } from "../../ports/doctor.js";
+import type { DoctorReport, DoctorRequest } from "../../doctor/domain/doctor.js";
+import type { DoctorPorts } from "../../doctor/ports/doctor.js";
 
 it("retains synchronous semantic core and public boolean signatures", () => {
     expectTypeOf(runDoctor).toEqualTypeOf<(projectPath: string) => boolean>();

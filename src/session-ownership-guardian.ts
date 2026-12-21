@@ -1,10 +1,10 @@
 import { writeSync } from "fs";
 import { processStartToken, sessionLockLiveness } from "./session-lock-liveness.js";
-import { createSessionOwnershipGuardian } from "./application/session-ownership.js";
-import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./composition/session-ownership-native.js";
-import { decodeNativeSessionRuntimeInvocation } from "./adapters/session-ownership.js";
-import { createNativeSessionClaimObservationStore } from "./adapters/session-claim-observation.js";
-import { sessionClaimPrefix } from "./domain/session-claims.js";
+import { createSessionOwnershipGuardian } from "./session/application/session-ownership.js";
+import { assertNativeSessionOwnership, rollbackCapturedNativeSessionOwnership, validateNativeSessionOwnership } from "./session/composition/session-ownership-native.js";
+import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session-ownership.js";
+import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
+import { sessionClaimPrefix } from "./session/domain/session-claims.js";
 import { getProjectId } from "@ccc/device-lab/project-identity.js";
 
 const ownerPid = Number(process.argv[2]);
@@ -88,7 +88,7 @@ const guardian = createSessionOwnershipGuardian({
     },
     rollback: rollbackCapturedNativeSessionOwnership,
     async cleanup(binding, receipt, containerId, runtimeInvocation) {
-        const { cleanupCapturedNativeSessionOwnership } = await import("./composition/session-ownership.js");
+        const { cleanupCapturedNativeSessionOwnership } = await import("./session/composition/session-ownership.js");
         await cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation);
     },
     send(message) {

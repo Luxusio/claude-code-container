@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, it } from "vitest";
-import { createContainerLaunchArguments } from "../../application/container-launch-arguments.js";
-import type { ContainerLaunchOptions, ContainerLaunchPlan } from "../../domain/container-launch-arguments.js";
-import type { ContainerLaunchArgumentPorts } from "../../ports/container-launch-arguments.js";
+import { createContainerLaunchArguments } from "../../container/application/container-launch-arguments.js";
+import type { ContainerLaunchOptions, ContainerLaunchPlan } from "../../container/domain/container-launch-arguments.js";
+import type { ContainerLaunchArgumentPorts } from "../../container/ports/container-launch-arguments.js";
 import type { DockerRunArgsOptions } from "../../docker.js";
 import type { ContainerIdentity } from "../../container-identity.js";
 

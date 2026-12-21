@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createHomeLayoutMigration } from "../../application/home-layout-migration.js";
-import type { ClipboardNamespace, ClipboardStartupSlot, HomeLayoutMigrationNotice, HomeLayoutMigrationOptions, HomeLayoutMigrationPorts, HomeLayoutMigrationResult, ManagedHomeEntry } from "../../ports/home-layout-migration.js";
+import { createHomeLayoutMigration } from "../../home/application/home-layout-migration.js";
+import type { ClipboardNamespace, ClipboardStartupSlot, HomeLayoutMigrationNotice, HomeLayoutMigrationOptions, HomeLayoutMigrationPorts, HomeLayoutMigrationResult, ManagedHomeEntry } from "../../home/ports/home-layout-migration.js";
 import type { HomeLayoutMigrationOptions as PublicOptions, HomeLayoutMigrationResult as PublicResult } from "../../home-layout.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;

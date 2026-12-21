@@ -2,10 +2,10 @@ import { resolve } from "path";
 import { buildContainerVmRunConfig, buildLabRunnerRunConfig, getContainerName, getLabRunnerStateVolumeName } from "./docker.js";
 import { formatRuntimeSummary } from "./container-runtime.js";
 import { LAB_RUNNER_PROFILE_NAME, LAB_RUNNER_STATE_CONTAINER_DIR } from "./utils.js";
-import { createLabRunnerDiagnostics } from "./application/lab-runner-diagnostics.js";
-import type { LabRunnerConfigurationSnapshot } from "./domain/lab-runner-diagnostics.js";
-import type { LabRunnerDiagnosticsPorts } from "./ports/lab-runner-diagnostics.js";
-export type { ContainerVmContractSnapshot } from "./domain/lab-runner-diagnostics.js";
+import { createLabRunnerDiagnostics } from "./device-admin/application/lab-runner-diagnostics.js";
+import type { LabRunnerConfigurationSnapshot } from "./device-admin/domain/lab-runner-diagnostics.js";
+import type { LabRunnerDiagnosticsPorts } from "./device-admin/ports/lab-runner-diagnostics.js";
+export type { ContainerVmContractSnapshot } from "./device-admin/domain/lab-runner-diagnostics.js";
 
 export interface LabRunnerSnapshot extends LabRunnerConfigurationSnapshot {
     startCommands: {

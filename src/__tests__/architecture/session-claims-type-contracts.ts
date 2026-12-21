@@ -1,6 +1,6 @@
-import { createSessionClaims } from "../../application/session-claims.js";
-import type { SessionClaimsPorts } from "../../ports/session-claims.js";
-import type { ProcessStartObservation } from "../../domain/session-lock.js";
+import { createSessionClaims } from "../../session/application/session-claims.js";
+import type { SessionClaimsPorts } from "../../session/ports/session-claims.js";
+import type { ProcessStartObservation } from "../../session/domain/session-lock.js";
 
 const ports: SessionClaimsPorts = {
     ensureDirectory: () => undefined,

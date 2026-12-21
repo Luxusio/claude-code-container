@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createSessionClaims } from "../../application/session-claims.js";
-import { createSessionCleanup } from "../../application/session-cleanup.js";
+import { createSessionClaims } from "../../session/application/session-claims.js";
+import { createSessionCleanup } from "../../session/application/session-cleanup.js";
 import {
     encodeSessionClaim, sessionClaimName, sessionClaimPrefix,
     sessionLockClaimsForContainer, sessionLockClaimsForProjectFamily,
-} from "../../domain/session-claims.js";
-import type { SessionClaimObservation } from "../../domain/session-claim-observation.js";
-import type { ProcessStartObservation, SessionLockLiveness } from "../../domain/session-lock.js";
-import { sessionLockOwner } from "../../domain/session-lock.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../ports/container-runtime-invocation.js";
-import type { SessionClaimObservationSnapshot } from "../../ports/session-claim-observation.js";
-import type { SessionClaimRecoveryScope, SessionClaimsPorts } from "../../ports/session-claims.js";
-import type { SessionOwnershipReceipt } from "../../ports/session-ownership.js";
+} from "../../session/domain/session-claims.js";
+import type { SessionClaimObservation } from "../../session/domain/session-claim-observation.js";
+import type { ProcessStartObservation, SessionLockLiveness } from "../../session/domain/session-lock.js";
+import { sessionLockOwner } from "../../session/domain/session-lock.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
+import type { SessionClaimObservationSnapshot } from "../../session/ports/session-claim-observation.js";
+import type { SessionClaimRecoveryScope, SessionClaimsPorts } from "../../session/ports/session-claims.js";
+import type { SessionOwnershipReceipt } from "../../session/ports/session-ownership.js";
 
 const current = "project--current.lock";
 const old = "project--old.lock";

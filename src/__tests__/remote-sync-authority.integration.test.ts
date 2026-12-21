@@ -156,7 +156,7 @@ if (process.argv[2] === 'seed') {
   writeFileSync(join(root, 'started-' + (process.env.CCC_REMOTE_ROLE ?? 'single')), 'ready');
   try {
     if (process.argv[2] === 'embed' || process.argv[2] === 'embed-user') {
-      const application = await load('application/remote-services.js'), adapter = await load('adapters/remote-services.js');
+      const application = await load('remote/application/remote-services.js'), adapter = await load('remote/adapters/remote-services.js');
       const outcome = await application.createRemoteServices(adapter.createNativeRemoteServicesPorts()).remoteExec(project, process.argv[2] === 'embed-user' ? 'prompt-host' : undefined);
       const recorded = { kind: outcome.kind, exitCode: outcome.exitCode, reason: outcome.reason, signal: outcome.signal,
         cleanupFailures: outcome.cleanupFailures.map(failure => ({ kind: failure.kind, phase: failure.phase })) };
@@ -237,7 +237,7 @@ async function waitFile(file: string) {
 const promptStreamConsumer = [
     "import { join } from 'node:path';",
     "import { pathToFileURL } from 'node:url';",
-    "const { createNativeRemoteServicesPorts } = await import(pathToFileURL(join(process.env.CCC_PROMPT_DIST, 'adapters/remote-services.js')).href);",
+    "const { createNativeRemoteServicesPorts } = await import(pathToFileURL(join(process.env.CCC_PROMPT_DIST, 'remote/adapters/remote-services.js')).href);",
     "const interrupt = () => { throw Error('unexpected interrupt on a pipe'); };",
     "const deadline = setTimeout(() => { console.error('native prompt did not settle'); process.exit(71); }, 3000);",
     "let recorded;",

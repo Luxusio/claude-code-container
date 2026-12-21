@@ -78,7 +78,7 @@ review, QA attestation or full migration completion claim.
 
 This is a separate workflow from retained-state migration. The existing
 `repairWindowsCodexPrivateState(cli, target): void` remains the Windows-gated
-compatibility facade in `src/adapters/windows-credential-access.ts`. It creates
+compatibility facade in `src/credentials/adapters/windows-credential-access.ts`. It creates
 fresh native bindings for `createWindowsCodexRecovery`; this one compatibility
 facade imports its application to preserve existing callers, rather than adding
 another composition file. Other native adapter code continues to depend outward.

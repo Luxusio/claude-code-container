@@ -1,18 +1,18 @@
 # Container identity image preparation
 
 The public `src/container-identity.ts` facade composes the complete
-`prepareIdentityImage` application in `src/application/container/identity-image.ts`.
+`prepareIdentityImage` application in `src/container/application/identity-image.ts`.
 This is the single policy owner for OP-container-identity-image: validate identity
 and base digest, hash ordered identity/base labels, acquire the keyed lock, validate
 the cache, tag/build on a miss, revalidate, and remove an invalid derived tag.
 Identity helpers are support for this operation, not additional migrated operations.
 
-`src/domain/container/identity-image.ts` owns numeric UID/GID validation, runtime
+`src/container/domain/identity-image.ts` owns numeric UID/GID validation, runtime
 mapping, labels and cache names. Runtime facts determine rootless Docker refusal,
 Podman keep-id and desktop/host selection. The facade retains default
 effective UID/GID and platform capture and its existing public exports/signatures.
 
-`src/ports/container/identity-image.ts` requires synchronous semantic digest, lock,
+`src/container/ports/identity-image.ts` requires synchronous semantic digest, lock,
 inspection, account probe, tag, build and derived-removal effects. Tag/build/removal
 return `undefined`, rather than `void`, so an async function cannot silently satisfy
 the effect contract. The lock and its callback return a synchronous image ID.

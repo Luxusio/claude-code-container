@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
-import { createNativeContainerExistingLifecycle } from "../../composition/container-existing-lifecycle.js";
-import { createContainerMountVerification } from "../../application/container-mount-verification.js";
-import { createContainerRunContract } from "../../application/container-run-contract.js";
+import { createNativeContainerExistingLifecycle } from "../../container/composition/container-existing-lifecycle.js";
+import { createContainerMountVerification } from "../../container/application/container-mount-verification.js";
+import { createContainerRunContract } from "../../container/application/container-run-contract.js";
 import type { ObservedMountContract, RequiredMountContract } from "../../bind-mount-verification.js";
-import type { ContractInspection } from "../../ports/container-run-contract.js";
+import type { ContractInspection } from "../../container/ports/container-run-contract.js";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), runtime: vi.fn() }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));
 vi.mock("../../container-runtime.js", async () => {
-    const { validateNativeRuntimeInvocation } = await import("../../adapters/container-runtime-invocation.js");
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../ports/container-runtime-invocation.js");
+    const { validateNativeRuntimeInvocation } = await import("../../runtime/adapters/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../runtime/ports/container-runtime-invocation.js");
     const invocation = validateNativeRuntimeInvocation({
         version: 1, runtime: "podman", executable: "/fixture/runtime/podman",
         transport: { kind: "podman-local", graphRoot: "/fixture/storage", runRoot: "/fixture/run",

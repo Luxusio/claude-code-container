@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseRuntimeOverride, type RuntimeName } from "../../domain/container-runtime.js";
-import { createContainerRuntimeSelector } from "../../application/container-runtime-selection.js";
-import type { ContainerRuntimeSelectionPorts } from "../../ports/container-runtime-selection.js";
+import { parseRuntimeOverride, type RuntimeName } from "../../runtime/domain/container-runtime.js";
+import { createContainerRuntimeSelector } from "../../runtime/application/container-runtime-selection.js";
+import type { ContainerRuntimeSelectionPorts } from "../../runtime/ports/container-runtime-selection.js";
 
 const unavailableMessage = "No container runtime found. Install podman or docker and ensure the CLI is on PATH.";
 const invalidMessage = (value: string, source: "cli" | "environment") =>

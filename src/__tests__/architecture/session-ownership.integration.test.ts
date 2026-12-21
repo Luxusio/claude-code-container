@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../ports/container-runtime-invocation.js";
-import { captureNativeSessionOwnership } from "../../adapters/session-ownership.js";
-import { createNativeSessionClaimObservationStore } from "../../adapters/session-claim-observation.js";
-import { encodeSessionClaim } from "../../domain/session-claims.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
+import { captureNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
+import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
+import { encodeSessionClaim } from "../../session/domain/session-claims.js";
 import { processStartToken } from "../../session-lock-liveness.js";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -277,7 +277,7 @@ it("emitted native receipts accept an owned regular claim and refuse changed byt
         const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,existsSync} from 'node:fs';
-const api=await import(${JSON.stringify(pathToFileURL(join(distribution, "adapters", "session-ownership.js")).href)});
+const api=await import(${JSON.stringify(pathToFileURL(join(distribution, "session", "adapters", "session-ownership.js")).href)});
 const path=process.argv[1];
 const captured=api.captureNativeSessionOwnership(path);
 assert.equal(captured.ownerPid,Number(readFileSync(path,'utf8')));
@@ -415,11 +415,11 @@ import { setSession, clearSession, setupSignalHandlers, armSessionOwnership,
     getCurrentSession, observeActiveSessionsForContainer, withContainerLifecycleLock } from ${moduleUrl("session.js")};
 import { getProjectId } from ${moduleUrl("utils.js")};
 import { _setRuntimeInvocationForTest, _setRuntimeInfoForTest, getRuntimeInvocation } from ${moduleUrl("container-runtime.js")};
-import { NATIVE_RUNTIME_SELECTOR_KEYS } from ${moduleUrl("ports/container-runtime-invocation.js")};
-import { captureNativeSessionOwnership } from ${moduleUrl("adapters/session-ownership.js")};
-import { createNativeSessionClaimObservationStore } from ${moduleUrl("adapters/session-claim-observation.js")};
+import { NATIVE_RUNTIME_SELECTOR_KEYS } from ${moduleUrl("runtime/ports/container-runtime-invocation.js")};
+import { captureNativeSessionOwnership } from ${moduleUrl("session/adapters/session-ownership.js")};
+import { createNativeSessionClaimObservationStore } from ${moduleUrl("session/adapters/session-claim-observation.js")};
 import { processStartToken } from ${moduleUrl("session-lock-liveness.js")};
-import { createNativeSessionClaims } from ${moduleUrl("composition/session-claims.js")};
+import { createNativeSessionClaims } from ${moduleUrl("session/composition/session-claims.js")};
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 const [project, profileArg, initialId, mode] = process.argv.slice(2);
@@ -614,7 +614,7 @@ process.on('message', async (message) => {
         const release = join(root, "cleanup-release");
         const loader = join(root, "cleanup-loader.mjs");
         const preload = join(root, "cleanup-register.mjs");
-        const cleanupUrl = pathToFileURL(join(distribution, "composition/session-cleanup.js")).href;
+        const cleanupUrl = pathToFileURL(join(distribution, "session/composition/session-cleanup.js")).href;
         writeFileSync(trace, "");
         writeFileSync(loader, `
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
@@ -663,7 +663,7 @@ export async function load(url, context, nextLoad) {
         expect(Date.now() - started).toBeLessThan(5000);
         expect(existsSync(held)).toBe(false);
         const startupLoads = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line) as string);
-        expect(startupLoads).toContain(pathToFileURL(join(distribution, "composition/session-ownership-native.js")).href);
+        expect(startupLoads).toContain(pathToFileURL(join(distribution, "session/composition/session-ownership-native.js")).href);
         expect(startupLoads.some(url => /session-cleanup|device-lab-admin|device-lab-broker/.test(url))).toBe(false);
         snapshot = withSharedMutationLock(guard, () => store.update(snapshot, {...snapshot.observation, registration: "ready"}));
         const publication = {generation: snapshot.observation.generation, sequence: 1, containerId: idA, cleanupEnabled: true};

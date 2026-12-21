@@ -26,14 +26,14 @@ import {
 } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
-import { DEFAULT_PROFILE_NAME as domainDefaultProfileName, normalizeProfile as normalizeProfileRequest } from "./domain/profile-request.js";
+import { DEFAULT_PROFILE_NAME as domainDefaultProfileName, normalizeProfile as normalizeProfileRequest } from "./home/domain/profile-request.js";
 
-import { createHomeLayoutPaths } from "./application/home/layout-paths.js";
-import { createCccConfig } from "./application/home/config.js";
+import { createHomeLayoutPaths } from "./home/application/layout-paths.js";
+import { createCccConfig } from "./home/application/config.js";
 
-import { createHomeLayoutMigration } from "./application/home-layout-migration.js";
-import type { ClipboardStartupSlot, HomeLayoutMigrationNotice, HomeLayoutMigrationOptions, HomeLayoutMigrationResult, ManagedHomeEntry } from "./ports/home-layout-migration.js";
-export type { HomeLayoutMigrationOptions, HomeLayoutMigrationResult } from "./ports/home-layout-migration.js";
+import { createHomeLayoutMigration } from "./home/application/home-layout-migration.js";
+import type { ClipboardStartupSlot, HomeLayoutMigrationNotice, HomeLayoutMigrationOptions, HomeLayoutMigrationResult, ManagedHomeEntry } from "./home/ports/home-layout-migration.js";
+export type { HomeLayoutMigrationOptions, HomeLayoutMigrationResult } from "./home/ports/home-layout-migration.js";
 
 export const DEFAULT_PROFILE_NAME = domainDefaultProfileName;
 const MIGRATION_LOCK_STALE_MS = 10 * 60 * 1000;

@@ -1,10 +1,10 @@
 import {
     sessionLockOwner,
     type ProcessStartObservation, type SessionLockLiveness, type SessionLockOwner,
-} from "../../domain/session-lock.js";
+} from "../../session/domain/session-lock.js";
 import { parseProcessStartObservations } from "../../session-lock-liveness.js";
-import { createSessionLockLiveness } from "../../application/session-lock-liveness.js";
-import type { SessionLockLivenessPorts } from "../../ports/session-lock-liveness.js";
+import { createSessionLockLiveness } from "../../session/application/session-lock-liveness.js";
+import type { SessionLockLivenessPorts } from "../../session/ports/session-lock-liveness.js";
 
 const ports: SessionLockLivenessPorts = {
     getPlatform: () => "linux",

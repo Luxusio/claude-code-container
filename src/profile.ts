@@ -11,10 +11,10 @@ import { LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 import { DEFAULT_PROFILE_NAME, locksDir, profilesDir } from "./home-layout.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 
-import { createProfileCatalog, validateProfileName as validateCatalogProfileName } from "./application/profile-catalog.js";
-import type { BuiltinProfile, ProfileSettings } from "./ports/profile-catalog.js";
+import { createProfileCatalog, validateProfileName as validateCatalogProfileName } from "./home/application/profile-catalog.js";
+import type { BuiltinProfile, ProfileSettings } from "./home/ports/profile-catalog.js";
 
-export type { BuiltinProfile, ProfileSettings } from "./ports/profile-catalog.js";
+export type { BuiltinProfile, ProfileSettings } from "./home/ports/profile-catalog.js";
 
 // === Built-in profiles ===
 

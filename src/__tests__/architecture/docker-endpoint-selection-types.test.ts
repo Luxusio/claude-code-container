@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { createDockerEndpointResolver } from "../../application/docker-endpoint-selection.js";
-import type { DockerEndpointSelectionPorts } from "../../ports/docker-endpoint-selection.js";
+import { createDockerEndpointResolver } from "../../container/application/docker-endpoint-selection.js";
+import type { DockerEndpointSelectionPorts } from "../../container/ports/docker-endpoint-selection.js";
 import { bindMountArgs } from "../../container-runtime.js";
 function contracts(ports: DockerEndpointSelectionPorts) {
     const resolver: () => string | null = createDockerEndpointResolver(ports);

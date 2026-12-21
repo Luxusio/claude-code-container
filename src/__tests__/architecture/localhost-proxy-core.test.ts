@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { Duplex } from "node:stream";
-import { createLocalhostProxy } from "../../application/localhost-proxy.js";
-import { createLocalhostProxyVerifier } from "../../application/localhost-proxy-setup.js";
+import { createLocalhostProxy } from "../../network/application/localhost-proxy.js";
+import { createLocalhostProxyVerifier } from "../../network/application/localhost-proxy-setup.js";
 
 class Stream {
     listeners = new Map<string, ((...args: any[]) => void)[]>();

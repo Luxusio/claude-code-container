@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createCodexHostAccessRestoration } from "../../application/credentials/codex-host-access.js";
-import type { CodexHostAccessPorts } from "../../ports/credentials/codex-host-access.js";
+import { createCodexHostAccessRestoration } from "../../credentials/application/codex-host-access.js";
+import type { CodexHostAccessPorts } from "../../credentials/ports/codex-host-access.js";
 
 function thrown(fn: () => unknown): unknown { try { fn(); } catch (error) { return error; } throw new Error("Expected throw"); }
 function fixture(...values: [] | [unknown]) {

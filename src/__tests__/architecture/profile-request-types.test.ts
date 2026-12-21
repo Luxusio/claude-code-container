@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { DEFAULT_PROFILE_NAME, normalizeProfile } from "../../domain/profile-request.js";
+import { DEFAULT_PROFILE_NAME, normalizeProfile } from "../../home/domain/profile-request.js";
 import type * as facade from "../../home-layout.js";
 
 // The native facade is type-only here; this function is deliberately never called.

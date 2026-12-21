@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createRequestedToolSetup } from "../../application/requested-tool-setup.js";
-import { CLAUDE_BIN_PATH } from "../../domain/tool-layout.js";
-import type { ToolDefinition } from "../../domain/tool-registry.js";
-import type { RequestedToolSetupPorts } from "../../ports/requested-tool-setup.js";
+import { createRequestedToolSetup } from "../../tooling/application/requested-tool-setup.js";
+import { CLAUDE_BIN_PATH } from "../../tooling/domain/tool-layout.js";
+import type { ToolDefinition } from "../../tooling/domain/tool-registry.js";
+import type { RequestedToolSetupPorts } from "../../tooling/ports/requested-tool-setup.js";
 
 function tool(name: string): ToolDefinition {
     return { name, binary: name, displayName: name, defaultFlags: [], credentialMounts: [],

@@ -1,6 +1,6 @@
-import { createContainerRunContract } from "../../application/container-run-contract.js";
-import { createNativeContainerRunContractPorts } from "../../adapters/container-run-contract-observations.js";
-import type { ContainerRunContractPorts } from "../../ports/container-run-contract.js";
+import { createContainerRunContract } from "../../container/application/container-run-contract.js";
+import { createNativeContainerRunContractPorts } from "../../container/adapters/container-run-contract-observations.js";
+import type { ContainerRunContractPorts } from "../../container/ports/container-run-contract.js";
 
 function contracts(
     options: Parameters<typeof createContainerRunContract>[0],

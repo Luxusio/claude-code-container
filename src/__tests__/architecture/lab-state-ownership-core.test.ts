@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createLabStateOwnershipPreparation } from "../../application/container/lab-state-ownership.js";
-import type { LabOwnershipHelperScope } from "../../domain/container/lab-state-ownership.js";
-import type { LabStateOwnershipPorts } from "../../ports/container/lab-state-ownership.js";
+import { createLabStateOwnershipPreparation } from "../../container/application/lab-state-ownership.js";
+import type { LabOwnershipHelperScope } from "../../container/domain/lab-state-ownership.js";
+import type { LabStateOwnershipPorts } from "../../container/ports/lab-state-ownership.js";
 
 const volume = "ccc-example-lab-state";
 const principal = { uid: 2001, gid: 3001 };

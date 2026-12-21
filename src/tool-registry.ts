@@ -9,9 +9,9 @@ import {
     getNpmTools as collectNpmTools,
     type CredentialMount,
     type ToolDefinition,
-} from "./domain/tool-registry.js";
+} from "./tooling/domain/tool-registry.js";
 
-export type { CredentialMount, ToolDefinition } from "./domain/tool-registry.js";
+export type { CredentialMount, ToolDefinition } from "./tooling/domain/tool-registry.js";
 
 const TOOLS = createDefaultToolCatalog();
 

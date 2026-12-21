@@ -52,7 +52,7 @@ const {withContainerLifecycleLock} = await import(${JSON.stringify(resolve(repos
 const {locksDir} = await import(${JSON.stringify(resolve(repository, "dist/home-layout.js"))});
 const {ensureDockerRunning} = await import(${JSON.stringify(resolve(repository, "dist/docker.js"))});
 const {_setRuntimeInfoForTest,_setRuntimeInvocationForTest,getRuntimeInvocation,getRuntimeInfo,runWithNativeRuntimeInvocation} = await import(${JSON.stringify(resolve(repository, "dist/container-runtime.js"))});
-const {NATIVE_RUNTIME_SELECTOR_KEYS} = await import(${JSON.stringify(resolve(repository, "dist/ports/container-runtime-invocation.js"))});
+const {NATIVE_RUNTIME_SELECTOR_KEYS} = await import(${JSON.stringify(resolve(repository, "dist/runtime/ports/container-runtime-invocation.js"))});
 _setRuntimeInfoForTest({runtime:'docker'});
 _setRuntimeInvocationForTest({version:1,runtime:'docker',executable:capturedExecutable,
   transport:{kind:'docker',host:'unix:///fixture/guard-engine.sock',configDirectory:${JSON.stringify(join(root, "native-config"))},
@@ -65,7 +65,7 @@ delete process.env.FIXTURE_HANG;
 runWithNativeRuntimeInvocation(getRuntimeInvocation(), () => getRuntimeInfo());
 process.env.FIXTURE_HANG = hang;
 fs.writeFileSync(process.env.FIXTURE_TRACE, '');
-const {createNativeContainerDestructiveLifecycle} = await import(${JSON.stringify(resolve(repository, "dist/composition/container-destructive-lifecycle.js"))});
+const {createNativeContainerDestructiveLifecycle} = await import(${JSON.stringify(resolve(repository, "dist/container/composition/container-destructive-lifecycle.js"))});
 const prefix = 'private-runtime-bounds';
 const guard = locksDir()+'/'+prefix+'.container-lifecycle.guard';
 let guarded = false;

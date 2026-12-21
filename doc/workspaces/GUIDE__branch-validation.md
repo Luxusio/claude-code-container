@@ -7,10 +7,10 @@ acceptance.
 
 ## Pure application and native composition
 
-`src/application/workspace-branch-validation.ts` exports
+`src/workspace/application/workspace-branch-validation.ts` exports
 `createWorkspaceBranchValidation(ports)`, which returns a callable
 `validate(branch): string`. Its only import is the type contract from
-`src/ports/workspace-branch-validation.ts`. `WorkspaceBranchValidationPorts`
+`src/workspace/ports/workspace-branch-validation.ts`. `WorkspaceBranchValidationPorts`
 requires the readonly callable `utf8ByteLength(value: string): number`.
 
 Construction checks `typeof ports?.utf8ByteLength` and throws

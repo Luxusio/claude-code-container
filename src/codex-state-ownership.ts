@@ -1,13 +1,13 @@
-import { repairWindowsCodexPrivateState } from "./adapters/windows-credential-access.js";
+import { repairWindowsCodexPrivateState } from "./credentials/adapters/windows-credential-access.js";
 import { lstatSync, realpathSync } from "fs";
 import { dirname, isAbsolute, resolve, sep } from "path";
 import { getCodexDir } from "./utils.js";
 import { getRuntimeInfo, runtimeCli, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "./container-runtime.js";
 import { cccHome } from "./home-layout.js";
-import { beginRuntimeBindCreation, settleRuntimeBindCreation, withRuntimeBindGuard } from "./adapters/runtime-bind-authority.js";
-import type { RuntimeBindGuard } from "./ports/runtime-bind-authority.js";
-import { createCodexStateOwnershipMigration } from "./application/credentials/codex-state-ownership.js";
-import type { ActiveCodexStateContainer, CodexStateMount, PreviousCodexStateContainer } from "./domain/credentials/codex-state-ownership.js";
+import { beginRuntimeBindCreation, settleRuntimeBindCreation, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
+import type { RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
+import { createCodexStateOwnershipMigration } from "./credentials/application/codex-state-ownership.js";
+import type { ActiveCodexStateContainer, CodexStateMount, PreviousCodexStateContainer } from "./credentials/domain/codex-state-ownership.js";
 import { normalizeImageId, type ContainerIdentity } from "./container-identity.js";
 
 interface Mount { Type?: string; Source?: string; Destination?: string }

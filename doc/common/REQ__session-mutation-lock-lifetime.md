@@ -83,8 +83,8 @@ kinds, sidecars, generations or a publication protocol. The full recovery contra
 in the local PLAN for `TASK__architecture-shared-claim-veto-followup-20261019`
 selected these mechanisms to preserve existing guarded cleanup and avoid granting
 effects from uncertain observations. Their application is owned by
-[session claim recovery](../../src/application/session-claims.ts) and
-[session ownership publication](../../src/application/session-ownership.ts).
+[session claim recovery](../../src/session/application/session-claims.ts) and
+[session ownership publication](../../src/session/application/session-ownership.ts).
 
 A monitored session keeps its cleanup responsibility independently of the lifetime of its parent process. Its immutable main claim identifies the owner and remains bounded to 4096 bytes. Separate bounded evidence binds the exact claim file and contents, project/profile, captured native runtime authority, guardian process identity, and current cleanup authorization. Direct claims used without a guardian must be distinguishable from monitored claims. Missing, replaced, unreadable, or older ambiguous evidence is an incomplete observation, never proof that cleanup succeeded.
 

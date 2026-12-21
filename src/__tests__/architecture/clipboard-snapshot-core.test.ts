@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildImageFileClipboardFallbackFromPaths, createClipboardSnapshotReader, createClipboardSnapshotState, invalidateClipboardCache } from "../../application/clipboard/snapshot.js";
-import type { CapturedClipboardSnapshot } from "../../domain/clipboard/snapshot.js";
-import type { ClipboardSnapshotPorts } from "../../ports/clipboard/snapshot.js";
+import { buildImageFileClipboardFallbackFromPaths, createClipboardSnapshotReader, createClipboardSnapshotState, invalidateClipboardCache } from "../../clipboard/application/snapshot.js";
+import type { CapturedClipboardSnapshot } from "../../clipboard/domain/snapshot.js";
+import type { ClipboardSnapshotPorts } from "../../clipboard/ports/snapshot.js";
 
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void;
     const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
-function captured(snapshot: CapturedClipboardSnapshot<Buffer>, fileReferences: string[] = [], textImagePaths: string[] = []): import("../../ports/clipboard/snapshot.js").ClipboardCaptureObservation<Buffer> {
+function captured(snapshot: CapturedClipboardSnapshot<Buffer>, fileReferences: string[] = [], textImagePaths: string[] = []): import("../../clipboard/ports/snapshot.js").ClipboardCaptureObservation<Buffer> {
     return { kind: "captured", snapshot, fileReferences, textImagePaths };
 }
 function fixture() {
@@ -28,7 +28,7 @@ function fixture() {
 
 describe("Clipboard snapshot application policy", () => {
     it("serializes different platform reads on the one supplied state", async () => {
-        const f = fixture(); const gate = deferred<import("../../ports/clipboard/snapshot.js").ClipboardCaptureObservation<Buffer>>();
+        const f = fixture(); const gate = deferred<import("../../clipboard/ports/snapshot.js").ClipboardCaptureObservation<Buffer>>();
         const started = deferred<void>();
         f.ports.capture = p => { f.calls.push(`capture:${p}`); started.resolve(); return gate.promise; };
         const first = f.read("windows"); const second = f.read("linux-wayland", true);
@@ -39,14 +39,14 @@ describe("Clipboard snapshot application policy", () => {
         expect(f.calls.indexOf("capture:linux-wayland")).toBeGreaterThan(f.calls.indexOf("capture:windows"));
     });
     it("repeats a stale successful read but propagates a stale failed read, then recovers the queue", async () => {
-        const f = fixture(); const gate = deferred<import("../../ports/clipboard/snapshot.js").ClipboardCaptureObservation<Buffer>>(); let count = 0;
+        const f = fixture(); const gate = deferred<import("../../clipboard/ports/snapshot.js").ClipboardCaptureObservation<Buffer>>(); let count = 0;
         const image = Buffer.from("new");
         const started = deferred<void>();
         f.ports.capture = async () => { started.resolve(); return ++count === 1 ? gate.promise : captured({ marker: "m", targets: ["image/png"], text: null, imagePng: image, imageBmp: null }); };
         const read = f.read("windows"); await started.promise; invalidateClipboardCache(f.state);
         gate.resolve(captured({ marker: "m", targets: [], text: null, imagePng: null, imageBmp: null }));
         expect((await read).imagePng).toBe(image); expect(count).toBe(2);
-        const failing = deferred<import("../../ports/clipboard/snapshot.js").ClipboardCaptureObservation<Buffer>>(); const failureStarted = deferred<void>();
+        const failing = deferred<import("../../clipboard/ports/snapshot.js").ClipboardCaptureObservation<Buffer>>(); const failureStarted = deferred<void>();
         f.ports.capture = () => { failureStarted.resolve(); return failing.promise; };
         const failure = { original: "raw" }; const rejected = f.read("windows", true); const observed = rejected.catch(e => e);
         await failureStarted.promise; invalidateClipboardCache(f.state); failing.reject(failure);

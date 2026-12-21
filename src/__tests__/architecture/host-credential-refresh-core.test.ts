@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createHostCredentialRefresh } from "../../application/credentials/host-refresh.js";
-import type { CredentialCommandObservation, HostCredentialRefreshPorts, SshCredentialCopyFailureStage, SshCredentialCopyObservation } from "../../ports/credentials/host-refresh.js";
+import { createHostCredentialRefresh } from "../../credentials/application/host-refresh.js";
+import type { CredentialCommandObservation, HostCredentialRefreshPorts, SshCredentialCopyFailureStage, SshCredentialCopyObservation } from "../../credentials/ports/host-refresh.js";
 
 function fixture(status?: number | null, exists = true, fault?: string) {
     const rawStatus = arguments.length === 0 ? 0 : status;

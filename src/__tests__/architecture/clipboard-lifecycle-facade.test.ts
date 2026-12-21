@@ -4,9 +4,9 @@ import type { RequestOptions } from "node:http";
 import { performance } from "node:perf_hooks";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {NATIVE_RUNTIME_SELECTOR_KEYS} from "../../ports/container-runtime-invocation.js";
+import {NATIVE_RUNTIME_SELECTOR_KEYS} from "../../runtime/ports/container-runtime-invocation.js";
 
-type NativeGlobalGuard = typeof import("../../adapters/runtime-bind-authority.js").withRuntimeBindGuardAsync;
+type NativeGlobalGuard = typeof import("../../runtime/adapters/runtime-bind-authority.js").withRuntimeBindGuardAsync;
 const native = vi.hoisted(() => ({root: "", realHash: false, namedDevice: "native" as "native" | "zero" | "other", read: vi.fn(), exists: vi.fn(), spawn: vi.fn(), request: vi.fn(), acquire: vi.fn(), recover: vi.fn(), release: vi.fn(), bindUsers: vi.fn(), global: vi.fn(), originalGlobal: undefined as NativeGlobalGuard | undefined}));
 vi.mock("child_process", async original => {
     const actual = await original<typeof import("node:child_process")>();
@@ -35,8 +35,8 @@ vi.mock("./../../clipboard-bind-users.js", () => ({
     clipboardPortBindAdmission: (...args: unknown[]) => native.bindUsers(...args)
         ? {allowed: false, reason: "bind-present"} : {allowed: true, reason: "clear"},
 }));
-vi.mock("./../../adapters/runtime-bind-authority.js", async actual => {
-    const authority = await actual<typeof import("../../adapters/runtime-bind-authority.js")>();
+vi.mock("../../runtime/adapters/runtime-bind-authority.js", async actual => {
+    const authority = await actual<typeof import("../../runtime/adapters/runtime-bind-authority.js")>();
     native.originalGlobal = authority.withRuntimeBindGuardAsync;
     return {...authority, withRuntimeBindGuardAsync: native.global};
 });
@@ -219,7 +219,7 @@ describe("Clipboard lifecycle actual public native facade", () => {
         native.realHash = true;
         // The opaque preparation and delegated async guard must share the same
         // actual module's WeakMaps, including across Vitest module resets.
-        const authority = await import("../../adapters/runtime-bind-authority.js");
+        const authority = await import("../../runtime/adapters/runtime-bind-authority.js");
         native.root = join(fixtureRoot, "controlled-home");
         const prepared = authority.prepareRuntimeBindHome(native.root); authority.withRuntimeBindGuard(prepared, () => {});
         if (!native.originalGlobal) throw new Error("Original native guard fixture was not initialized");

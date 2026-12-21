@@ -3,15 +3,15 @@
 // Extracted from index.ts for separation of concerns.
 // Contains: claude binary caching, npm tools installation, mise shim detection.
 
-import { prepareWindowsCredentialAccess } from "./adapters/windows-credential-access.js";
-import { prepareCodexDaemonPackage } from "./adapters/codex-daemon-package.js";
+import { prepareWindowsCredentialAccess } from "./credentials/adapters/windows-credential-access.js";
+import { prepareCodexDaemonPackage } from "./codex/adapters/codex-daemon-package.js";
 import { getNpmTools, getToolByName, type ToolDefinition } from "./tool-registry.js";
 import { prepareOpenCodeDataDirectory } from "./opencode-data-access.js";
 import { runtimeCli, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "./container-runtime.js";
-import { CLAUDE_BIN_PATH } from "./domain/tool-layout.js";
-import { createRequestedToolSetup } from "./application/requested-tool-setup.js";
-import { createContainerToolInstallation } from "./application/tooling/container-installation.js";
-import type { NpmInstallationDefinition } from "./ports/tooling/container-installation.js";
+import { CLAUDE_BIN_PATH } from "./tooling/domain/tool-layout.js";
+import { createRequestedToolSetup } from "./tooling/application/requested-tool-setup.js";
+import { createContainerToolInstallation } from "./tooling/application/container-installation.js";
+import type { NpmInstallationDefinition } from "./tooling/ports/container-installation.js";
 
 // Claude's native install layout inside the container.
 //

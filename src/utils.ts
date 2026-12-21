@@ -4,11 +4,11 @@ import {createInterface} from "readline";
 import {homedir} from "os";
 import {join} from "path";
 import {normalizeProfile, profileClaudeDir, profileClaudeJsonFile, profileCodexDir} from "./home-layout.js";
-import {writeNativeEnvFile, writeOwnedNativeEnvFile} from "./adapters/session-env-file.js";
-import {planForwardedEnvironment, type ForwardedEnvPlan} from "./application/environment-forwarding.js";
+import {writeNativeEnvFile, writeOwnedNativeEnvFile} from "./session/adapters/session-env-file.js";
+import {planForwardedEnvironment, type ForwardedEnvPlan} from "./tooling/application/environment-forwarding.js";
 
-export {DEFAULT_ENV_FORWARD_BYTE_LIMIT, EXCLUDE_ENV_KEYS, isValidEnvKey} from "./application/environment-forwarding.js";
-export type {ForwardedEnvPlan} from "./application/environment-forwarding.js";
+export {DEFAULT_ENV_FORWARD_BYTE_LIMIT, EXCLUDE_ENV_KEYS, isValidEnvKey} from "./tooling/application/environment-forwarding.js";
+export type {ForwardedEnvPlan} from "./tooling/application/environment-forwarding.js";
 
 // === CLI Version (injected at build time) ===
 export const CLI_VERSION: string = "__CLI_VERSION__";

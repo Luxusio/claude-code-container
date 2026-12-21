@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { createClipboardTextWriter } from "../../application/clipboard/text-write.js";
-import { createClipboardSnapshotState } from "../../application/clipboard/snapshot.js";
-import type { ClipboardTextWritePorts, ClipboardTextWriteResult, PreparedClipboardTextWrite } from "../../ports/clipboard/text-write.js";
+import { createClipboardTextWriter } from "../../clipboard/application/text-write.js";
+import { createClipboardSnapshotState } from "../../clipboard/application/snapshot.js";
+import type { ClipboardTextWritePorts, ClipboardTextWriteResult, PreparedClipboardTextWrite } from "../../clipboard/ports/text-write.js";
 import type { writeClipboardText as publicWrite } from "../../clipboard-server.js";
 
 type Bytes = { readonly length: number; readonly opaque: "bytes" };
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
-type PublicShape = Assert<Equal<typeof publicWrite, (text: string, plat: import("../../domain/clipboard/snapshot.js").ClipboardPlatform) => Promise<void>>>;
+type PublicShape = Assert<Equal<typeof publicWrite, (text: string, plat: import("../../clipboard/domain/snapshot.js").ClipboardPlatform) => Promise<void>>>;
 const publicShape: PublicShape = true; void publicShape;
 function compileContracts(ports: ClipboardTextWritePorts<Bytes>) {
     const state = createClipboardSnapshotState<Bytes>();

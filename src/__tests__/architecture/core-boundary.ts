@@ -35,6 +35,10 @@ function layerOf(file: string, boundary: CoreBoundary): CoreLayer | undefined {
     const suffix = relative(resolve(boundary.root), resolve(file));
     if (suffix === ".." || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) return undefined;
     if (boundary.flat) return layers.find(layer => suffix === `${layer}.mjs` || suffix === `${layer}.d.mts`);
+    const parts = suffix.split(sep);
+    if (boundary.language === "ts" && !layers.includes(parts[0] as CoreLayer)) {
+        return layers.find(layer => parts[1] === layer && parts.length >= 3);
+    }
     return layers.find(layer => suffix.startsWith(`${layer}${sep}`));
 }
 

@@ -18,7 +18,7 @@ vi.mock("fs", async original => {
 vi.mock("../../home-layout.js", async original => ({ ...await original<typeof import("../../home-layout.js")>(), legacyRemoteConfigDir: native.legacy }));
 vi.mock("../../docker.js", async original => ({ ...await original<typeof import("../../docker.js")>(), getContainerName: native.containerName }));
 
-import { createNativeRemoteServicesPorts, projectRemoteExecutionOutcome, projectRemoteTerminateOutcome } from "../../adapters/remote-services.js";
+import { createNativeRemoteServicesPorts, projectRemoteExecutionOutcome, projectRemoteTerminateOutcome } from "../../remote/adapters/remote-services.js";
 import { checkTailscale, checkMutagen, getMutagenSyncStatus, isHostReachable, shellEscapeArg } from "../../remote.js";
 
 const config = { host: "host", user: "user", remotePath: "" };

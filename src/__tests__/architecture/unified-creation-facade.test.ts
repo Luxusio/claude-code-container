@@ -4,14 +4,14 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { UnifiedCreationRequest } from "../../ports/workspace/unified-creation.js";
+import type { UnifiedCreationRequest } from "../../workspace/ports/unified-creation.js";
 
 const interception = vi.hoisted(() => ({
     calls: [] as UnifiedCreationRequest[],
     repairFailure: undefined as undefined | ((request: UnifiedCreationRequest) => never),
 }));
-vi.mock("../../application/workspace/unified-creation.js", async () => {
-    const actual = await vi.importActual<typeof import("../../application/workspace/unified-creation.js")>("../../application/workspace/unified-creation.js");
+vi.mock("../../workspace/application/unified-creation.js", async () => {
+    const actual = await vi.importActual<typeof import("../../workspace/application/unified-creation.js")>("../../workspace/application/unified-creation.js");
     const wrapped: typeof actual.createUnifiedWorkspaceCreation = ports => actual.createUnifiedWorkspaceCreation({
         ...ports,
         repairNestedWorktrees(request) {

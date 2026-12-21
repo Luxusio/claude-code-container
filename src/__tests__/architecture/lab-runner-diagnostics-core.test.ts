@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createLabRunnerDiagnostics } from "../../application/lab-runner-diagnostics.js";
-import type { LabRunnerConfigObservation } from "../../domain/lab-runner-diagnostics.js";
+import { createLabRunnerDiagnostics } from "../../device-admin/application/lab-runner-diagnostics.js";
+import type { LabRunnerConfigObservation } from "../../device-admin/domain/lab-runner-diagnostics.js";
 
 const config = (status: "ready" | "unsupported" = "ready"): LabRunnerConfigObservation => ({ status, stateVolumeName: "state", stateContainerDir: "/private/state", networkMode: "user", kvmGroupId: 0, kvmDevicePath: "/private/kvm" });
 function fixture() {

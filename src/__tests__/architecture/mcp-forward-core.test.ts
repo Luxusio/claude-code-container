@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createMcpConfigRegenerator } from "../../application/mcp-forward.js";
-import { selectHostMcpServers, forwardHostMcpServers } from "../../domain/mcp-forward.js";
-import type { McpServerConfig } from "../../domain/mcp-forward.js";
+import { createMcpConfigRegenerator } from "../../mcp/application/mcp-forward.js";
+import { selectHostMcpServers, forwardHostMcpServers } from "../../mcp/domain/mcp-forward.js";
+import type { McpServerConfig } from "../../mcp/domain/mcp-forward.js";
 
 function fixture(claude: string | undefined = undefined, host: string | undefined = undefined, existing = "") {
     const events: string[] = [];

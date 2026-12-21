@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RuntimeName } from "../../domain/container-runtime.js";
+import type { RuntimeName } from "../../runtime/domain/container-runtime.js";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), exists: vi.fn<(...args: unknown[]) => boolean>(() => false), access: vi.fn(), stat: vi.fn(), contextHost: "unix:///selected.sock", trace: [] as unknown[][] }));
 vi.mock("child_process", async original => ({ ...await original<typeof import("node:child_process")>(), spawnSync: (...args: unknown[]) => { native.trace.push(["spawn", ...args]); return native.spawn(...args); } }));
 vi.mock("fs", async original => ({ ...await original<typeof import("node:fs")>(), accessSync: native.access, statSync: native.stat, existsSync: (...args: unknown[]) => { native.trace.push(["exists", ...args]); return native.exists(...args); } }));
 import * as runtime from "../../container-runtime.js";
-import { createNativeRuntimeCapabilitiesObservations } from "../../adapters/runtime-capabilities.js";
+import { createNativeRuntimeCapabilitiesObservations } from "../../runtime/adapters/runtime-capabilities.js";
 
 const result = (status: number | null, stdout: string | null | undefined) => ({ status, stdout, stderr: "", signal: null });
 const uidDescriptor = Object.getOwnPropertyDescriptor(process, "getuid");

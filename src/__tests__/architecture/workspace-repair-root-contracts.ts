@@ -1,6 +1,6 @@
-import { createRootWorkspaceRepair } from "../../application/workspace/repair-root.js";
-import type { RootWorkspaceRepairPorts } from "../../ports/workspace/repair-root.js";
-import type { WorkspaceRepairAuthority, WorkspaceRepairGitObservation, WorkspaceRepairBranchHeadObservation } from "../../domain/workspace/repair-authority.js";
+import { createRootWorkspaceRepair } from "../../workspace/application/repair-root.js";
+import type { RootWorkspaceRepairPorts } from "../../workspace/ports/repair-root.js";
+import type { WorkspaceRepairAuthority, WorkspaceRepairGitObservation, WorkspaceRepairBranchHeadObservation } from "../../workspace/domain/repair-authority.js";
 
 function contracts(ports: RootWorkspaceRepairPorts<WorkspaceRepairAuthority>) {
     const result: boolean = createRootWorkspaceRepair(ports).handleWorkspaceRootOwnership("workspace", "source", "branch", "inspect");

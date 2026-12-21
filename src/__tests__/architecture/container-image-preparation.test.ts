@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createContainerImagePreparation } from "../../application/container-image-preparation.js";
+import { createContainerImagePreparation } from "../../container/application/container-image-preparation.js";
 import type {
     ContainerImagePreparationOutcome,
     ContainerImagePreparationPorts,
     ContainerImagePreparationRequest,
     ImageTagOutcome,
-} from "../../ports/container-image-preparation.js";
+} from "../../container/ports/container-image-preparation.js";
 
 const ref = "docker.io/team/image:1.2.3";
 const missing = ["exists", "reportPull:1.2.3", "qualify:team/image:1.2.3", `pull:${ref}`];

@@ -15,8 +15,8 @@ vi.mock("http", () => ({ request: () => { throw new Error("No actual network"); 
 vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: native.read, existsSync: native.exists,
     mkdirSync: native.mkdir, copyFileSync: () => { throw new Error("No native copy"); },
     readdirSync: () => { throw new Error("No native directory scan"); }, openSync: () => { throw new Error("No native open"); }, writeFileSync: () => { throw new Error("No native write"); } }));
-vi.mock("./../../application/clipboard/snapshot.js", async actual => {
-    const mod = await actual<typeof import("../../application/clipboard/snapshot.js")>();
+vi.mock("../../clipboard/application/snapshot.js", async actual => {
+    const mod = await actual<typeof import("../../clipboard/application/snapshot.js")>();
     return { ...mod, createClipboardSnapshotReader: (...args: Parameters<typeof mod.createClipboardSnapshotReader>) => { native.states.push(args[1]); return mod.createClipboardSnapshotReader(...args); } };
 });
 

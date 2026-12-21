@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "path";
 import { pathToFileURL } from "url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as brokerNative from "@ccc/device-lab/device-lab-broker.js";
-import { createNativeContainerExecPorts } from "../composition/container-exec.js";
+import { createNativeContainerExecPorts } from "../container/composition/container-exec.js";
 import {
     boundedBrokerErrorPayload,
     boundedProviderCommandRunnerScript,

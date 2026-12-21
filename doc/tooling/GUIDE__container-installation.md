@@ -1,6 +1,6 @@
 # Container tool installation policy
 
-The existing `src/container-setup.ts` facade composes `src/application/tooling/container-installation.ts` through the named synchronous operations in `src/ports/tooling/container-installation.ts`. The application owns the Claude, npm tool, bubblewrap and uv decisions and stops immediately after a failed stage. Native composition owns subprocess commands, protocol parsing, working directories, root privileges, stdio, timeouts and public messages. Requested-tool routing remains separately owned.
+The existing `src/container-setup.ts` facade composes `src/tooling/application/container-installation.ts` through the named synchronous operations in `src/tooling/ports/container-installation.ts`. The application owns the Claude, npm tool, bubblewrap and uv decisions and stops immediately after a failed stage. Native composition owns subprocess commands, protocol parsing, working directories, root privileges, stdio, timeouts and public messages. Requested-tool routing remains separately owned.
 
 Ports return finite observations and mutation outcomes. The application does not inspect stdout, stderr, process status, shell programs or cleanup patterns. Native failure evidence and the prepared Claude handle are opaque to it. The handle contains the probe program and a per-call note deduplication Set. Ordinary functions are sufficient for this trusted composition; there is no capture, getter or reflection contract.
 

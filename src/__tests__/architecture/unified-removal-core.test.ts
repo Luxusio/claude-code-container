@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createUnifiedWorkspaceRemoval } from "../../application/workspace/unified-removal.js";
-import type { UnifiedRemovalPorts, UnifiedRemovalRequest } from "../../ports/workspace/unified-removal.js";
-import type { WorkspaceEntry } from "../../domain/workspace/source-entry.js";
+import { createUnifiedWorkspaceRemoval } from "../../workspace/application/unified-removal.js";
+import type { UnifiedRemovalPorts, UnifiedRemovalRequest } from "../../workspace/ports/unified-removal.js";
+import type { WorkspaceEntry } from "../../workspace/domain/source-entry.js";
 export const names = ["scanSource", "destinationPath", "pathExists", "captureSourceIdentity", "captureDestinationFence", "assertWorkspaceIdentity", "assertSourceIdentity", "assertDestinationFence", "metadataExists", "metadataKind", "unreachableRecordedPath", "isTrackedGitlink", "inspectNestedStatus", "worktreeMatches", "pathContent", "unmanagedPathRefusal", "unreadablePathRefusal", "captureDirectoryIdentity", "captureRegistration", "removeRegisteredNested", "relayEntryError", "assertRootOwnership", "inspectRootBranch", "inspectRootStatus", "workspaceName", "sourceName", "removeRegisteredRoot"] as const;
 const request: UnifiedRemovalRequest = {
     repositoryPath: "source",

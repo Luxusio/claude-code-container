@@ -1,27 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpawnSyncReturns } from "child_process";
-import { createNativeContainerCreateLifecycle } from "../../composition/container-create-lifecycle.js";
-import { createNativeContainerCreatePorts } from "../../adapters/container-create-lifecycle.js";
-import type { NativeContainerCreateLifecycleContext } from "../../composition/container-create-lifecycle.js";
-import type { ContainerCreateLifecyclePorts } from "../../ports/container-create-lifecycle.js";
+import { createNativeContainerCreateLifecycle } from "../../container/composition/container-create-lifecycle.js";
+import { createNativeContainerCreatePorts } from "../../container/adapters/container-create-lifecycle.js";
+import type { NativeContainerCreateLifecycleContext } from "../../container/composition/container-create-lifecycle.js";
+import type { ContainerCreateLifecyclePorts } from "../../container/ports/container-create-lifecycle.js";
 import {isAbsolute, resolve} from "node:path";
 
 const native = vi.hoisted(() => ({
-    bindGuard: Object.freeze({ root: "/fixture/home/.ccc" }) as import("../../ports/runtime-bind-authority.js").RuntimeBindGuard,
-    creationTicket: Object.freeze({}) as import("../../ports/runtime-bind-authority.js").RuntimeBindCreationTicket,
+    bindGuard: Object.freeze({ root: "/fixture/home/.ccc" }) as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard,
+    creationTicket: Object.freeze({}) as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindCreationTicket,
     authorityEvents: [] as string[],
     authorityHeld: false,
-    retainedAuthority: undefined as import("../../ports/runtime-bind-authority.js").RuntimeBindAuthorityFacts | undefined,
+    retainedAuthority: undefined as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindAuthorityFacts | undefined,
     spawn: vi.fn(), runtime: vi.fn(), remote: vi.fn(), family: vi.fn(),
     exists: vi.fn(), stat: vi.fn(), lstat: vi.fn(), read: vi.fn(), write: vi.fn(),
     realpath: vi.fn(), mkdir: vi.fn(), open: vi.fn(), fstat: vi.fn(), close: vi.fn(), rm: vi.fn(),
 }));
 // These facade owners fabricate host metadata. Keep authority at an explicit
 // typed native boundary; real private-file guard qualification has native owners.
-vi.mock("../../adapters/runtime-bind-authority.js", async original => {
-    const actual = await original<typeof import("../../adapters/runtime-bind-authority.js")>();
-    const { validateNativeRuntimeInvocation } = await import("../../adapters/container-runtime-invocation.js");
-    const snapshot = (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
+vi.mock("../../runtime/adapters/runtime-bind-authority.js", async original => {
+    const actual = await original<typeof import("../../runtime/adapters/runtime-bind-authority.js")>();
+    const { validateNativeRuntimeInvocation } = await import("../../runtime/adapters/container-runtime-invocation.js");
+    const snapshot = (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../runtime/ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
         expect(native.authorityHeld).toBe(true);
         expect(guard).toBe(native.bindGuard);
         expect(validateNativeRuntimeInvocation(invocation).executable).toBe("/fixture/runtime/docker");
@@ -30,23 +30,23 @@ vi.mock("../../adapters/runtime-bind-authority.js", async original => {
     };
     return {
         ...actual,
-        withRuntimeBindGuard: <T>(root: string | import("../../ports/runtime-bind-authority.js").RuntimeBindHomePreparation, operation: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard) => T) => {
+        withRuntimeBindGuard: <T>(root: string | import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindHomePreparation, operation: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard) => T) => {
             expect(resolve(typeof root === "string" ? root : root.root)).toBe(resolve(native.bindGuard.root));
             expect(native.authorityHeld).toBe(false);
             native.authorityHeld = true;
             try { return operation(native.bindGuard); } finally { native.authorityHeld = false; }
         },
-        recordRuntimeBindAuthority: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
+        recordRuntimeBindAuthority: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../runtime/ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
             const recorded = snapshot(guard, invocation);
             native.authorityEvents.push("record");
             return recorded;
         },
-        beginRuntimeBindCreation: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
+        beginRuntimeBindCreation: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../runtime/ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
             snapshot(guard, invocation);
             native.authorityEvents.push("begin");
             return native.creationTicket;
         },
-        settleRuntimeBindCreation: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, ticket: import("../../ports/runtime-bind-authority.js").RuntimeBindCreationTicket) => {
+        settleRuntimeBindCreation: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, ticket: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindCreationTicket) => {
             expect(native.authorityHeld).toBe(true);
             expect(guard).toBe(native.bindGuard);
             expect(ticket).toBe(native.creationTicket);
@@ -71,7 +71,7 @@ vi.mock("os", async original => ({
 }));
 vi.mock("../../container-runtime.js", async original => {
     const actual = await original<typeof import("../../container-runtime.js")>();
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../ports/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../runtime/ports/container-runtime-invocation.js");
     const invocation = actual.validateNativeRuntimeInvocation({
         version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
         transport: { kind: "docker", host: "unix:///fixture/engine.sock", configDirectory: "/fixture/config",
@@ -153,7 +153,7 @@ function fixture(overrides: Partial<SuppliedPorts> = {}) {
 
 beforeEach(() => {
     vi.resetAllMocks();
-    native.bindGuard = Object.freeze({ root: resolve(native.bindGuard.root) }) as import("../../ports/runtime-bind-authority.js").RuntimeBindGuard;
+    native.bindGuard = Object.freeze({ root: resolve(native.bindGuard.root) }) as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard;
     native.authorityEvents = []; native.authorityHeld = false;
     native.spawn.mockReturnValue(result(0, id));
     native.runtime.mockReturnValue("current-runtime");

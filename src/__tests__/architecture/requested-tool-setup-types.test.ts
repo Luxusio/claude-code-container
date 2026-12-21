@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createRequestedToolSetup } from "../../application/requested-tool-setup.js";
+import { createRequestedToolSetup } from "../../tooling/application/requested-tool-setup.js";
 import type { ensureTools } from "../../container-setup.js";
-import { createDefaultToolCatalog, type ToolDefinition } from "../../domain/tool-registry.js";
-import type { RequestedToolSetupPorts } from "../../ports/requested-tool-setup.js";
+import { createDefaultToolCatalog, type ToolDefinition } from "../../tooling/domain/tool-registry.js";
+import type { RequestedToolSetupPorts } from "../../tooling/ports/requested-tool-setup.js";
 
 // Compile-only checks stay uncalled, including all references to the native facade.
 function compileContracts(ports: RequestedToolSetupPorts, tool: ToolDefinition, facade: typeof ensureTools) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createContainerSocketAccess } from "../../application/container-socket-access.js";
-import type { ContainerSocketAccessPorts, ContainerSocketAccessProbe } from "../../ports/container-socket-access.js";
+import { createContainerSocketAccess } from "../../container/application/container-socket-access.js";
+import type { ContainerSocketAccessPorts, ContainerSocketAccessProbe } from "../../container/ports/container-socket-access.js";
 function thrown(operation: () => unknown): unknown {
     try { operation(); } catch (error) { return error; }
     throw new Error("Expected an exception");

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createVersionFileScanner } from "../../application/tooling/version-file-scanning.js";
-import { createVersionScanIgnoredDirectories, extractVersionHints, matchesPattern } from "../../domain/tooling/version-files.js";
-import { formatScannedFiles, formatVersionHints } from "../../presentation/tool-version-context.js";
-import type { VersionScanEntry, VersionFileScanningPorts } from "../../ports/tooling/version-file-scanning.js";
+import { createVersionFileScanner } from "../../tooling/application/version-file-scanning.js";
+import { createVersionScanIgnoredDirectories, extractVersionHints, matchesPattern } from "../../tooling/domain/version-files.js";
+import { formatScannedFiles, formatVersionHints } from "../../tooling/presentation/tool-version-context.js";
+import type { VersionScanEntry, VersionFileScanningPorts } from "../../tooling/ports/version-file-scanning.js";
 const request = {
     baseDirectory: "root",
     directory: "root",

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createContainerRunContract } from "../../application/container-run-contract.js";
-import { createNativeContainerRunContractPorts } from "../../adapters/container-run-contract-observations.js";
-import type { NativeContainerRunContractContext } from "../../adapters/container-run-contract-observations.js";
-import type { InspectedContainerMount } from "../../adapters/container-mount-observations.js";
-import type { ContainerRunContractOptions, ContainerRunContractMountMode, ContainerRunContractMountVerification } from "../../ports/container-run-contract.js";
+import { createContainerRunContract } from "../../container/application/container-run-contract.js";
+import { createNativeContainerRunContractPorts } from "../../container/adapters/container-run-contract-observations.js";
+import type { NativeContainerRunContractContext } from "../../container/adapters/container-run-contract-observations.js";
+import type { InspectedContainerMount } from "../../container/adapters/container-mount-observations.js";
+import type { ContainerRunContractOptions, ContainerRunContractMountMode, ContainerRunContractMountVerification } from "../../container/ports/container-run-contract.js";
 
 const image = `sha256:${"1".repeat(64)}`;
 const authPath = "/run/ccc/broker-auth";

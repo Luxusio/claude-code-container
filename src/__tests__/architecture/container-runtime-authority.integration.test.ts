@@ -137,16 +137,16 @@ const root = process.env.CCC_NATIVE_FIXTURE_ROOT, mode = process.env.CCC_NATIVE_
 const dist = process.env.CCC_NATIVE_RUNTIME_AUTHORITY_DIST;
 const load = file => import(pathToFileURL(join(dist, file)).href);
 const api = await load('container-runtime.js');
-const { createNativeContainerExecPorts } = await load('composition/container-exec.js');
-const { createNativeContainerExistingLifecycle } = await load('composition/container-existing-lifecycle.js');
-const { createNativeContainerCreateLifecycle } = await load('composition/container-create-lifecycle.js');
-const { createContainerCreateLifecycle } = await load('application/container-create-lifecycle.js');
-const { createNativeContainerCreatePorts } = await load('adapters/container-create-lifecycle.js');
-const { createNativeContainerDestructiveLifecycle } = await load('composition/container-destructive-lifecycle.js');
-const { prepareWindowsCredentialAccess, repairWindowsCodexPrivateState } = await load('adapters/windows-credential-access.js');
-const { prepareCodexDaemonPackage } = await load('adapters/codex-daemon-package.js');
-const { createNativeHostCredentialRefreshPorts } = await load('adapters/credentials/host-refresh.js');
-const { createHostCredentialRefresh } = await load('application/credentials/host-refresh.js');
+const { createNativeContainerExecPorts } = await load('container/composition/container-exec.js');
+const { createNativeContainerExistingLifecycle } = await load('container/composition/container-existing-lifecycle.js');
+const { createNativeContainerCreateLifecycle } = await load('container/composition/container-create-lifecycle.js');
+const { createContainerCreateLifecycle } = await load('container/application/container-create-lifecycle.js');
+const { createNativeContainerCreatePorts } = await load('container/adapters/container-create-lifecycle.js');
+const { createNativeContainerDestructiveLifecycle } = await load('container/composition/container-destructive-lifecycle.js');
+const { prepareWindowsCredentialAccess, repairWindowsCodexPrivateState } = await load('credentials/adapters/windows-credential-access.js');
+const { prepareCodexDaemonPackage } = await load('codex/adapters/codex-daemon-package.js');
+const { createNativeHostCredentialRefreshPorts } = await load('credentials/adapters/host-refresh.js');
+const { createHostCredentialRefresh } = await load('credentials/application/host-refresh.js');
 const { runContainerCommand } = await load('container-command.js');
 // The fixture's public account observation is synthetic. No container payload is run.
 process.geteuid = () => 1000; process.getegid = () => 1000;
@@ -187,7 +187,7 @@ if (captured) {
 process.env.VITEST = 'suppress-index-auto-run';
 const workspace = await load('index.js');
 delete process.env.VITEST;
-const { createNativeWorkspaceCliContainerRuntime } = await load('adapters/workspace-cli-container-runtime.js');
+const { createNativeWorkspaceCliContainerRuntime } = await load('workspace/adapters/workspace-cli-container-runtime.js');
 const { getContainerName, captureBindMountSourceIdentity, bindMountSourceIdentityDigest } = await load('docker.js');
 try {
 late('before-preparation');

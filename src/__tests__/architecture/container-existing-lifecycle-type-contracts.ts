@@ -1,8 +1,8 @@
-import { createContainerExistingLifecycle } from "../../application/container-existing-lifecycle.js";
+import { createContainerExistingLifecycle } from "../../container/application/container-existing-lifecycle.js";
 import type {
     ContainerExistingLifecyclePorts, ContainerExistingLifecycleResult,
     ContainerReplacementRequest, ExistingContainerIdentity, ExistingContainerListing,
-} from "../../ports/container-existing-lifecycle.js";
+} from "../../container/ports/container-existing-lifecycle.js";
 
 declare const ports: ContainerExistingLifecyclePorts;
 const app = createContainerExistingLifecycle(ports);

@@ -7,7 +7,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {createRequire} from "node:module";
-import {prepareRuntimeBindHome, withRuntimeBindGuard} from "../adapters/runtime-bind-authority.js";
+import {prepareRuntimeBindHome, withRuntimeBindGuard} from "../runtime/adapters/runtime-bind-authority.js";
 import {readDeviceRuntimeProcessStartToken} from "@ccc/device-lab/device-lab-process-identity.js";
 
 // Use the coordinator's genuinely emitted closure, not hand-transpiled modules
@@ -48,7 +48,7 @@ childProcess.spawn=function(...args){const child=nativeSpawn.apply(this,args);
  return child;
 };syncBuiltinESMExports();
 const runtime=await import(${JSON.stringify(product("container-runtime.js"))});
-const {NATIVE_RUNTIME_SELECTOR_KEYS}=await import(${JSON.stringify(product("ports/container-runtime-invocation.js"))});
+const {NATIVE_RUNTIME_SELECTOR_KEYS}=await import(${JSON.stringify(product("runtime/ports/container-runtime-invocation.js"))});
 runtime._setRuntimeInvocationForTest({version:1,runtime:'docker',executable:${JSON.stringify(inertRuntime)},transport:{kind:'docker',host:'unix:///inert/state.sock',configDirectory:${JSON.stringify(root)},tls:{enabled:false,verify:false,caFile:null,certFile:null,keyFile:null}},selectors:Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key=>[key,null]))});
 const action=process.argv[2];
 if(action==='serve')process.argv=[process.execPath,join(${JSON.stringify(root)},'clipboard-server.js'),'--serve'];

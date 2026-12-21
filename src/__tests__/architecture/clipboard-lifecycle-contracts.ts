@@ -1,7 +1,7 @@
-import { createClipboardServerLifecycle } from "../../application/clipboard/server-lifecycle.js";
-import type { ClipboardPublication, ClipboardServerLifecyclePorts } from "../../ports/clipboard/server-lifecycle.js";
+import { createClipboardServerLifecycle } from "../../clipboard/application/server-lifecycle.js";
+import type { ClipboardPublication, ClipboardServerLifecyclePorts } from "../../clipboard/ports/server-lifecycle.js";
 import type { ensureClipboardServer, stopClipboardServerIfLast, retireClipboardServerFromPortFile, ensureClipboardSelection } from "../../clipboard-server.js";
-import type { ClipboardSelection } from "../../domain/clipboard/server-lifecycle.js";
+import type { ClipboardSelection } from "../../clipboard/domain/server-lifecycle.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;

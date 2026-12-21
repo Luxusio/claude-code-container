@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as domain from "../../domain/profile-request.js";
+import * as domain from "../../home/domain/profile-request.js";
 import * as facade from "../../home-layout.js";
 
 afterEach(() => { vi.restoreAllMocks(); });

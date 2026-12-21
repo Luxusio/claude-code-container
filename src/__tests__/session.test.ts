@@ -174,7 +174,7 @@ const fixtureInvocation = {
     version: 1 as const, runtime: "docker" as const, executable: join("/", "fixture", "docker-a"),
     transport: { kind: "docker" as const, host: "unix:///fixture/engine-a.sock", configDirectory: join("/", "fixture", "config-a"),
         tls: { enabled: false, verify: false, caFile: null, certFile: null, keyFile: null } },
-    selectors: Object.fromEntries((await import("../ports/container-runtime-invocation.js")).NATIVE_RUNTIME_SELECTOR_KEYS.map(key => [key, null])),
+    selectors: Object.fromEntries((await import("../runtime/ports/container-runtime-invocation.js")).NATIVE_RUNTIME_SELECTOR_KEYS.map(key => [key, null])),
 };
 const stopArgs = (id: string) => ["--config", join("/", "fixture", "config-a"), "--host", "unix:///fixture/engine-a.sock",
     "--tls=false", "--tlscacert=", "--tlscert=", "--tlskey=", "stop", id];

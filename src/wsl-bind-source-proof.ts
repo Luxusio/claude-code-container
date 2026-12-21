@@ -3,8 +3,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { getRuntimeInfo, getRuntimeInvocation, bindNativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "./container-runtime.js";
 import { cccHome } from "./home-layout.js";
-import { beginRuntimeBindCreation, settleRuntimeBindCreation, withRuntimeBindGuard } from "./adapters/runtime-bind-authority.js";
-import type { RuntimeBindGuard } from "./ports/runtime-bind-authority.js";
+import { beginRuntimeBindCreation, settleRuntimeBindCreation, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
+import type { RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
 
 export interface BindSourceIdentity {
     dev: string | number | bigint;

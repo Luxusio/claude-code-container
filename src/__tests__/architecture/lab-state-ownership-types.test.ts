@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createLabStateOwnershipPreparation } from "../../application/container/lab-state-ownership.js";
+import { createLabStateOwnershipPreparation } from "../../container/application/lab-state-ownership.js";
 import type {
     LabOwnershipApplication, LabOwnershipHelperScope, LabPreviousPrincipal, LabStatePrincipal,
     LabVolumePresence, LabVolumeUse,
-} from "../../domain/container/lab-state-ownership.js";
-import type { LabStateOwnershipPorts } from "../../ports/container/lab-state-ownership.js";
+} from "../../container/domain/lab-state-ownership.js";
+import type { LabStateOwnershipPorts } from "../../container/ports/lab-state-ownership.js";
 import { prepareLabStateOwnership } from "../../lab-state-ownership.js";
 import type { ContainerIdentity } from "../../container-identity.js";
 

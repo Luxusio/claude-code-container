@@ -24,27 +24,27 @@
 import { spawnSync, type SpawnSyncOptions } from "child_process";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { parseRuntimeOverride, type RuntimeName } from "./domain/container-runtime.js";
-import { createContainerRuntimeSelector } from "./application/container-runtime-selection.js";
-import type { BindMountArgumentOptions } from "./domain/container-launch-arguments.js";
-import { createRuntimeCapabilitiesCollector } from "./application/runtime-capabilities.js";
-import { createNativeRuntimeCapabilitiesObservations } from "./adapters/runtime-capabilities.js";
-import type { RuntimeInfo } from "./domain/runtime-capabilities.js";
-import type { NativeRuntimeInvocation } from "./ports/container-runtime-invocation.js";
+import { parseRuntimeOverride, type RuntimeName } from "./runtime/domain/container-runtime.js";
+import { createContainerRuntimeSelector } from "./runtime/application/container-runtime-selection.js";
+import type { BindMountArgumentOptions } from "./container/domain/container-launch-arguments.js";
+import { createRuntimeCapabilitiesCollector } from "./runtime/application/runtime-capabilities.js";
+import { createNativeRuntimeCapabilitiesObservations } from "./runtime/adapters/runtime-capabilities.js";
+import type { RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";
+import type { NativeRuntimeInvocation } from "./runtime/ports/container-runtime-invocation.js";
 import {
     bindNativeRuntimeInvocation, captureNativeRuntimeInvocation,
     currentNativeRuntimeInvocation, validateNativeRuntimeInvocation,
     type BoundNativeRuntimeRunner, type BoundNativeSpawnSync,
-} from "./adapters/container-runtime-invocation.js";
+} from "./runtime/adapters/container-runtime-invocation.js";
 
 export {
     bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, compileNativeRuntimeInvocation,
     currentNativeRuntimeInvocation, runWithNativeRuntimeInvocation, validateNativeRuntimeInvocation,
-} from "./adapters/container-runtime-invocation.js";
-export type { NativeRuntimeInvocation } from "./ports/container-runtime-invocation.js";
-export type { BoundNativeRuntimeRunner, BoundNativeSpawnSync } from "./adapters/container-runtime-invocation.js";
+} from "./runtime/adapters/container-runtime-invocation.js";
+export type { NativeRuntimeInvocation } from "./runtime/ports/container-runtime-invocation.js";
+export type { BoundNativeRuntimeRunner, BoundNativeSpawnSync } from "./runtime/adapters/container-runtime-invocation.js";
 
-export type { RuntimeName } from "./domain/container-runtime.js";
+export type { RuntimeName } from "./runtime/domain/container-runtime.js";
 
 /** Transport diagnostics describe an unavailable engine, not a stopped container. */
 export function containerEngineFailureHint(stderr: unknown): string | undefined {
@@ -52,7 +52,7 @@ export function containerEngineFailureHint(stderr: unknown): string | undefined 
     return "Container engine is unavailable. Docker Desktop returned a transport/server error; CCC stopped without restarting or replacing the container. Check Docker Desktop engine diagnostics, then retry when the engine is healthy. The API-version text alone does not establish a version mismatch.";
 }
 
-export type { RuntimeFlavor, RuntimeInfo } from "./domain/runtime-capabilities.js";
+export type { RuntimeFlavor, RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";
 
 // === Module state (cache for process lifetime) ===
 

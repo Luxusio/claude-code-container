@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceOpen } from "../../application/workspace/open.js";
-import type { WorkspaceOpenPorts } from "../../ports/workspace/open.js";
-import type { WorkspaceOpenOutcome, WorkspaceOpenEvent, WorkspaceOpenConfirmation } from "../../domain/workspace/open.js";
+import { createWorkspaceOpen } from "../../workspace/application/open.js";
+import type { WorkspaceOpenPorts } from "../../workspace/ports/open.js";
+import type { WorkspaceOpenOutcome, WorkspaceOpenEvent, WorkspaceOpenConfirmation } from "../../workspace/domain/open.js";
 
 function consumedContracts(ports: WorkspaceOpenPorts) {
     const opened: Promise<WorkspaceOpenOutcome> = createWorkspaceOpen(ports).open("/source", "feature");

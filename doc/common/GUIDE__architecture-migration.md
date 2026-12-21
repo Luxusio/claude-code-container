@@ -149,7 +149,7 @@ this cutover does not complete tooling setup or the wider migration.
 ## Unified workspace removal application
 
 The [unified removal guide](../workspaces/GUIDE__unified-removal.md) describes
-the complete operation boundary in `application/workspace/unified-removal.ts`
+the complete operation boundary in `workspace/application/unified-removal.ts`
 and its 27 required ports. Native ownership, registration and quarantine helpers
 remain authoritative. Lazy status decoding and exact force/catch order are
 compatibility requirements. Outer dispatch and repair remain pending; this
@@ -350,14 +350,14 @@ certify native Windows/macOS or physical-device execution.
 
 ### M10a explicit container runtime selection
 
-`src/domain/container-runtime.ts` owns the `docker`/`podman` type and exact
+`src/runtime/domain/container-runtime.ts` owns the `docker`/`podman` type and exact
 CLI/environment override validation. Null, undefined and empty CLI values are
 no-ops; other values are neither trimmed nor case-folded. The compatibility
 facade `src/container-runtime.ts` re-exports `RuntimeName` at its existing path.
-`src/application/container-runtime-selection.ts` owns selection precedence:
+`src/runtime/application/container-runtime-selection.ts` owns selection precedence:
 explicit override, nonempty `CCC_RUNTIME`, available Podman, available Docker,
 then the existing no-runtime error. Its three required synchronous ports in
-`src/ports/container-runtime-selection.ts` read the explicit override, read the
+`src/runtime/ports/container-runtime-selection.ts` read the explicit override, read the
 environment override and observe runtime availability. Missing callable ports
 fail construction; core code has no ambient environment or process defaults.
 
@@ -395,10 +395,10 @@ cleanup and actual native runtime operation proofs in their later packets.
 
 ### M10b explicit session-lock liveness
 
-`src/domain/session-lock.ts` owns the existing legacy/v2 owner decoder and
-Windows batch observation parser. `src/application/session-lock-liveness.ts`
+`src/session/domain/session-lock.ts` owns the existing legacy/v2 owner decoder and
+Windows batch observation parser. `src/session/application/session-lock-liveness.ts`
 owns conservative classification through three required synchronous ports in
-`src/ports/session-lock-liveness.ts`: current platform, process-start observation
+`src/session/ports/session-lock-liveness.ts`: current platform, process-start observation
 and legacy process probe. Construction validates callable ports without invoking
 them. The probe returns `undefined`, so the contract rejects asynchronous probes.
 Core code has no ambient process, native commands, storage or deletion authority.
@@ -419,8 +419,8 @@ probe, with `ESRCH` stale, `EPERM` active and other failures unknown. Map,
 platform and observation exceptions retain their original propagation.
 
 Session reconciliation now calls this classifier from
-`src/application/session-claims.ts` (`filterLiveSessionLocks`), bound through
-`src/composition/session-claims.ts`; the public entry remains `src/session.ts`.
+`src/session/application/session-claims.ts` (`filterLiveSessionLocks`), bound through
+`src/session/composition/session-claims.ts`; the public entry remains `src/session.ts`.
 `src/clipboard-server.ts` (`hasAnyActiveSessionsExcept`) retains its existing
 binding. These callers retain lock filtering, unknown-owner preservation and
 stale cleanup authority; classification does not acquire locks, write claims or
@@ -447,11 +447,11 @@ packet.
 
 ### M10c explicit session claims
 
-`src/domain/session-claims.ts` owns the existing container/profile/family filename
+`src/session/domain/session-claims.ts` owns the existing container/profile/family filename
 selection, claim naming and legacy/v2 record encoding.
-`src/application/session-claims.ts` owns reservation, raw claim queries, live
+`src/session/application/session-claims.ts` owns reservation, raw claim queries, live
 reconciliation, foreign-claim checks and guarded container replacement through
-the required synchronous `SessionClaimsPorts` in `src/ports/session-claims.ts`.
+the required synchronous `SessionClaimsPorts` in `src/session/ports/session-claims.ts`.
 Its factory validates callable ports without effects. Storage, current process
 facts, observations, classification and the lifecycle critical section are
 explicit inputs; core code imports no native process or filesystem facilities.
@@ -460,9 +460,9 @@ generic lifecycle port preserves its callback's result; its type does not forbid
 every possible asynchronous callback, although this application supplies only
 synchronous operations.
 
-`src/adapters/session-claims-store.ts` retains directory establishment and
+`src/session/adapters/session-claims-store.ts` retains directory establishment and
 real-directory checks, modes, enumeration, reads, exclusive writes and deletion.
-`src/composition/session-claims.ts` binds lazy home-layout, platform, PID,
+`src/session/composition/session-claims.ts` binds lazy home-layout, platform, PID,
 process-start and batch-observation callbacks. `src/session.ts` supplies its
 existing lifecycle-lock wrapper, avoiding a composition-to-facade import cycle,
 and retains its public signatures and deprecated live-query alias.
@@ -521,9 +521,9 @@ packet.
 
 ### M10d explicit session context and automatic cleanup
 
-`src/application/session-cleanup.ts` owns mutable session context and synchronous
+`src/session/application/session-cleanup.ts` owns mutable session context and synchronous
 automatic cleanup through seven required `SessionCleanupPorts` in
-`src/ports/session-cleanup.ts`: project identity, lifecycle critical section,
+`src/session/ports/session-cleanup.ts`: project identity, lifecycle critical section,
 independent peer vetoes, own-claim retirement, device cleanup, device-failure report
 and captured-ID stop. Construction validates callable ports without effects;
 calls resolve current port methods with their receiver. The TypeScript contract
@@ -534,7 +534,7 @@ callbacks; this application supplies synchronous operations. The core imports
 only the pure claim-prefix rule and type-only ports, with no ambient native
 effects.
 
-`src/composition/session-cleanup.ts` creates the facade's single application
+`src/session/composition/session-cleanup.ts` creates the facade's single application
 instance using lazy native bindings and facade callbacks for the existing
 lifecycle guard and peer observations. It does not import the facade.
 `src/session.ts` delegates its existing context and cleanup exports to that
@@ -580,7 +580,7 @@ session inside the guard; a guard-return failure does not rearm completed
 effects. There is no authorization assertion after irreversible retirement,
 and a successor installed during retirement remains current.
 
-`src/adapters/session-cleanup.ts` keeps direct legacy claim removal restricted to
+`src/session/adapters/session-cleanup.ts` keeps direct legacy claim removal restricted to
 the same process's marked claim. Owned cleanup uses captured receipts and the
 ownership composition's compare-and-release rules. Native stop uses `spawnSync`
 with ignored stdio, waits at most 30 seconds and rejects errors, signals and
@@ -628,9 +628,9 @@ not resolve the independently blocked M02c attestation.
 
 ## Existing container reuse, deferral and restart (M10e)
 
-`src/application/container-existing-lifecycle.ts` owns the existing-container
+`src/container/application/container-existing-lifecycle.ts` owns the existing-container
 decision flow and identity-fenced replacement through required synchronous
-`ContainerExistingLifecyclePorts` in `src/ports/container-existing-lifecycle.ts`.
+`ContainerExistingLifecyclePorts` in `src/container/ports/container-existing-lifecycle.ts`.
 `createContainerExistingLifecycle` validates callable ports without effects and
 returns `run` and `replace`. Each invocation has isolated replacement confirmation
 and lifecycle ID state. `run` returns either `joined` with the exact container ID
@@ -669,7 +669,7 @@ fence against an external start. Removal precedes lifecycle-ID clearing and the
 user recreation callback. Callback or guard failures propagate without invented
 rollback, and successful removal alone does not imply guard acceptance.
 
-`src/composition/container-existing-lifecycle.ts` binds native start, stop,
+`src/container/composition/container-existing-lifecycle.ts` binds native start, stop,
 removal and presentation. Restart uses the runtime captured by the facade;
 replacement stop/removal and restart-required guidance resolve the current
 runtime at the existing call points. Native command results stay outside the
@@ -721,8 +721,8 @@ blocked M02c attestation is not resolved by this packet.
 
 ## Explicit container stop/remove (M10f)
 
-`src/application/container-destructive-lifecycle.ts` owns explicit stop/remove
-through required synchronous ports in `src/ports/container-destructive-lifecycle.ts`.
+`src/container/application/container-destructive-lifecycle.ts` owns explicit stop/remove
+through required synchronous ports in `src/container/ports/container-destructive-lifecycle.ts`.
 Construction checks callable ports without invoking them. The application returns
 a specialized closed outcome and its lifecycle lock returns that callback result
 synchronously. Native composition consumes it while public `stopProjectContainer`
@@ -750,7 +750,7 @@ receipts are unconfirmed. Unconfirmed stop prevents removal and stopped/removed
 messages; unconfirmed removal retains acknowledged stop and cleanup facts.
 Native uncertainty takes precedence over cleanup-only failure.
 
-`src/composition/container-destructive-lifecycle.ts` binds execution and
+`src/container/composition/container-destructive-lifecycle.ts` binds execution and
 presentation without importing the Docker facade. Runtime authority is captured
 for the operation, with inherited stdio, existing native errors, 30s timeout and
 plain `rm` by proven ID. The Docker binding projects the existing cleanup report
@@ -792,9 +792,9 @@ blocked M02c attestation.
 
 ## Fresh container creation (M10g candidate)
 
-`src/application/container-create-lifecycle.ts` owns fresh creation through
+`src/container/application/container-create-lifecycle.ts` owns fresh creation through
 required synchronous `ContainerCreateLifecyclePorts` in
-`src/ports/container-create-lifecycle.ts`. Construction checks callability
+`src/container/ports/container-create-lifecycle.ts`. Construction checks callability
 without invoking capabilities. Effect ports return `undefined`; the core family
 lock takes and returns a specialized `ContainerCreateLifecycleOutcome`.
 `run` exposes completed values, expected refusals or rejected creation with
@@ -847,7 +847,7 @@ The final missing-ID handoff
 guard remains, and MCP, SSH, Git and shared finish follow verification outside
 compensation; late failures never delete the verified container.
 
-`src/composition/container-create-lifecycle.ts` joins the semantic application
+`src/container/composition/container-create-lifecycle.ts` joins the semantic application
 to the existing native string/exception contract and owns private cause capture
 and presentation. The adapter owns subprocesses and the explicit-absence stderr
 classifier. Create, forced rejected-ID removal and absence inspection use the
@@ -885,9 +885,9 @@ authorize cleanup — upgrade when a separate reconciliation policy is approved.
 
 ## Existing container run contract
 
-`src/application/container-run-contract.ts` owns strict admission and safe
+`src/container/application/container-run-contract.ts` owns strict admission and safe
 deferral through the required semantic ports in
-`src/ports/container-run-contract.ts`. Strict admission compares the desired
+`src/container/ports/container-run-contract.ts`. Strict admission compares the desired
 image and user labels, then checks management, project identity, mount proof,
 auth/init/lab configuration and the exact device/group set. Deferral requires a
 running exact target, effective execution user and current mount proof, while
@@ -895,7 +895,7 @@ allowing missing additive settings and only a subset of expected devices/groups.
 An unavailable proof is indeterminate for strict admission and refusal for
 deferral; it never grants execution or cleanup authority.
 
-`src/adapters/container-run-contract-observations.ts` keeps inspection records,
+`src/container/adapters/container-run-contract-observations.ts` keeps inspection records,
 runtime-selected schema differences, path comparison and native coercions
 outside the application. Fixed readers preserve staged decisions rather than
 decoding later fields before an earlier refusal. Every admission gets fresh
@@ -931,9 +931,9 @@ goals or replace the required independent reviews and fresh CLI QA.
 
 ## Container image preparation (M10h candidate)
 
-`src/application/container-image-preparation.ts` owns the existing image
+`src/container/application/container-image-preparation.ts` owns the existing image
 preparation decisions through eight required synchronous capabilities in
-`src/ports/container-image-preparation.ts`. Construction checks callability
+`src/container/ports/container-image-preparation.ts`. Construction checks callability
 without invoking capabilities or reading request facts. `run` returns a
 specialized `ContainerImagePreparationOutcome`. Completion distinguishes
 development, matching, registry and fallback paths; failure and indeterminate
@@ -973,7 +973,7 @@ version; successful tagging then reads the current local image name. Failed
 pulls reuse the captured qualified reference and original existence observation.
 Methods retain their receiver and replacements made by earlier callbacks.
 
-`src/composition/container-image-preparation.ts` supplies native helpers through
+`src/container/composition/container-image-preparation.ts` supplies native helpers through
 live closures, binds progress messages, and renders the returned failure or
 indeterminate result as the bounded CLI error described above.
 It obtains image name/version from the existing utils exports. The Docker
@@ -1038,9 +1038,9 @@ policy as another candidate slice; M10j below extracts runtime refusal policy.
 
 ## Container session handoff (M10i candidate)
 
-`src/application/container-session-handoff.ts` owns final source-check ordering
+`src/container/application/container-session-handoff.ts` owns final source-check ordering
 and the exact running identity fence shared by existing and fresh container
-lifecycles. `src/ports/container-session-handoff.ts` requires synchronous
+lifecycles. `src/container/ports/container-session-handoff.ts` requires synchronous
 `assertProjectSources(): undefined`, `assertFilesystemSources(): undefined`
 and `identity(id): ExistingContainerIdentity | null`; the identity type is reused
 through a type-only import from the existing-lifecycle port. Factory construction
@@ -1109,9 +1109,9 @@ M02c attestation is unaffected.
 
 ## Container runtime refusal policy (M10j candidate)
 
-`src/application/container-runtime-readiness.ts` owns the synchronous refusal
+`src/runtime/application/container-runtime-readiness.ts` owns the synchronous refusal
 sequence previously inside `ensureDockerRunning`. The required ports in
-`src/ports/container-runtime-readiness.ts` are `isRunning(): boolean`,
+`src/runtime/ports/container-runtime-readiness.ts` are `isRunning(): boolean`,
 `runtimeInfo(): { runtime: RuntimeName; flavor: string }`,
 `reportError(message: () => string): undefined` and `exitFailure(): undefined`.
 `RuntimeName` comes from a type-only import of the pure domain module. Native
@@ -1199,8 +1199,8 @@ blocked M02c attestation is unaffected.
 
 ## Bounded container exec readiness (M10k candidate)
 
-`src/application/container-exec-readiness.ts` owns the brief retry loop behind
-required `ContainerExecReadinessPorts` in `src/ports/container-exec-readiness.ts`:
+`src/container/application/container-exec-readiness.ts` owns the brief retry loop behind
+required `ContainerExecReadinessPorts` in `src/container/ports/container-exec-readiness.ts`:
 `now(): number`, `canExec(target: string, timeoutMs: number): boolean` and
 `sleep(ms: number): undefined`. `createContainerExecReadiness` validates
 callability in now/canExec/sleep order without invoking capabilities. A missing
@@ -1281,7 +1281,7 @@ preserved by this extraction; a broader monotonic-clock migration is separate.
 ## Container socket access policy (M10l candidate)
 
 `createContainerSocketAccess` moves socket-access decisions and warning state
-into `src/application/container-socket-access.ts`, behind required synchronous
+into `src/container/application/container-socket-access.ts`, behind required synchronous
 `ContainerSocketAccessPorts`. Probe and grant ports return raw status observations;
 probe output remains `unknown`. The warning port returns `undefined`.
 Construction checks probe, grant, then warn callability without native effects.
@@ -1327,7 +1327,7 @@ acceptance and the full M00–M14 migration remain outstanding.
 
 ## Codex config preparation policy (M10m candidate)
 
-`createCodexConfigPreparation` in `src/application/codex-config-preparation.ts`
+`createCodexConfigPreparation` in `src/codex/application/codex-config-preparation.ts`
 owns the existing access-check, repair and finalization decisions.
 `CodexConfigPreparationPorts` requires synchronous `probe(target)`,
 `repair(target)` and `finalize(target)` observations with a required
@@ -1395,7 +1395,7 @@ parks are not resolved by this packet.
 
 ## Shared tool launcher location (M11a candidate)
 
-`src/domain/tool-layout.ts` now owns the existing fixed `CLAUDE_BIN_PATH` value,
+`src/tooling/domain/tool-layout.ts` now owns the existing fixed `CLAUDE_BIN_PATH` value,
 `/home/ccc/.local/bin/claude`. Tool metadata imports this pure value directly.
 Native setup imports and re-exports the same binding through its existing public
 `src/container-setup.ts` path. Existing consumers retain that export and its
@@ -1444,7 +1444,7 @@ attestation parks remain unresolved.
 
 ## Explicit tool catalog domain (M11b candidate)
 
-`src/domain/tool-registry.ts` owns canonical `ToolDefinition` and
+`src/tooling/domain/tool-registry.ts` owns canonical `ToolDefinition` and
 `CredentialMount` contracts, the existing four default descriptors, and pure
 selection/projection functions. `createDefaultToolCatalog()` returns a fresh,
 independent graph on each call, including descriptor objects, flags/commands,
@@ -1507,9 +1507,9 @@ this preserved legacy tool-catalog mutability does not change them.
 
 ## Explicit tool preference application (M11c candidate)
 
-`src/ports/tool-preferences.ts` defines `ToolPreferencePorts` with five semantic
+`src/tooling/ports/tool-preferences.ts` defines `ToolPreferencePorts` with five semantic
 ports: `readToolOverride(): string | undefined`, `readSavedDefaultTool(): unknown`,
-`saveDefaultTool(name)`, `findTool(name)` and `getDefaultTool()`. `src/application/tool-preferences.ts`
+`saveDefaultTool(name)`, `findTool(name)` and `getDefaultTool()`. `src/tooling/application/tool-preferences.ts`
 exports `createToolPreferences(ports)`, which validates at construction that each
 port is callable (`TypeError` otherwise) and reads nothing at construction. The
 application never sees the whole config or the environment: unrelated keys such
@@ -1547,7 +1547,7 @@ rest of M11), M12–M14 and native acceptance remain outstanding. Config hardeni
 
 ## Requested-tool setup policy (M11d candidate)
 
-`src/application/requested-tool-setup.ts` owns the existing install-route,
+`src/tooling/application/requested-tool-setup.ts` owns the existing install-route,
 launcher-readiness and Codex sandbox sequencing policy. Its factory accepts four
 semantic `RequestedToolSetupPorts`: `ensureClaudeLauncher`, `ensureNpmTool`,
 `ensureLauncherReady` and `ensureCodexSandbox`. Construction checks those callables in
@@ -1594,7 +1594,7 @@ other M11 workflows, M12–M14 and final M13 composition remain outstanding.
 
 ## Explicit profile catalog policy (M11e candidate)
 
-`src/application/profile-catalog.ts` owns profile-name validation, reserved-default
+`src/home/application/profile-catalog.ts` owns profile-name validation, reserved-default
 rules, ordered listing and built-in creation decisions. `createProfileCatalog`
 requires six callable `ProfileCatalogPorts` and an explicit default profile name.
 Construction checks the port bindings without invoking them. The application
@@ -1650,7 +1650,7 @@ this slice does not complete the full architecture migration.
 
 ## Pure workspace naming rules (M11f candidate)
 
-`src/domain/workspace-naming.ts` owns the literal `WORKTREE_SEPARATOR`, sibling
+`src/workspace/domain/workspace-naming.ts` owns the literal `WORKTREE_SEPARATOR`, sibling
 basename formatting and lazy source-basename candidates. Formatting retains the
 existing replacement of branch `/` characters with `-`; it performs no further
 validation, trimming, case folding or path normalization. Candidate traversal
@@ -1681,7 +1681,7 @@ their own implementation and acceptance.
 
 ## Docker endpoint selection and daemon mount consumption
 
-`createDockerEndpointResolver` in `src/application/docker-endpoint-selection.ts`
+`createDockerEndpointResolver` in `src/container/application/docker-endpoint-selection.ts`
 owns lazy environment precedence through three required synchronous
 `DockerEndpointSelectionPorts`. A nonempty raw context name selects its exact
 inspection; no host read or fallback follows a failed context. Otherwise the

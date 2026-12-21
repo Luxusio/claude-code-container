@@ -30,7 +30,7 @@ vi.mock("os", async () => ({ ...await vi.importActual<typeof import("os")>("os")
 vi.mock("child_process", async () => ({ ...await vi.importActual<typeof import("child_process")>("child_process"), spawn: native.spawn }));
 vi.mock("../../container-runtime.js", async original => {
     const actual = await original<typeof import("../../container-runtime.js")>();
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../ports/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../../runtime/ports/container-runtime-invocation.js");
     const invocation = actual.validateNativeRuntimeInvocation({
         version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
         transport: { kind: "docker", host: "unix:///fixture/engine.sock", configDirectory: "/fixture/config",
@@ -53,16 +53,16 @@ vi.mock("../../clipboard-startup-lock.js", () => ({
 
 const files = [
     "clipboard-server.js",
-    "domain/clipboard/snapshot.js",
-    "domain/clipboard/text-write.js",
-    "domain/clipboard/server-lifecycle.js",
-    "application/clipboard/snapshot.js",
-    "application/clipboard/text-write.js",
-    "application/clipboard/server-lifecycle.js",
+    "clipboard/domain/snapshot.js",
+    "clipboard/domain/text-write.js",
+    "clipboard/domain/server-lifecycle.js",
+    "clipboard/application/snapshot.js",
+    "clipboard/application/text-write.js",
+    "clipboard/application/server-lifecycle.js",
     "clipboard-bind-users.js",
-    "adapters/runtime-bind-authority.js",
-    "adapters/runtime-bind-users.js",
-    "application/runtime-bind-admission.js",
+    "runtime/adapters/runtime-bind-authority.js",
+    "runtime/adapters/runtime-bind-users.js",
+    "runtime/application/runtime-bind-admission.js",
     "../scripts/clipboard-helper-darwin.m",
 ] as const;
 const capturedReads = [files.at(-1)!, ...files.slice(0, -1)];
@@ -139,7 +139,7 @@ async function reload() {
     return load();
 }
 async function admitFreshHome() {
-    const { prepareRuntimeBindHome, withRuntimeBindGuard } = await import("../../adapters/runtime-bind-authority.js");
+    const { prepareRuntimeBindHome, withRuntimeBindGuard } = await import("../../runtime/adapters/runtime-bind-authority.js");
     const prepared = prepareRuntimeBindHome(join(native.home, ".ccc"));
     withRuntimeBindGuard(prepared, () => {});
 }
@@ -317,7 +317,7 @@ describe("fixed compiled Clipboard policy fingerprint", () => {
     it("selects a separate current policy while an authenticated legacy service and another session remain live", async () => {
         // Admit this newly created home before publishing the legacy fixture.
         // Existing homes cannot acquire complete history by guessing it later.
-        const { prepareRuntimeBindHome, withRuntimeBindGuard } = await import("../../adapters/runtime-bind-authority.js");
+        const { prepareRuntimeBindHome, withRuntimeBindGuard } = await import("../../runtime/adapters/runtime-bind-authority.js");
         const prepared = prepareRuntimeBindHome(join(native.home, ".ccc"));
         withRuntimeBindGuard(prepared, () => {});
         const peer = await oldPeer("owned-previous-policy");
@@ -443,7 +443,7 @@ describe("fixed compiled Clipboard policy fingerprint", () => {
         copyTree(resolve(sourceRoot, "../dist"), root);
         writeFileSync(join(root, "package.json"), '{"type":"module"}');
         symlinkSync(resolve("node_modules"), join(root, "node_modules"), "junction");
-        const missing = join(root, "application/clipboard/text-write.js");
+        const missing = join(root, "clipboard/application/text-write.js");
         expect(existsSync(missing)).toBe(true);
         unlinkSync(missing);
         const result = spawnSync(process.execPath, [join(root, "clipboard-server.js"), "--serve"], {

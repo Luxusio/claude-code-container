@@ -20,7 +20,7 @@ vi.mock("../../container-runtime.js", async original => ({
 }));
 vi.mock("../../container-identity.js", () => ({ normalizeImageId: native.normalize }));
 
-import { repairWindowsCodexPrivateState } from "../../adapters/windows-credential-access.js";
+import { repairWindowsCodexPrivateState } from "../../credentials/adapters/windows-credential-access.js";
 import { assertCodexStateAccessible } from "../../codex-state-ownership.js";
 
 type Observation = { status: number | null; stdout?: string; stderr?: string; error?: Error };

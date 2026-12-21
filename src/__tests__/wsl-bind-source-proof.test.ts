@@ -3,14 +3,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { proveWslBindSourceIdentity } from "../wsl-bind-source-proof.js";
-import { prepareRuntimeBindHome, readRuntimeBindAuthority, withRuntimeBindGuard } from "../adapters/runtime-bind-authority.js";
+import { prepareRuntimeBindHome, readRuntimeBindAuthority, withRuntimeBindGuard } from "../runtime/adapters/runtime-bind-authority.js";
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), info: vi.fn(), kernel: "6.6.87.2-microsoft-standard-WSL2", home: "", writeCid: true }));
 vi.mock("child_process", () => ({ spawnSync: mocks.spawn }));
 vi.mock("../home-layout.js", () => ({cccHome: () => mocks.home}));
 vi.mock("../container-runtime.js", async () => {
-    const { validateNativeRuntimeInvocation } = await import("../adapters/container-runtime-invocation.js");
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { validateNativeRuntimeInvocation } = await import("../runtime/adapters/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     const invocation = validateNativeRuntimeInvocation({
         version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
         transport: { kind: "docker", host: "unix:///fixture/engine.sock", configDirectory: "/fixture/config",

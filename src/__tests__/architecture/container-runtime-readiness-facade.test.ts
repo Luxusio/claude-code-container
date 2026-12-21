@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 import type { SpawnSyncReturns } from "node:child_process";
-import type { RuntimeName } from "../../domain/container-runtime.js";
+import type { RuntimeName } from "../../runtime/domain/container-runtime.js";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), cli: vi.fn(), info: vi.fn() }));
 vi.mock("child_process", async original => ({

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createCodexClipboardImageAttachment } from "../../application/tool-session/codex-clipboard-image.js";
-import { injectCodexClipboardImageArgs } from "../../domain/tool-session/codex-clipboard-image.js";
-import type { CodexClipboardImageAttachmentPorts } from "../../ports/tool-session/codex-clipboard-image.js";
+import { createCodexClipboardImageAttachment } from "../../tooling/application/tool-session/codex-clipboard-image.js";
+import { injectCodexClipboardImageArgs } from "../../tooling/domain/tool-session/codex-clipboard-image.js";
+import type { CodexClipboardImageAttachmentPorts } from "../../tooling/ports/tool-session/codex-clipboard-image.js";
 
 const directories = [".omx", "clipboard-images"];
 const relativeImage = ".omx/clipboard-images/clipboard-42.png";

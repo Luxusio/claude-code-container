@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join, resolve } from "path";
-import * as core from "../../application/workspace/cli-removal.js";
-import type { WorkspaceCliContainerRuntime, WorkspaceCliRemovalPorts } from "../../ports/workspace/cli-removal.js";
-import type { RemoveResult, WorkspaceRemovalProgress, WorkspaceRemovalRequest } from "../../domain/workspace/removal-result.js";
+import * as core from "../../workspace/application/cli-removal.js";
+import type { WorkspaceCliContainerRuntime, WorkspaceCliRemovalPorts } from "../../workspace/ports/cli-removal.js";
+import type { RemoveResult, WorkspaceRemovalProgress, WorkspaceRemovalRequest } from "../../workspace/domain/removal-result.js";
 
 describe("workspace CLI removal inward policy", () => {
     it("filters normalized names by exact base/profile prefix and retains duplicates", () => {

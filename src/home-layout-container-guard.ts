@@ -1,9 +1,9 @@
 import { lstatSync } from "fs";
 import { join } from "path";
-import { collectRuntimeBindUsers } from "./adapters/runtime-bind-users.js";
-import { runtimeBindAdmission } from "./application/runtime-bind-admission.js";
+import { collectRuntimeBindUsers } from "./runtime/adapters/runtime-bind-users.js";
+import { runtimeBindAdmission } from "./runtime/application/runtime-bind-admission.js";
 import { DEFAULT_PROFILE_MARKER } from "./home-layout.js";
-import type { RuntimeBindGuard } from "./ports/runtime-bind-authority.js";
+import type { RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
 
 const LEGACY_ENTRIES = ["claude", "claude.json", "codex", "locks", "clipboard-files", "bin", "clipboard.port"];
 

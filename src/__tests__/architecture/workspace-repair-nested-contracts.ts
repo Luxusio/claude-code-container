@@ -1,7 +1,7 @@
-import { createNestedWorkspaceRepair } from "../../application/workspace/repair-nested.js";
-import type { NestedWorkspaceRepairPorts } from "../../ports/workspace/repair-nested.js";
-import type { WorkspaceRepairAuthority, WorkspaceRepairGitObservation } from "../../domain/workspace/repair-authority.js";
-import type { WorktreeRepoResult } from "../../domain/workspace/creation-result.js";
+import { createNestedWorkspaceRepair } from "../../workspace/application/repair-nested.js";
+import type { NestedWorkspaceRepairPorts } from "../../workspace/ports/repair-nested.js";
+import type { WorkspaceRepairAuthority, WorkspaceRepairGitObservation } from "../../workspace/domain/repair-authority.js";
+import type { WorktreeRepoResult } from "../../workspace/domain/creation-result.js";
 
 function contracts(ports: NestedWorkspaceRepairPorts<WorkspaceRepairAuthority>) {
     const completion: WorkspaceRepairGitObservation = { succeeded: false, failureReason: "classified failure" };

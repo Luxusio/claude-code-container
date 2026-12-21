@@ -45,7 +45,7 @@ vi.mock("../docker.js", async original => ({
 }));
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     const invocation = actual.validateNativeRuntimeInvocation({
         version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
         transport: { kind: "docker", host: "unix:///fixture/engine.sock", configDirectory: "/fixture/config",
@@ -62,7 +62,7 @@ vi.mock("../container-runtime.js", async original => {
 });
 vi.mock("../worktree.js", async original => ({ ...await original<typeof import("../worktree.js")>(), isWorktreeWorkspace: () => false, detectWorktreeWorkspaceBranch: () => null, getWorktreeGitMounts: () => [] }));
 vi.mock("../profile.js", async original => ({ ...await original<typeof import("../profile.js")>(), profileExists: () => true }));
-vi.mock("../clipboard-server.js", () => ({ ensureClipboardSelection: async () => null, validateClipboardSelection: async (selection: null, guard: import("../ports/runtime-bind-authority.js").RuntimeBindGuard) => { expect(guard.root).toBe(join(f.home, ".ccc")); return selection; }, hasAnyActiveSessionsExcept: () => false, retireClipboardServerFromPortFile: vi.fn() }));
+vi.mock("../clipboard-server.js", () => ({ ensureClipboardSelection: async () => null, validateClipboardSelection: async (selection: null, guard: import("../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard) => { expect(guard.root).toBe(join(f.home, ".ccc")); return selection; }, hasAnyActiveSessionsExcept: () => false, retireClipboardServerFromPortFile: vi.fn() }));
 vi.mock("../home-layout.js", async original => ({ ...await original<typeof import("../home-layout.js")>(), ensureDefaultProfileDir: vi.fn(), migrateHomeLayout: () => f.events.push("layout") }));
 vi.mock("../home-layout-container-guard.js", () => ({ hasLegacyHomeLayoutContainerMounts: () => false }));
 vi.mock("@ccc/device-lab/device-lab-broker.js", () => ({ DEVICE_BROKER_DEFAULT_HOST: "127.0.0.1", ensureHostDeviceBroker: async () => ({ ok: true }) }));
@@ -72,21 +72,21 @@ vi.mock("../session.js", async original => {
     const actual = await original<typeof import("../session.js")>();
     const { locksDir } = await import("../home-layout.js");
     const { getProjectId } = await import("../utils.js");
-    const { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } = await import("../domain/session-claims.js");
-    const { currentSessionClaimAuthority } = await import("../domain/session-claim-observation.js");
-    const { createNativeSessionClaimObservationStore } = await import("../adapters/session-claim-observation.js");
-    const { captureNativeSessionOwnership } = await import("../adapters/session-ownership.js");
+    const { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } = await import("../session/domain/session-claims.js");
+    const { currentSessionClaimAuthority } = await import("../session/domain/session-claim-observation.js");
+    const { createNativeSessionClaimObservationStore } = await import("../session/adapters/session-claim-observation.js");
+    const { captureNativeSessionOwnership } = await import("../session/adapters/session-ownership.js");
     const { getRuntimeInvocation } = await import("../container-runtime.js");
     const { processStartToken } = await import("../session-lock-liveness.js");
     const observations = createNativeSessionClaimObservationStore();
-    let snapshot: import("../ports/session-claim-observation.js").SessionClaimObservationSnapshot | null = null;
+    let snapshot: import("../session/ports/session-claim-observation.js").SessionClaimObservationSnapshot | null = null;
     let generation = 0, sequence = 0, containerId: string | null = null;
     const current = () => {
         if (!snapshot) throw new Error("Fixture session has no captured guardian observation");
         observations.assertCurrent(snapshot);
         return snapshot;
     };
-    const write = (observation: import("../domain/session-claim-observation.js").SessionClaimObservation) => {
+    const write = (observation: import("../session/domain/session-claim-observation.js").SessionClaimObservation) => {
         snapshot = observations.update(current(), observation);
     };
     const stageUpdate = (id: string | null, cleanupEnabled: boolean) => {
@@ -98,7 +98,7 @@ vi.mock("../session.js", async original => {
                 ? { generation: nextGeneration, containerId: id } : null });
     };
     return { ...actual,
-    acquireHostSessionOwnership: async (request: import("../ports/session-acquisition.js").SessionAcquisitionRequest) => {
+    acquireHostSessionOwnership: async (request: import("../session/ports/session-acquisition.js").SessionAcquisitionRequest) => {
         const directory = locksDir();
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         const prefix = sessionClaimPrefix(getProjectId(request.projectPath), request.profile);
@@ -191,8 +191,8 @@ vi.mock("../codex-launch.js", async original => ({ ...await original<typeof impo
 } }));
 import { clearSession, getCurrentSession } from "../session.js";
 import { main, runCli } from "../index.js";
-import { createNativeContainerExecPorts } from "../composition/container-exec.js";
-import { createContainerExec } from "../application/container-exec.js";
+import { createNativeContainerExecPorts } from "../container/composition/container-exec.js";
+import { createContainerExec } from "../container/application/container-exec.js";
 class Exit extends Error { constructor(readonly status: number) { super(`exit ${status}`); } }
 const originalArgv = process.argv;
 beforeEach(() => {

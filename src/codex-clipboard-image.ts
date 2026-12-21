@@ -1,11 +1,11 @@
 import { mkdirSync, writeFileSync } from "fs";
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from "http";
 import { join, posix } from "path";
-import { createCodexClipboardImageAttachment } from "./application/tool-session/codex-clipboard-image.js";
-import type { ClipboardImageAttachmentResult } from "./domain/tool-session/codex-clipboard-image.js";
+import { createCodexClipboardImageAttachment } from "./tooling/application/tool-session/codex-clipboard-image.js";
+import type { ClipboardImageAttachmentResult } from "./tooling/domain/tool-session/codex-clipboard-image.js";
 
-export { CODEX_CLIPBOARD_IMAGE_PROMPT, injectCodexClipboardImageArgs } from "./domain/tool-session/codex-clipboard-image.js";
-export type { ClipboardImageAttachmentResult } from "./domain/tool-session/codex-clipboard-image.js";
+export { CODEX_CLIPBOARD_IMAGE_PROMPT, injectCodexClipboardImageArgs } from "./tooling/domain/tool-session/codex-clipboard-image.js";
+export type { ClipboardImageAttachmentResult } from "./tooling/domain/tool-session/codex-clipboard-image.js";
 
 export async function readClipboardImagePng(
     clipboardUrl: string,

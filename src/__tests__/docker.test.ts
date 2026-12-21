@@ -2,7 +2,7 @@
 /** This owner fakes native process leaves; captured transport compilation remains real. */
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     let info: ReturnType<typeof actual.getRuntimeInfo> = {
         runtime: "docker", flavor: "docker-native", version: "0.0.0",
         socketPath: "/var/run/docker.sock", rootless: false, remote: false, dockerDesktop: false,
@@ -50,7 +50,7 @@ function logicalNativeCall(call: unknown[]): unknown[] {
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SpawnSyncReturns } from "child_process";
-import type { RuntimeBindGuard } from "../ports/runtime-bind-authority.js";
+import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
 import { createHash } from "crypto";
 import { homedir } from "os";
 import { basename, dirname, join, resolve } from "path";
@@ -72,7 +72,7 @@ const mockRuntimeBindGuard = Object.freeze({root: join(homedir(), ".ccc")}) as R
 const mockRecordRuntimeBindAuthority = vi.fn();
 const mockBeginRuntimeBindCreation = vi.fn();
 const mockSettleRuntimeBindCreation = vi.fn();
-vi.mock("../adapters/runtime-bind-authority.js", () => ({
+vi.mock("../runtime/adapters/runtime-bind-authority.js", () => ({
     withRuntimeBindGuard: (root: string, operation: (guard: unknown) => unknown) =>
         mockSharedMutationLock(join(root, "codex-state.lock"), () => operation(mockRuntimeBindGuard)),
     withRuntimeBindGuardAsync: async (root: string, operation: (guard: unknown) => unknown) =>

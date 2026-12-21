@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createDeviceAdminInventory } from "../../application/device-admin-inventory.js";
-import { admitDeviceAdminInventoryCommand, classifyDeviceAdminTools, deviceAdminLabel } from "../../domain/device-admin-inventory.js";
-import type { DeviceAdminBackend, DeviceAdminInventoryPorts, DeviceAdminRecord } from "../../ports/device-admin-inventory.js";
+import { createDeviceAdminInventory } from "../../device-admin/application/device-admin-inventory.js";
+import { admitDeviceAdminInventoryCommand, classifyDeviceAdminTools, deviceAdminLabel } from "../../device-admin/domain/device-admin-inventory.js";
+import type { DeviceAdminBackend, DeviceAdminInventoryPorts, DeviceAdminRecord } from "../../device-admin/ports/device-admin-inventory.js";
 
 const backends: DeviceAdminBackend[] = [
     { stateKey: "android", name: "android-emulator", tools: ["adb", "emulator"] },

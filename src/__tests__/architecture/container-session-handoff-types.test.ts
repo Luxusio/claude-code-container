@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createContainerSessionHandoff } from "../../application/container-session-handoff.js";
-import type { ContainerSessionHandoffPorts } from "../../ports/container-session-handoff.js";
+import { createContainerSessionHandoff } from "../../container/application/container-session-handoff.js";
+import type { ContainerSessionHandoffPorts } from "../../container/ports/container-session-handoff.js";
 
 // Keep compile-only rejection checks inside an uncalled function so this file
 // also remains a runnable architecture test.

@@ -1,12 +1,12 @@
 // Public remote facade composes application policy with native services.
-import { createRemoteServices } from "./application/remote-services.js";
-import { createNativeRemoteServicesPorts, projectRemoteExecutionOutcome, projectRemoteTerminateOutcome, renderMutagenSyncStatus } from "./adapters/remote-services.js";
+import { createRemoteServices } from "./remote/application/remote-services.js";
+import { createNativeRemoteServicesPorts, projectRemoteExecutionOutcome, projectRemoteTerminateOutcome, renderMutagenSyncStatus } from "./remote/adapters/remote-services.js";
 
-export { isValidHostOrUser } from "./domain/remote-services.js";
-export { shellEscapeArg } from "./adapters/remote-shell.js";
+export { isValidHostOrUser } from "./remote/domain/remote-services.js";
+export { shellEscapeArg } from "./remote/adapters/remote-shell.js";
 export { isValidEnvKey } from "./utils.js";
-export { getProjectHash, getMutagenSessionName } from "./adapters/remote-services.js";
-export { remoteLifecycleShell, remoteSessionReservationShell, remoteRefreshSessionShell, remoteReleaseSessionShell, remoteStopShell, remoteClaudeDirScript, remoteContainerStartScript } from "./adapters/remote-shell.js";
+export { getProjectHash, getMutagenSessionName } from "./remote/adapters/remote-services.js";
+export { remoteLifecycleShell, remoteSessionReservationShell, remoteRefreshSessionShell, remoteReleaseSessionShell, remoteStopShell, remoteClaudeDirScript, remoteContainerStartScript } from "./remote/adapters/remote-shell.js";
 
 const nativeServices = () => createRemoteServices(createNativeRemoteServicesPorts());
 export const checkTailscale = () => nativeServices().checkTailscale();

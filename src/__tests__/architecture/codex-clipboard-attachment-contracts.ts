@@ -1,5 +1,5 @@
-import { createCodexClipboardImageAttachment } from "../../application/tool-session/codex-clipboard-image.js";
-import type { CodexClipboardImageAttachmentPorts } from "../../ports/tool-session/codex-clipboard-image.js";
+import { createCodexClipboardImageAttachment } from "../../tooling/application/tool-session/codex-clipboard-image.js";
+import type { CodexClipboardImageAttachmentPorts } from "../../tooling/ports/tool-session/codex-clipboard-image.js";
 import { buildCodexClipboardImageRelativePath, injectCodexClipboardImageArgs,
     maybeAttachCodexClipboardImage, readClipboardImagePng, type ClipboardImageAttachmentResult } from "../../codex-clipboard-image.js";
 

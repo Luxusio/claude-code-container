@@ -6,7 +6,7 @@ import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
 import {
     NATIVE_RUNTIME_SELECTOR_KEYS,
     type NativeRuntimeInvocation,
-} from "../../ports/container-runtime-invocation.js";
+} from "../../runtime/ports/container-runtime-invocation.js";
 
 const native = vi.hoisted(() => ({
     spawnSync: vi.fn(),
@@ -42,7 +42,7 @@ import {
     currentNativeRuntimeInvocation,
     runWithNativeRuntimeInvocation,
     validateNativeRuntimeInvocation,
-} from "../../adapters/container-runtime-invocation.js";
+} from "../../runtime/adapters/container-runtime-invocation.js";
 import {
     _resetRuntimeCacheForTest,
     _setRuntimeInvocationForTest,

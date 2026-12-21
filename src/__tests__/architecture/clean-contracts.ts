@@ -1,8 +1,8 @@
 // Checked by the normal strict architecture compiler; never invoked.
 import type { CleanOptions } from "../../clean.js";
-import type { CleanPorts, CleanRuntimePorts } from "../../ports/clean.js";
-import type { ContainerInfo, CleanInventoryResult, CleanMutationResult, CleanProgress, CleanFailure, CleanOutcome } from "../../domain/clean.js";
-import { createClean } from "../../application/clean.js";
+import type { CleanPorts, CleanRuntimePorts } from "../../clean/ports/clean.js";
+import type { ContainerInfo, CleanInventoryResult, CleanMutationResult, CleanProgress, CleanFailure, CleanOutcome } from "../../clean/domain/clean.js";
+import { createClean } from "../../clean/application/clean.js";
 import { cleanContainers } from "../../clean.js";
 
 function contracts(ports: CleanPorts, runtime: CleanRuntimePorts) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createContainerExistingLifecycle } from "../../application/container-existing-lifecycle.js";
-import type { ContainerExistingLifecyclePorts, ContainerReplacementRequest } from "../../ports/container-existing-lifecycle.js";
+import { createContainerExistingLifecycle } from "../../container/application/container-existing-lifecycle.js";
+import type { ContainerExistingLifecyclePorts, ContainerReplacementRequest } from "../../container/ports/container-existing-lifecycle.js";
 
 function fixture() {
     const trace: string[] = [];

@@ -1,9 +1,9 @@
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from "child_process";
 
-import { interactiveCommand, type CodexLaunchPreparation, type CodexLaunchSemanticPreparation } from "./domain/tool-session/codex-launch.js";
-import { createCodexLaunchPreparation } from "./application/tool-session/codex-launch.js";
+import { interactiveCommand, type CodexLaunchPreparation, type CodexLaunchSemanticPreparation } from "./tooling/domain/tool-session/codex-launch.js";
+import { createCodexLaunchPreparation } from "./tooling/application/tool-session/codex-launch.js";
 import { containerEngineFailureHint, bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, currentNativeRuntimeInvocation } from "./container-runtime.js";
-import type { CodexDaemonInitializationObservation, CodexInitializationFailure } from "./ports/tool-session/codex-launch.js";
+import type { CodexDaemonInitializationObservation, CodexInitializationFailure } from "./tooling/ports/tool-session/codex-launch.js";
 
 export type CodexLaunchRunner = (runtime: string, args: readonly string[], options: SpawnSyncOptionsWithStringEncoding) => SpawnSyncReturns<string>;
 
@@ -23,7 +23,7 @@ try {
 }
 `;
 
-export type { CodexLaunchPreparation, CodexLaunchSemanticPreparation } from "./domain/tool-session/codex-launch.js";
+export type { CodexLaunchPreparation, CodexLaunchSemanticPreparation } from "./tooling/domain/tool-session/codex-launch.js";
 
 interface NativeDaemonObservation {
     error?: { message?: string };

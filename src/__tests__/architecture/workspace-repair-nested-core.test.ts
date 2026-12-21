@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NestedWorkspaceRepairPorts } from "../../ports/workspace/repair-nested.js";
-import type { WorkspaceRepairAuthority } from "../../domain/workspace/repair-authority.js";
+import type { NestedWorkspaceRepairPorts } from "../../workspace/ports/repair-nested.js";
+import type { WorkspaceRepairAuthority } from "../../workspace/domain/repair-authority.js";
 
 const injection = vi.hoisted(() => ({
     processError: false,
@@ -23,8 +23,8 @@ vi.mock("child_process", async () => {
             : result;
     }) as typeof actual.spawnSync };
 });
-vi.mock("../../application/workspace/repair-nested.js", async () => {
-    const actual = await vi.importActual<typeof import("../../application/workspace/repair-nested.js")>("../../application/workspace/repair-nested.js");
+vi.mock("../../workspace/application/repair-nested.js", async () => {
+    const actual = await vi.importActual<typeof import("../../workspace/application/repair-nested.js")>("../../workspace/application/repair-nested.js");
     const wrapped: typeof actual.createNestedWorkspaceRepair = ports => actual.createNestedWorkspaceRepair({
         ...ports,
         runPreparedWorktreeAdd(...args) {
@@ -41,7 +41,7 @@ vi.mock("../../application/workspace/repair-nested.js", async () => {
     });
     return { ...actual, createNestedWorkspaceRepair: wrapped };
 });
-import { createNestedWorkspaceRepair } from "../../application/workspace/repair-nested.js";
+import { createNestedWorkspaceRepair } from "../../workspace/application/repair-nested.js";
 import { createWorkspace, isValidWorktree, repairWorkspace } from "../../worktree.js";
 
 function git(repository: string, ...args: string[]): string {

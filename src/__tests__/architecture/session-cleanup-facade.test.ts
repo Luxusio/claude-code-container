@@ -1,11 +1,11 @@
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../ports/container-runtime-invocation.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
 import { createHash } from "node:crypto";
-import { sessionLockOwner } from "../../domain/session-lock.js";
-import type { SessionClaimObservationSnapshot, SessionClaimObservationStore } from "../../ports/session-claim-observation.js";
-import type { SessionOwnershipHandle, SessionOwnershipReceipt } from "../../ports/session-ownership.js";
-import { cleanupNativeSessionDevices } from "../../adapters/session-cleanup.js";
+import { sessionLockOwner } from "../../session/domain/session-lock.js";
+import type { SessionClaimObservationSnapshot, SessionClaimObservationStore } from "../../session/ports/session-claim-observation.js";
+import type { SessionOwnershipHandle, SessionOwnershipReceipt } from "../../session/ports/session-ownership.js";
+import { cleanupNativeSessionDevices } from "../../session/adapters/session-cleanup.js";
 
 const effects = vi.hoisted(() => ({
     mkdir: vi.fn(), stat: vi.fn(), chmod: vi.fn(), list: vi.fn(), read: vi.fn(), write: vi.fn(),
@@ -47,20 +47,20 @@ vi.mock("../../session-lock-liveness.js", async original => ({
 vi.mock("@ccc/device-lab/device-lab-shared-state.js", () => ({
     withSharedMutationLock: effects.lock, withSharedMutationLockAsync: effects.lock,
 }));
-vi.mock("../../composition/session-ownership.js", () => ({
-    armNativeSessionOwnership: (binding: Parameters<typeof import("../../composition/session-ownership.js")["armNativeSessionOwnership"]>[0], failure: unknown, options: unknown) =>
+vi.mock("../../session/composition/session-ownership.js", () => ({
+    armNativeSessionOwnership: (binding: Parameters<typeof import("../../session/composition/session-ownership.js")["armNativeSessionOwnership"]>[0], failure: unknown, options: unknown) =>
         armFixture(binding, failure, options),
     assertNativeSessionOwnership: effects.authorize,
     validateNativeSessionOwnership: effects.validate,
 }));
-vi.mock("../../adapters/session-ownership.js", () => ({
+vi.mock("../../session/adapters/session-ownership.js", () => ({
     captureNativeSessionOwnership: effects.capture,
     captureNativeSessionFile: effects.capture,
     nativeSessionOwnershipMatches: effects.matches,
     removeCapturedNativeSessionOwnership: effects.rollback,
 }));
 
-vi.mock("../../adapters/session-claim-observation.js", () => ({
+vi.mock("../../session/adapters/session-claim-observation.js", () => ({
     createNativeSessionClaimObservationStore: () => ({
         read: (...args: Parameters<SessionClaimObservationStore["read"]>) => observations.read(...args),
         matches: (...args: Parameters<SessionClaimObservationStore["matches"]>) => observations.matches(...args),

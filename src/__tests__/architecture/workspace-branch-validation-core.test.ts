@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWorkspaceBranchValidation } from "../../application/workspace-branch-validation.js";
-import type { WorkspaceBranchValidationPorts } from "../../ports/workspace-branch-validation.js";
+import { createWorkspaceBranchValidation } from "../../workspace/application/workspace-branch-validation.js";
+import type { WorkspaceBranchValidationPorts } from "../../workspace/ports/workspace-branch-validation.js";
 
 function thrown(operation: () => unknown): unknown {
     try { operation(); } catch (error) { return error; }

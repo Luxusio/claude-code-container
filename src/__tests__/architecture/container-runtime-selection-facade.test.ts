@@ -15,8 +15,8 @@ vi.mock("child_process", async (importOriginal) => ({
 }));
 // This owner tests selection policy and cache invalidation. Native capture itself
 // remains real in the separate Node source/built consumers below.
-vi.mock("../../adapters/container-runtime-invocation.js", async original => ({
-    ...await original<typeof import("../../adapters/container-runtime-invocation.js")>(),
+vi.mock("../../runtime/adapters/container-runtime-invocation.js", async original => ({
+    ...await original<typeof import("../../runtime/adapters/container-runtime-invocation.js")>(),
     captureNativeRuntimeInvocation: capture,
 }));
 const { spawnSync: nativeSpawnSync } = await vi.importActual<typeof import("node:child_process")>("node:child_process");

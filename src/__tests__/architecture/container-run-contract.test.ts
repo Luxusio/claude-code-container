@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createContainerRunContract } from "../../application/container-run-contract.js";
+import { createContainerRunContract } from "../../container/application/container-run-contract.js";
 import type {
     ContainerRunContractOptions, ContainerRunContractPorts, ContractEnvironment,
     ContractInspection, HostConfigurationFacts, TextFact,
-} from "../../ports/container-run-contract.js";
+} from "../../container/ports/container-run-contract.js";
 
 const image = `sha256:${"1".repeat(64)}`;
 const authPath = "/run/ccc/broker-auth";

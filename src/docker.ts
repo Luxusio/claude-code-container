@@ -5,7 +5,7 @@
 // avoid a noisy rename; all CLI invocations go through `runtimeCli()` /
 // `bindMountArgs()` / `runtimeExtraRunArgs()`.
 
-import { prepareWindowsCredentialAccess } from "./adapters/windows-credential-access.js";
+import { prepareWindowsCredentialAccess } from "./credentials/adapters/windows-credential-access.js";
 import { createHash, randomBytes } from "crypto";
 import {
     accessSync,
@@ -22,24 +22,24 @@ import {
 import { homedir } from "os";
 import { dirname, join, posix, resolve } from "path";
 import { fileURLToPath } from "url";
-import { createContainerSessionHandoff } from "./application/container-session-handoff.js";
-import { createContainerLaunchArguments } from "./application/container-launch-arguments.js";
-import { createContainerRuntimeReadiness } from "./application/container-runtime-readiness.js";
-import type { ContainerRuntimeRepairCategory } from "./ports/container-runtime-readiness.js";
-import type { SessionContainerInspection, SessionContainerInspectionReason } from "./ports/session-acquisition.js";
-import { createContainerExecReadiness } from "./application/container-exec-readiness.js";
-import { ContainerEngineUnavailableError } from "./domain/container-runtime.js";
-import { createContainerSocketAccess } from "./application/container-socket-access.js";
-import { createOrderedCodexConfigPreparation } from "./application/credentials/codex-config-preparation.js";
-import type { CodexConfigPreparationObservation, CodexConfigPreparationResult } from "./ports/codex-config-preparation.js";
-import { createCodexHostAccessRestoration } from "./application/credentials/codex-host-access.js";
-import { createNativeContainerExistingLifecycle } from "./composition/container-existing-lifecycle.js";
-import { createNativeContainerCreateLifecycle } from "./composition/container-create-lifecycle.js";
-import { containerInspectExplicitlyNotFound } from "./adapters/container-create-lifecycle.js";
-import { createNativeContainerDestructiveLifecycle } from "./composition/container-destructive-lifecycle.js";
-import { createNativeContainerImagePreparation } from "./composition/container-image-preparation.js";
-import type { ImageTagOutcome } from "./ports/container-image-preparation.js";
-import type { ContainerDestructiveLifecycleOptions } from "./ports/container-destructive-lifecycle.js";
+import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
+import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
+import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
+import type { ContainerRuntimeRepairCategory } from "./runtime/ports/container-runtime-readiness.js";
+import type { SessionContainerInspection, SessionContainerInspectionReason } from "./session/ports/session-acquisition.js";
+import { createContainerExecReadiness } from "./container/application/container-exec-readiness.js";
+import { ContainerEngineUnavailableError } from "./runtime/domain/container-runtime.js";
+import { createContainerSocketAccess } from "./container/application/container-socket-access.js";
+import { createOrderedCodexConfigPreparation } from "./credentials/application/codex-config-preparation.js";
+import type { CodexConfigPreparationObservation, CodexConfigPreparationResult } from "./codex/ports/codex-config-preparation.js";
+import { createCodexHostAccessRestoration } from "./credentials/application/codex-host-access.js";
+import { createNativeContainerExistingLifecycle } from "./container/composition/container-existing-lifecycle.js";
+import { createNativeContainerCreateLifecycle } from "./container/composition/container-create-lifecycle.js";
+import { containerInspectExplicitlyNotFound } from "./container/adapters/container-create-lifecycle.js";
+import { createNativeContainerDestructiveLifecycle } from "./container/composition/container-destructive-lifecycle.js";
+import { createNativeContainerImagePreparation } from "./container/composition/container-image-preparation.js";
+import type { ImageTagOutcome } from "./container/ports/container-image-preparation.js";
+import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError } from "./container-restart-guidance.js";
 import {
@@ -74,15 +74,15 @@ import {
     getRuntimeInfo,
 } from "./container-runtime.js";
 import { ensureIdentityImage, normalizeImageId, getIdentityLabels, getIdentityMiseVolumeName, getIdentityCodexPackagesVolumeName, resolveContainerIdentity, type ContainerIdentity as ContainerUserIdentity } from "./container-identity.js";
-import { beginRuntimeBindCreation, recordRuntimeBindAuthority, settleRuntimeBindCreation, withRuntimeBindGuard, withRuntimeBindGuardAsync } from "./adapters/runtime-bind-authority.js";
-import type { RuntimeBindCreationTicket, RuntimeBindGuard } from "./ports/runtime-bind-authority.js";
+import { beginRuntimeBindCreation, recordRuntimeBindAuthority, settleRuntimeBindCreation, withRuntimeBindGuard, withRuntimeBindGuardAsync } from "./runtime/adapters/runtime-bind-authority.js";
+import type { RuntimeBindCreationTicket, RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
 import { codexConfigFileAclScript, codexConfigDirectoryAclScript } from "./codex-config-acl.js";
 import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
-import { createHostCredentialRefresh } from "./application/credentials/host-refresh.js";
-import { createHostCredentialPaths } from "./application/credentials/host-paths.js";
-import { createNativeHostCredentialRefreshPorts } from "./adapters/credentials/host-refresh.js";
-export { gitSigningKeyRewriteShell, sshCredentialCopyShell } from "./adapters/credentials/ssh-material.js";
+import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
+import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
+import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
+export { gitSigningKeyRewriteShell, sshCredentialCopyShell } from "./credentials/adapters/ssh-material.js";
 import { cleanupOwnerDevices } from "./device-lab-admin.js";
 import { deviceLabContainerName, deviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
 import { getAllCredentialMounts } from "./tool-registry.js";
@@ -92,10 +92,10 @@ import {
     withContainerLifecycleLock,
     withProjectFamilyLifecycleLock,
 } from "./session.js";
-import { createContainerMountVerification } from "./application/container-mount-verification.js";
-import { createContainerRunContract, mountIdentityLabelIsWellFormed } from "./application/container-run-contract.js";
-import { createNativeContainerRunContractPorts } from "./adapters/container-run-contract-observations.js";
-import type { StoppedMountPreflight } from "./ports/container-mount-verification.js";
+import { createContainerMountVerification } from "./container/application/container-mount-verification.js";
+import { createContainerRunContract, mountIdentityLabelIsWellFormed } from "./container/application/container-run-contract.js";
+import { createNativeContainerRunContractPorts } from "./container/adapters/container-run-contract-observations.js";
+import type { StoppedMountPreflight } from "./container/ports/container-mount-verification.js";
 import {
     assertBindMountSourceIdentity,
     bindMountSourceIdentityDigest,
@@ -111,15 +111,15 @@ import {
     type BindMountSourceIdentity,
     type InspectedContainerMount,
     type RequiredContainerMount,
-} from "./adapters/container-mount-observations.js";
+} from "./container/adapters/container-mount-observations.js";
 export {
     captureBindMountSourceIdentity,
     bindMountSourceIdentityDigest,
     bindSourcePathsEquivalent,
     readDirectoryMountMarker,
     projectPathIdentityMatches,
-} from "./adapters/container-mount-observations.js";
-export type { BindMountSourceIdentity } from "./adapters/container-mount-observations.js";
+} from "./container/adapters/container-mount-observations.js";
+export type { BindMountSourceIdentity } from "./container/adapters/container-mount-observations.js";
 import type { MountPresencePolicy, MountVerification } from "./bind-mount-verification.js";
 
 const MANAGED_MCP_BUNDLES = ["device-lab-mcp"] as const;

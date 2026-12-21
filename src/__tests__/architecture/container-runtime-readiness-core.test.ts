@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createContainerRuntimeReadiness } from "../../application/container-runtime-readiness.js";
-import type { ContainerRuntimeReadinessPorts } from "../../ports/container-runtime-readiness.js";
+import { createContainerRuntimeReadiness } from "../../runtime/application/container-runtime-readiness.js";
+import type { ContainerRuntimeReadinessPorts } from "../../runtime/ports/container-runtime-readiness.js";
 
 const flavors = ["docker-native", "docker-rootless", "docker-desktop", "podman-rootful", "podman-rootless", "podman-machine", "unknown", "future-flavor"];
 

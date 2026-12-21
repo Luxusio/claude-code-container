@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { createClipboardSnapshotReader, createClipboardSnapshotState, invalidateClipboardCache } from "../../application/clipboard/snapshot.js";
-import type { ClipboardSnapshot, ClipboardSnapshotState } from "../../domain/clipboard/snapshot.js";
-import type { ClipboardSnapshotPorts } from "../../ports/clipboard/snapshot.js";
+import { createClipboardSnapshotReader, createClipboardSnapshotState, invalidateClipboardCache } from "../../clipboard/application/snapshot.js";
+import type { ClipboardSnapshot, ClipboardSnapshotState } from "../../clipboard/domain/snapshot.js";
+import type { ClipboardSnapshotPorts } from "../../clipboard/ports/snapshot.js";
 
 type Bytes = { readonly length: number; readonly opaque: unique symbol };
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type State = Assert<Equal<ReturnType<typeof createClipboardSnapshotState<Bytes>>, ClipboardSnapshotState<Bytes>>>;
-type NoByteMethods = Assert<Equal<keyof import("../../domain/clipboard/snapshot.js").ClipboardBytes, "length">>;
+type NoByteMethods = Assert<Equal<keyof import("../../clipboard/domain/snapshot.js").ClipboardBytes, "length">>;
 const contracts: [State, NoByteMethods] = [true, true]; void contracts;
 function compileContracts(ports: ClipboardSnapshotPorts<Bytes>, bytes: Bytes) {
     const state = createClipboardSnapshotState<Bytes>(); const read = createClipboardSnapshotReader(ports, state);

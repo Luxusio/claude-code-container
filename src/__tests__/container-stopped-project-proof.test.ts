@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import type { RuntimeBindGuard } from "../ports/runtime-bind-authority.js";
-import { createNativeContainerExecPorts } from "../composition/container-exec.js";
+import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
+import { createNativeContainerExecPorts } from "../container/composition/container-exec.js";
 import { getProjectId } from "../utils.js";
 import { basename, dirname, join } from "node:path";
 import * as runtime from "../container-runtime.js";
-import { captureBindMountSourceIdentity, proveStoppedContainerProjectBindSource } from "../adapters/container-mount-observations.js";
+import { captureBindMountSourceIdentity, proveStoppedContainerProjectBindSource } from "../container/adapters/container-mount-observations.js";
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 
 const native = vi.hoisted(() => ({ spawnSync: vi.fn(), begin: vi.fn(), settle: vi.fn() }));
 vi.mock("child_process", async () => ({ ...await vi.importActual("child_process"), spawnSync: native.spawnSync }));
-vi.mock("../adapters/runtime-bind-authority.js", async original => ({
-    ...await original<typeof import("../adapters/runtime-bind-authority.js")>(),
+vi.mock("../runtime/adapters/runtime-bind-authority.js", async original => ({
+    ...await original<typeof import("../runtime/adapters/runtime-bind-authority.js")>(),
     beginRuntimeBindCreation: native.begin, settleRuntimeBindCreation: native.settle,
 }));
 

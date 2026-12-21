@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createContainerExecReadiness } from "../../application/container-exec-readiness.js";
+import { createContainerExecReadiness } from "../../container/application/container-exec-readiness.js";
 import { canExecContainer } from "../../docker.js";
-import type { ContainerExecReadinessPorts } from "../../ports/container-exec-readiness.js";
+import type { ContainerExecReadinessPorts } from "../../container/ports/container-exec-readiness.js";
 
 // Compile-only checks stay uncalled so rejected capabilities never execute.
 function compileContracts(ports: ContainerExecReadinessPorts) {

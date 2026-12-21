@@ -1,7 +1,7 @@
 import { expectTypeOf } from "vitest";
-import { createHostCredentialPaths } from "../../application/credentials/host-paths.js";
-import type { HostCredentialPathPorts, CredentialDirectoryOptions } from "../../ports/credentials/host-paths.js";
-import type { CredentialMount } from "../../domain/tool-registry.js";
+import { createHostCredentialPaths } from "../../credentials/application/host-paths.js";
+import type { HostCredentialPathPorts, CredentialDirectoryOptions } from "../../credentials/ports/host-paths.js";
+import type { CredentialMount } from "../../tooling/domain/tool-registry.js";
 import type * as facade from "../../docker.js";
 
 function contracts(ports: HostCredentialPathPorts, mount: CredentialMount, publicApi: typeof facade) {

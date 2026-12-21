@@ -3,10 +3,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MultiRemovalRequest } from "../../ports/workspace/multi-removal.js";
+import type { MultiRemovalRequest } from "../../workspace/ports/multi-removal.js";
 const interception = vi.hoisted(() => ({ calls: [] as MultiRemovalRequest[], refuseFinalScan: false }));
-vi.mock("../../application/workspace/multi-removal.js", async () => {
-    const actual = await vi.importActual<typeof import("../../application/workspace/multi-removal.js")>("../../application/workspace/multi-removal.js");
+vi.mock("../../workspace/application/multi-removal.js", async () => {
+    const actual = await vi.importActual<typeof import("../../workspace/application/multi-removal.js")>("../../workspace/application/multi-removal.js");
     const wrapped: typeof actual.createMultiWorkspaceRemoval = ports => {
         const operation = actual.createMultiWorkspaceRemoval({ ...ports, remainingNames(request) {
             if (interception.refuseFinalScan) {

@@ -5,7 +5,7 @@ import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../help
 import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { prepareCodexConfigForContainer, restoreCodexConfigHostOwnership } from "../../docker.js";
 import { CODEX_HARNESS_BOOTSTRAP, ensureCodexHarness } from "../../codex-harness.js";
-import { createNativeCodexHarnessPorts } from "../../adapters/codex-harness.js";
+import { createNativeCodexHarnessPorts } from "../../codex/adapters/codex-harness.js";
 
 // Deny native effects before the facade is imported; every allowed call is private observation.
 vi.mock("child_process", () => ({spawnSync: vi.fn(() => { throw new Error("unconfigured native transport"); })}));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceCreationDispatch, createWorkspaceRemovalDispatch } from "../../application/workspace/dispatch.js";
-import type { WorkspaceCreationDispatchPorts, WorkspaceRemovalDispatchPorts } from "../../ports/workspace/dispatch.js";
+import { createWorkspaceCreationDispatch, createWorkspaceRemovalDispatch } from "../../workspace/application/dispatch.js";
+import type { WorkspaceCreationDispatchPorts, WorkspaceRemovalDispatchPorts } from "../../workspace/ports/dispatch.js";
 
 function fixture(unified = true) {
     const trace: unknown[] = [];

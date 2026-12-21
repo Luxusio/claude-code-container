@@ -1,8 +1,8 @@
-import { createRuntimeCapabilitiesCollector } from "../../application/runtime-capabilities.js";
-import type { DockerOperatingSystemObservation, RuntimeCapabilitiesObservationPorts, RuntimeCapabilitiesPorts } from "../../ports/runtime-capabilities.js";
-import type { RuntimeInfo, RuntimeFlavor } from "../../domain/runtime-capabilities.js";
+import { createRuntimeCapabilitiesCollector } from "../../runtime/application/runtime-capabilities.js";
+import type { DockerOperatingSystemObservation, RuntimeCapabilitiesObservationPorts, RuntimeCapabilitiesPorts } from "../../runtime/ports/runtime-capabilities.js";
+import type { RuntimeInfo, RuntimeFlavor } from "../../runtime/domain/runtime-capabilities.js";
 import { getRuntimeInfo, runtimeCli, type RuntimeInfo as PublicRuntimeInfo, type RuntimeFlavor as PublicRuntimeFlavor } from "../../container-runtime.js";
-import type { RuntimeName } from "../../domain/container-runtime.js";
+import type { RuntimeName } from "../../runtime/domain/container-runtime.js";
 
 export function runtimeCapabilitiesContracts(ports: RuntimeCapabilitiesPorts): void {
     const collect: () => RuntimeInfo = createRuntimeCapabilitiesCollector(ports);

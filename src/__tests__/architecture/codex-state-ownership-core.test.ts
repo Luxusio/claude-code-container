@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { posix } from "path";
-import { createCodexStateOwnershipMigration } from "../../application/credentials/codex-state-ownership.js";
-import type { CodexStateOwnershipPorts } from "../../ports/credentials/codex-state-ownership.js";
-import type { CodexStateDirectory, CodexStatePrincipal, PreviousCodexStateContainer } from "../../domain/credentials/codex-state-ownership.js";
+import { createCodexStateOwnershipMigration } from "../../credentials/application/codex-state-ownership.js";
+import type { CodexStateOwnershipPorts } from "../../credentials/ports/codex-state-ownership.js";
+import type { CodexStateDirectory, CodexStatePrincipal, PreviousCodexStateContainer } from "../../credentials/domain/codex-state-ownership.js";
 
 const root = "/host/ccc/codex";
 const principal: CodexStatePrincipal = { uid: 1000, gid: 1000, mapping: "host", contractVersion: "1" };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createCodexConfigPreparation } from "../../application/codex-config-preparation.js";
-import type { CodexConfigPreparationObservation, CodexConfigPreparationPorts } from "../../ports/codex-config-preparation.js";
+import { createCodexConfigPreparation } from "../../codex/application/codex-config-preparation.js";
+import type { CodexConfigPreparationObservation, CodexConfigPreparationPorts } from "../../codex/ports/codex-config-preparation.js";
 
 const stages = ["probe", "repair", "finalize"] as const;
 type Stage = typeof stages[number];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createRuntimeCapabilitiesCollector } from "../../application/runtime-capabilities.js";
-import type { RuntimeCapabilitiesPorts } from "../../ports/runtime-capabilities.js";
+import { createRuntimeCapabilitiesCollector } from "../../runtime/application/runtime-capabilities.js";
+import type { RuntimeCapabilitiesPorts } from "../../runtime/ports/runtime-capabilities.js";
 
 function fixture() {
     const ports: RuntimeCapabilitiesPorts = {

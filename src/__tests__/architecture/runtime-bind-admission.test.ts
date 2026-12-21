@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runtimeBindAdmission } from "../../application/runtime-bind-admission.js";
-import type { RuntimeBindAuthorityFacts } from "../../ports/runtime-bind-authority.js";
+import { runtimeBindAdmission } from "../../runtime/application/runtime-bind-admission.js";
+import type { RuntimeBindAuthorityFacts } from "../../runtime/ports/runtime-bind-authority.js";
 
 const complete: RuntimeBindAuthorityFacts = { coverage: "complete", pending: false, authorities: [] };
 

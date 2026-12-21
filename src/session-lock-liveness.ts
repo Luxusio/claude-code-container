@@ -1,11 +1,11 @@
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsTasklistPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
-import { createSessionLockLiveness } from "./application/session-lock-liveness.js";
-import type { ProcessStartObservation, SessionLockLiveness } from "./domain/session-lock.js";
+import { createSessionLockLiveness } from "./session/application/session-lock-liveness.js";
+import type { ProcessStartObservation, SessionLockLiveness } from "./session/domain/session-lock.js";
 
-export { sessionLockOwner } from "./domain/session-lock.js";
-export type { SessionLockLiveness, SessionLockOwner } from "./domain/session-lock.js";
+export { sessionLockOwner } from "./session/domain/session-lock.js";
+export type { SessionLockLiveness, SessionLockOwner } from "./session/domain/session-lock.js";
 
 /**
  * The batch script's stdout, as observations. Exported because the script itself only runs on

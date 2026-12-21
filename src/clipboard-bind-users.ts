@@ -1,6 +1,6 @@
-import { collectRuntimeBindUsers } from "./adapters/runtime-bind-users.js";
-import { runtimeBindAdmission } from "./application/runtime-bind-admission.js";
-import type { RuntimeBindAdmission, RuntimeBindGuard } from "./ports/runtime-bind-authority.js";
+import { collectRuntimeBindUsers } from "./runtime/adapters/runtime-bind-users.js";
+import { runtimeBindAdmission } from "./runtime/application/runtime-bind-admission.js";
+import type { RuntimeBindAdmission, RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
 
 /** Preserve the reason a shared publication cannot be changed. */
 export function clipboardPortBindAdmission(portFile: string, guard?: RuntimeBindGuard): RuntimeBindAdmission {

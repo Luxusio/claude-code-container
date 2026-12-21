@@ -12,7 +12,7 @@ vi.mock('child_process', () => ({
 const mockIsContainerHostRemote = vi.fn<() => boolean>().mockReturnValue(false);
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     const invocation = actual.validateNativeRuntimeInvocation({
         version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
         transport: { kind: "docker", host: "unix:///fixture/engine.sock", configDirectory: "/fixture/config",

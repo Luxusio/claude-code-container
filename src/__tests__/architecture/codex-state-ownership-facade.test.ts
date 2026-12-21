@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({ spawn: vi.fn(), stat: vi.fn(), realpath: vi.fn
 vi.mock("child_process", () => ({ spawnSync: mocks.spawn }));
 vi.mock("fs", () => ({ lstatSync: mocks.stat, realpathSync: mocks.realpath }));
 vi.mock("../../home-layout.js", async original => ({ ...await original<typeof import("../../home-layout.js")>(), cccHome: () => mocks.guard.root }));
-vi.mock("../../adapters/runtime-bind-authority.js", () => ({
+vi.mock("../../runtime/adapters/runtime-bind-authority.js", () => ({
     withRuntimeBindGuard: (root: string, operation: (guard: unknown) => unknown, options: unknown) => {
         mocks.acquire(root, options);
         return operation(mocks.guard);

@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
-import {prepareRuntimeBindHome, withRuntimeBindGuard} from "../adapters/runtime-bind-authority.js";
+import {prepareRuntimeBindHome, withRuntimeBindGuard} from "../runtime/adapters/runtime-bind-authority.js";
 
 // The coordinator emits the combined candidate before running this owner.
 // These are actual product processes, private files and an inert executable;
@@ -113,9 +113,9 @@ childProcess.spawn=function(...args){
  }
  return child;
 }; syncBuiltinESMExports();
-const authority=await import(${JSON.stringify(productUrl("adapters/runtime-bind-authority.js"))});
+const authority=await import(${JSON.stringify(productUrl("runtime/adapters/runtime-bind-authority.js"))});
 const runtime=await import(${JSON.stringify(productUrl("container-runtime.js"))});
-const {NATIVE_RUNTIME_SELECTOR_KEYS}=await import(${JSON.stringify(productUrl("ports/container-runtime-invocation.js"))});
+const {NATIVE_RUNTIME_SELECTOR_KEYS}=await import(${JSON.stringify(productUrl("runtime/ports/container-runtime-invocation.js"))});
 runtime._setRuntimeInvocationForTest({version:1,runtime:'docker',executable:${JSON.stringify(runtime)},transport:{kind:'docker',host:'unix:///inert/clipboard.sock',configDirectory:join(root,'config'),tls:{enabled:false,verify:false,caFile:null,certFile:null,keyFile:null}},selectors:Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key=>[key,null]))});
 const clipboard=await import(${JSON.stringify(productUrl("clipboard-server.js"))});
 async function currentPolicy(){
@@ -199,7 +199,7 @@ if(mode==='policy'){
    return {committed,issued,result,bytes:readFileSync(receiptPath,'utf8'),inode:String(statSync(receiptPath,{bigint:true}).ino)};
   });console.log(JSON.stringify(outcome));
  }else if(mode==='sessions'){
-  const {captureNativeSessionOwnership}=await import(${JSON.stringify(productUrl("adapters/session-ownership.js"))});
+  const {captureNativeSessionOwnership}=await import(${JSON.stringify(productUrl("session/adapters/session-ownership.js"))});
   const directory=join(home,'.ccc','run','locks');mkdirSync(directory,{recursive:true,mode:0o700});
   const path=join(directory,'requester.lock');writeFileSync(path,String(process.pid),{mode:0o600});
   const receipt=captureNativeSessionOwnership(path);

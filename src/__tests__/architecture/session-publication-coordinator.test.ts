@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
-import {createSessionPublicationCoordinator} from "../../application/session-publication-coordinator.js";
-import type {SessionOwnershipHandle} from "../../ports/session-ownership.js";
+import {createSessionPublicationCoordinator} from "../../session/application/session-publication-coordinator.js";
+import type {SessionOwnershipHandle} from "../../session/ports/session-ownership.js";
 
 function deferred<T>() {
     let resolve!: (value: T | PromiseLike<T>) => void;

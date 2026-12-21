@@ -1,8 +1,8 @@
 import { expect, expectTypeOf, it } from "vitest";
 import { ensureIdentityImage, getIdentityCodexPackagesVolumeName, getIdentityLabels, getIdentityMiseVolumeName, normalizeImageId, resolveContainerIdentity, type ContainerIdentity as PublicIdentity } from "../../container-identity.js";
-import { prepareIdentityImage } from "../../application/container/identity-image.js";
-import type { ContainerIdentity, IdentityImageObservation } from "../../domain/container/identity-image.js";
-import type { IdentityImagePorts } from "../../ports/container/identity-image.js";
+import { prepareIdentityImage } from "../../container/application/identity-image.js";
+import type { ContainerIdentity, IdentityImageObservation } from "../../container/domain/identity-image.js";
+import type { IdentityImagePorts } from "../../container/ports/identity-image.js";
 import type { RuntimeInfo } from "../../container-runtime.js";
 
 function contracts(ports: IdentityImagePorts, publicIdentity: PublicIdentity, image: IdentityImageObservation) {

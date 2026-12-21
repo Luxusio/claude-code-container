@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getIdentityCodexPackagesVolumeName, getIdentityMiseVolumeName, identityImageLabels, normalizeImageId, resolveIdentity, type ContainerIdentity } from "../../domain/container/identity-image.js";
+import { getIdentityCodexPackagesVolumeName, getIdentityMiseVolumeName, identityImageLabels, normalizeImageId, resolveIdentity, type ContainerIdentity } from "../../container/domain/identity-image.js";
 
 const base = "a".repeat(64);
 const identity: ContainerIdentity = { uid: 1234, gid: 2345, mapping: "host", contractVersion: "1" };

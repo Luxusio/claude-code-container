@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { CODEX_PRIVATE_STATE_GRANT, CODEX_STATE_OWNER_PROBE, CREDENTIAL_ACCESS_GRANT } from "../adapters/windows-credential-access.js";
+import { CODEX_PRIVATE_STATE_GRANT, CODEX_STATE_OWNER_PROBE, CREDENTIAL_ACCESS_GRANT } from "../credentials/adapters/windows-credential-access.js";
 
 // Execute the production Python rather than substituting a successful Docker probe.
 const python = process.platform === "win32"

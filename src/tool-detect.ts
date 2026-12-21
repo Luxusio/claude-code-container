@@ -9,7 +9,7 @@
 
 import { getDefaultTool, getToolByName, type ToolDefinition } from "./tool-registry.js";
 import { readCccConfig, updateCccConfig } from "./home-layout.js";
-import { createToolPreferences } from "./application/tool-preferences.js";
+import { createToolPreferences } from "./tooling/application/tool-preferences.js";
 
 function toolPreferences(readToolOverride: () => string | undefined = () => undefined) {
     return createToolPreferences({

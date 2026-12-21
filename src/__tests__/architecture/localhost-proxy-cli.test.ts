@@ -37,7 +37,7 @@ vi.mock("../../container-runtime.js", async original => ({ ...await original<typ
     runtimeCli: () => "podman", isContainerHostRemote: () => true, deviceBrokerBindHostForContainer: () => "127.0.0.1" }));
 vi.mock("../../worktree.js", async original => ({ ...await original<typeof import("../../worktree.js")>(), detectWorktreeWorkspaceBranch: () => null, getWorktreeGitMounts: () => [] }));
 vi.mock("../../profile.js", async original => ({ ...await original<typeof import("../../profile.js")>(), profileExists: () => true }));
-vi.mock("../../clipboard-server.js", () => ({ ensureClipboardSelection: async () => null, validateClipboardSelection: async (selection: null, guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard) => { expect(guard.root).toBe(join(f.home, ".ccc")); return selection; }, hasAnyActiveSessionsExcept: () => false, retireClipboardServerFromPortFile: vi.fn() }));
+vi.mock("../../clipboard-server.js", () => ({ ensureClipboardSelection: async () => null, validateClipboardSelection: async (selection: null, guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard) => { expect(guard.root).toBe(join(f.home, ".ccc")); return selection; }, hasAnyActiveSessionsExcept: () => false, retireClipboardServerFromPortFile: vi.fn() }));
 vi.mock("../../home-layout.js", async original => ({ ...await original<typeof import("../../home-layout.js")>(), ensureDefaultProfileDir: vi.fn(), migrateHomeLayout: () => f.events.push("layout") }));
 vi.mock("../../home-layout-container-guard.js", () => ({ hasLegacyHomeLayoutContainerMounts: () => false }));
 vi.mock("@ccc/device-lab/device-lab-broker.js", () => ({ DEVICE_BROKER_DEFAULT_HOST: "127.0.0.1", ensureHostDeviceBroker: async () => ({ ok: true }) }));
@@ -46,9 +46,9 @@ vi.mock("../../session.js", async original => {
     const actual = await original<typeof import("../../session.js")>();
     const { locksDir } = await import("../../home-layout.js");
     const { getProjectId } = await import("../../utils.js");
-    const { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } = await import("../../domain/session-claims.js");
+    const { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } = await import("../../session/domain/session-claims.js");
     return { ...actual,
-    acquireHostSessionOwnership: async (request: import("../../ports/session-acquisition.js").SessionAcquisitionRequest) => {
+    acquireHostSessionOwnership: async (request: import("../../session/ports/session-acquisition.js").SessionAcquisitionRequest) => {
         const directory = locksDir();
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         const lockFile = join(directory, sessionClaimName(sessionClaimPrefix(getProjectId(request.projectPath), request.profile), "fixture"));
@@ -97,6 +97,10 @@ class Exit extends Error { constructor(readonly status: number) { super(`exit ${
 const originalArgv = process.argv;
 beforeEach(() => {
     f.home = mkdtempSync(join(tmpdir(), "ccc-proxy-cli-"));
+    // The fake runtime cannot enumerate the developer's real Git worktrees.
+    const workspace = join(f.home, "workspace");
+    mkdirSync(workspace);
+    vi.spyOn(process, "cwd").mockReturnValue(workspace);
     clearSession(); f.realCleanup = false; f.handoffStarted = undefined;
     vi.clearAllMocks(); vi.stubEnv("CCC_PROFILE", ""); vi.stubEnv("DEBUG", ""); vi.stubEnv("container", "");
     preloadNativeRuntimeFixture(runtime, { runtime: "podman", flavor: "podman-machine", remote: true });

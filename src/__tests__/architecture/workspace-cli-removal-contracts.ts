@@ -1,7 +1,7 @@
 // Checked by the normal strict architecture compiler; never invoked.
-import { createWorkspaceRemoval } from "../../application/workspace/cli-removal.js";
-import type { WorkspaceCliRemovalPorts, WorkspaceCliContainerIdentity, WorkspaceCliContainerRuntime } from "../../ports/workspace/cli-removal.js";
-import type { RemoveResult, WorkspaceRemovalRequest, WorkspaceRemovalOutcome, WorkspaceRemovalProgress, WorkspaceStrandedRegistration } from "../../domain/workspace/removal-result.js";
+import { createWorkspaceRemoval } from "../../workspace/application/cli-removal.js";
+import type { WorkspaceCliRemovalPorts, WorkspaceCliContainerIdentity, WorkspaceCliContainerRuntime } from "../../workspace/ports/cli-removal.js";
+import type { RemoveResult, WorkspaceRemovalRequest, WorkspaceRemovalOutcome, WorkspaceRemovalProgress, WorkspaceStrandedRegistration } from "../../workspace/domain/removal-result.js";
 import {removeWorkspaceThenContainers,prepareWorkspaceContainerRemovalPlan,removePreparedWorkspaceContainers,workspaceRemovalCompleted,withWorkspaceRemovalLifecycleLock} from "../../index.js";
 import type {WorkspaceContainerRemoval} from "../../index.js";
 

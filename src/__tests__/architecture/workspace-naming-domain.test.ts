@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WORKTREE_SEPARATOR, formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../../domain/workspace-naming.js";
+import { WORKTREE_SEPARATOR, formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../../workspace/domain/workspace-naming.js";
 
 describe("canonical workspace naming", () => {
     it.each([

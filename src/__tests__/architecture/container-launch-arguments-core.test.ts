@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createContainerLaunchArguments } from "../../application/container-launch-arguments.js";
-import type { ContainerLaunchOptions } from "../../domain/container-launch-arguments.js";
-import type { ContainerLaunchArgumentPorts } from "../../ports/container-launch-arguments.js";
+import { createContainerLaunchArguments } from "../../container/application/container-launch-arguments.js";
+import type { ContainerLaunchOptions } from "../../container/domain/container-launch-arguments.js";
+import type { ContainerLaunchArgumentPorts } from "../../container/ports/container-launch-arguments.js";
 
 function fixture() {
     const facts = { ownerDirectory: "/native/owner", clipboardPortFilePresent: true };

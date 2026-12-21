@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createClipboardTextWriter } from "../../application/clipboard/text-write.js";
-import { createClipboardSnapshotReader, createClipboardSnapshotState } from "../../application/clipboard/snapshot.js";
-import type { ClipboardTextWritePorts, ClipboardTextWriteResult } from "../../ports/clipboard/text-write.js";
-import type { ClipboardSnapshotPorts } from "../../ports/clipboard/snapshot.js";
-import type { CapturedClipboardSnapshot } from "../../domain/clipboard/snapshot.js";
+import { createClipboardTextWriter } from "../../clipboard/application/text-write.js";
+import { createClipboardSnapshotReader, createClipboardSnapshotState } from "../../clipboard/application/snapshot.js";
+import type { ClipboardTextWritePorts, ClipboardTextWriteResult } from "../../clipboard/ports/text-write.js";
+import type { ClipboardSnapshotPorts } from "../../clipboard/ports/snapshot.js";
+import type { CapturedClipboardSnapshot } from "../../clipboard/domain/snapshot.js";
 
 function fixture() {
     const calls: unknown[] = [];

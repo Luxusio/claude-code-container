@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createDockerEndpointResolver } from "../../application/docker-endpoint-selection.js";
-import type { DockerEndpointSelectionPorts } from "../../ports/docker-endpoint-selection.js";
+import { createDockerEndpointResolver } from "../../container/application/docker-endpoint-selection.js";
+import type { DockerEndpointSelectionPorts } from "../../container/ports/docker-endpoint-selection.js";
 
 const names = ["readContextOverride", "readHostOverride", "inspectContextEndpoint"] as const;
 function fixture(context: string | undefined, host: string | undefined, endpoint: string | null) {

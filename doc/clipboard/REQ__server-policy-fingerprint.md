@@ -10,12 +10,12 @@ remain defined by [image bridge](../common/REQ__clipboard-image-bridge.md) and
 
 The version is the first twelve lowercase hexadecimal characters of a SHA-256
 digest, captured once at module import. It hashes a fixed, ordered runtime
-closure: `clipboard-server.js`, `domain/clipboard/snapshot.js`,
-`domain/clipboard/text-write.js`, `domain/clipboard/server-lifecycle.js`,
-`application/clipboard/snapshot.js`, `application/clipboard/text-write.js`,
-`application/clipboard/server-lifecycle.js`, `clipboard-bind-users.js`,
-`adapters/runtime-bind-authority.js`, `adapters/runtime-bind-users.js`,
-`application/runtime-bind-admission.js` and
+closure: `clipboard-server.js`, `clipboard/domain/snapshot.js`,
+`clipboard/domain/text-write.js`, `clipboard/domain/server-lifecycle.js`,
+`clipboard/application/snapshot.js`, `clipboard/application/text-write.js`,
+`clipboard/application/server-lifecycle.js`, `clipboard-bind-users.js`,
+`runtime/adapters/runtime-bind-authority.js`, `runtime/adapters/runtime-bind-users.js`,
+`runtime/application/runtime-bind-admission.js` and
 `../scripts/clipboard-helper-darwin.m`. The prefix `ccc-clipboard-policy-v2`
 and each literal logical filename and UTF-8 byte length frame the corresponding source
 body. Equal concatenated bodies in differently divided files must produce

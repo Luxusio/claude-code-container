@@ -1,11 +1,11 @@
-import { createDeviceAdminPhysicalTransition } from "./application/device-admin-delete.js";
-import type { DeviceAdminPhysicalTransitionPorts } from "./ports/device-admin-delete.js";
-export { physicalLeaseMatchesOwnerDevice } from "./domain/device-admin-delete.js";
-import { createDeviceAdminCleanup } from "./application/device-admin-cleanup.js";
-import type { DeviceAdminCleanupPorts } from "./ports/device-admin-cleanup.js";
-import { windowsSandboxClaimMatchesOwnerDevice } from "./domain/device-admin-cleanup.js";
-import type { OwnedCleanupRuntime, CleanupDeviceResult, CleanupStopEffect, CleanupStopEffectsResult } from "./domain/device-admin-cleanup.js";
-export { shouldCleanupDevice } from "./domain/device-admin-cleanup.js";
+import { createDeviceAdminPhysicalTransition } from "./device-admin/application/device-admin-delete.js";
+import type { DeviceAdminPhysicalTransitionPorts } from "./device-admin/ports/device-admin-delete.js";
+export { physicalLeaseMatchesOwnerDevice } from "./device-admin/domain/device-admin-delete.js";
+import { createDeviceAdminCleanup } from "./device-admin/application/device-admin-cleanup.js";
+import type { DeviceAdminCleanupPorts } from "./device-admin/ports/device-admin-cleanup.js";
+import { windowsSandboxClaimMatchesOwnerDevice } from "./device-admin/domain/device-admin-cleanup.js";
+import type { OwnedCleanupRuntime, CleanupDeviceResult, CleanupStopEffect, CleanupStopEffectsResult } from "./device-admin/domain/device-admin-cleanup.js";
+export { shouldCleanupDevice } from "./device-admin/domain/device-admin-cleanup.js";
 // Cohesive native cleanup authority. Legacy admin imports and reexports shared bindings.
 import { existsSync, readdirSync, unlinkSync } from "fs";
 import { createHash } from "crypto";

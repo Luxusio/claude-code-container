@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "child_process";
 import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, currentNativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "./container-runtime.js";
-import { captureInteractiveTerminal } from "./adapters/interactive-terminal.js";
+import { captureInteractiveTerminal } from "./tooling/adapters/interactive-terminal.js";
 
 export async function runContainerCommand(runtime: string, args: string[], interactive: boolean, runner?: BoundNativeRuntimeRunner): Promise<number> {
     if (!runner && (runtime === "docker" || runtime === "podman")) {

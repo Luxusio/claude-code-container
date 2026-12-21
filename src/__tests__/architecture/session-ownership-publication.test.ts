@@ -1,10 +1,10 @@
 import {describe, expect, it, vi} from "vitest";
-import {createSessionOwnershipPublication} from "../../application/session-ownership-publication.js";
-import {currentSessionClaimAuthority, type SessionClaimObservation} from "../../domain/session-claim-observation.js";
-import {NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors} from "../../ports/container-runtime-invocation.js";
-import type {BeginSessionClaimObservation, SessionClaimObservationSnapshot} from "../../ports/session-claim-observation.js";
-import type {SessionClaimObservationBinding} from "../../domain/session-claim-observation.js";
-import type {SessionOwnershipPublicationEffects, SessionOwnershipPublicationPorts, SessionOwnershipReceipt} from "../../ports/session-ownership.js";
+import {createSessionOwnershipPublication} from "../../session/application/session-ownership-publication.js";
+import {currentSessionClaimAuthority, type SessionClaimObservation} from "../../session/domain/session-claim-observation.js";
+import {NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors} from "../../runtime/ports/container-runtime-invocation.js";
+import type {BeginSessionClaimObservation, SessionClaimObservationSnapshot} from "../../session/ports/session-claim-observation.js";
+import type {SessionClaimObservationBinding} from "../../session/domain/session-claim-observation.js";
+import type {SessionOwnershipPublicationEffects, SessionOwnershipPublicationPorts, SessionOwnershipReceipt} from "../../session/ports/session-ownership.js";
 
 const container = "a".repeat(64), differentContainer = "b".repeat(64);
 const noFailure = Symbol("operation returned");

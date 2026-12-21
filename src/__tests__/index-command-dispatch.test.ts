@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import type { HomeLayoutMigrationOptions } from "../ports/home-layout-migration.js";
+import type { HomeLayoutMigrationOptions } from "../home/ports/home-layout-migration.js";
 
 const fixture = vi.hoisted(() => ({
     home: "", project: "", workspace: "", broken: false,
@@ -51,8 +51,8 @@ vi.mock("../container-runtime.js", async original => ({
     ...await original<typeof import("../container-runtime.js")>(),
     setRuntimeOverride: (...args: unknown[]) => fixture.runtime(...args),
 }));
-vi.mock("../adapters/workspace-cli-container-runtime.js", async original => {
-    const native = await original<typeof import("../adapters/workspace-cli-container-runtime.js")>();
+vi.mock("../workspace/adapters/workspace-cli-container-runtime.js", async original => {
+    const native = await original<typeof import("../workspace/adapters/workspace-cli-container-runtime.js")>();
     return {
         ...native,
         createNativeWorkspaceCliContainerRuntime: () => native.createNativeWorkspaceCliContainerRuntime(
@@ -86,12 +86,12 @@ vi.mock("../tool-detect.js", async original => ({
     getDefaultToolPreference: (...args: unknown[]) => fixture.readDefault(...args),
     setDefaultToolPreference: (...args: unknown[]) => fixture.savedDefault(...args),
 }));
-vi.mock("../application/container-exec.js", async original => ({
-    ...await original<typeof import("../application/container-exec.js")>(),
+vi.mock("../container/application/container-exec.js", async original => ({
+    ...await original<typeof import("../container/application/container-exec.js")>(),
     createContainerExec: () => ({ exec: (...args: unknown[]) => fixture.launch(...args) }),
 }));
-vi.mock("../composition/container-exec.js", async original => ({
-    ...await original<typeof import("../composition/container-exec.js")>(),
+vi.mock("../container/composition/container-exec.js", async original => ({
+    ...await original<typeof import("../container/composition/container-exec.js")>(),
     createNativeContainerExecPorts: () => ({}),
 }));
 vi.mock("../session.js", async original => ({

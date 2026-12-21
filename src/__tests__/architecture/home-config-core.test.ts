@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createCccConfig } from "../../application/home/config.js";
-import type { CccConfigPorts } from "../../ports/home/config.js";
+import { createCccConfig } from "../../home/application/config.js";
+import type { CccConfigPorts } from "../../home/ports/config.js";
 function fixture(text?: string) {
     const trace: unknown[][] = []; let pid = 11;
     const ports: CccConfigPorts = {

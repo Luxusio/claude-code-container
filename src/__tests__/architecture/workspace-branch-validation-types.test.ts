@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceBranchValidation } from "../../application/workspace-branch-validation.js";
-import type { WorkspaceBranchValidationPorts } from "../../ports/workspace-branch-validation.js";
+import { createWorkspaceBranchValidation } from "../../workspace/application/workspace-branch-validation.js";
+import type { WorkspaceBranchValidationPorts } from "../../workspace/ports/workspace-branch-validation.js";
 import { validateBranchName } from "../../worktree.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;

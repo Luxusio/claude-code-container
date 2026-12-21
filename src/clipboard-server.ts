@@ -36,26 +36,26 @@ import { CLIPBOARD_FILES_CONTAINER_DIR } from "./utils.js";
 import { cccHome, clipboardFilesDir, clipboardPortFile, clipboardStartingLock, helperBinDir, locksDir } from "./home-layout.js";
 import { tryAcquireClipboardStartupLock, recoverDeadClipboardStartupLock, releaseClipboardStartupLock } from "./clipboard-startup-lock.js";
 import { clipboardPortBindAdmission, clipboardPortMayHaveBindUsers } from "./clipboard-bind-users.js";
-import { runtimeBindAdmission } from "./application/runtime-bind-admission.js";
-import { prepareRuntimeBindHome, withRuntimeBindGuardAsync, readRuntimeBindAuthority, assertRuntimeBindAuthorityCurrent } from "./adapters/runtime-bind-authority.js";
+import { runtimeBindAdmission } from "./runtime/application/runtime-bind-admission.js";
+import { prepareRuntimeBindHome, withRuntimeBindGuardAsync, readRuntimeBindAuthority, assertRuntimeBindAuthorityCurrent } from "./runtime/adapters/runtime-bind-authority.js";
 import { getRuntimeInvocation, peekRuntimeInvocation, runWithNativeRuntimeInvocation, validateNativeRuntimeInvocation } from "./container-runtime.js";
-import { nativeSessionOwnershipMatches, captureNativeSessionOwnership } from "./adapters/session-ownership.js";
-import type { SessionOwnershipReceipt } from "./ports/session-ownership.js";
-import type { RuntimeBindGuard, RuntimeBindHomePreparation } from "./ports/runtime-bind-authority.js";
-import type { NativeRuntimeInvocation } from "./ports/container-runtime-invocation.js";
-import type { ClipboardPublication, ClipboardPublicationPreparation } from "./ports/clipboard/server-lifecycle.js";
-import type { ClipboardPortRecord, ClipboardSelection, ClipboardSessionPresence, ClipboardUpgradeDeferralReason } from "./domain/clipboard/server-lifecycle.js";
+import { nativeSessionOwnershipMatches, captureNativeSessionOwnership } from "./session/adapters/session-ownership.js";
+import type { SessionOwnershipReceipt } from "./session/ports/session-ownership.js";
+import type { RuntimeBindGuard, RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
+import type { NativeRuntimeInvocation } from "./runtime/ports/container-runtime-invocation.js";
+import type { ClipboardPublication, ClipboardPublicationPreparation } from "./clipboard/ports/server-lifecycle.js";
+import type { ClipboardPortRecord, ClipboardSelection, ClipboardSessionPresence, ClipboardUpgradeDeferralReason } from "./clipboard/domain/server-lifecycle.js";
 import { sessionLockLiveness } from "./session-lock-liveness.js";
 import { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
 
-import { createClipboardSnapshotReader, createClipboardSnapshotState, buildImageFileClipboardFallbackFromPaths as buildImageFileFallback } from "./application/clipboard/snapshot.js";
-import { createClipboardTextWriter } from "./application/clipboard/text-write.js";
-import type { ClipboardCaptureObservation, ClipboardMarkerObservation } from "./ports/clipboard/snapshot.js";
-import type { ClipboardTextWriteResult, PreparedClipboardTextWrite } from "./ports/clipboard/text-write.js";
-import { createClipboardServerLifecycle } from "./application/clipboard/server-lifecycle.js";
-import { CACHE_TTL_MS, shouldReuseClipboardCache, buildImageMimeReadOrder, isSupportedImageTarget, type ClipboardPlatform, type ClipboardSnapshot as PolicyClipboardSnapshot } from "./domain/clipboard/snapshot.js";
-import { MAX_CLIPBOARD_TEXT_BYTES, CLIPBOARD_WRITE_TIMEOUT_MS } from "./domain/clipboard/text-write.js";
-import { CLIPBOARD_SERVER_ORPHAN_GRACE_MS, clipboardServerOrphanWatchdogState } from "./domain/clipboard/server-lifecycle.js";
+import { createClipboardSnapshotReader, createClipboardSnapshotState, buildImageFileClipboardFallbackFromPaths as buildImageFileFallback } from "./clipboard/application/snapshot.js";
+import { createClipboardTextWriter } from "./clipboard/application/text-write.js";
+import type { ClipboardCaptureObservation, ClipboardMarkerObservation } from "./clipboard/ports/snapshot.js";
+import type { ClipboardTextWriteResult, PreparedClipboardTextWrite } from "./clipboard/ports/text-write.js";
+import { createClipboardServerLifecycle } from "./clipboard/application/server-lifecycle.js";
+import { CACHE_TTL_MS, shouldReuseClipboardCache, buildImageMimeReadOrder, isSupportedImageTarget, type ClipboardPlatform, type ClipboardSnapshot as PolicyClipboardSnapshot } from "./clipboard/domain/snapshot.js";
+import { MAX_CLIPBOARD_TEXT_BYTES, CLIPBOARD_WRITE_TIMEOUT_MS } from "./clipboard/domain/text-write.js";
+import { CLIPBOARD_SERVER_ORPHAN_GRACE_MS, clipboardServerOrphanWatchdogState } from "./clipboard/domain/server-lifecycle.js";
 export { CLIPBOARD_SERVER_ORPHAN_GRACE_MS, clipboardServerOrphanWatchdogState };
 export { CACHE_TTL_MS, shouldReuseClipboardCache, buildImageMimeReadOrder, MAX_CLIPBOARD_TEXT_BYTES };
 export type { ClipboardPlatform };
@@ -74,16 +74,16 @@ function getServerHash(): string {
         const directory = dirname(fileURLToPath(import.meta.url));
         const files = [
             "clipboard-server.js",
-            "domain/clipboard/snapshot.js",
-            "domain/clipboard/text-write.js",
-            "domain/clipboard/server-lifecycle.js",
-            "application/clipboard/snapshot.js",
-            "application/clipboard/text-write.js",
-            "application/clipboard/server-lifecycle.js",
+            "clipboard/domain/snapshot.js",
+            "clipboard/domain/text-write.js",
+            "clipboard/domain/server-lifecycle.js",
+            "clipboard/application/snapshot.js",
+            "clipboard/application/text-write.js",
+            "clipboard/application/server-lifecycle.js",
             "clipboard-bind-users.js",
-            "adapters/runtime-bind-authority.js",
-            "adapters/runtime-bind-users.js",
-            "application/runtime-bind-admission.js",
+            "runtime/adapters/runtime-bind-authority.js",
+            "runtime/adapters/runtime-bind-users.js",
+            "runtime/application/runtime-bind-admission.js",
             DARWIN_HELPER_ASSET,
         ];
         const hash = createHash("sha256").update("ccc-clipboard-policy-v2\0");

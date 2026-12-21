@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { createProfileCatalog, validateProfileName } from "../../application/profile-catalog.js";
-import type { ProfileCatalogPorts, ProfileSettings, BuiltinProfile } from "../../ports/profile-catalog.js";
+import { createProfileCatalog, validateProfileName } from "../../home/application/profile-catalog.js";
+import type { ProfileCatalogPorts, ProfileSettings, BuiltinProfile } from "../../home/ports/profile-catalog.js";
 import type * as facade from "../../profile.js";
 
 // Native facade imports are type-only; this function is deliberately never called.

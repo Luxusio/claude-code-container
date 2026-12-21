@@ -1,8 +1,8 @@
-import { createMcpConfigRegenerator, readCurrentHostMcpServers } from "./application/mcp-forward.js";
-import { createNativeMcpConfigPorts, readHostMcpDocument } from "./adapters/mcp-forward.js";
-import type { McpServerConfig } from "./domain/mcp-forward.js";
+import { createMcpConfigRegenerator, readCurrentHostMcpServers } from "./mcp/application/mcp-forward.js";
+import { createNativeMcpConfigPorts, readHostMcpDocument } from "./mcp/adapters/mcp-forward.js";
+import type { McpServerConfig } from "./mcp/domain/mcp-forward.js";
 
-export { rewriteLocalhostUrl, processServerForContainer } from "./domain/mcp-forward.js";
+export { rewriteLocalhostUrl, processServerForContainer } from "./mcp/domain/mcp-forward.js";
 
 /** Read current host MCP definitions with the original permissive fallback. */
 export function readHostMcpServers(): Record<string, McpServerConfig> {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWorkspaceSubmoduleInitialization } from "../../application/workspace/submodule-initialization.js";
-import type { WorkspaceEntry } from "../../domain/workspace/source-entry.js";
-import type { WorkspaceSubmoduleInitializationPorts } from "../../ports/workspace/submodule-initialization.js";
+import { createWorkspaceSubmoduleInitialization } from "../../workspace/application/submodule-initialization.js";
+import type { WorkspaceEntry } from "../../workspace/domain/source-entry.js";
+import type { WorkspaceSubmoduleInitializationPorts } from "../../workspace/ports/submodule-initialization.js";
 
 function consumedContracts(ports: WorkspaceSubmoduleInitializationPorts): void {
     const completion: undefined = createWorkspaceSubmoduleInitialization(ports).initialize("source");

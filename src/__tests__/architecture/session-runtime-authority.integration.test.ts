@@ -5,7 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { NativeRuntimeInvocation } from "../../ports/container-runtime-invocation.js";
+import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
 
 // Use the normal build output, with an explicit override for isolated graphs.
 // This fixture never substitutes Source modules for genuine emitted code.
@@ -197,9 +197,9 @@ import { setSession, setSessionContainerId, setSessionCleanupEnabled, setupSigna
     beginSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock, publishSessionReadyInHeldLifecycleLock,
     withContainerLifecycleLock, withContainerLifecycleLockAsync, observeActiveSessionsForContainer, getSessionLockClaimsForContainer } from ${moduleUrl("session.js")};
 import { getProjectId } from ${moduleUrl("utils.js")};
-import { createNativeSessionClaims } from ${moduleUrl("composition/session-claims.js")};
-import { createNativeSessionClaimObservationStore } from ${moduleUrl("adapters/session-claim-observation.js")};
-import { captureNativeSessionOwnership } from ${moduleUrl("adapters/session-ownership.js")};
+import { createNativeSessionClaims } from ${moduleUrl("session/composition/session-claims.js")};
+import { createNativeSessionClaimObservationStore } from ${moduleUrl("session/adapters/session-claim-observation.js")};
+import { captureNativeSessionOwnership } from ${moduleUrl("session/adapters/session-ownership.js")};
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 const mode = process.argv[2], project = ${JSON.stringify(join(root, "project"))};
 runtime.setRuntimeOverride('docker');

@@ -3,15 +3,15 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "os";
 import { join } from "path";
 import { hasLegacyHomeLayoutContainerMounts } from "../home-layout-container-guard.js";
-import { prepareRuntimeBindHome, withRuntimeBindGuard } from "../adapters/runtime-bind-authority.js";
-import type { NativeRuntimeInvocation } from "../ports/container-runtime-invocation.js";
-import type { RuntimeBindHomePreparation } from "../ports/runtime-bind-authority.js";
+import { prepareRuntimeBindHome, withRuntimeBindGuard } from "../runtime/adapters/runtime-bind-authority.js";
+import type { NativeRuntimeInvocation } from "../runtime/ports/container-runtime-invocation.js";
+import type { RuntimeBindHomePreparation } from "../runtime/ports/runtime-bind-authority.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), capture: vi.fn(), home: "" }));
 vi.mock("../container-runtime.js", async () => {
-    const { validateNativeRuntimeInvocation } = await import("../adapters/container-runtime-invocation.js");
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { validateNativeRuntimeInvocation } = await import("../runtime/adapters/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     const invocation = validateNativeRuntimeInvocation({
         version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
         transport: { kind: "docker", host: "unix:///fixture/engine.sock", configDirectory: "/fixture/config",

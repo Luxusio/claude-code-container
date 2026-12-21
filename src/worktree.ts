@@ -1,23 +1,23 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
 import { spawnSync } from "child_process";
-import { createBrokenWorkspaceRepair } from "./application/workspace/repair-broken.js";
-import { createRootWorkspaceRepair } from "./application/workspace/repair-root.js";
-import { createNestedWorkspaceRepair } from "./application/workspace/repair-nested.js";
-import { createWorkspaceCreationDispatch, createWorkspaceRemovalDispatch } from "./application/workspace/dispatch.js";
-import { createWorkspaceBranchValidation } from "./application/workspace-branch-validation.js";
-import { createUnifiedWorkspaceRemoval } from "./application/workspace/unified-removal.js";
-import { createMultiWorkspaceRemoval } from "./application/workspace/multi-removal.js";
-import type { RemoveResult } from "./domain/workspace/removal-result.js";
-import { createMultiWorkspaceCreation } from "./application/workspace/multi-creation.js";
-import { createWorkspaceSubmoduleInitialization } from "./application/workspace/submodule-initialization.js";
-import type { WorkspaceEntry } from "./domain/workspace/source-entry.js";
-import { createUnifiedWorkspaceCreation } from "./application/workspace/unified-creation.js";
-import type { WorktreeResult, WorktreeRepoResult } from "./domain/workspace/creation-result.js";
-import type { WorktreeAdditionPorts } from "./ports/workspace/worktree-addition.js";
+import { createBrokenWorkspaceRepair } from "./workspace/application/repair-broken.js";
+import { createRootWorkspaceRepair } from "./workspace/application/repair-root.js";
+import { createNestedWorkspaceRepair } from "./workspace/application/repair-nested.js";
+import { createWorkspaceCreationDispatch, createWorkspaceRemovalDispatch } from "./workspace/application/dispatch.js";
+import { createWorkspaceBranchValidation } from "./workspace/application/workspace-branch-validation.js";
+import { createUnifiedWorkspaceRemoval } from "./workspace/application/unified-removal.js";
+import { createMultiWorkspaceRemoval } from "./workspace/application/multi-removal.js";
+import type { RemoveResult } from "./workspace/domain/removal-result.js";
+import { createMultiWorkspaceCreation } from "./workspace/application/multi-creation.js";
+import { createWorkspaceSubmoduleInitialization } from "./workspace/application/submodule-initialization.js";
+import type { WorkspaceEntry } from "./workspace/domain/source-entry.js";
+import { createUnifiedWorkspaceCreation } from "./workspace/application/unified-creation.js";
+import type { WorktreeResult, WorktreeRepoResult } from "./workspace/domain/creation-result.js";
+import type { WorktreeAdditionPorts } from "./workspace/ports/worktree-addition.js";
 
-export type { RemoveResult } from "./domain/workspace/removal-result.js";
-export type { WorktreeResult, WorktreeRepoResult } from "./domain/workspace/creation-result.js";
+export type { RemoveResult } from "./workspace/domain/removal-result.js";
+export type { WorktreeResult, WorktreeRepoResult } from "./workspace/domain/creation-result.js";
 import { createHash, randomBytes } from "crypto";
 import { tmpdir } from "os";
 import {
@@ -55,7 +55,7 @@ import {
     WORKTREE_SEPARATOR,
     formatWorkspaceSiblingBasename,
     iterateWorkspaceSourceBasenames,
-} from "./domain/workspace-naming.js";
+} from "./workspace/domain/workspace-naming.js";
 
 /** Recursive directory copy (Node 14 compatible replacement for cpSync) */
 function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
@@ -292,11 +292,11 @@ export function setAsideConflictingContent(
     return preserved;
 }
 
-export { WORKTREE_SEPARATOR } from "./domain/workspace-naming.js";
+export { WORKTREE_SEPARATOR } from "./workspace/domain/workspace-naming.js";
 
 // === Types ===
 
-export type { WorkspaceEntry } from "./domain/workspace/source-entry.js";
+export type { WorkspaceEntry } from "./workspace/domain/source-entry.js";
 
 export type DirectoryIdentity = {
     realpath: string;

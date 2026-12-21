@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createContainerMountVerification } from "../../application/container-mount-verification.js";
+import { createContainerMountVerification } from "../../container/application/container-mount-verification.js";
 import type { LiveSourceProof, MountVerification, ObservedMountContract, RequiredMountContract } from "../../bind-mount-verification.js";
-import type { ContainerMountSourceFacts, ContainerMountVerificationPorts, CreatedMountObservation } from "../../ports/container-mount-verification.js";
+import type { ContainerMountSourceFacts, ContainerMountVerificationPorts, CreatedMountObservation } from "../../container/ports/container-mount-verification.js";
 
 const filesystem: RequiredMountContract = { containerPath: "/project", type: "bind", readonly: false, presence: "core", sourceKind: "filesystem" };
 const daemon: RequiredMountContract = { containerPath: "/manager", type: "bind", readonly: false, presence: "core", sourceKind: "daemon" };

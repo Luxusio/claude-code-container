@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createRemoteServices } from "../../application/remote-services.js";
-import type { RemoteServicesPorts } from "../../ports/remote-services.js";
-import type { RemoteConfig, RemoteEvent, RemoteSignal, RemoteSyncInventory, RemoteExecutionOutcome } from "../../domain/remote-services.js";
+import { createRemoteServices } from "../../remote/application/remote-services.js";
+import type { RemoteServicesPorts } from "../../remote/ports/remote-services.js";
+import type { RemoteConfig, RemoteEvent, RemoteSignal, RemoteSyncInventory, RemoteExecutionOutcome } from "../../remote/domain/remote-services.js";
 
 const config: RemoteConfig = { host: "host", user: "user", remotePath: "" };
 const evidence = Symbol("opaque native diagnostic");

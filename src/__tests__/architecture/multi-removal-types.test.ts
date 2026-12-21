@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createMultiWorkspaceRemoval } from "../../application/workspace/multi-removal.js";
-import type { MultiRemovalPorts, MultiRemovalRequest } from "../../ports/workspace/multi-removal.js";
-import type { RemoveResult } from "../../domain/workspace/removal-result.js";
+import { createMultiWorkspaceRemoval } from "../../workspace/application/multi-removal.js";
+import type { MultiRemovalPorts, MultiRemovalRequest } from "../../workspace/ports/multi-removal.js";
+import type { RemoveResult } from "../../workspace/domain/removal-result.js";
 import type { RemoveResult as LegacyResult } from "../../worktree.js";
 import { removeWorkspace } from "../../worktree.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;

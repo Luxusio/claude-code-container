@@ -11,8 +11,8 @@ import { modernPythonFixture, pythonFixtureProgram } from "./helpers/modern-pyth
 
 vi.mock("child_process", () => ({ spawnSync: vi.fn() }));
 vi.mock("../container-runtime.js", async () => {
-    const { validateNativeRuntimeInvocation } = await import("../adapters/container-runtime-invocation.js");
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { validateNativeRuntimeInvocation } = await import("../runtime/adapters/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     const invocation = validateNativeRuntimeInvocation({
         version: 1, runtime: "podman", executable: "/fixture/runtime/podman",
         transport: { kind: "podman-local", graphRoot: "/fixture/storage", runRoot: "/fixture/run",

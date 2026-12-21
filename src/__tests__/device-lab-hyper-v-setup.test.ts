@@ -13,13 +13,13 @@ import {
     readHyperVWindowsEvaluationReceipt,
 } from "@ccc/device-lab/device-lab/hyper-v-images.js";
 import { deviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
-import { createDeviceAdminSetup } from "../application/device-admin-setup.js";
-import * as setupApplication from "../application/device-admin-setup.js";
-import type { DeviceAdminSetupPorts } from "../ports/device-admin-setup.js";
-import type { HyperVReadiness } from "../domain/device-admin-diagnostics.js";
-import type { SetupObservation, HostNetworkResult } from "../domain/device-admin-setup.js";
+import { createDeviceAdminSetup } from "../device-admin/application/device-admin-setup.js";
+import * as setupApplication from "../device-admin/application/device-admin-setup.js";
+import type { DeviceAdminSetupPorts } from "../device-admin/ports/device-admin-setup.js";
+import type { HyperVReadiness } from "../device-admin/domain/device-admin-diagnostics.js";
+import type { SetupObservation, HostNetworkResult } from "../device-admin/domain/device-admin-setup.js";
 
-vi.mock("../application/device-admin-setup.js", async original => ({ ...await original<typeof import("../application/device-admin-setup.js")>() }));
+vi.mock("../device-admin/application/device-admin-setup.js", async original => ({ ...await original<typeof import("../device-admin/application/device-admin-setup.js")>() }));
 
 describe("semantic setup effect ordering", () => {
     function setupTrace() {

@@ -1,12 +1,12 @@
 import {readdirSync, readFileSync, statSync} from "fs";
 import {join, relative} from "path";
 import {COMMON_IGNORE_DIRS} from "./utils.js";
-import {createVersionScanIgnoredDirectories} from "./domain/tooling/version-files.js";
-import {createVersionFileScanner} from "./application/tooling/version-file-scanning.js";
+import {createVersionScanIgnoredDirectories} from "./tooling/domain/version-files.js";
+import {createVersionFileScanner} from "./tooling/application/version-file-scanning.js";
 
-export {matchesPattern, extractVersionHints} from "./domain/tooling/version-files.js";
-export type {VersionHint} from "./domain/tooling/version-files.js";
-export {formatScannedFiles, formatVersionHints} from "./presentation/tool-version-context.js";
+export {matchesPattern, extractVersionHints} from "./tooling/domain/version-files.js";
+export type {VersionHint} from "./tooling/domain/version-files.js";
+export {formatScannedFiles, formatVersionHints} from "./tooling/presentation/tool-version-context.js";
 
 const scanVersionFilesWithPorts = createVersionFileScanner({
     listDirectoryEntries: directory => readdirSync(directory, {withFileTypes: true}),

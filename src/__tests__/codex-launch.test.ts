@@ -4,10 +4,10 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { prepareCodexLaunch } from "../codex-launch.js";
-import { createContainerExec } from "../application/container-exec.js";
-import { createDefaultToolCatalog } from "../domain/tool-registry.js";
-import type { ContainerExecPorts } from "../ports/container-exec.js";
-import type { RuntimeBindGuard } from "../ports/runtime-bind-authority.js";
+import { createContainerExec } from "../container/application/container-exec.js";
+import { createDefaultToolCatalog } from "../tooling/domain/tool-registry.js";
+import type { ContainerExecPorts } from "../container/ports/container-exec.js";
+import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
 
 const prefix = ["exec", "-w", "/project/with spaces", "--env-file", "/tmp/private-env", "ccc-fixture"];
 const bypass = "--dangerously-bypass-approvals-and-sandbox";

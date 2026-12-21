@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createContainerToolInstallation } from "../../application/tooling/container-installation.js";
-import type { ContainerToolInstallationPorts, ContainerToolFailure, ContainerToolEvent, ClaudeProbeObservation, ClaudeConfirmation, NpmWrapperObservation, NpmCacheObservation, DependencyObservation, ContainerToolEffect } from "../../ports/tooling/container-installation.js";
-import type { ToolDefinition } from "../../domain/tool-registry.js";
+import { createContainerToolInstallation } from "../../tooling/application/container-installation.js";
+import type { ContainerToolInstallationPorts, ContainerToolFailure, ContainerToolEvent, ClaudeProbeObservation, ClaudeConfirmation, NpmWrapperObservation, NpmCacheObservation, DependencyObservation, ContainerToolEffect } from "../../tooling/ports/container-installation.js";
+import type { ToolDefinition } from "../../tooling/domain/tool-registry.js";
 
 const active = { name: "gemini" } as ToolDefinition;
 function fixture() {

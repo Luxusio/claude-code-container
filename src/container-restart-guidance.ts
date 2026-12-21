@@ -1,5 +1,5 @@
 import type { RuntimeName } from "./container-runtime.js";
-import { DEFAULT_PROFILE_NAME } from "./domain/profile-request.js";
+import { DEFAULT_PROFILE_NAME } from "./home/domain/profile-request.js";
 
 /** Expected refusal: the running container cannot be joined or safely replaced. */
 export class ContainerRestartRequiredError extends Error {

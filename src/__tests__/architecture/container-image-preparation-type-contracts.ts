@@ -1,11 +1,11 @@
-import { createContainerImagePreparation } from "../../application/container-image-preparation.js";
+import { createContainerImagePreparation } from "../../container/application/container-image-preparation.js";
 import type {
     ContainerImagePreparationOutcome,
     ContainerImagePreparationPorts,
     ContainerImagePreparationRequest,
     ImageTagOutcome,
-} from "../../ports/container-image-preparation.js";
-import type { NativeContainerImagePreparationHelpers } from "../../composition/container-image-preparation.js";
+} from "../../container/ports/container-image-preparation.js";
+import type { NativeContainerImagePreparationHelpers } from "../../container/composition/container-image-preparation.js";
 
 declare const ports: ContainerImagePreparationPorts;
 const app = createContainerImagePreparation(ports);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_PROFILE_NAME, normalizeProfile } from "../../domain/profile-request.js";
+import { DEFAULT_PROFILE_NAME, normalizeProfile } from "../../home/domain/profile-request.js";
 
 afterEach(() => {
     for (const module of ["fs", "os", "path", "child_process", "../../home-layout.js"]) vi.doUnmock(module);
@@ -33,7 +33,7 @@ describe("profile request domain", () => {
             vi.doMock(module, () => { throw new Error(`domain imported ${module}`); });
         }
         vi.resetModules();
-        const domain = await import("../../domain/profile-request.js");
+        const domain = await import("../../home/domain/profile-request.js");
         expect(domain.normalizeProfile("work")).toBe("work");
         expect(domain.normalizeProfile("default")).toBeUndefined();
     });

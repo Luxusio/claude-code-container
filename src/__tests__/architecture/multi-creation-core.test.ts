@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createMultiWorkspaceCreation } from "../../application/workspace/multi-creation.js";
-import type { MultiCreationPorts, MultiCreationRequest } from "../../ports/workspace/multi-creation.js";
-import type { WorkspaceEntry } from "../../domain/workspace/source-entry.js";
+import { createMultiWorkspaceCreation } from "../../workspace/application/multi-creation.js";
+import type { MultiCreationPorts, MultiCreationRequest } from "../../workspace/ports/multi-creation.js";
+import type { WorkspaceEntry } from "../../workspace/domain/source-entry.js";
 
 const request: MultiCreationRequest = Object.freeze({ repositoryPath: "source", destinationPath: "workspace", branch: "topic" });
 const names = ["observeBranch", "prepareAddition", "addPrepared", "compensateFailedAddition", "scanSource", "destinationPath", "ensureWorkspaceParent", "createWorkspaceExclusive", "captureWorkspaceIdentity", "requireRegistration", "pathExists", "worktreeMatches", "removeRegisteredWorktree", "rollbackCreatedBranch", "assertWorkspaceIdentity", "workspaceEntryCount", "quarantineWorkspace", "copyEntry", "captureCopiedIdentity", "quarantineCopiedEntry"] as const;

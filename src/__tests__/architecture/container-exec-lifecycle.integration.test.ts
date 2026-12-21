@@ -5,15 +5,15 @@ import {join} from "node:path";
 import {expect, it} from "vitest";
 import {deviceLabTestHomeEnvironment} from "../helpers/device-lab-test-environment.js";
 
-const compositionUrl = new URL("../../../dist/composition/container-exec.js", import.meta.url).href;
+const compositionUrl = new URL("../../../dist/container/composition/container-exec.js", import.meta.url).href;
 const sessionUrl = new URL("../../../dist/session.js", import.meta.url).href;
 const sessionLockLivenessUrl = new URL("../../../dist/session-lock-liveness.js", import.meta.url).href;
 const dockerUrl = new URL("../../../dist/docker.js", import.meta.url).href;
-const applicationUrl = new URL("../../../dist/application/container-exec.js", import.meta.url).href;
-const cleanupApplicationUrl = new URL("../../../dist/application/session-cleanup.js", import.meta.url).href;
+const applicationUrl = new URL("../../../dist/container/application/container-exec.js", import.meta.url).href;
+const cleanupApplicationUrl = new URL("../../../dist/session/application/session-cleanup.js", import.meta.url).href;
 const runtimeUrl = new URL("../../../dist/container-runtime.js", import.meta.url).href;
-const invocationPortUrl = new URL("../../../dist/ports/container-runtime-invocation.js", import.meta.url).href;
-const bindAuthorityUrl = new URL("../../../dist/adapters/runtime-bind-authority.js", import.meta.url).href;
+const invocationPortUrl = new URL("../../../dist/runtime/ports/container-runtime-invocation.js", import.meta.url).href;
+const bindAuthorityUrl = new URL("../../../dist/runtime/adapters/runtime-bind-authority.js", import.meta.url).href;
 
 it.each(["sole", "live-peer", "unknown-peer"] as const)("emitted missing-mount repair respects %s claims and preserves real Git work and scratch", async scenario => {
     const root = mkdtempSync(join(tmpdir(), "ccc-running-mount-repair-"));
@@ -61,7 +61,7 @@ runtime._setRuntimeInvocationForTest({version:1,runtime:'docker',executable,
  transport:{kind:'docker',host:'unix:///fixture/running-mount-repair.sock',configDirectory:join(root,'config'),
  tls:{enabled:false,verify:false,caFile:null,certFile:null,keyFile:null}},
  selectors:Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key=>[key,null]))});
-const {createNativeContainerExistingLifecycle}=await import(new URL('./composition/container-existing-lifecycle.js',${JSON.stringify(sessionUrl)}));
+const {createNativeContainerExistingLifecycle}=await import(new URL('./container/composition/container-existing-lifecycle.js',${JSON.stringify(sessionUrl)}));
 const {containerExecReplacementBlockReason}=await import(${JSON.stringify(applicationUrl)});
 const noop=()=>{},reason='missing mount /project/catchy-secrets/duribun-mockup/.git';
 const lifecycle=createNativeContainerExistingLifecycle({
@@ -421,12 +421,12 @@ const preparedHome=prepareRuntimeBindHome(join(root,'.ccc')); withRuntimeBindGua
 const session=await import(${JSON.stringify(sessionUrl)});
 const docker=await import(${JSON.stringify(dockerUrl)});
 const {createContainerExec}=await import(${JSON.stringify(applicationUrl)});
-const {createContainerExistingLifecycle}=await import(new URL('./application/container-existing-lifecycle.js',${JSON.stringify(sessionUrl)}));
+const {createContainerExistingLifecycle}=await import(new URL('./container/application/container-existing-lifecycle.js',${JSON.stringify(sessionUrl)}));
 const {createNativeContainerExecPorts}=await import(${JSON.stringify(compositionUrl)});
 const {getProjectId}=await import(new URL('./utils.js',${JSON.stringify(sessionUrl)}));
-const {captureNativeSessionOwnership}=await import(new URL('./adapters/session-ownership.js',${JSON.stringify(sessionUrl)}));
-const {createNativeSessionClaimObservationStore}=await import(new URL('./adapters/session-claim-observation.js',${JSON.stringify(sessionUrl)}));
-const {encodeSessionClaim}=await import(new URL('./domain/session-claims.js',${JSON.stringify(sessionUrl)}));
+const {captureNativeSessionOwnership}=await import(new URL('./session/adapters/session-ownership.js',${JSON.stringify(sessionUrl)}));
+const {createNativeSessionClaimObservationStore}=await import(new URL('./session/adapters/session-claim-observation.js',${JSON.stringify(sessionUrl)}));
+const {encodeSessionClaim}=await import(new URL('./session/domain/session-claims.js',${JSON.stringify(sessionUrl)}));
 const {sessionLockLiveness}=await import(${JSON.stringify(sessionLockLivenessUrl)});
 projectId=getProjectId(project);
 const store=createNativeSessionClaimObservationStore();

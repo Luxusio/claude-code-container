@@ -1,11 +1,11 @@
-import { createDeviceAdminDelete } from "./application/device-admin-delete.js";
-import type { DeviceAdminDeletePorts } from "./ports/device-admin-delete.js";
-import { createDeviceAdminDiagnostics } from "./application/device-admin-diagnostics.js";
-import { createDeviceAdminSetup } from "./application/device-admin-setup.js";
-import type { DiagnosticProbe, DiagnosticRow, HyperVReadiness } from "./domain/device-admin-diagnostics.js";
-import type { DeviceAdminDiagnosticsPorts } from "./ports/device-admin-diagnostics.js";
-import type { SetupObservation, SetupResult } from "./domain/device-admin-setup.js";
-import type { DeviceAdminSetupPorts } from "./ports/device-admin-setup.js";
+import { createDeviceAdminDelete } from "./device-admin/application/device-admin-delete.js";
+import type { DeviceAdminDeletePorts } from "./device-admin/ports/device-admin-delete.js";
+import { createDeviceAdminDiagnostics } from "./device-admin/application/device-admin-diagnostics.js";
+import { createDeviceAdminSetup } from "./device-admin/application/device-admin-setup.js";
+import type { DiagnosticProbe, DiagnosticRow, HyperVReadiness } from "./device-admin/domain/device-admin-diagnostics.js";
+import type { DeviceAdminDiagnosticsPorts } from "./device-admin/ports/device-admin-diagnostics.js";
+import type { SetupObservation, SetupResult } from "./device-admin/domain/device-admin-setup.js";
+import type { DeviceAdminSetupPorts } from "./device-admin/ports/device-admin-setup.js";
 export type SmokeResult = { backend: string; status: "PASS" | "SKIP" | "FAIL"; detail: string; commands?: CommandResult[] };
 export type SmokeMode = "prerequisite" | "real-provider";
 export type SmokeOptions = { mode?: SmokeMode };
@@ -39,12 +39,12 @@ export type DeviceLabWiringDiagnostic = {
 };
 
 export type HyperVSetupHostResult = { ok: boolean; text: string };
-import { createDeviceAdminAllProjectCleanup } from "./application/device-admin-cleanup.js";
-import type { CleanupAllProjectsResult } from "./domain/device-admin-cleanup.js";
-import { createDeviceAdminPrune } from "./application/device-admin-prune.js";
-import { admitDeviceAdminInventoryCommand } from "./domain/device-admin-inventory.js";
-import { createDeviceAdminInventory } from "./application/device-admin-inventory.js";
-import type { DeviceAdminOwnerSnapshot } from "./ports/device-admin-inventory.js";
+import { createDeviceAdminAllProjectCleanup } from "./device-admin/application/device-admin-cleanup.js";
+import type { CleanupAllProjectsResult } from "./device-admin/domain/device-admin-cleanup.js";
+import { createDeviceAdminPrune } from "./device-admin/application/device-admin-prune.js";
+import { admitDeviceAdminInventoryCommand } from "./device-admin/domain/device-admin-inventory.js";
+import { createDeviceAdminInventory } from "./device-admin/application/device-admin-inventory.js";
+import type { DeviceAdminOwnerSnapshot } from "./device-admin/ports/device-admin-inventory.js";
 import {
     DEVICE_BACKENDS,
     deviceAdminCleanupNativePorts,

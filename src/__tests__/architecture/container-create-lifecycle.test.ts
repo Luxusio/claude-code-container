@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createContainerCreateLifecycle } from "../../application/container-create-lifecycle.js";
-import type { ContainerCreateLifecyclePorts, ContainerCreateResult, CreatedContainerMountVerification } from "../../ports/container-create-lifecycle.js";
+import { createContainerCreateLifecycle } from "../../container/application/container-create-lifecycle.js";
+import type { ContainerCreateLifecyclePorts, ContainerCreateResult, CreatedContainerMountVerification } from "../../container/ports/container-create-lifecycle.js";
 
 // The semantic port supplies a qualified identity; its native parser has a
 // separate facade owner. Core fixtures do not repeat that parser's policy.

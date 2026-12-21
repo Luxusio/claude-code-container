@@ -3,7 +3,7 @@ import {
     createDefaultToolCatalog, findToolByName, findDefaultTool,
     getAllCredentialMounts, getNpmTools,
     type ToolDefinition as DomainTool, type CredentialMount as DomainMount,
-} from "../../domain/tool-registry.js";
+} from "../../tooling/domain/tool-registry.js";
 import {
     getToolByName, getDefaultTool, getAllTools,
     getAllCredentialMounts as publicMounts, getNpmTools as publicNpm,

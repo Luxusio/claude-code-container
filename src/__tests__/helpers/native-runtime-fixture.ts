@@ -1,8 +1,8 @@
 import { expect } from "vitest";
 import type { SpawnSyncOptions } from "node:child_process";
-import type { RuntimeInfo } from "../../domain/runtime-capabilities.js";
-import type { RuntimeName } from "../../domain/container-runtime.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation } from "../../ports/container-runtime-invocation.js";
+import type { RuntimeInfo } from "../../runtime/domain/runtime-capabilities.js";
+import type { RuntimeName } from "../../runtime/domain/container-runtime.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
 
 /** Synthetic native authority for owners which already replace the process leaf. */
 export function nativeRuntimeInvocationFixture(runtime: RuntimeName = "docker"): NativeRuntimeInvocation {

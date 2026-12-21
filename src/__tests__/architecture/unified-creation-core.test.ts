@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createUnifiedWorkspaceCreation } from "../../application/workspace/unified-creation.js";
-import type { UnifiedCreationPorts, UnifiedCreationRequest } from "../../ports/workspace/unified-creation.js";
-import type { WorktreeAdditionRequest } from "../../ports/workspace/worktree-addition.js";
-import type { WorktreeRepoResult } from "../../domain/workspace/creation-result.js";
+import { createUnifiedWorkspaceCreation } from "../../workspace/application/unified-creation.js";
+import type { UnifiedCreationPorts, UnifiedCreationRequest } from "../../workspace/ports/unified-creation.js";
+import type { WorktreeAdditionRequest } from "../../workspace/ports/worktree-addition.js";
+import type { WorktreeRepoResult } from "../../workspace/domain/creation-result.js";
 
 const request: UnifiedCreationRequest = Object.freeze({ repositoryPath: "source", destinationPath: "destination", branch: "topic" });
 const names = ["observeBranch", "prepareAddition", "addPrepared", "compensateFailedAddition", "requireRootRegistration", "sourceWorkspaceName", "repairNestedWorktrees", "rootWorktreeMatches", "removeRegisteredRoot", "rollbackCreatedRootBranch"] as const;

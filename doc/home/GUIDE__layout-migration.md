@@ -4,11 +4,11 @@
 options and result types are reexported from `src/home-layout.ts`; the deprecated
 clipboard retirement callback remains accepted and unused. The facade resolves
 the home first, captures the warning callback, and binds native effects to
-`createHomeLayoutMigration` in `src/application/home-layout-migration.ts`.
+`createHomeLayoutMigration` in `src/home/application/home-layout-migration.ts`.
 
 The application owns pending-work decisions, the reserved default profile suffix,
 clipboard preflight, move order, conflict reporting, remote JSON parsing and
-merge precedence. `src/ports/home-layout-migration.ts` defines synchronous semantic
+merge precedence. `src/home/ports/home-layout-migration.ts` defines synchronous semantic
 observations and effects. Startup receipts are opaque to the application and are
 released unchanged in acquisition order. Native filesystem paths, identity
 checks, lock acquisition and config publication stay in the facade.

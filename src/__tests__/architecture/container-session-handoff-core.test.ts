@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createContainerSessionHandoff } from "../../application/container-session-handoff.js";
-import type { ExistingContainerIdentity } from "../../ports/container-existing-lifecycle.js";
-import type { ContainerSessionHandoffPorts } from "../../ports/container-session-handoff.js";
+import { createContainerSessionHandoff } from "../../container/application/container-session-handoff.js";
+import type { ExistingContainerIdentity } from "../../container/ports/container-existing-lifecycle.js";
+import type { ContainerSessionHandoffPorts } from "../../container/ports/container-session-handoff.js";
 
 const id = "a".repeat(64);
 const refusal = "Container identity changed before session handoff; refusing to join.";

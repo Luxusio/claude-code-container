@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createProfileCatalog, validateProfileName } from "../../application/profile-catalog.js";
-import type { ProfileCatalogPorts, ProfileSettings } from "../../ports/profile-catalog.js";
+import { createProfileCatalog, validateProfileName } from "../../home/application/profile-catalog.js";
+import type { ProfileCatalogPorts, ProfileSettings } from "../../home/ports/profile-catalog.js";
 
 const defaultName = "injected-default";
 const portNames = ["listProfileDirectoryNames", "profileEntryExists", "writeProfile", "removeProfileDirectory", "hasBuiltinProfile", "readBuiltinSettings"] as const;

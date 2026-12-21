@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createVersionFileScanner } from "../../application/tooling/version-file-scanning.js";
-import type { VersionScanEntry, VersionFileScanningPorts, VersionFileScanRequest } from "../../ports/tooling/version-file-scanning.js";
+import { createVersionFileScanner } from "../../tooling/application/version-file-scanning.js";
+import type { VersionScanEntry, VersionFileScanningPorts, VersionFileScanRequest } from "../../tooling/ports/version-file-scanning.js";
 import { matchesPattern, scanVersionFiles, extractVersionHints, formatScannedFiles, formatVersionHints, type VersionHint } from "../../scanner.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 function contracts(ports: VersionFileScanningPorts, request: VersionFileScanRequest, entry: VersionScanEntry) {

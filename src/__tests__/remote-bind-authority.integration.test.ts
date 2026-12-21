@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
     remoteContainerStartScript, remoteRuntimeBindAuthorityShell, remoteLifecycleShell,
-} from "../adapters/remote-shell.js";
+} from "../remote/adapters/remote-shell.js";
 import {
     prepareRuntimeBindHome, readRuntimeBindAuthority, withRuntimeBindGuard,
-} from "../adapters/runtime-bind-authority.js";
+} from "../runtime/adapters/runtime-bind-authority.js";
 import {
     remoteRefreshSessionShell, remoteSessionReservationShell, remoteStopShell, shellEscapeArg,
 } from "../remote.js";

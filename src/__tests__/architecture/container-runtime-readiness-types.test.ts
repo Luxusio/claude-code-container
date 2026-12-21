@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createContainerRuntimeReadiness } from "../../application/container-runtime-readiness.js";
+import { createContainerRuntimeReadiness } from "../../runtime/application/container-runtime-readiness.js";
 import type { RuntimeInfo } from "../../container-runtime.js";
 import { ensureDockerRunning } from "../../docker.js";
-import type { ContainerRuntimeReadinessPorts, ContainerRuntimeReadinessResult, ContainerRuntimeRepairCategory } from "../../ports/container-runtime-readiness.js";
+import type { ContainerRuntimeReadinessPorts, ContainerRuntimeReadinessResult, ContainerRuntimeRepairCategory } from "../../runtime/ports/container-runtime-readiness.js";
 
 // Uncalled consumers enforce synchronous observations and semantic result narrowing.
 function compileContracts(ports: ContainerRuntimeReadinessPorts, nativeInfo: RuntimeInfo) {

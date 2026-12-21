@@ -15,12 +15,12 @@ vi.mock("http", () => ({ request: () => { throw new Error("No actual network"); 
 vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: (path: string) => {
     if (path.endsWith(".js")) return "fixture-policy"; if (path === "/proc/version") return "fixture linux"; throw new Error("No native read");
 }, existsSync: () => false, mkdirSync: () => { throw new Error("No native mkdir"); }, copyFileSync: () => { throw new Error("No native copy"); } }));
-vi.mock("./../../application/clipboard/snapshot.js", async actual => {
-    const mod = await actual<typeof import("../../application/clipboard/snapshot.js")>();
+vi.mock("../../clipboard/application/snapshot.js", async actual => {
+    const mod = await actual<typeof import("../../clipboard/application/snapshot.js")>();
     return { ...mod, createClipboardSnapshotReader: (...args: Parameters<typeof mod.createClipboardSnapshotReader>) => { native.snapshotState = args[1]; return mod.createClipboardSnapshotReader(...args); } };
 });
-vi.mock("./../../application/clipboard/text-write.js", async actual => {
-    const mod = await actual<typeof import("../../application/clipboard/text-write.js")>();
+vi.mock("../../clipboard/application/text-write.js", async actual => {
+    const mod = await actual<typeof import("../../clipboard/application/text-write.js")>();
     return { ...mod, createClipboardTextWriter: (...args: Parameters<typeof mod.createClipboardTextWriter>) => { native.writeState = args[1]; return mod.createClipboardTextWriter(...args); } };
 });
 

@@ -1,6 +1,6 @@
-import { createDeviceAdminDelete, createDeviceAdminPhysicalTransition } from "../../application/device-admin-delete.js";
-import type { CleanupBackend, CleanupRecord } from "../../domain/device-admin-cleanup.js";
-import type { DeviceAdminDeletePorts, DeviceAdminPhysicalTransitionPorts, DeviceAdminLeaseScope } from "../../ports/device-admin-delete.js";
+import { createDeviceAdminDelete, createDeviceAdminPhysicalTransition } from "../../device-admin/application/device-admin-delete.js";
+import type { CleanupBackend, CleanupRecord } from "../../device-admin/domain/device-admin-cleanup.js";
+import type { DeviceAdminDeletePorts, DeviceAdminPhysicalTransitionPorts, DeviceAdminLeaseScope } from "../../device-admin/ports/device-admin-delete.js";
 
 function consumedAdminDeleteCapabilities<Backend extends CleanupBackend, Evidence>(
     ports: DeviceAdminDeletePorts<Backend, Evidence>,

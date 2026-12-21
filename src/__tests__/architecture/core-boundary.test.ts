@@ -8,6 +8,7 @@ const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const boundaries: CoreBoundary[] = [
     { root: join(repository, "packages/device-lab/providers"), language: "mjs" },
     { root: join(repository, "src"), language: "ts" },
+    { root: join(repository, "packages/device-lab/src/device-lab/broker/launch"), language: "ts" },
     { root: join(repository, "packages/device-lab/src/device-lab"), language: "ts" },
     { root: join(repository, "device-lab-mcp/src"), language: "mjs", providerRoot: join(repository, "packages/device-lab/providers") },
     { root: join(repository, "scripts/install"), language: "mjs", flat: true },
@@ -27,6 +28,8 @@ describe("core layer dependency graph", () => {
         for (const boundary of boundaries) {
             const files = boundary.flat
                 ? ["domain.mjs", "ports.d.mts", "application.mjs"].map(file => join(boundary.root, file))
+                : boundary.root === join(repository, "src")
+                    ? filesUnder(boundary.root, [".ts"]).filter(file => /^(?!__tests__)[^/]+\/(domain|ports|application)\//.test(file.slice(boundary.root.length + 1).replaceAll("\\", "/")))
                 : ["domain", "ports", "application"].flatMap(layer => filesUnder(join(boundary.root, layer), boundary.language === "mjs" ? [".mjs", ".d.mts"] : [".ts"]));
             expect(files.length, boundary.root).toBeGreaterThan(0);
             for (const file of files) {

@@ -4,11 +4,11 @@ import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 
 const native = vi.hoisted(() => ({
-    bindGuard: Object.freeze({ get root() { return resolve("/fixture/home/.ccc"); } }) as import("../../ports/runtime-bind-authority.js").RuntimeBindGuard,
-    creationTicket: Object.freeze({}) as import("../../ports/runtime-bind-authority.js").RuntimeBindCreationTicket,
+    bindGuard: Object.freeze({ get root() { return resolve("/fixture/home/.ccc"); } }) as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard,
+    creationTicket: Object.freeze({}) as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindCreationTicket,
     authorityEvents: [] as string[],
     authorityHeld: false,
-    retainedAuthority: undefined as import("../../ports/runtime-bind-authority.js").RuntimeBindAuthorityFacts | undefined,
+    retainedAuthority: undefined as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindAuthorityFacts | undefined,
     spawn: vi.fn(), runtime: vi.fn(), remote: vi.fn(), family: vi.fn(),
     handoffBoundary: vi.fn<(operation: () => string) => string>(),
     exists: vi.fn(), stat: vi.fn(), lstat: vi.fn(), read: vi.fn(), write: vi.fn(),
@@ -16,10 +16,10 @@ const native = vi.hoisted(() => ({
 }));
 // These facade owners fabricate host metadata. Keep authority at an explicit
 // typed native boundary; real private-file guard qualification has native owners.
-vi.mock("../../adapters/runtime-bind-authority.js", async original => {
-    const actual = await original<typeof import("../../adapters/runtime-bind-authority.js")>();
-    const { validateNativeRuntimeInvocation } = await import("../../adapters/container-runtime-invocation.js");
-    const snapshot = (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
+vi.mock("../../runtime/adapters/runtime-bind-authority.js", async original => {
+    const actual = await original<typeof import("../../runtime/adapters/runtime-bind-authority.js")>();
+    const { validateNativeRuntimeInvocation } = await import("../../runtime/adapters/container-runtime-invocation.js");
+    const snapshot = (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../runtime/ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
         expect(native.authorityHeld).toBe(true);
         expect(guard).toBe(native.bindGuard);
         expect(validateNativeRuntimeInvocation(invocation).executable).toBe("/fixture/runtime/docker");
@@ -28,23 +28,23 @@ vi.mock("../../adapters/runtime-bind-authority.js", async original => {
     };
     return {
         ...actual,
-        withRuntimeBindGuard: <T>(root: string | import("../../ports/runtime-bind-authority.js").RuntimeBindHomePreparation, operation: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard) => T) => {
+        withRuntimeBindGuard: <T>(root: string | import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindHomePreparation, operation: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard) => T) => {
             expect(typeof root === "string" ? root : root.root).toBe(native.bindGuard.root);
             expect(native.authorityHeld).toBe(false);
             native.authorityHeld = true;
             try { return operation(native.bindGuard); } finally { native.authorityHeld = false; }
         },
-        recordRuntimeBindAuthority: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
+        recordRuntimeBindAuthority: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../runtime/ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
             const recorded = snapshot(guard, invocation);
             native.authorityEvents.push("record");
             return recorded;
         },
-        beginRuntimeBindCreation: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
+        beginRuntimeBindCreation: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, invocation: import("../../runtime/ports/container-runtime-invocation.js").NativeRuntimeInvocation) => {
             snapshot(guard, invocation);
             native.authorityEvents.push("begin");
             return native.creationTicket;
         },
-        settleRuntimeBindCreation: (guard: import("../../ports/runtime-bind-authority.js").RuntimeBindGuard, ticket: import("../../ports/runtime-bind-authority.js").RuntimeBindCreationTicket) => {
+        settleRuntimeBindCreation: (guard: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard, ticket: import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindCreationTicket) => {
             expect(native.authorityHeld).toBe(true);
             expect(guard).toBe(native.bindGuard);
             expect(ticket).toBe(native.creationTicket);
@@ -78,8 +78,8 @@ vi.mock("../../container-runtime.js", async original => ({
 }));
 // Arm native failure observations at the handoff boundary while retaining every
 // real application port assertion, identity check and callback invocation.
-vi.mock("../../application/container-session-handoff.js", async original => {
-    const actual = await original<typeof import("../../application/container-session-handoff.js")>();
+vi.mock("../../container/application/container-session-handoff.js", async original => {
+    const actual = await original<typeof import("../../container/application/container-session-handoff.js")>();
     return {
         ...actual,
         createContainerSessionHandoff: (ports: Parameters<typeof actual.createContainerSessionHandoff>[0]) => {

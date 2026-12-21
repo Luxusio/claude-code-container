@@ -1,7 +1,7 @@
 # Codex clipboard image attachment
 
 The public `src/codex-clipboard-image.ts` facade composes one application operation
-from `src/application/tool-session/codex-clipboard-image.ts`. The domain module
+from `src/tooling/application/tool-session/codex-clipboard-image.ts`. The domain module
 owns attachment argument scans, eligibility, prompt, filename, and directory
 segments. Canonical subcommands and value options come from the existing pure
 tool registry, shared with launch and local resume under their individual

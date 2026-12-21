@@ -1,6 +1,6 @@
-import type { ToolDefinition } from "../../domain/tool-registry.js";
-import { createToolPreferences } from "../../application/tool-preferences.js";
-import type { ToolPreferencePorts } from "../../ports/tool-preferences.js";
+import type { ToolDefinition } from "../../tooling/domain/tool-registry.js";
+import { createToolPreferences } from "../../tooling/application/tool-preferences.js";
+import type { ToolPreferencePorts } from "../../tooling/ports/tool-preferences.js";
 import { getDefaultToolPreference, resolveTool, setDefaultToolPreference } from "../../tool-detect.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;

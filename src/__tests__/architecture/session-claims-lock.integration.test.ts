@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { sessionLockOwner } from "../../domain/session-lock.js";
+import { sessionLockOwner } from "../../session/domain/session-lock.js";
 
 // Real plain-Node consumers of the built public facade. The coordinator builds
 // in the private execution copy before this suite; no Docker/VM is started.

@@ -3,11 +3,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSy
 import { tmpdir } from "os";
 import { join } from "path";
 import { clipboardPortBindAdmission, clipboardPortMayHaveBindUsers } from "../clipboard-bind-users.js";
-import { validateNativeRuntimeInvocation } from "../adapters/container-runtime-invocation.js";
-import { beginRuntimeBindCreation, prepareRuntimeBindHome, recordRuntimeBindAuthority, withRuntimeBindGuard } from "../adapters/runtime-bind-authority.js";
-import { NATIVE_RUNTIME_SELECTOR_KEYS } from "../ports/container-runtime-invocation.js";
-import type { NativeRuntimeInvocation } from "../ports/container-runtime-invocation.js";
-import type { RuntimeBindGuard, RuntimeBindHomePreparation } from "../ports/runtime-bind-authority.js";
+import { validateNativeRuntimeInvocation } from "../runtime/adapters/container-runtime-invocation.js";
+import { beginRuntimeBindCreation, prepareRuntimeBindHome, recordRuntimeBindAuthority, withRuntimeBindGuard } from "../runtime/adapters/runtime-bind-authority.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS } from "../runtime/ports/container-runtime-invocation.js";
+import type { NativeRuntimeInvocation } from "../runtime/ports/container-runtime-invocation.js";
+import type { RuntimeBindGuard, RuntimeBindHomePreparation } from "../runtime/ports/runtime-bind-authority.js";
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), current: undefined as NativeRuntimeInvocation | undefined, captureFails: false }));
 vi.mock("../container-runtime.js", () => ({

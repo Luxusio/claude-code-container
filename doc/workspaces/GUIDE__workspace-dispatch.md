@@ -1,6 +1,6 @@
 # Workspace admission and dispatch
 
-`src/application/workspace/dispatch.ts` owns create/remove admission. The public
+`src/workspace/application/dispatch.ts` owns create/remove admission. The public
 functions in `src/worktree.ts` compose native observations and the existing
 unified or multi-repository applications. Creation validates the branch, resolves
 the source and destination, observes/warns about an enclosing repository, then

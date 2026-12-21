@@ -27,7 +27,7 @@ import childProcess from "child_process";
 import filesystem from "fs";
 import { syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "url";
-import { NATIVE_RUNTIME_SELECTOR_KEYS } from "../ports/container-runtime-invocation.js";
+import { NATIVE_RUNTIME_SELECTOR_KEYS } from "../runtime/ports/container-runtime-invocation.js";
 import {
     parseWorktreeArg,
     getWorkspacePath,

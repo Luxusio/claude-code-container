@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { createCodexStateOwnershipMigration } from "../../application/credentials/codex-state-ownership.js";
-import type { CodexStateOwnershipPorts } from "../../ports/credentials/codex-state-ownership.js";
-import type { CodexStateAccount, CodexStatePrincipal, PreviousCodexStateContainer } from "../../domain/credentials/codex-state-ownership.js";
+import { createCodexStateOwnershipMigration } from "../../credentials/application/codex-state-ownership.js";
+import type { CodexStateOwnershipPorts } from "../../credentials/ports/codex-state-ownership.js";
+import type { CodexStateAccount, CodexStatePrincipal, PreviousCodexStateContainer } from "../../credentials/domain/codex-state-ownership.js";
 import type * as Native from "../../codex-state-ownership.js";
 function contracts(ports: CodexStateOwnershipPorts, previous: PreviousCodexStateContainer, principal: CodexStatePrincipal, native: typeof Native,
     publicPrevious: Parameters<typeof Native.prepareCodexStateOwnership>[0]) {

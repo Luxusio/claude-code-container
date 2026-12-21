@@ -37,7 +37,7 @@ vi.mock("../../container-runtime.js", async original => ({
 const { prepareLabStateOwnership } = await import("../../lab-state-ownership.js");
 const runtime = await import("../../container-runtime.js");
 const nativeCalls = () => native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call) as [string, string[], unknown]);
-const application = await import("../../application/container/lab-state-ownership.js");
+const application = await import("../../container/application/lab-state-ownership.js");
 const volume = "ccc-example-lab-state";
 const image = `sha256:${"a".repeat(64)}`;
 const previous = `sha256:${"b".repeat(64)}`;

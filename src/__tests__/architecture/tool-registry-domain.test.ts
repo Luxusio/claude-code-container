@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDefaultToolCatalog, findToolByName, findDefaultTool, getAllCredentialMounts, getNpmTools, isCodexSubcommand, isCodexValueOption, type ToolDefinition } from "../../domain/tool-registry.js";
+import { createDefaultToolCatalog, findToolByName, findDefaultTool, getAllCredentialMounts, getNpmTools, isCodexSubcommand, isCodexValueOption, type ToolDefinition } from "../../tooling/domain/tool-registry.js";
 
 function tool(name: string, installCommand = "other installer"): ToolDefinition {
     return { name, displayName: name, binary: `binary-${name}`, defaultFlags: [],

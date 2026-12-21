@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createUnifiedWorkspaceCreation } from "../../application/workspace/unified-creation.js";
-import type { UnifiedCreationPorts, UnifiedCreationRequest } from "../../ports/workspace/unified-creation.js";
-import type { UnifiedCreationPorts as ApplicationPorts, UnifiedCreationRequest as ApplicationRequest, WorktreeResult as ApplicationResult } from "../../application/workspace/unified-creation.js";
-import type { WorktreeCreationAction, WorktreeRepoResult, WorktreeResult } from "../../domain/workspace/creation-result.js";
-import type { WorktreeAdditionAction, WorktreeAdditionPorts } from "../../ports/workspace/worktree-addition.js";
+import { createUnifiedWorkspaceCreation } from "../../workspace/application/unified-creation.js";
+import type { UnifiedCreationPorts, UnifiedCreationRequest } from "../../workspace/ports/unified-creation.js";
+import type { UnifiedCreationPorts as ApplicationPorts, UnifiedCreationRequest as ApplicationRequest, WorktreeResult as ApplicationResult } from "../../workspace/application/unified-creation.js";
+import type { WorktreeCreationAction, WorktreeRepoResult, WorktreeResult } from "../../workspace/domain/creation-result.js";
+import type { WorktreeAdditionAction, WorktreeAdditionPorts } from "../../workspace/ports/worktree-addition.js";
 import { createWorkspace } from "../../worktree.js";
 import type { WorktreeRepoResult as LegacyRepoResult, WorktreeResult as LegacyResult } from "../../worktree.js";
 

@@ -18,9 +18,9 @@ import * as nativeFs from "fs";
 import { isDeepStrictEqual } from "util";
 import * as sharedState from "@ccc/device-lab/device-lab-shared-state.js";
 import * as ownerState from "@ccc/device-lab/device-lab-owner-state.js";
-import { createDeviceAdminPrune } from "../application/device-admin-prune.js";
-import type { DeviceAdminPrunePorts } from "../ports/device-admin-prune.js";
-import type { DeviceAdminPruneRecord } from "../domain/device-admin-prune.js";
+import { createDeviceAdminPrune } from "../device-admin/application/device-admin-prune.js";
+import type { DeviceAdminPrunePorts } from "../device-admin/ports/device-admin-prune.js";
+import type { DeviceAdminPruneRecord } from "../device-admin/domain/device-admin-prune.js";
 
 // Keep real native leaves spyable; each fault below targets one allocated file.
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>() }));

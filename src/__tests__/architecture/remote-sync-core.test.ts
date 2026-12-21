@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createRemoteSync } from "../../application/remote-sync.js";
-import type { RemoteSyncPorts } from "../../ports/remote-services.js";
-import type { RemoteObservedSync, RemoteSyncBinding, RemoteSyncHandle, RemoteSyncInventory, RemoteCancellation, RemoteFault, RemoteSleep } from "../../domain/remote-services.js";
+import { createRemoteSync } from "../../remote/application/remote-sync.js";
+import type { RemoteSyncPorts } from "../../remote/ports/remote-services.js";
+import type { RemoteObservedSync, RemoteSyncBinding, RemoteSyncHandle, RemoteSyncInventory, RemoteCancellation, RemoteFault, RemoteSleep } from "../../remote/domain/remote-services.js";
 
 const evidence = Symbol("opaque sync diagnostic");
 const binding: RemoteSyncBinding = { localPath: "/resolved/project", user: "user", host: "host", projectId: "project-id", containerId: "exact-id" };

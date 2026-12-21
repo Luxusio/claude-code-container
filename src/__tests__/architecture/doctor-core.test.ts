@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createDoctor } from "../../application/doctor.js";
-import type { DoctorPorts } from "../../ports/doctor.js";
+import { createDoctor } from "../../doctor/application/doctor.js";
+import type { DoctorPorts } from "../../doctor/ports/doctor.js";
 
 const request = { projectId: "project", containerName: "container" };
 const info = { runtime: "docker", version: "fallback", flavor: "native" };

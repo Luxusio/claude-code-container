@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWorktreeAddition } from "../../application/workspace/worktree-addition.js";
-import type { WorktreeAdditionObservation, WorktreeAdditionPorts, WorktreeAdditionRequest } from "../../ports/workspace/worktree-addition.js";
+import { createWorktreeAddition } from "../../workspace/application/worktree-addition.js";
+import type { WorktreeAdditionObservation, WorktreeAdditionPorts, WorktreeAdditionRequest } from "../../workspace/ports/worktree-addition.js";
 
 const request: WorktreeAdditionRequest = { repositoryPath: "/repo", destinationPath: "/destination", branch: "feature/raw", failureContext: { kind: "unified" } };
 const prepared = Object.freeze({ opaque: Symbol("prepared") });

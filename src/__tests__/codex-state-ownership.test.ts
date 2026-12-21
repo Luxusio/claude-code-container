@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tmpdir } from "os";
 import { join } from "path";
-import type { RuntimeBindGuard } from "../ports/runtime-bind-authority.js";
+import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), lstat: vi.fn(), realpath: vi.fn(),
     guard: Object.freeze({root: "/home/test/.ccc"}), acquire: vi.fn(), record: vi.fn(), begin: vi.fn(), settle: vi.fn(),
@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ spawn: vi.fn(), lstat: vi.fn(), realpath: vi.f
 vi.mock("child_process", () => ({ spawnSync: mocks.spawn }));
 vi.mock("fs", async original => ({...await original<typeof import("fs")>(), lstatSync: mocks.lstat, realpathSync: mocks.realpath}));
 vi.mock("../home-layout.js", () => ({cccHome: () => "/home/test/.ccc"}));
-vi.mock("../adapters/runtime-bind-authority.js", () => ({
+vi.mock("../runtime/adapters/runtime-bind-authority.js", () => ({
     withRuntimeBindGuard: (root: string, operation: (guard: unknown) => unknown, options: unknown) => {
         mocks.acquire(root, options);
         return operation(mocks.guard);
@@ -20,8 +20,8 @@ vi.mock("../adapters/runtime-bind-authority.js", () => ({
 }));
 vi.mock("../utils.js", () => ({ getCodexDir: (profile?: string) => profile ? `/home/test/.ccc/profiles/${profile}/codex` : "/home/test/.ccc/codex" }));
 vi.mock("../container-runtime.js", async () => {
-    const { validateNativeRuntimeInvocation } = await import("../adapters/container-runtime-invocation.js");
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { validateNativeRuntimeInvocation } = await import("../runtime/adapters/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     const invocation = validateNativeRuntimeInvocation({
         version: 1, runtime: "docker", executable: "/fixture/runtime/docker",
         transport: { kind: "docker", host: "unix:///fixture/engine.sock", configDirectory: "/fixture/config",

@@ -67,7 +67,7 @@ URI parsing and MIME decoding. Cache, coherence, generation replay and image
 file selection execute in application.
 Do not expose a whole old read/cache/write/ensure/retire flow as a port.
 
-The orphan-session grace rule lives in `src/domain/clipboard/server-lifecycle.ts`.
+The orphan-session grace rule lives in `src/clipboard/domain/server-lifecycle.ts`.
 `clipboardServerOrphanWatchdogState` starts the 15-second grace on the first
 empty-session observation, authorizes shutdown at the boundary, and clears
 the grace when an active session is observed. The native facade re-exports

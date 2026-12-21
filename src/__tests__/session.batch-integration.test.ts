@@ -35,13 +35,13 @@ vi.mock("fs", async () => {
         }), unlinkSync: vi.fn() };
 });
 
-vi.mock("../adapters/session-ownership.js", async importOriginal => {
-    const actual = await importOriginal<typeof import("../adapters/session-ownership.js")>();
+vi.mock("../session/adapters/session-ownership.js", async importOriginal => {
+    const actual = await importOriginal<typeof import("../session/adapters/session-ownership.js")>();
     return { ...actual, captureNativeSessionOwnership: vi.fn(), removeCapturedNativeSessionOwnership: vi.fn() };
 });
 
 const { existsSync, readdirSync, unlinkSync } = await import("fs");
-const { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } = await import("../adapters/session-ownership.js");
+const { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } = await import("../session/adapters/session-ownership.js");
 const { getActiveSessionsForContainer } = await import("../session.js");
 const claimNames = ["proj-abc--one.lock", "proj-abc--two.lock", "proj-abc--three.lock"];
 

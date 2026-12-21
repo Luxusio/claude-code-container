@@ -1,7 +1,7 @@
 import {describe, expect, it} from "vitest";
-import {createClipboardServerLifecycle} from "../../application/clipboard/server-lifecycle.js";
-import type {ClipboardHealthResult, ClipboardPortRecord, ClipboardUpgradeDeferral} from "../../domain/clipboard/server-lifecycle.js";
-import type {ClipboardServerLifecyclePorts} from "../../ports/clipboard/server-lifecycle.js";
+import {createClipboardServerLifecycle} from "../../clipboard/application/server-lifecycle.js";
+import type {ClipboardHealthResult, ClipboardPortRecord, ClipboardUpgradeDeferral} from "../../clipboard/domain/server-lifecycle.js";
+import type {ClipboardServerLifecyclePorts} from "../../clipboard/ports/server-lifecycle.js";
 
 function fixture(generation?: string) {
     const deferrals: ClipboardUpgradeDeferral[] = [];

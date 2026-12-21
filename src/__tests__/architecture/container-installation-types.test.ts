@@ -1,5 +1,5 @@
-import { createContainerToolInstallation } from "../../application/tooling/container-installation.js";
-import type { BubblewrapSession, ContainerToolInstallationPorts } from "../../ports/tooling/container-installation.js";
+import { createContainerToolInstallation } from "../../tooling/application/container-installation.js";
+import type { BubblewrapSession, ContainerToolInstallationPorts } from "../../tooling/ports/container-installation.js";
 import type * as Native from "../../container-setup.js";
 
 function contracts(ports: ContainerToolInstallationPorts<symbol, symbol>, session: BubblewrapSession<symbol>, native: typeof Native) {

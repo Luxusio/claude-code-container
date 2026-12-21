@@ -1,6 +1,6 @@
 // Checked by the normal strict architecture compiler; never invoked.
-import { createWorkspaceContentRepairAdmission } from "../../application/workspace/content-repair-admission.js";
-import type { WorkspaceContentRepairAdmissionPorts, WorkspaceContentRepairConflict } from "../../ports/workspace/content-repair-admission.js";
+import { createWorkspaceContentRepairAdmission } from "../../workspace/application/content-repair-admission.js";
+import type { WorkspaceContentRepairAdmissionPorts, WorkspaceContentRepairConflict } from "../../workspace/ports/content-repair-admission.js";
 
 function contracts(ports: WorkspaceContentRepairAdmissionPorts) {
     const operation: (cwd: string, wsPath: string, name: string, branch: string) => Promise<void> = createWorkspaceContentRepairAdmission(ports);

@@ -1,6 +1,6 @@
 // Checked by the normal strict architecture compiler; never invoked.
-import { createLabRunnerDiagnostics } from "../../application/lab-runner-diagnostics.js";
-import type { LabRunnerConfigObservation, LabRunnerConfigurationSnapshot, ContainerVmContractSnapshot } from "../../domain/lab-runner-diagnostics.js";
+import { createLabRunnerDiagnostics } from "../../device-admin/application/lab-runner-diagnostics.js";
+import type { LabRunnerConfigObservation, LabRunnerConfigurationSnapshot, ContainerVmContractSnapshot } from "../../device-admin/domain/lab-runner-diagnostics.js";
 import type { buildContainerVmRunConfig, buildLabRunnerRunConfig } from "../../docker.js";
 import type { LabRunnerSnapshot, labRunnerSnapshot, formatLabRunnerStatus, formatLabRunnerSmoke, labsCli } from "../../lab-runner-admin.js";
 

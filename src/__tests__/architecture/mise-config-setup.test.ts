@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
-import {createMiseConfigSetup} from "../../application/tooling/mise-config.js";
-import type {MiseConfigSetupPorts} from "../../ports/tooling/mise-config.js";
+import {createMiseConfigSetup} from "../../tooling/application/mise-config.js";
+import type {MiseConfigSetupPorts} from "../../tooling/ports/mise-config.js";
 
 const project = "/project";
 const primary = "/project/mise.toml", alternate = "/project/.mise.toml", marker = "/private/project-skip";

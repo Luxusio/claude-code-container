@@ -3,8 +3,8 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RootWorkspaceRepairPorts } from "../../ports/workspace/repair-root.js";
-import type { WorkspaceRepairAuthority } from "../../domain/workspace/repair-authority.js";
+import type { RootWorkspaceRepairPorts } from "../../workspace/ports/repair-root.js";
+import type { WorkspaceRepairAuthority } from "../../workspace/domain/repair-authority.js";
 
 const injection = vi.hoisted(() => ({
     captured: undefined as undefined | ((path: string) => void),
@@ -31,8 +31,8 @@ vi.mock("child_process", async () => {
             : result;
     }) as typeof actual.spawnSync };
 });
-vi.mock("../../application/workspace/repair-root.js", async () => {
-    const actual = await vi.importActual<typeof import("../../application/workspace/repair-root.js")>("../../application/workspace/repair-root.js");
+vi.mock("../../workspace/application/repair-root.js", async () => {
+    const actual = await vi.importActual<typeof import("../../workspace/application/repair-root.js")>("../../workspace/application/repair-root.js");
     const wrapped: typeof actual.createRootWorkspaceRepair = ports => actual.createRootWorkspaceRepair({
         ...ports,
         captureMetadata(path) {
@@ -61,7 +61,7 @@ vi.mock("../../application/workspace/repair-root.js", async () => {
     });
     return { ...actual, createRootWorkspaceRepair: wrapped };
 });
-import { createRootWorkspaceRepair } from "../../application/workspace/repair-root.js";
+import { createRootWorkspaceRepair } from "../../workspace/application/repair-root.js";
 import { createWorkspace, isValidWorktree, repairWorkspaceRootOwnership } from "../../worktree.js";
 
 function git(repository: string, ...args: string[]): string {

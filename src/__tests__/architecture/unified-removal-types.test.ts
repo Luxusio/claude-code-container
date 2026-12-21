@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createUnifiedWorkspaceRemoval } from "../../application/workspace/unified-removal.js";
-import type { UnifiedRemovalPorts, UnifiedRemovalRequest, RemovalStatus, RootStatusTarget } from "../../ports/workspace/unified-removal.js";
-import type { RemoveResult } from "../../domain/workspace/removal-result.js";
+import { createUnifiedWorkspaceRemoval } from "../../workspace/application/unified-removal.js";
+import type { UnifiedRemovalPorts, UnifiedRemovalRequest, RemovalStatus, RootStatusTarget } from "../../workspace/ports/unified-removal.js";
+import type { RemoveResult } from "../../workspace/domain/removal-result.js";
 import type { RemoveResult as LegacyResult } from "../../worktree.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type RequiredKeys<T> = {

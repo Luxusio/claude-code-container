@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { SpawnSyncReturns } from "child_process";
-import { createCodexHarness } from "../../application/codex-harness.js";
-import { createNativeCodexHarnessPorts } from "../../adapters/codex-harness.js";
+import { createCodexHarness } from "../../codex/application/codex-harness.js";
+import { createNativeCodexHarnessPorts } from "../../codex/adapters/codex-harness.js";
 import { CODEX_HARNESS_BOOTSTRAP, ensureCodexHarness } from "../../codex-harness.js";
-import type { CodexHarnessPorts } from "../../ports/codex-harness.js";
-import type { CodexHarnessObservation } from "../../domain/codex-harness.js";
+import type { CodexHarnessPorts } from "../../codex/ports/codex-harness.js";
+import type { CodexHarnessObservation } from "../../codex/domain/codex-harness.js";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 function contracts(ports: CodexHarnessPorts, native: SpawnSyncReturns<string>, observation: CodexHarnessObservation) {
     const completed: CodexHarnessObservation = {kind: "completed", output: "installed"};

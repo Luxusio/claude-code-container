@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createWorkspaceContentRepairAdmission } from "../../application/workspace/content-repair-admission.js";
-import type { WorkspaceContentRepairAdmissionPorts, WorkspaceContentRepairReport } from "../../ports/workspace/content-repair-admission.js";
+import { createWorkspaceContentRepairAdmission } from "../../workspace/application/content-repair-admission.js";
+import type { WorkspaceContentRepairAdmissionPorts, WorkspaceContentRepairReport } from "../../workspace/ports/content-repair-admission.js";
 import { setAsideConflictingContent, WorktreeContentConflictError } from "../../worktree.js";
 
 const directories: string[] = [];

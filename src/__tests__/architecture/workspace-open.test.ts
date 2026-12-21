@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceOpen } from "../../application/workspace/open.js";
-import type { WorkspaceOpenPorts } from "../../ports/workspace/open.js";
-import type { WorkspaceRegistrationRepair, WorkspaceOpenEvent } from "../../domain/workspace/open.js";
-import { createWorkspaceOpenPresentation } from "../../adapters/workspace/open-presentation.js";
+import { createWorkspaceOpen } from "../../workspace/application/open.js";
+import type { WorkspaceOpenPorts } from "../../workspace/ports/open.js";
+import type { WorkspaceRegistrationRepair, WorkspaceOpenEvent } from "../../workspace/domain/open.js";
+import { createWorkspaceOpenPresentation } from "../../workspace/presentation/open-presentation.js";
 
 const SOURCE = "/source";
 const WORKSPACE = "/source--feature";

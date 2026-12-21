@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { createSessionCleanup } from "../../application/session-cleanup.js";
-import type { SessionCleanupPorts } from "../../ports/session-cleanup.js";
+import { createSessionCleanup } from "../../session/application/session-cleanup.js";
+import type { SessionCleanupPorts } from "../../session/ports/session-cleanup.js";
 
 const portNames = ["projectId", "withLifecycleLock", "peerVetoes", "removeClaim", "cleanupDevices",
     "reportDeviceCleanupFailure", "stopContainer"] as const;
@@ -13,10 +13,10 @@ it("keeps session cleanup policy inward and its native adapter out of Admin and 
     const imports = (url: URL) => ts.createSourceFile(url.pathname, readFileSync(url, "utf8"), ts.ScriptTarget.Latest, true)
         .statements.flatMap(statement => ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)
             ? [statement.moduleSpecifier.text] : []);
-    const adapter = imports(new URL("../../adapters/session-cleanup.ts", import.meta.url));
-    expect(adapter).toContain("../device-lab-cleanup.js");
+    const adapter = imports(new URL("../../session/adapters/session-cleanup.ts", import.meta.url));
+    expect(adapter).toContain("../../device-lab-cleanup.js");
     expect(adapter.some(specifier => /device-lab-(?:admin|broker)/.test(specifier))).toBe(false);
-    const application = imports(new URL("../../application/session-cleanup.ts", import.meta.url));
+    const application = imports(new URL("../../session/application/session-cleanup.ts", import.meta.url));
     expect(application.every(specifier => specifier.startsWith("../domain/") || specifier.startsWith("../ports/"))).toBe(true);
 });
 

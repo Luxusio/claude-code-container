@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { posix } from "node:path";
-import { createHomeLayoutPaths } from "../../application/home/layout-paths.js";
-import type { HomePathPorts } from "../../ports/home/layout-paths.js";
+import { createHomeLayoutPaths } from "../../home/application/layout-paths.js";
+import type { HomePathPorts } from "../../home/ports/layout-paths.js";
 
 function fixture(entries: string[] = ["claude", "claude.json", "codex"]) {
     const trace: unknown[][] = [], present = new Set<string>(); let home = "/home/one";

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createNativeContainerImagePreparation, distributionImageBuildCommand, distributionImageBuildHint } from "../../composition/container-image-preparation.js";
+import { createNativeContainerImagePreparation, distributionImageBuildCommand, distributionImageBuildHint } from "../../container/composition/container-image-preparation.js";
 import { ensureImage, getImageLabel, isImageExists, prepareProjectContainerStartup, pullImage, qualifyImageRefForRuntime, tagImage } from "../../docker.js";
 import { CLI_VERSION, DOCKER_REGISTRY_IMAGE, IMAGE_NAME } from "../../utils.js";
 import * as runtimeFacade from "../../container-runtime.js";
@@ -15,16 +15,16 @@ vi.mock("../../container-runtime.js", async original => ({
 }));
 // Delegate ordinary dispatch to the real binder; failures can be injected at
 // the authority boundary without inventing runtimeCli calls before native leaves.
-vi.mock("../../adapters/container-runtime-invocation.js", async original => ({
-    ...await original<typeof import("../../adapters/container-runtime-invocation.js")>(),
-    bindNativeRuntimeInvocation: (...args: Parameters<typeof import("../../adapters/container-runtime-invocation.js").bindNativeRuntimeInvocation>) => native.bind(...args),
+vi.mock("../../runtime/adapters/container-runtime-invocation.js", async original => ({
+    ...await original<typeof import("../../runtime/adapters/container-runtime-invocation.js")>(),
+    bindNativeRuntimeInvocation: (...args: Parameters<typeof import("../../runtime/adapters/container-runtime-invocation.js").bindNativeRuntimeInvocation>) => native.bind(...args),
 }));
 vi.mock("../../device-lab-admin.js", () => ({ cleanupOwnerDevices: vi.fn() }));
 vi.mock("../../session.js", () => ({
     getSessionLockClaimsForContainer: vi.fn(), withContainerLifecycleLock: vi.fn(), withProjectFamilyLifecycleLock: vi.fn(),
 }));
 
-const nativeInvocation = await vi.importActual<typeof import("../../adapters/container-runtime-invocation.js")>("../../adapters/container-runtime-invocation.js");
+const nativeInvocation = await vi.importActual<typeof import("../../runtime/adapters/container-runtime-invocation.js")>("../../runtime/adapters/container-runtime-invocation.js");
 const nodeChildProcess = await vi.importActual<typeof import("node:child_process")>("node:child_process");
 
 const localBuildScript = fileURLToPath(new URL("../../../scripts/build-distribution-image.mjs", import.meta.url));
@@ -139,7 +139,7 @@ function emittedPreparation(mode: "refusal" | "success") {
         console.warn = message => { diagnostics.push(String(message)); };
         console.error = message => { diagnostics.push(String(message)); };
         const runtime = await import(${JSON.stringify(new URL("../../../dist/container-runtime.js", import.meta.url).href)});
-        const {NATIVE_RUNTIME_SELECTOR_KEYS} = await import(${JSON.stringify(new URL("../../../dist/ports/container-runtime-invocation.js", import.meta.url).href)});
+        const {NATIVE_RUNTIME_SELECTOR_KEYS} = await import(${JSON.stringify(new URL("../../../dist/runtime/ports/container-runtime-invocation.js", import.meta.url).href)});
         runtime._setRuntimeInfoForTest({runtime:'docker'});
         runtime._setRuntimeInvocationForTest({
             version:1, runtime:'docker', executable:'/fixture/runtime/docker',

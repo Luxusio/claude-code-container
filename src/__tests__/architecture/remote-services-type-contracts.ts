@@ -1,7 +1,7 @@
-import type { RemoteServicesPorts } from "../../ports/remote-services.js";
-import type { RemoteHeartbeat, RemoteSshChannel, RemoteSyncBinding, RemoteSyncInventory, RemoteExecutionOutcome, RemoteSyncEnsureOutcome, RemoteSyncWaitOutcome, RemoteTerminateOutcome, RemotePrompt, RemoteSleep, RemoteOperationResult } from "../../domain/remote-services.js";
-import { createRemoteServices } from "../../application/remote-services.js";
-import { createRemoteSync } from "../../application/remote-sync.js";
+import type { RemoteServicesPorts } from "../../remote/ports/remote-services.js";
+import type { RemoteHeartbeat, RemoteSshChannel, RemoteSyncBinding, RemoteSyncInventory, RemoteExecutionOutcome, RemoteSyncEnsureOutcome, RemoteSyncWaitOutcome, RemoteTerminateOutcome, RemotePrompt, RemoteSleep, RemoteOperationResult } from "../../remote/domain/remote-services.js";
+import { createRemoteServices } from "../../remote/application/remote-services.js";
+import { createRemoteSync } from "../../remote/application/remote-sync.js";
 import { remoteExec, remoteSetup, remoteCheck, remoteTerminate, remoteRefreshSessionShell } from "../../remote.js";
 
 export function remoteServiceContracts(ports: RemoteServicesPorts<symbol>): void {

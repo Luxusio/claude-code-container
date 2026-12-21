@@ -16,7 +16,7 @@ normalization, volume presence (`present`/`absent`/`unavailable`), volume use
 principal and ownership application (`applied`/`unconfirmed`). The application
 owns refusal policy and messages; it does not parse subprocess receipts.
 
-`src/adapters/lab-state-ownership.ts` owns the existing native commands and
+`src/container/adapters/lab-state-ownership.ts` owns the existing native commands and
 codecs. Volume names retain exact newline matching without whitespace or CRLF
 normalization. Failed/nonzero listings and user observations are unavailable;
 prior accounts require successful receipts and two decimal IDs strictly between

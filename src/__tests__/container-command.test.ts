@@ -2,7 +2,7 @@
 /** This owner fakes native process leaves; captured transport compilation remains real. */
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
-    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../ports/container-runtime-invocation.js");
+    const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
     let info: ReturnType<typeof actual.getRuntimeInfo> = {
         runtime: "podman", flavor: "podman-rootful", version: "0.0.0",
         socketPath: "/run/podman/podman.sock", rootless: false, remote: false, dockerDesktop: false,

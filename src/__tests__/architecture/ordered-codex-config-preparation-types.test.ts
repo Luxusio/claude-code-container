@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SpawnSyncReturns } from "node:child_process";
-import { createOrderedCodexConfigPreparation } from "../../application/credentials/codex-config-preparation.js";
-import type { CodexPreparationPorts, CodexPreparationParent, CodexPreparationConfig, CodexPreparationConfigObservation, CodexPreparationObservation, CodexPreparationResult } from "../../ports/credentials/codex-config-preparation.js";
-import type { CodexConfigPreparationObservation, CodexConfigPreparationResult } from "../../ports/codex-config-preparation.js";
+import { createOrderedCodexConfigPreparation } from "../../credentials/application/codex-config-preparation.js";
+import type { CodexPreparationPorts, CodexPreparationParent, CodexPreparationConfig, CodexPreparationConfigObservation, CodexPreparationObservation, CodexPreparationResult } from "../../credentials/ports/codex-config-preparation.js";
+import type { CodexConfigPreparationObservation, CodexConfigPreparationResult } from "../../codex/ports/codex-config-preparation.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
