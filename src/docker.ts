@@ -321,6 +321,7 @@ export interface DockerRunArgsOptions {
     hostSshDir: string | null;
     sshAgentSocket: string | null;
     extraMounts?: Array<{
+        readonly?: boolean;
         hostPath: string;
         containerPath: string;
         identity?: BindMountSourceIdentity;
@@ -1635,6 +1636,7 @@ type ProjectContainerStartup = (
     projectPath: string,
     ensureDirs: () => void,
     extraMounts?: Array<{
+        readonly?: boolean;
         hostPath: string;
         containerPath: string;
         identity?: BindMountSourceIdentity;
@@ -1771,7 +1773,7 @@ function startProjectContainerLocked(
             filesystemBind(
                 mount.hostPath,
                 mount.containerPath,
-                false,
+                mount.readonly ?? false,
                 mount.presence ?? "additive",
                 mount.identity,
             )

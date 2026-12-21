@@ -1,5 +1,6 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
+import { metadataMounts, type LinkedCheckout } from "./workspace/domain/metadata-mounts.js";
 import { spawnSync } from "child_process";
 import { createBrokenWorkspaceRepair } from "./workspace/application/repair-broken.js";
 import { createRootWorkspaceRepair } from "./workspace/application/repair-root.js";
@@ -432,19 +433,19 @@ function normalizeWorktreeGitLink(
     resolvedGitDirectory: string,
     gitFileIdentity: DirectoryIdentity,
     validatedContent?: string,
-): string {
+): { portableGitDirectory: string; publication: WorktreeMetadataPublication } {
     const portableGitDirectory = portableWorktreeGitDirectory(
         process.platform === "win32" ? observedRealpath(dirname(gitFile)) : dirname(gitFile),
         process.platform === "win32" ? observedRealpath(resolvedGitDirectory) : resolvedGitDirectory,
     );
     const expectedContent = `gitdir: ${portableGitDirectory}\n`;
-    normalizeWorktreeMetadataFile(
+    const publication = normalizeWorktreeMetadataFile(
         gitFile,
         expectedContent,
         gitFileIdentity,
         validatedContent,
     );
-    return portableGitDirectory;
+    return { portableGitDirectory, publication };
 }
 
 function normalizeWorktreeMetadataFile(
@@ -5966,6 +5967,7 @@ export function repairWorkspace(sourcePath: string, wsPath: string, branch: stri
 // === Docker Mount Helpers ===
 
 export interface WorktreeGitMount {
+    readonly?: boolean;
     hostPath: string;
     containerPath: string;
     identity: DirectoryIdentity;
@@ -6524,6 +6526,7 @@ function ensureContainerWorktreeBackpointer(
  * - Source repo's .git at the host's absolute path (for absolute gitdir refs)
  * - Source repo's .git at /project/<basename>/.git (for relative refs from submodules)
  * - Each nested git repo's .git directories similarly
+ * - For Docker, mandatory registration guards at every exposed source alias
  */
 export function getWorktreeGitMounts(
     worktreePath: string,
@@ -6532,6 +6535,8 @@ export function getWorktreeGitMounts(
 ): WorktreeGitMount[] {
     const resolved = resolve(worktreePath);
     const mounts: WorktreeGitMount[] = [];
+    const protections: Omit<LinkedCheckout, "registrationAliases">[] = [];
+    const protectedFiles = new Map<string, WorktreeMetadataSnapshot>();
     const seen = new Set<string>();
     const destinationSources = new Map<string, string>();
 
@@ -6539,7 +6544,7 @@ export function getWorktreeGitMounts(
         hostPath: string,
         containerPath: string,
         identity = captureDirectoryIdentity(hostPath),
-        presence: WorktreeGitMount["presence"] = "core",
+        readonly = false,
     ): void {
         const existingSource = destinationSources.get(containerPath);
         if (existingSource && !sameObservedPath(existingSource, hostPath)) {
@@ -6552,7 +6557,9 @@ export function getWorktreeGitMounts(
         const key = `${hostPath}:${containerPath}`;
         if (!seen.has(key)) {
             seen.add(key);
-            mounts.push({ hostPath, containerPath, identity, presence });
+            mounts.push({ hostPath, containerPath, identity, presence: "core", ...(readonly ? { readonly } : {}) });
+        } else if (Boolean(mounts.find(m => m.containerPath === containerPath)?.readonly) !== readonly) {
+            throw new Error(`Conflicting Git mount access at '${containerPath}'.`);
         }
     }
 
@@ -6638,7 +6645,7 @@ export function getWorktreeGitMounts(
             throw new Error(`Worktree mount ownership could not be verified: ${gitFile}`);
         }
         assertStableGitLinkSnapshot(gitFile, snapshot);
-        const portableGitDirectory = normalizeWorktreeGitLink(
+        const { portableGitDirectory, publication } = normalizeWorktreeGitLink(
             gitFile,
             resolvedGitdir,
             snapshot.identity,
@@ -6706,18 +6713,47 @@ export function getWorktreeGitMounts(
                 resolvedGitdir,
                 actualContainerGitFile,
             );
-            addMount(
-                compatibility.path,
-                posix.join(containerManagementDirectory, "gitdir"),
-                compatibility.identity,
-                "additive",
-            );
+            const commonPointer = join(resolvedGitdir, "commondir");
+            protectedFiles.set(gitFile, publication);
+            protectedFiles.set(compatibility.path, {
+                identity: compatibility.identity,
+                content: Buffer.from(actualContainerGitFile + "\n"),
+            });
+            protectedFiles.set(commonPointer, captureWorktreeMetadata(commonPointer));
+            protections.push({
+                gitFile, checkoutLink: actualContainerGitFile,
+                registrations: dirname(resolvedGitdir), management: resolvedGitdir,
+                activeRegistration: containerManagementDirectory,
+                compatibility: compatibility.path, commonPointer,
+            });
         }
         if (trackedSource) {
             assertNestedRepositoryIdentity(trackedSource.path, trackedSource.identity);
         }
     }
 
+    // Resolve all aliases before overlaying any writable index. A submodule's
+    // worktrees can also be reached through its parent's common Git mount.
+    const sources = mounts.slice();
+    for (const checkout of protections) {
+        const registrationAliases = new Set<string>();
+        for (const source of sources) {
+            const suffix = relative(source.hostPath, checkout.registrations).replace(/\\/g, "/");
+            if (suffix !== ".." && !suffix.startsWith("../") && !isAbsolute(suffix)) {
+                registrationAliases.add(posix.join(source.containerPath, suffix));
+            }
+        }
+        if (!registrationAliases.has(posix.dirname(checkout.activeRegistration))) {
+            throw new Error(`Missing protected Git registration mount: ${checkout.gitFile}`);
+        }
+        for (const mount of metadataMounts({ ...checkout, registrationAliases: [...registrationAliases] })) {
+            const file = protectedFiles.get(mount.hostPath);
+            if (file && !worktreeMetadataMatches(mount.hostPath, file)) {
+                throw new Error(`Worktree metadata changed during mount preparation: ${mount.hostPath}`);
+            }
+            addMount(mount.hostPath, mount.containerPath, file?.identity, mount.readonly);
+        }
+    }
     return mounts;
 }
 

@@ -2599,7 +2599,10 @@ describe("assertWorkspaceBranch", () => {
             // getWorktreeGitMounts with a message naming neither the submodule nor a remedy —
             // strictly worse than the abort this change removed, because at least that one said
             // what was wrong. `required` is true exactly when detection succeeded.
+            // A checkout's .git file cannot overlay the original repository's .git directory.
             expect(() => getWorktreeGitMounts(workspace, true, repoPath))
+                .toThrow(/Conflicting Git mount sources/);
+            expect(() => getWorktreeGitMounts(workspace, true, "/project/checkout"))
                 .not.toThrow();
             // And the call after THAT. Stopping at getWorktreeGitMounts hid that
             // assertWorkspaceBranch still refused with "not owned by its source repository" —
@@ -8320,7 +8323,7 @@ describe("getWorktreeGitMounts", () => {
             === "/project/portable-source/.git/worktrees/portable-source--feat/gitdir"
         ));
         expect(compatibilityMount).toBeDefined();
-        expect(compatibilityMount!.presence).toBe("additive");
+        expect(compatibilityMount).toMatchObject({ presence: "core", readonly: true });
         expect(readFileSync(compatibilityMount!.hostPath, "utf-8")).toBe(
             "/project/portable-source--feat-id/.git\n",
         );
@@ -8370,7 +8373,7 @@ describe("getWorktreeGitMounts", () => {
         const mounts = getWorktreeGitMounts(f.workspace, true, "/project/compatibility");
         expect(lstatSync(f.compatibility).isFile()).toBe(true);
         expect(readFileSync(f.compatibility, "utf-8")).toBe("/project/compatibility/.git\n");
-        expect(mounts.find(mount => mount.hostPath === f.compatibility)?.presence).toBe("additive");
+        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ presence: "core", readonly: true });
         expect(readFileSync(join(f.management, "gitdir"))).toEqual(registration);
         expect(() => getWorktreeGitMounts(f.workspace, true, "/project/compatibility")).not.toThrow();
         expect(readdirSync(f.management).filter(name => name.startsWith(".ccc-worktree-quarantine-"))).toEqual([]);
@@ -9732,7 +9735,7 @@ describe("a worktree registered on the other side of the container boundary", ()
         expect(fixed, "repair returned null on every attempt on the operator's host").not.toBeNull();
         expect(isValidWorktree(nested, submodule), "and now it is a real worktree").toBe(true);
         expect(readFileSync(join(nested, "WORK.txt"), "utf-8")).toBe("uncommitted work");
-        expect(() => getWorktreeGitMounts(workspacePath, true, src)).not.toThrow();
+        expect(() => getWorktreeGitMounts(workspacePath, true, "/project/checkout")).not.toThrow();
     });
 
     it.skipIf(process.platform !== "win32")(
@@ -9753,7 +9756,7 @@ describe("a worktree registered on the other side of the container boundary", ()
                 `${portableWorktreeBackpointer(alternateGitFile)}\n`,
             );
 
-            expect(() => getWorktreeGitMounts(workspacePath, true, src)).not.toThrow();
+            expect(() => getWorktreeGitMounts(workspacePath, true, "/project/checkout")).not.toThrow();
         },
     );
 
@@ -9765,7 +9768,7 @@ describe("a worktree registered on the other side of the container boundary", ()
         // nobody has seen yet. Either way `ccc` printed a NOTE saying the repository is "left
         // as ordinary files" and then exited — the fifth site of that abort.
         const { notice } = captureStderr(() => {
-            expect(() => getWorktreeGitMounts(workspacePath, true, src)).not.toThrow();
+            expect(() => getWorktreeGitMounts(workspacePath, true, "/project/checkout")).not.toThrow();
         });
 
         expect(notice, "the path git recorded, not the first missing component of the walk")

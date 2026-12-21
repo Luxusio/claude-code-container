@@ -57,7 +57,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
                 if (opts.labRunner.kvmGroupId !== undefined) operations.push({ kind: "group", id: opts.labRunner.kvmGroupId });
             }
         }
-        for (const mount of opts.extraMounts ?? []) bind(mount.hostPath, mount.containerPath);
+        for (const mount of opts.extraMounts ?? []) bind(mount.hostPath, mount.containerPath, mount.readonly);
         if (opts.clipboardPortFile && facts.clipboardPortFilePresent) bind(opts.clipboardPortFile, "/run/ccc/clipboard.port", true);
         if (opts.clipboardFilesHostDir) bind(opts.clipboardFilesHostDir, ports.readClipboardFilesContainerDir());
         operations.push({ kind: "management-labels", projectPath: opts.fullPath, profile: opts.profile ?? "", cliVersion: ports.readCliVersion() });

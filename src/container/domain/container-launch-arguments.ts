@@ -29,6 +29,7 @@ export interface ContainerLaunchOptions<Identity> {
     hostSshDir: string | null;
     sshAgentSocket: string | null;
     extraMounts?: Array<{
+        readonly?: boolean;
         hostPath: string;
         containerPath: string;
     }>;

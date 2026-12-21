@@ -13,6 +13,7 @@ export interface ContainerExecOptions {
 }
 export interface ContainerExecStatus { exists: boolean; running: boolean; containerId: string | null; imageId: string | null; }
 export interface ContainerExecMount {
+    readonly?: boolean;
     hostPath: string;
     containerPath: string;
     identity: { realpath: string; dev: string; ino: string };

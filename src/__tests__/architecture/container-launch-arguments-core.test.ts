@@ -36,6 +36,18 @@ describe("semantic launch plan", () => {
         expect(plan.operations).toContainEqual({ kind: "socket" });
         expect(plan.operations).toContainEqual({ kind: "ssh-command" });
     });
+    it("propagates worktree protection and writable index overlays", () => {
+        const f = fixture();
+        f.options.extraMounts = [
+            { hostPath: "/host/worktrees", containerPath: "/repo/worktrees", readonly: true },
+            { hostPath: "/host/worktrees/a", containerPath: "/repo/worktrees/a", readonly: false },
+        ];
+        const ops = f.app.buildPlan(f.options).operations;
+        expect(ops.filter(op => op.kind === "bind" && op.destination.startsWith("/repo/"))).toEqual([
+            { kind: "bind", source: "/host/worktrees", destination: "/repo/worktrees", readonly: true },
+            { kind: "bind", source: "/host/worktrees/a", destination: "/repo/worktrees/a" },
+        ]);
+    });
     it("preserves owner overlays and readonly auth before persistent volumes", () => {
         const f = fixture(); Object.assign(f.options, { deviceLabStateHostDir: "/state", deviceLabOwnerId: "owner", deviceLabOwnerAuthFile: "/native/auth" });
         const ops = f.app.buildPlan(f.options).operations;

@@ -4368,12 +4368,20 @@ describe("docker.ts module exports", () => {
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
         });
 
-        it("defers a new identity-fenced worktree metadata file mount for a running older container", () => {
+        it.each(["missing", "writable", "readonly"])("checks a %s worktree registration guard on a running container", mode => {
             const inspected = JSON.parse(fullCredentialMountsJson());
             const compatibilityMount = {
                 hostPath: "/host/repo/.git/worktrees/topic/.ccc-container-gitdir",
                 containerPath: "/project/repo/.git/worktrees/topic/gitdir",
+                presence: "core" as const,
+                readonly: true,
             };
+            if (mode !== "missing") {
+                inspected.Mounts.push({
+                    Source: compatibilityMount.hostPath, Destination: compatibilityMount.containerPath,
+                    Type: "bind", RW: mode === "writable",
+                });
+            }
             spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
                 const args = argsValue as string[];
                 if (args[0] === "images") return makeResult(0, "sha256:abc\n");
@@ -4383,20 +4391,11 @@ describe("docker.ts module exports", () => {
                 if (args[0] === "exec" && args.at(-1) === "true") return makeResult(0);
                 return makeResult(0);
             });
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            expect(startProjectContainer(
-                projectPath,
-                ensureDirs,
-                [compatibilityMount],
-                undefined,
-                undefined,
-                undefined,
-                () => false,
-            )).toBe(getContainerName(projectPath));
-            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(
-                `missing mount ${compatibilityMount.containerPath}`,
-            ));
+            const start = () => startProjectContainer(
+                projectPath, ensureDirs, [compatibilityMount], undefined, undefined, undefined, () => false,
+            );
+            if (mode === "readonly") expect(start()).toBe(getContainerName(projectPath));
+            else expect(start).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
 
