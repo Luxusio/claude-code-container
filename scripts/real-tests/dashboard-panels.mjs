@@ -316,11 +316,12 @@ try {
     pass("graph of real sessions and of 200 sessions");
 
     // --- action button. The automation feature is a stand-in here.
-    const button_ = {schemaVersion:1,id:"act",columns:12,widgets:[{id:"go",type:"ccc.action",rect:[0,0,4,1],automationId:"r1"}]};
+    const button_ = {schemaVersion:1,id:"act",columns:12,widgets:[{id:"go",type:"ccc.action",rect:[0,0,4,1],automationId:"r1"},{id:"ext",type:"acme/list",rect:[4,0,4,3],settings:{team:"a"}},{id:"frame",type:"acme/page",rect:[8,0,4,3]}]};
     await page.evaluate(doc => {
         window.starts = [];
         window.intercept = (a,p) => a === "dashboardList" ? Promise.resolve({items:[{id:"act",revision:1,builtin:false,doc}],selected:"act",standard:doc})
-            : a === "dashboardCatalog" ? Promise.resolve({widgets:[{id:"ccc.action",title:"실행 버튼",minimum:[2,1],settings:[],source:{automation:true},available:true}],automations:[{id:"r1",title:"검토 시작",enabled:true}],projects:[]})
+            : a === "dashboardCatalog" ? Promise.resolve({widgets:[{id:"ccc.action",title:"실행 버튼",minimum:[2,1],settings:[],source:{automation:true},available:true},{id:"acme/list",title:"목록",minimum:[1,1],settings:[],source:{query:"items"},extension:"acme",available:true},{id:"acme/page",title:"페이지",minimum:[1,1],settings:[],source:{page:"p.html"},extension:"acme",available:true}],automations:[{id:"r1",title:"검토 시작",enabled:true}],projects:[]})
+            : a === "extensionQuery" ? Promise.resolve({value:[{name:"<b>first</b>",state:p.parameters.settings.team}]})
             : a === "dashboardStart" ? (starts.push(p.requestId), starts.length === 1 ? Promise.reject(Object.assign(new Error("서버의 응답을 받지 못했습니다."),{code:"unconfirmed"})) : Promise.resolve({run:"x"})) : undefined;
         return window.show("dashboard");
     },button_);
@@ -329,6 +330,9 @@ try {
     await page.waitForFunction(() => window.starts.length === 3);
     const starts = await page.evaluate(() => window.starts);
     assert.equal(starts[0],starts[1]); assert.notEqual(starts[1],starts[2]);
+    await page.getByText("<b>first</b>").waitFor();
+    // web/extensions/frame.ts is another area. Without it the widget says so and the rest keeps working.
+    if (!existsSync("web/extensions/frame.ts")) await page.getByText("Extension 화면을 표시할 수 없습니다.").waitFor();
     await shot("action");
     await by("편집").click();
     const spot = await page.locator(".g-widget .g-button.main").boundingBox(); await page.mouse.click(spot.x + 5,spot.y + 5); await delay(100);

@@ -18,12 +18,11 @@ export const createDashboardFeature: FeatureFactory = context => {
     const query = dashboardQueries(context);
     services.extensions?.registerBuiltin("ccc.dashboard",CLI_VERSION,{widgets:builtinWidgets.flatMap(({source,...w}) => "automation" in source ? [] : [{...w,source}])});
 
-    function widgets(): (WidgetInfo & {extension?: string; available: boolean})[] {
+    function widgets(): (WidgetInfo & {extension?: string; revision?: string; available: boolean})[] {
         const own = builtinWidgets.map(w => ({...w,available:w.id === "ccc.issues" ? services.issues?.connected() === true : w.id === "ccc.action" || w.id === "ccc.automationRuns" ? Boolean(services.automations) : true}));
         const added = (services.extensions?.list("widgets") ?? []).filter(w => w.extension.id !== "ccc.dashboard" && !own.some(o => o.id === w.id))
-            .map(({id,title,minimum,settings,source,extension}) => ({id,title,minimum,settings,source,extension:extension.id,
-                // An extension may name one of our reads. It cannot invent a request.
-                available:"page" in source || (queries as readonly string[]).includes(source.query)}));
+            // A query of an extension widget belongs to that extension. It never names a request of this server.
+            .map(({id,title,minimum,settings,source,extension}) => ({id,title,minimum,settings,source,extension:extension.id,revision:(extension as {revision?: string}).revision,available:true}));
         return [...own,...added];
     }
     const rules = () => services.automations?.rules?.();

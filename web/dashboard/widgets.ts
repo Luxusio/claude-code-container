@@ -3,7 +3,7 @@ import type { App, Panel, Scope } from "../app/contract";
 import { drawGraph, runtimes, stateOf } from "../graph/draw";
 import { button, h, message, when } from "./dom";
 
-export type CatalogWidget = WidgetInfo & {extension?: string; available: boolean};
+export type CatalogWidget = WidgetInfo & {extension?: string; revision?: string; available: boolean};
 export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; title: string; enabled: boolean; project?: string}[]; projects: {id: string; name: string}[] }
 type Row = Record<string,string | number | boolean | undefined>;
 type Answer = {rows?: Row[]; at?: number; checked?: number; failed?: number; notices?: Row[]} & Partial<Graph>;
@@ -48,6 +48,15 @@ const views: Record<string,(answer: Answer, app: App) => Node[]> = {
         return url ? h("a",{class:"g-row",href:url,target:"_blank",rel:"noopener noreferrer"},...content) : h("div",{class:"g-row"},...content);
     }),"표시할 이슈가 없습니다."),
 };
+/** What an extension returns has no fixed form. Lists become rows, everything else plain text. */
+function general(value: unknown): Node[] {
+    const rows = Array.isArray(value) ? value : Array.isArray((value as {rows?: unknown[]} | null)?.rows) ? (value as {rows: unknown[]}).rows : undefined;
+    if (!rows) return [h("p",{class:"g-empty"},typeof value === "object" && value ? JSON.stringify(value,null,2).slice(0,4000) : text(value ?? "표시할 내용이 없습니다."))];
+    return list(rows.slice(0,100).map(r => {
+        const [first,...rest] = typeof r === "object" && r ? Object.values(r).filter(v => ["string","number","boolean"].includes(typeof v)).map(String) : [String(r)];
+        return h("div",{class:"g-row"},h("span",{class:"g-clip"},(first ?? "").slice(0,300)),h("span",{class:"g-quiet"},rest.join(" · ").slice(0,300)));
+    }),"표시할 내용이 없습니다.");
+}
 /** Shown while editing and in previews. No request is sent for them. */
 const samples: Record<string,Answer> = {
     recentSessions:{rows:[{title:"로그인 개발",projectName:"예시 프로젝트",state:"running"},{title:"변경 검토",projectName:"예시 프로젝트",state:"exited"}]},
@@ -110,7 +119,8 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     if (!widget) return notice(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
     if ("page" in widget.source) return sample || !widget.extension ? notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.") : extensionPage(body,app,widget.extension,widget.source.page,scope,entry.settings);
-    const {query} = widget.source, view = views[query];
+    const {query} = widget.source, own = widget.extension, view = own ? (answer: Answer) => general((answer as {value?: unknown}).value) : views[query];
+    if (own && sample) return notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.");
     if (!view) return notice(body,"지원하지 않는 조회입니다: " + query);
     if (sample) { body.replaceChildren(...view(samples[query] ?? {},app)); return still; }
     if (!widget.available) return notice(body,query === "issues" ? "연동 설정에서 이슈 서비스를 연결하면 표시됩니다." : "지금은 사용할 수 없습니다.");
@@ -123,7 +133,8 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
         if (!visible) return;
         const mine = abort = new AbortController(), at = project();
         try {
-            const answer = query === "attention" ? await app.request<Answer>("inboxList",at ? {project:at} : {},mine.signal)
+            const answer = own ? await app.request<Answer>("extensionQuery",{extension:own,revision:widget!.revision,query,parameters:{...(at ? {project:at} : {}),settings:entry.settings ?? {}}},mine.signal)
+                : query === "attention" ? await app.request<Answer>("inboxList",at ? {project:at} : {},mine.signal)
                 : await app.request<Answer>("dashboardQuery",{query,...(at ? {project:at} : {}),...(entry.limit ? {limit:entry.limit} : {})},mine.signal);
             if (mine.signal.aborted) return;
             const now = JSON.stringify(answer);
@@ -133,9 +144,9 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
             last = "";
             body.replaceChildren(h("p",{class:"g-empty"},message(error)),button("다시 시도",() => void read()));
         }
-        if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),intervals[query]);
+        if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),own ? 60000 : intervals[query]);
     }
-    const unwatch = events[query].length ? app.onEvents(events[query],() => { clearTimeout(soon); if (visible) soon = window.setTimeout(() => void read(),300); }) : () => {};
+    const unwatch = (own ? [] : events[query]).length ? app.onEvents(events[query],() => { clearTimeout(soon); if (visible) soon = window.setTimeout(() => void read(),300); }) : () => {};
     notice(body,"불러오는 중…");
     const stop = () => { abort?.abort(); clearTimeout(timer); clearTimeout(soon); };
     return {
