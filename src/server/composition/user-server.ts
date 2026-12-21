@@ -3,6 +3,7 @@ import { once } from "node:events";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { startInbox } from "../../agent/presentation/inbox.js";
 import { coordinator } from "../../agent/adapters/server.js";
+import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
@@ -109,7 +110,8 @@ async function become(entry: string, folder: string) {
             if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
         }).catch(report);
     }
-    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),started(session) {
+    const services: FeatureContext["services"] = {};
+    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime}});
         observe(session.project,session.id,runtime);
@@ -117,7 +119,7 @@ async function become(entry: string, folder: string) {
 
     const dashboard = await startInbox(undefined,undefined,first.checkout.path);
     const page = new URL(dashboard.url);
-    const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services:{},origin:() => page.origin,report};
+    const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services,origin:() => page.origin,report};
     const features = factories.map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
