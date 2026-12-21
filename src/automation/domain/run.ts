@@ -2,8 +2,8 @@ import { canonical, isObject, type Json, type JsonObject } from "./json.js";
 import type { Definition, StepDefinition } from "./rule.js";
 
 export type Reason = "answer" | "approval" | "limit" | "time" | "event" | "unconfirmed";
-/** What is missing. `setup`: a setting that the user has to change for this run alone. */
-export const causes = ["account","login","places","setup"] as const;
+/** What is missing. `setup`: a setting that the user has to change for this run alone. `container`: nobody prepared it. `job`: the end of delegated work. */
+export const causes = ["account","login","places","setup","container","job"] as const;
 export type Cause = typeof causes[number];
 export interface Wait {
     /** One attempt to wait. An answer for an earlier one is refused. */
@@ -14,6 +14,10 @@ export interface Wait {
     choices?: {id: string; label: string}[];
     until?: number;
     cause?: Cause;
+    /** The session that it waits for, or that an open question is about. */
+    session?: string;
+    /** Its time is over, so the step ends what it waits for. */
+    late?: boolean;
     /** Nothing was changed yet and only this run is held up, so another one may take its place. */
     yields?: boolean;
 }
@@ -84,6 +88,10 @@ export interface Activity {
     withdrawn?: boolean;
     /** Question of the limit it waits for, also while it looks again. */
     limited?: string;
+    /** Session of the current request, once a wait named it. */
+    session?: string;
+    /** A wait of the current request said that its time is over. */
+    late?: boolean;
     /** It failed while its input was prepared, so it never started. */
     unprepared?: boolean;
     answer?: Answer;
@@ -157,7 +165,7 @@ function apply(run: Run, fact: Fact) {
         case "finished": a.state = "done"; a.output = fact.output; a.how = fact.how; a.note = fact.note; a.wait = undefined; a.limited = undefined; close("finished"); return;
         case "targets": a.targets = fact.targets; return;
         case "withdrawn": a.withdrawn = true; return;
-        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.waits++; a.raised = false; a.withdrawn = false; a.answer = undefined; a.tries = 0;
+        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.session = fact.wait.session ?? a.session; a.late ||= fact.wait.late; a.waits++; a.raised = false; a.withdrawn = false; a.answer = undefined; a.tries = 0;
             a.limited = fact.wait.reason === "limit" ? fact.wait.question ?? "" : undefined; close("waiting"); return;
         case "answered":
             if (a.wait?.id !== fact.wait) return;
@@ -175,7 +183,7 @@ function apply(run: Run, fact: Fact) {
             run.retried = true;
             // It gave its place up when it failed.
             if (a.state === "failed") run.admitted = false;
-            Object.assign(a,{state:"ready",group:a.group + 1,earlier:a.requestId,requestId:fact.requestId,tries:0,error:undefined,wait:undefined,answer:undefined,raised:false});
+            Object.assign(a,{state:"ready",group:a.group + 1,earlier:a.requestId,requestId:fact.requestId,tries:0,error:undefined,session:undefined,late:undefined,wait:undefined,answer:undefined,raised:false});
             return;
     }
 }

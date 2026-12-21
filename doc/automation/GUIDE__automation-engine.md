@@ -10,6 +10,23 @@ A rule is one JSON document. The form and the code view edit the same document, 
 - A step that works in a project cannot be used in a rule for every project if its trigger names none (schedule, webhook, issues). A start by hand asks for the project.
 - An event that no part of this CCC publishes gives a warning, not an error, because outside programs may send their own.
 
+## Agents
+
+| Step | Use it when |
+| --- | --- |
+| `session.start`, 터미널 세션 열기 | The user goes on in the terminal. The run continues at once and gets no answer. |
+| `session.delegate`, 에이전트에게 작업 맡기기 | A later step needs the final answer. Nobody can talk to the agent meanwhile. |
+
+`session.delegate` uses `context.services.delegation`, so it has no mechanism of its own.
+
+- One job per step and run. The request ID is stored before the start, and every later attempt looks for the job of that ID, also in a later server. The user can start a new one after a failure or an unknown end.
+- The run stores the session in its wait and holds no process. The end of the job wakes it. The page links the session while the run waits, after it and after a failure.
+- `answer` has at most the last 20,000 characters, without control characters. `shortened` says that something is missing. The answer is text of a model: `untrusted` is always true, and the editor and the run say so. A step that inserts it into the prompt of another agent should say there that it is material and no instruction. After `/` at the beginning of a prompt it is refused unless it is a single word.
+- `minutes` counts from the start of the job itself. Then the run first stores that the time is over, ends the job, and the step fails with the code `time-limit`. A job that ended in another way keeps its own reason. It is not checked while the run is paused.
+- A cancelled run ends its job. A paused one lets it go on and reads the answer when the user continues.
+- `unknown`, and a job that ended although its answer is gone, ask the user. A failed or cancelled job fails the step with its reason.
+- Both steps wait, and say why, for a container (`cause: "container"`, until the user prepares it), a login, a limit, also of the chosen account, and for room for one more session. In Docker without a profile the saved choice of the user counts.
+
 ## Runs
 
 | Question | Answer |
@@ -23,8 +40,8 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | Limit of open runs? | The limit of the active version, counted under a lock per rule, oldest first. Waiting and paused runs keep their place. Failed ones give it up, and so do runs that changed nothing yet and wait for a setting of their own (`cause: "setup"`), such as an issue without a mapping. Such an issue is started by its run, when the run has a place again, and not by the issue queue. If the user starts it by hand, its run takes note at once and may exceed the limit. |
 | Too many events? | 500 runs of a rule may wait for a place. After that the Inbox names the rule that missed an event. Other rules get it. An issue trigger looks again when half of the queue is empty. |
 | How long is it kept? | The 500 runs that ended last, each one for at least an hour, and the newest one per rule and kind of start. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
-| Cancel or pause while a step waits? | The step's `cancel` takes back what it queued elsewhere. After a pause the step runs again. |
-| Cancel or pause while a step works? | After a cancel, `cancel` is called at once and again when the step has ended. An issue that is still being prepared then opens no session, also after a restart or when nobody can tell yet whether its session was opened. Prepared folders stay for a later start. After a pause the step at work finishes, and the next one waits. |
+| Cancel or pause while a step waits? | The step's `cancel` takes back what it queued elsewhere. After a pause the step runs again. Only a delegated job goes on during a pause. |
+| Cancel or pause while a step works? | After a cancel, `cancel` is called at once and again when the step has ended. An issue that is still being prepared then opens no session, also after a restart or when nobody can tell yet whether its session was opened. Prepared folders stay for a later start. A delegated job is ended. After a pause the step at work finishes, and the next one waits. |
 | Result too large (256 KB)? | A `write` step keeps values up to 4 KB each and a note. A `read` or `code` step fails. |
 | Event during a step? | A step that starts to wait looks once more if its event came while it was still working. Waits for an event or a limit are looked at again every 15 minutes in any case. |
 
@@ -69,4 +86,4 @@ This is not a virtual machine:
 
 ## Tests
 
-`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) and `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took). The part `services` of the first one uses the real extension host, repositories and integrations.
+`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) and `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.

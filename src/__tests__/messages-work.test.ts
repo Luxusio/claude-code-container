@@ -78,7 +78,6 @@ it.skipIf(process.platform === "win32")("runs work without a parent once, in its
     const [first,again] = await Promise.all([s.service.start(request),s.service.start(request)]);
     expect(again).toEqual(first);
     expect(await s.service.wait(project,first.session)).toEqual({state:"completed",answer:"answer: " + request.prompt});
-    expect(await s.service.start(request)).toEqual(first);
     await expect(s.service.start({...request,prompt:"other"})).rejects.toMatchObject({code:"conflict"});
     await expect(s.service.start({...request,checkouts:[]})).rejects.toMatchObject({code:"conflict"});
     expect(runs()).toHaveLength(1);
@@ -94,6 +93,14 @@ it.skipIf(process.platform === "win32")("runs work without a parent once, in its
     for (const prompt of ["-x"," ","a\0b","x".repeat(32769)]) await expect(s.service.start(work({prompt}))).rejects.toMatchObject({code:"invalid"});
     expect(JSON.stringify(readCoordinator(project))).not.toContain("AB-1");
     await expect(s.service.outcome(project,randomUUID())).rejects.toMatchObject({code:"not-found"});
+});
+
+it.skipIf(process.platform === "win32")("names work after its title, which does not make another request of it", {timeout:30000}, async () => {
+    const s = await server(), request = work({title:"규칙 AB-1\n"}), first = await s.service.start(request);
+    expect(await s.service.start({...request,title:"later"})).toEqual(first);
+    await s.service.wait(project,first.session);
+    await s.service.wait(project,(await s.service.start(work())).session);
+    expect((await s.sessions.list(project)).sessions.map(x => x.title)).toEqual(["규칙 AB-1 · Codex 1","Task 2"]);
 });
 
 it.skipIf(process.platform === "win32")("keeps following and reading work across server changes, and can cancel it there", {timeout:40000}, async () => {

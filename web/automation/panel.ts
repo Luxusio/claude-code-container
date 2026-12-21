@@ -4,7 +4,9 @@ import { visualEditor } from "./editor";
 import { stateText, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary } from "./model";
 
 const empty = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
-const noChoices: Choices = {checkouts:[],repositories:[],profiles:[]};
+const noChoices: Choices = {checkouts:[],repositories:[],profiles:[],accounts:[]};
+const runtimes: Record<string,string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+interface Accounts { accounts: {id: string; runtime: string; alias: string}[]; profiles: {name: string; accounts: string[]}[] }
 type View = "edit" | "code" | "preview" | "runs";
 /** What is being edited. `rule` is missing until it was saved once. */
 interface Work { rule?: RuleDetail; requestId: string; name: string; project?: string; draft: Definition; saved: string; problems: Problem[]; sample?: string; startIn?: string }
@@ -26,6 +28,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let work: Work | undefined, view: View = "edit", run: string | undefined;
     let editor: {dispose(): void; show?(problems: Problem[]): void} | undefined;
     let project = scope.project;
+    /** Shared by all forms and filled later. */
+    const accounts: Choices["accounts"] = [];
+    let accountsKnown = false;
 
     const text = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
     const dirty = () => !!work && text(work) !== work.saved;
@@ -75,6 +80,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         work.saved = value.rule ? text(work) : "";
         if (!keep) { view = "edit"; run = undefined; }
         drawList();
+        // What is on screen still belongs to the rule before.
+        main.inert = true;
         void loadChoices().then(draw);
     }
     const adopt = (rule: RuleDetail, keep = false) => openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? empty()),problems:rule.problems},keep);
@@ -99,9 +106,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 rule = await app.request<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
             }
         }
-        adopt(await app.request<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision}));
-        app.say("적용하고 켰습니다.");
+        const applied = await app.request<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision});
+        // Shown last, because a click on the new buttons does nothing while this one still works.
         await list();
+        adopt(applied);
+        app.say("적용하고 켰습니다.");
     }
 
     function toolbar(w: Work) {
@@ -181,7 +190,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         return value;
     }
     function importing() {
-        close(); main.replaceChildren(); drawList(); turn++;
+        close(); main.replaceChildren(); main.inert = false; drawList(); turn++;
         add(main,"h3","","자동화 가져오기");
         add(main,"p","auto-muted","전체 코드에서 복사한 내용을 붙여 넣으세요. 저장하고 코드를 검토해 켜기 전에는 실행하지 않습니다.");
         let source = "";
@@ -241,7 +250,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         add(bar,"span","auto-state",stateText(r.status,r.wait)).dataset.state = r.status;
         if (!r.endedAt) {
             if (r.status === "paused") button(bar,"계속",() => act("automationResume"),"auto-primary"); else button(bar,"일시정지",() => act("automationPause"));
-            button(bar,"실행 취소",async () => { if (await app.confirm({title:"실행 취소",text:"다음 단계를 실행하지 않습니다. 이미 시작한 세션과 외부 작업은 그대로 남습니다.",action:"실행 취소",danger:true})) void act("automationCancel"); },"auto-danger");
+            button(bar,"실행 취소",async () => { if (await app.confirm({title:"실행 취소",text:"다음 단계를 실행하지 않고, 맡긴 작업이 아직 진행 중이면 끝냅니다. 이미 연 터미널 세션과 외부 작업은 그대로 남습니다.",action:"실행 취소",danger:true})) void act("automationCancel"); },"auto-danger");
         }
         add(host,"p","auto-muted",`규칙 버전 ${r.version} · ${startedBy(r.event.type)} · 이벤트 ${r.event.id} · 실행 ${r.id} · ${time(r.createdAt)}${r.endedAt ? " – " + time(r.endedAt) : ""}`);
         if (r.message) add(host,"p","auto-muted",r.message);
@@ -252,7 +261,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             const state = !a ? "실행 전" : a.state === "waiting" ? stateText(a.wait!.reason,a.wait) : {started:r.endedAt ? "결과 확인 안 됨" : "실행 중",ready:"실행 대기",done:a.how === "reconciled" ? "완료 · 이전 결과 확인" : a.how === "confirmed" ? "완료 · 사용자가 확인" : "완료",failed:"실패",skipped:"건너뜀"}[a.state];
             add(head,"span","auto-state",state).dataset.state = a?.wait?.reason ?? a?.state ?? "";
             if (!a || a.state === "skipped") continue;
-            if (a.error) { add(box,"p","auto-error",a.error.message); if (a.error.details !== undefined) json(box,"자세한 내용",a.error.details); }
+            const lost = (a.error?.details as {session?: unknown} | undefined)?.session;
+            // A step such as the start of an issue may choose the project itself. A step that waits or failed may name its session too.
+            const {session = a.session ?? lost,project:place = r.project,answer,untrusted} = (a.output ?? {}) as {session?: unknown; project?: unknown; answer?: unknown; untrusted?: unknown};
+            if (a.error) { add(box,"p","auto-error",a.error.message); if (a.error.details !== undefined && lost === undefined) json(box,"자세한 내용",a.error.details); }
             if (a.note) add(box,"p","auto-muted",a.note);
             if (a.wait) {
                 if (a.wait.question) add(box,"p","",a.wait.question);
@@ -265,8 +277,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 }
             }
             if (a.state === "failed" && !r.endedAt) button(box,"이 단계부터 다시 실행",() => act("automationRetry",{step:s.id,group:a.group}),"auto-primary");
-            // A step such as the start of an issue may choose the project itself.
-            const {session,project:place = r.project} = (a.output ?? {}) as {session?: unknown; project?: unknown};
+            if (untrusted && typeof answer === "string") json(box,"에이전트의 답변 · CCC가 확인하지 않은 글입니다",answer);
             if (typeof session === "string" && session && typeof place === "string") button(box,"세션 열기",() => app.select({project:place,session}));
             for (const t of a.target ? [a.target] : a.targets ?? []) add(box,"p","auto-muted",`대상 ${t.branch ?? ""} ${t.head ?? "SHA 확인 안 됨"} · 작업 폴더 ${t.checkout}`);
             const more = add(box,"details"); add(more,"summary","",`기록 · 시도 ${a.attempts.length}회`);
@@ -280,7 +291,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (disposed) return;
         const mine = ++turn, scroll = main.scrollTop;
         editor?.dispose(); editor = undefined;
-        main.replaceChildren();
+        main.replaceChildren(); main.inert = false;
         if (work) toolbar(work);
         if (view === "runs" || !work) {
             const host = add(main,"div");
@@ -294,9 +305,19 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const w = work;
         if (catalog) { editor = visualEditor(add(main,"div"),w.draft,{catalog,choices,problems:w.problems,changed:() => undefined}); main.scrollTop = scroll; }
     }
-    async function loadChoices() { choices = work?.project ? await app.request<Choices>("automationChoices",{project:work.project}).catch(() => noChoices) : noChoices; }
+    async function loadChoices() { choices = {...work?.project ? await app.request<Choices>("automationChoices",{project:work.project}).catch(() => noChoices) : noChoices,accounts}; }
+    /** Looking the logins up takes a while. No form waits for it. */
+    async function loadAccounts() {
+        accountsKnown = true;
+        const known = await app.request<Accounts>("accountList").catch(() => { accountsKnown = false; return undefined; });
+        if (!known || disposed) return;
+        // The account has to belong to the profile of the step, so the profiles are part of the name.
+        accounts.splice(0,accounts.length,...known.accounts.map(a => ({id:a.id,label:[a.alias,runtimes[a.runtime] ?? a.runtime,known.profiles.filter(p => p.accounts.includes(a.id)).map(p => p.name).join(", ")].filter(Boolean).join(" · ")})));
+        if (accounts.length && work && !main.contains(document.activeElement)) editor?.show?.(work.problems);
+    }
     async function refresh() {
         stale = false;
+        if (!accountsKnown) void loadAccounts();
         try {
             const [given,known] = await Promise.all([app.request<{projects: {id: string; name: string}[]}>("projectList"),app.request<Catalog>("automationCatalog"),list()]);
             if (disposed) return;
@@ -314,6 +335,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         // Many steps may finish at once. Read their state together, and only while somebody looks.
         if (visible) timer = setTimeout(update,300);
     });
+    const stopAccounts = app.onEvents(["account.changed"],() => { accountsKnown = false; stale = true; });
     function update() {
         if (!visible) return;
         // An answer that is being typed must not disappear.
@@ -324,6 +346,6 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         setVisible(next) { visible = next; clearTimeout(timer); if (visible && stale) void refresh(); },
         setScope(next) { project = next.project; },
         dirty,
-        dispose() { disposed = true; clearTimeout(timer); stop(); editor?.dispose(); root.replaceChildren(); root.classList.remove("auto"); },
+        dispose() { disposed = true; clearTimeout(timer); stop(); stopAccounts(); editor?.dispose(); root.replaceChildren(); root.classList.remove("auto"); },
     };
 };

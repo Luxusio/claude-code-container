@@ -15,7 +15,7 @@ export interface Schema {
     /** The text must begin with fixed words, so an event alone cannot choose the command. */
     "x-ccc-fixed-start"?: boolean;
     /** The editor offers what the project has. */
-    "x-ccc-choices"?: "checkouts" | "repositories" | "profiles";
+    "x-ccc-choices"?: "checkouts" | "repositories" | "profiles" | "accounts";
     [key: string]: unknown;
 }
 const kinds = (s: Schema) => s.type === undefined ? undefined : Array.isArray(s.type) ? s.type : [s.type];

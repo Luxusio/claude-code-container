@@ -41,7 +41,8 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         } else if (schema.properties) object(cell,schema,isObject(value) ? value : {},from,set);
         else {
             const options = schema.enum?.map(v => ({id:String(v),label:String(v)})) ?? (schema["x-ccc-choices"] ? choices[schema["x-ccc-choices"]] : undefined);
-            if (options && (schema.enum || options.length)) select(cell,label,[{id:"",label:required ? "선택" : "기본값"},...options],written(value),v => { set(v || undefined); changed(); });
+            // Nobody types the ID of an account.
+            if (options && (schema.enum || options.length || schema["x-ccc-choices"] === "accounts")) select(cell,label,[{id:"",label:required ? "선택" : "기본값"},...options],written(value),v => { set(v || undefined); changed(); });
             else if (type === "boolean") { const box = input(cell,label,"",() => undefined,"checkbox"); box.checked = value === true; box.onchange = () => { set(box.checked); changed(); }; }
             else if (type === "number" || type === "integer") input(cell,label,written(value),v => { set(v === "" ? undefined : Number(v)); changed(); },"number");
             else area(cell,label,written(value),v => { set(v === "" ? undefined : v); changed(); },(schema.maxLength as number | undefined ?? 0) > 1000 ? 3 : 1);
@@ -152,6 +153,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         const down = button(head,"↓",() => move(i + 1)); down.disabled = i === d.steps.length - 1; down.setAttribute("aria-label",step.id + " 아래로");
         button(head,"삭제",() => { d.steps.splice(i,1); redraw(); }).setAttribute("aria-label",step.id + " 삭제");
         for (const p of ports.problems.filter(p => p.step === step.id)) add(box,"p","auto-problem",p.text);
+        if (info?.input.description) add(box,"p","auto-muted",info.input.description);
         if (step.type === "code") code(box,step,from);
         else if (info?.input.properties) object(box,info.input,step.input,from,v => { step.input = v; });
         else named(box,step.input,from);

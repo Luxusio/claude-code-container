@@ -247,11 +247,11 @@ it("shows one notice for a limit, says what kind it is, and announces a finished
 
 it("waits for room when no further session can be kept or opened, and then starts exactly one",async () => {
     const s = await serve(), rule = enable(s,manual([shell()])), {start:begin} = context.sessions;
-    for (const code of ["history-full","limit"]) {
+    for (const code of ["history-full","limit","restart-needed"]) {
         const before = sessions.length;
         context.sessions.start = async () => { throw Object.assign(new Error("Remove sessions first."),{code}); };
         const run = await start(s,rule);
-        expect(status(s.run(run))).toMatchObject({status:"limit",wait:{question:expect.stringContaining("시작합니다")}});
+        expect(status(s.run(run))).toMatchObject({status:"limit",wait:{question:expect.stringContaining("이어서 진행합니다")}});
         expect([...notices.values()]).toMatchObject([{kind:"limit"}]);
         await later(s,60000);
         expect(state(s,run)).toBe("limit");

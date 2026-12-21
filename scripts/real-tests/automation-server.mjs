@@ -1,5 +1,5 @@
 // Automations on real servers, processes, shells and files from a built checkout, in temporary HOMEs.
-// `services` uses the real extension host, repositories and integrations. Stand-ins: Jira and GitLab, the provider CLI on PATH, and in `processes` the server around the engine and one outside service (a file).
+// `services` uses the real extension host, repositories and integrations. Stand-ins: Jira and GitLab, the provider CLIs on PATH, and in `processes` the server around the engine and one outside service (a file).
 //   node scripts/real-tests/automation-server.mjs
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
@@ -94,9 +94,9 @@ async function enable(server, project, name, draft) {
     return server.api("automationActivate",{rule:rule.id,revision:rule.revision});
 }
 const hook = (server, rule, delivery, body, headers) => fetch(server.origin + "/hooks/automation/" + rule,{method:"POST",body,headers:{"X-CCC-Delivery":delivery,...headers}});
-async function settled(server, run, wanted) {
+async function settled(server, run, wanted, timeout) {
     let value;
-    return until(async () => { value = await server.api("automationRun",{run}); return wanted.includes(value.status) && value; },"run state " + wanted)
+    return until(async () => { value = await server.api("automationRun",{run}); return wanted.includes(value.status) && value; },"run state " + wanted,timeout)
         .catch(error => { throw new Error(error.message + " " + JSON.stringify([value.status,value.wait,value.steps.map(s => [s.id,s.activity?.state,s.activity?.error])])); });
 }
 
@@ -295,6 +295,103 @@ const guards = () => sandbox("rules that start each other, completed work, dashb
     assert.equal((await server.api("automationRun",{run:seen.id})).event.data.head,git("rev-parse","HEAD"));
 });
 
+const delegated = () => sandbox("a job delegated to an agent: once after kill -9 at any moment, its answer, cancel, an unknown end, a missing container",async ({home,bin,env,serve}) => {
+    // Never the user's Docker, whatever this server looks for.
+    env.DOCKER_HOST = "unix:///nonexistent";
+    // Stand-in for the CLI. It answers like `codex exec --json`, a held one as soon as its file exists.
+    writeFileSync(join(bin,"codex"),"#!" + process.execPath + `
+const fs = require("node:fs"), text = process.argv.at(-1), [,name] = /hold (\\S+)/.exec(text) ?? [];
+fs.appendFileSync(process.env.HOME + "/jobs",JSON.stringify({text,pid:process.pid,name}) + "\\n");
+if (text.includes("fail")) process.exit(3);
+const end = () => { fs.writeSync(1,JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"답: " + text}}) + "\\n"); process.exit(0); };
+if (name) setInterval(() => { if (fs.existsSync(process.env.HOME + "/go-" + name)) end(); },20); else end();`,{mode:0o755});
+    const jobs = name => existsSync(join(home,"jobs")) ? readFileSync(join(home,"jobs"),"utf8").trim().split("\n").map(l => JSON.parse(l)).filter(j => !name || j.name === name) : [];
+    const go = name => writeFileSync(join(home,"go-" + name),"");
+    let server = await serve();
+    const again = async () => { await server.kill(); server = await serve(); };
+    const project = (await server.api("projectList")).projects[0].id;
+    const job = (prompt,more = {}) => ({runtime:"codex",environment:"local",prompt,...more});
+    const definition = {trigger:{type:"manual",settings:{}},limit:20,steps:[step("work","session.delegate",job("일: hold {{name}} {{text}}")),step("note","transform",{said:"{{steps.work.answer}}"})]};
+    const text = '$(touch pwned) "; touch pwned #';
+    const shown = await server.api("automationPreview",{project,draft:definition,event:{type:"manual",data:{name:"preview",text}}});
+    assert.deepEqual(shown.steps.map(s => s.state),["ready","later"]);
+    const rule = await enable(server,project,"맡기기",definition);
+    const start = (name,requestId = randomUUID(),of = rule) => server.api("automationStart",{rule:of.id,requestId,input:{name,text}});
+    const at = (run,id = "work") => run.steps.find(s => s.id === id).activity;
+    const answer = (run,choice) => server.api("automationAnswer",{run:run.id,wait:run.wait.id,choice});
+    await delay(300);
+    assert.deepEqual([jobs().length,(await server.api("sessionList",{project})).sessions.length],[0,0],"a preview starts nothing");
+
+    // Its time ends while the server is killed again and again.
+    const limited = await enable(server,project,"최대 시간",{trigger:{type:"manual",settings:{}},limit:3,steps:[step("work","session.delegate",job("hold t1",{minutes:1}))]}), begun = Date.now();
+    const {run:timed} = await start("x",undefined,limited);
+    await until(() => jobs("t1").length,"process with a time limit");
+
+    const folder = join(home,".ccc/server/automation-runs"), ways = [];
+    const files = () => existsSync(folder) ? readdirSync(folder).filter(f => /^[a-f0-9-]{36}\.json$/.test(f)) : [];
+    const spin = async check => { for (const end = Date.now() + 10000; Date.now() < end && !check(); await new Promise(setImmediate)); };
+    for (const [n,wait] of [0,5,15,30,60,100,160,250,"runs","waits","answered"].entries()) {
+        const name = "k" + n, requestId = randomUUID(), before = new Set(files());
+        const sent = start(name,requestId).catch(() => undefined);
+        await spin(() => files().some(f => !before.has(f)));
+        const path = join(folder,files().find(f => !before.has(f))), facts = () => JSON.parse(readFileSync(path,"utf8")).content.facts;
+        if (wait === "runs") await until(() => jobs(name).length,"process of the job");
+        else if (wait === "waits" || wait === "answered") { await until(() => facts().at(-1).type === "waiting","waiting run"); if (wait === "answered") { await until(() => jobs(name).length,"process of the job"); go(name); await delay(25); } }
+        else { await spin(() => facts().some(f => f.type === "started")); await delay(wait); }
+        await server.kill(); await sent;
+        ways.push(facts().at(-1).type + (jobs(name).length ? "+" : "-"));
+        server = await serve();
+        const {run} = await start(name,requestId);
+        assert.equal(run + ".json",path.split("/").at(-1),"the same run");
+        let value = await settled(server,run,["event","unconfirmed","done"]);
+        go(name);
+        // The server died between its note and the process: nobody can tell, so the user is asked and nothing is repeated.
+        if (value.status === "unconfirmed") { assert.equal(jobs(name).length,0,"asked although the job runs"); ways[n] += "?"; await answer(value,"retry"); }
+        value = await settled(server,run,["done"]);
+        assert.equal(jobs(name).length,1,"one job after a kill at " + wait);
+        assert.deepEqual([at(value).output.answer,at(value,"note").output.said,at(value).output.untrusted],["답: 일: hold " + name + " " + text,"답: 일: hold " + name + " " + text,true]);
+    }
+    console.log("  last stored fact at each kill, + if the process existed, ? if the user was asked: " + ways.join(" "));
+    assert.equal(existsSync(join(home,"pwned")) || existsSync(join(home,"work/app/pwned")),false);
+
+    // The run names its session while it waits, and a cancel ends the process, also in a later server.
+    const {run:first} = await start("c1"), waiting = await settled(server,first,["event"]);
+    assert.deepEqual([waiting.wait.cause,(await server.api("sessionList",{project})).sessions.some(s => s.id === waiting.wait.session && s.state === "running")],["job",true]);
+    await until(() => jobs("c1").length,"process to cancel");
+    await server.api("automationPause",{run:first});
+    await again();
+    assert(alive(jobs("c1")[0].pid),"a pause leaves the job alone");
+    await server.api("automationCancel",{run:first});
+    await until(() => !alive(jobs("c1")[0].pid),"end of the cancelled job");
+
+    const over = at(await settled(server,timed,["failed"],90000));
+    assert.deepEqual([over.error.code,typeof over.error.details.session,alive(jobs("t1")[0].pid),jobs("t1").length],["time-limit","string",false,1]);
+    assert.match(over.error.message,/최대 시간 1분/);
+    console.log("  the job with a limit of 1 minute failed " + Math.round((over.attempts.at(-1).endedAt - begun) / 1000) + " s after its start: " + over.error.message);
+
+    // The end of the terminal owner takes the outcome with it.
+    const {run:lost} = await start("u1");
+    await settled(server,lost,["event"]);
+    await until(() => jobs("u1").length,"process that is lost");
+    process.kill(JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity.pid,"SIGKILL");
+    const asked = await settled(server,lost,["unconfirmed"]);
+    assert.match(asked.wait.question,/알 수 없습니다/);
+    assert(asked.wait.session);
+    await answer(asked,"stop");
+    await delay(500);
+    assert.equal(jobs("u1").length,1);
+    if (alive(jobs("u1")[0].pid)) go("u1");
+
+    const failing = await enable(server,project,"실패",{trigger:{type:"manual",settings:{}},limit:3,steps:[step("work","session.delegate",job("fail"))]});
+    const failed = at(await settled(server,(await start("x",undefined,failing)).run,["failed"]));
+    assert.deepEqual([failed.error.code,typeof failed.error.details.session],["job-failed","string"]);
+    const boxed = await enable(server,project,"컨테이너",{trigger:{type:"manual",settings:{}},limit:3,steps:[step("work","session.delegate",job("안녕",{environment:"docker"}))]});
+    const held = await settled(server,(await start("x",undefined,boxed)).run,["limit"]);
+    assert.equal(held.wait.cause,"container");
+    assert(!jobs().some(j => j.text === "안녕"));
+    console.log("  without Docker the run waits: " + held.wait.question);
+});
+
 const services = () => sandbox("with the real extension host, repositories, issue trigger and merge requests",async ({home,bin,root,env,serve}) => {
     const token = "tok-" + randomUUID(), tracker = await jira(token,[1,2].map(n => ({key:"AB-" + n,title:"이슈 " + n,versions:["TMF 5.1"],cycle:"정기"}))), lab = await gitlab(token);
     try {
@@ -428,7 +525,7 @@ export function activate(c) {
 });
 
 async function main() {
-    const wanted = process.argv.slice(2), all = {processes,crashes,behaviour,guards,services};
+    const wanted = process.argv.slice(2), all = {processes,crashes,behaviour,guards,delegated,services};
     for (const [name,run] of Object.entries(all)) if (!wanted.length || wanted.includes(name)) try { await run(); }
     catch (error) { console.error("FAIL " + name,String(error.stack).replace(/\/[a-f0-9]{48}/g,"/[key]")); process.exitCode = 1; }
 }

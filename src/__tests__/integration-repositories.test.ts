@@ -188,6 +188,64 @@ it("lets an automation go from an issue to its merge requests without naming rep
     expect(await step("issue.merge-requests").reconcile!(input,context)).toEqual(made);
     expect(hub.merges).toHaveLength(1);
 });
+it("looks for an uncertain merge request at the corrected address of its connection, and keeps that connection working", {timeout:20000}, async () => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), one = await github(token), two = await github(token);
+    cleanup.push(one.close,two.close);
+    // Both answer for the same remote, like a server that moved to another port.
+    git("app","remote","add","origin","git@127.0.0.1:team/app.git");
+    const connection = await w.connect("github",one.url);
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    const step = (id: string) => w.registry.list("steps").find(s => s.id === id) as AutomationStep;
+    const context = {run:"r",step:"s",requestId:"q",signal:new AbortController().signal} as never, input = {issue:"AB-1",connection:"jira-server"};
+    await step("issue.start").execute(input,context);
+    one.faults.push({match:"POST",status:502});
+    await expect(step("issue.merge-requests").execute(input,context)).rejects.toMatchObject({code:"unconfirmed"});
+    await w.call("integrationConnectionSave",{id:connection,kind:"github",name:"github",baseUrl:two.url});
+    await w.call("integrationTokenSet",{id:connection,token,baseUrl:two.url});
+    // The list from the old address does not tell which ones are new here, and this one is older.
+    two.merges.push({number:3,state:"closed",source:"feature/AB-1",target:"develop"} as never);
+    await expect(step("issue.merge-requests").reconcile!(input,context)).rejects.toMatchObject({code:"unconfirmed",message:expect.stringContaining("team/app (feature/AB-1 → develop)")});
+    two.merges.push({number:7,state:"open",source:"feature/AB-1",target:"develop"} as never);
+    expect(await step("issue.merge-requests").reconcile!(input,context)).toMatchObject({output:{requests:[{id:"7",state:"open"}]}});
+    await w.call("integrationConnectionTest",{id:connection});
+    expect((await w.call("integrationMergeRequests",{id:(await w.call("integrationState")).records[0].id})).repositories).toMatchObject([{requests:[{id:"7"},{id:"3"}]}]);
+    expect(two.requests.filter(r => r.method === "POST")).toEqual([]);
+});
+it("creates a merge request at the corrected address although an older one is closed there", {timeout:20000}, async () => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), one = await github(token), two = await github(token);
+    cleanup.push(one.close,two.close);
+    git("app","remote","add","origin","git@127.0.0.1:team/app.git");
+    const connection = await w.connect("github",one.url);
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    const step = (id: string) => w.registry.list("steps").find(s => s.id === id) as AutomationStep;
+    const context = {run:"r",step:"s",requestId:"q",signal:new AbortController().signal} as never, input = {issue:"AB-1",connection:"jira-server"};
+    await step("issue.start").execute(input,context);
+    one.faults.push({match:"POST",status:502});
+    await expect(step("issue.merge-requests").execute(input,context)).rejects.toMatchObject({code:"unconfirmed"});
+    await w.call("integrationConnectionSave",{id:connection,kind:"github",name:"github",baseUrl:two.url});
+    await w.call("integrationTokenSet",{id:connection,token,baseUrl:two.url});
+    two.merges.push({number:3,state:"closed",source:"feature/AB-1",target:"develop"} as never);
+    expect(await step("issue.merge-requests").execute(input,context)).toMatchObject({output:{requests:[{state:"open"}]}});
+    expect(two.requests.filter(r => r.method === "POST")).toHaveLength(1);
+});
+it.each([422,undefined])("keeps the answer to an uncertain creation for its run while another run goes on with new work (%s)", {timeout:20000}, async status => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), hub = await github(token);
+    cleanup.push(hub.close);
+    git("app","remote","add","origin",hub.url + "/team/app.git");
+    await w.connect("github",hub.url);
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    const step = (id: string) => w.registry.list("steps").find(s => s.id === id) as AutomationStep;
+    const of = (run: string, requestId = run) => ({run,step:"s",requestId,signal:new AbortController().signal}) as never, input = {issue:"AB-1",connection:"jira-server"};
+    await step("issue.start").execute(input,of("a"));
+    hub.faults.push({match:"POST",status:502});
+    await expect(step("issue.merge-requests").execute(input,of("a"))).rejects.toMatchObject({code:"unconfirmed"});
+    hub.merges.push({number:1,state:"closed",source:"feature/AB-1",target:"develop"} as never);
+    if (status) {
+        hub.faults.push({match:"POST",status});
+        await expect(step("issue.merge-requests").execute(input,of("b"))).rejects.toMatchObject({code:"refused"});
+    } else expect(await step("issue.merge-requests").execute(input,of("b"))).toMatchObject({output:{requests:[{id:"2",state:"open"}]}});
+    for (let i = 0; i < 2; i++) expect(await step("issue.merge-requests").reconcile!(input,of("a"))).toMatchObject({output:{requests:[{id:"1",state:"closed"}]}});
+});
 it("reads the folder it was asked for, also when Git variables point elsewhere or the configuration is huge", async () => {
     repository("one",[]); repository("two",[]);
     git("one","remote","add","origin","https://h/x/one");
