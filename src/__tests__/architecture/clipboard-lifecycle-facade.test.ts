@@ -12,9 +12,11 @@ vi.mock("child_process", async original => {
     const actual = await original<typeof import("node:child_process")>();
     function ownIdentity(command: unknown, args: readonly string[]) {
         const fields = args[0] === "-ww" ? args.slice(1) : args;
-        return process.platform === "darwin" && command === "/bin/ps" && fields.length === 4
+        return process.platform === "darwin" && command === "/bin/ps" && (fields.length === 4
             && fields[0] === "-p" && fields[1] === String(process.pid) && fields[2] === "-o"
-            && ["command=", "lstart="].includes(fields[3]);
+            && ["command=", "lstart="].includes(fields[3])
+            // The same question in a fixed locale and time zone.
+            || fields.join(" ") === `-p ${process.pid} -o lstart= -o command= -ww`);
     }
     return { spawn: native.spawn,
         spawnSync: (...args: Parameters<typeof actual.spawnSync>) => {
