@@ -10,7 +10,7 @@ import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
 import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
-    type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
+    type MainSession, type Mapping, type MergeRequest, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { RecordChange } from "../ports/index.js";
 
 export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
@@ -296,21 +296,35 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         return found;
     };
     const branches = ({repository,source,target}: NewMergeRequest) => JSON.stringify([repository,source,target]);
-    /** Creations of this server without a clear answer. `before`: what was listed when it was sent. `told`: who knows that it is unclear, and under which request ID. */
-    interface Unclear { connection: string; address: string; branches: string; before?: string[]; told: Map<string,string> }
+    /** The user may correct where a connection leads. A list from one place says nothing about another one. */
+    const placeOf = (c: Connection) => JSON.stringify([c.baseUrl,c.settings ?? null]);
+    /** Creations of this server without a clear answer. `before`: what was listed at `place` when it was sent. `told`: who knows that it is unclear, and under which request ID.
+     *  `over`: it holds nobody else back any more, and stays only for the answer to those in `told`. `found`: that answer, if somebody else saw it first. */
+    interface Unclear { connection: string; address: string; place: string; branches: string; before?: string[]; told: Map<string,string>; over?: boolean; found?: MergeRequest }
     const unclear = new Set<Unclear>(), turns = new Map<string,Promise<unknown>>();
-    /** The user may correct the address of a connection meanwhile, and two connections may lead to the same service. */
-    const unclearOf = (c: Connection, request: NewMergeRequest) => [...unclear].find(u => u.branches === branches(request) && (u.connection === c.id || u.address !== "" && u.address === c.baseUrl));
+    /** Two connections may lead to the same service. */
+    const related = (c: Connection, request: NewMergeRequest) => [...unclear].filter(u => u.branches === branches(request) && (u.connection === c.id || u.address !== "" && u.address === c.baseUrl));
+    /** The one that `asker` was told about, or else the one that holds everybody back. */
+    function unclearOf(c: Connection, request: NewMergeRequest, asker: Asker | undefined) {
+        const all = related(c,request);
+        return all.find(u => asker && u.told.has(asker.by)) ?? all.find(u => !u.over);
+    }
+    function forget(u: Unclear, asker: Asker | undefined) {
+        if (asker) u.told.delete(asker.by);
+        if (!u.told.size) unclear.delete(u);
+    }
+    /** `asker` goes on with something newer. The others still get the answer to what they asked about. */
+    function passed(c: Connection, request: NewMergeRequest, asker: Asker | undefined) { for (const u of related(c,request)) { u.over = true; forget(u,asker); } }
     async function attempt(c: Connection, request: NewMergeRequest, asker: Asker | undefined, wait: (milliseconds: number) => Promise<void>, signal?: AbortSignal) {
         signal?.throwIfAborted();
-        const known = unclearOf(c,request), before = asker && known?.told.get(asker.by);
+        const known = unclearOf(c,request,asker), before = asker && known?.told.get(asker.by);
         // Who was told and comes with a new request ID decided to send it again.
-        if (known && before !== undefined && before !== asker!.requestId) unclear.delete(known);
+        if (known && before !== undefined && before !== asker!.requestId) forget(known,asker);
         else if (known) {
-            const found = await created(c,request);
+            const found = await created(c,request,asker);
             // A merged or closed one answers only who asked for it. Others have new work.
             if (typeof found === "object" && (found.result.state === "open" || before !== undefined)) return found.result;
-            if (typeof found === "object") unclear.delete(known);
+            if (typeof found === "object") { known.found = found.result; passed(c,request,asker); }
             // GitHub and GitLab refuse a second open request themselves.
             else if (isExtension(c.kind)) {
                 if (asker) known.told.set(asker.by,asker.requestId);
@@ -318,15 +332,14 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             }
         }
         let sent: {before?: string[]} | undefined;
-        const settled = () => { const old = unclearOf(c,request); if (old) unclear.delete(old); };
         try {
             const made = await ensureMergeRequest(forge(c,signal),request,wait,before => { sent = {before}; });
-            settled();
+            passed(c,request,asker);
             return made;
         } catch (error) {
             if (sent && error instanceof IntegrationError && error.code === "unconfirmed") {
-                settled();
-                unclear.add({connection:c.id,address:c.baseUrl,branches:branches(request),...sent,told:new Map(asker ? [[asker.by,asker.requestId]] : [])});
+                passed(c,request,asker);
+                unclear.add({connection:c.id,address:c.baseUrl,place:placeOf(c),branches:branches(request),...sent,told:new Map(asker ? [[asker.by,asker.requestId]] : [])});
             }
             throw error;
         }
@@ -339,9 +352,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         return made;
     }
     /** GitHub and GitLab refuse a second open request themselves, so after a restart theirs may be sent again. Nobody knows that of an extension. */
-    function created(c: Connection, request: NewMergeRequest) {
-        const known = unclearOf(c,request);
-        return findCreated(forge(c),request,!isExtension(c.kind) && !known,known?.before);
+    async function created(c: Connection, request: NewMergeRequest, asker: Asker | undefined): ReturnType<typeof findCreated> {
+        const known = unclearOf(c,request,asker), here = known?.place === placeOf(c) ? known : undefined;
+        return here?.found ? {result:here.found} : findCreated(forge(c),request,!isExtension(c.kind) && !known,here?.before);
     }
     /** The store of operations understands only translated errors. It keeps an unclear outcome open and looks again under the same ID.
      *  `check` runs before anything is sent. It says nothing about an earlier attempt, so that one is looked up first. */
@@ -349,7 +362,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         () => translated(async () => { await check?.(); return ensure(c,request,{requestId,by},ms => delay(ms)); }),
         () => translated(async () => {
             const unknown = "병합 요청이 만들어졌는지 아직 알 수 없습니다. ";
-            const found = await created(c,request).catch((error: unknown) => {
+            const found = await created(c,request,{requestId,by}).catch((error: unknown) => {
                 if (!(error instanceof IntegrationError)) report(error);
                 throw new IntegrationError("unconfirmed",unknown + (error instanceof IntegrationError ? error.message : "원격 저장소를 확인하지 못했습니다."));
             });

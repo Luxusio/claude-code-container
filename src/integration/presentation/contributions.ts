@@ -131,9 +131,9 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             const {connection:name,...request} = mergeInput.parse(input);
             return {output:await integration.mergeRequest(asker(context),choose(name,hosts),request)};
         },
-        async reconcile(input) {
+        async reconcile(input,context) {
             const {connection:name,...request} = mergeInput.parse(input);
-            const found = await integration.findCreated(choose(name,hosts),request);
+            const found = await integration.findCreated(choose(name,hosts),request,asker(context));
             return typeof found === "object" ? {output:found.result} : found;
         }};
     const proposed = (input: unknown) => {
@@ -178,7 +178,8 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             if (!requests.length) throw new IntegrationError("refused","병합 요청을 만들지 못했습니다. " + [...new Set(skipped.map(s => s.note))].join(" "));
             return {output:{requests,skipped}};
         },
-        async reconcile(input,{requestId}) {
+        async reconcile(input,context) {
+            const {requestId} = context;
             const {title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [], unknown: string[] = [];
             // After a restart nobody knows what was sent. Then every folder without a clear answer counts.
             const open = sent.get(requestId);
@@ -193,7 +194,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                 }
                 const {checkout} = now, {repository,source,target} = p, where = {repository,source,target};
                 let found: Awaited<ReturnType<typeof integration.findCreated>>, reason = "";
-                try { found = await integration.findCreated(typeof p.connection === "string" ? integration.connection(p.connection) : p.connection,{...where,title,body}); }
+                try { found = await integration.findCreated(typeof p.connection === "string" ? integration.connection(p.connection) : p.connection,{...where,title,body},asker(context)); }
                 catch (error) { if (!(error instanceof IntegrationError)) throw error; reason = " " + error.message; }
                 if (typeof found === "object") requests.push({...found.result,repository:where.repository,checkout});
                 else if (open ? own : found === undefined) unknown.push(where.repository + " (" + where.source + " → " + where.target + ")" + reason);
