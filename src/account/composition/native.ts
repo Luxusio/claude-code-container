@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
 import { keptLogin, mountedLogin, returnOf } from "../../credentials/adapters/kept-login.js";
-import { computerAccount, failedRenewal, giveLogin, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
+import { computerAccount, failedRenewal, giveLogin, isLoginBusy, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
 import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Quota } from "../../credentials/domain/index.js";
@@ -79,7 +79,10 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 if (runtime !== "codex" || source === "mac" || !renewsOnHost("codex",source,host)) return;
                 if (keptLogin(source)?.identity === identity && !mountedLogin(source)) return;
                 try { takeLogin(source,identity); }
-                catch { throw new ServerError("account-login","CCC could not take over this login. Sign in again in that profile, then try once more."); }
+                catch (error) {
+                    if (isLoginBusy(error)) throw new ServerError("account-renewal","CCC is renewing the login it holds for this profile now. Try again in a moment.");
+                    throw new ServerError("account-login","CCC could not take over this login. Sign in again in that profile, then try once more.");
+                }
             },
             giveBack(runtime,source) {
                 if (runtime !== "codex" || source === "mac") return;

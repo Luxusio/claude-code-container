@@ -1,8 +1,9 @@
 // The built page of a real server in real Chromium: the account panel next to all other styles, moving a login
-// and putting it back, and continuing a conversation. CLIs, logins and providers are stand-ins, nothing leaves this computer.
+// and putting it back, a held login next to an API key and during its renewal, and continuing a conversation. CLIs, logins and providers are stand-ins, nothing leaves this computer.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/account-page.cjs [screenshot folder]
 const assert = require("node:assert/strict");
-const { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { randomUUID } = require("node:crypto");
+const { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
 
@@ -82,7 +83,37 @@ sandbox(async t => {
     await l("[data-section=accounts]").click();
     const work = page.locator(".acct section",{has:page.getByRole("heading",{name:"work",exact:true})}), preview = l(".acct-preview");
     await work.getByLabel("work에 연결할 로그인").selectOption("codex:work");
-    await work.getByLabel("계정 별칭").fill("회사");
+    const field = work.getByLabel("계정 별칭"), answer = Promise.withResolvers();
+    // The usage arrives while the user types. The field keeps the focus, the text and the cursor.
+    await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountUsage") await answer.promise; await route.continue(); });
+    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await field.click();
+    await page.keyboard.type("사");
+    await page.keyboard.press("Home");
+    const typed = await field.elementHandle(), arrived = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountUsage");
+    answer.resolve();
+    await arrived;
+    await t.until(async () => !await typed.evaluate(node => node.isConnected),"the list is drawn again");
+    await page.keyboard.type("회");
+    assert.equal(await field.inputValue(),"회사");
+    await page.unroute("**/api");
+    // An answer that arrives inside a Korean syllable waits until it is finished.
+    await field.fill("");
+    const later = Promise.withResolvers();
+    await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountUsage") await later.promise; await route.continue(); });
+    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await field.click();
+    const compose = text => page.cdp.send("Input.imeSetComposition",{text,selectionStart:text.length,selectionEnd:text.length});
+    await compose("ㅎ"); await compose("호");
+    const composed = await field.elementHandle(), came = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountUsage");
+    later.resolve();
+    await came; await t.delay(300);
+    assert(await composed.evaluate(node => node.isConnected),"the field stays during a composition");
+    await compose("회"); await page.cdp.send("Input.insertText",{text:"회"});
+    await t.until(async () => !await composed.evaluate(node => node.isConnected),"the waiting answer is drawn");
+    await page.keyboard.type("사");
+    assert.equal(await field.inputValue(),"회사");
+    await page.unroute("**/api");
     await work.getByRole("button",{name:"계정 연결"}).click();
     await preview.getByText("이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요").waitFor();
     await shot("move");
@@ -129,4 +160,58 @@ sandbox(async t => {
     assert.deepEqual(now(),login);
     await shot("returned");
     console.log("ok the login moves after a preview and comes back complete; no style of another panel reaches this one");
+
+    // Next to an API key the held login stays, and connecting it again is not announced as its loss.
+    const connect = async (name, alias) => {
+        await work.getByLabel("work에 연결할 로그인").selectOption("codex:work");
+        await work.getByLabel("계정 별칭").fill(alias);
+        await work.getByRole("button",{name:"계정 연결"}).click();
+        await preview.getByRole("heading",{name:alias + " 계정을 work에 연결"}).waitFor();
+        await shot(name);
+    };
+    const applied = async alias => { await preview.getByRole("button",{name:"적용"}).click(); await work.locator(".acct-item b",{hasText:alias}).waitFor(); };
+    const heldFile = join(t.home,".ccc/server/account/logins/work/auth.json"), held = () => JSON.parse(readFileSync(heldFile,"utf8")).tokens;
+    await connect("connect-again","회사");
+    await applied("회사");
+    const key = JSON.stringify({auth_mode:"apikey",OPENAI_API_KEY:"stand-in",tokens:null});
+    writeFileSync(file,key,{mode:0o600});
+    await work.getByRole("button",{name:"연결 해제"}).click();
+    await preview.getByText("옮겨 보관하던 로그인은 이 컴퓨터에 남겨 둡니다").waitFor();
+    await preview.getByRole("button",{name:"적용"}).click();
+    await page.getByRole("heading",{name:"연결하지 않은 로그인"}).waitFor();
+    await connect("api-key","회사");
+    assert.equal(await preview.getByText("남겨 둔 다른 계정의 로그인을 지웁니다").count(),0);
+    assert.equal(await preview.getByText("저장된 로그인은 지우거나 바꾸지 않습니다").count(),1);
+    await applied("회사");
+    assert.equal(held().refresh_token,"stand-in-refresh");
+    assert.equal(readFileSync(file,"utf8"),key);
+    console.log("ok a held login next to an API key is connected again without a false warning");
+
+    // The official program is slow with the renewal of the held login while another sign-in should take its place.
+    const jwt = (account, seconds) => "x." + Buffer.from(JSON.stringify({exp:Math.floor(Date.now() / 1000) + seconds,iat:Math.floor(Date.now() / 1000),"https://api.openai.com/auth":{chatgpt_account_id:account,chatgpt_user_id:account}})).toString("base64url") + ".x";
+    const signIn = (account, seconds) => writeFileSync(file,JSON.stringify({auth_mode:"chatgpt",tokens:{account_id:account,access_token:jwt(account,seconds),id_token:jwt(account,seconds),refresh_token:account + "-refresh"}}),{mode:0o600});
+    const go = join(t.home,"renewed");
+    writeFileSync(join(t.home,".local/bin/codex"),`#!/bin/sh\ntouch "${go}.started"\nwhile [ ! -e "${go}" ]; do sleep 0.1; done\nexit 1\n`);
+    signIn("third",60);
+    // Not through the page, because that would first ask for the usage, and CCC reuses such an answer for a minute.
+    const change = {kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"셋째"};
+    await server.api("accountApply",{change,stamp:(await server.api("accountPreview",{change})).stamp,requestId:randomUUID()});
+    await work.locator(".acct-item b",{hasText:"셋째"}).waitFor();
+    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await t.until(() => t.content("renewed.started") !== undefined,"renewal");
+    signIn("fourth",7200);
+    // The usage waits for the renewal. Opening the section again reads the list at once.
+    await l("[data-section=accounts]").locator("xpath=preceding-sibling::*[1]").click();
+    await l("[data-section=accounts]").click();
+    await connect("fourth","넷째");
+    await preview.getByRole("button",{name:"적용"}).click();
+    await page.getByRole("alert").getByText("CCC가 보관한 로그인을 지금 갱신하고 있습니다. 잠시 뒤 다시 시도하세요.").waitFor();
+    assert.equal(held().account_id,"third");
+    await shot("renewing");
+    writeFileSync(go,"");
+    await t.until(() => { const folder = join(t.home,".ccc/run/logins"); return readdirSync(folder).filter(n => n.endsWith(".renewal")).every(n => readFileSync(join(folder,n),"utf8").trim().split("\n").length > 2); },"end of the renewal");
+    await connect("fourth-again","넷째");
+    await applied("넷째");
+    assert.equal(held().account_id,"fourth");
+    console.log("ok another sign-in waits for the renewal of the held login, with the right reason");
 },{NODE_OPTIONS:"--require=" + join(outside,"providers.cjs")}).finally(() => rmSync(outside,{recursive:true,force:true}));
