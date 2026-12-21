@@ -18,7 +18,7 @@ const permissionText: Record<string,string> = {
     "notice.write":"Inbox에 알림 남기기", "automation.start":"자동화 실행하기",
 };
 const kindText: Record<string,string> = {
-    settings:"설정", widgets:"대시보드 위젯", panels:"화면", steps:"자동화 단계", triggers:"자동화 시작 조건", issueTrackers:"이슈 연동(아직 이슈 화면에서 선택할 수 없음)", repositoryProviders:"저장소 검색",
+    settings:"설정", widgets:"대시보드 위젯", panels:"화면", steps:"자동화 단계", triggers:"자동화 시작 조건", issueTrackers:"이슈 연동", repositoryProviders:"원격 저장소 연동",
     sessionListeners:"세션 이벤트", queries:"조회", gitActions:"Git 작업", runtimes:"세션 도구", environments:"실행 환경",
 };
 const stateText = {running:"사용 중",disabled:"꺼짐",review:"확인 필요",failed:"실행 안 됨"};

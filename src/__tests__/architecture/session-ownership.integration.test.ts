@@ -161,13 +161,16 @@ require('node:module').syncBuiltinESMExports();
         child.disconnect();
         await eventually(() => existsSync(log + ".entered"), "held exact-ID stop");
         expect(existsSync(lock)).toBe(true);
-        const record = JSON.parse(readFileSync(guard, "utf8")) as { pid: number; processIdentityStatus: string; processIdentity: { pid: number; startToken: string; commandHash: string } };
+        const record = JSON.parse(readFileSync(guard, "utf8")) as { pid: number; processIdentityStatus: string; processIdentity: { pid: number; startToken: string; commandHash: string; stable?: string } };
         expect(record.pid).toBe(child.pid);
         expect(record.processIdentityStatus).toBe("recorded");
         expect(record.processIdentity.pid).toBe(child.pid);
         expect(record.processIdentity.startToken).toBeTruthy();
         expect(record.processIdentity.commandHash).toMatch(/^[a-f0-9]{64}$/);
-        expect(record.processIdentity).toEqual(await readDeviceRuntimeProcessIdentityAsync(child.pid));
+        // On macOS a process also records itself in a form that no locale or time zone changes. Others cannot read that part.
+        const { stable, ...identity } = record.processIdentity;
+        expect(identity).toEqual(await readDeviceRuntimeProcessIdentityAsync(child.pid));
+        if (process.platform === "darwin") expect(stable).toMatch(/^[a-f0-9]{64}$/); else expect(stable).toBeUndefined();
         writeFileSync(log + ".release", "release");
         await eventually(() => child.exitCode !== null, "bounded guardian exit");
         expect(child.exitCode, stderr()).toBe(failures === 3 ? 1 : 0);

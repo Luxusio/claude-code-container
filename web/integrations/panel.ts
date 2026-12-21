@@ -46,7 +46,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const views: Record<Tab,View> = {issues,mapping,connections};
     const names: [Tab,string][] = [["issues","이슈"],["mapping","솔루션 매핑"],["connections","연결"]];
     const tabs = new Map(names.map(([id,name]) => [id,Object.assign(button(name,() => show(id)),{role:"tab"})]));
-    const element = h("div",{className:"ccc-integrations"},h("div",{className:"tabs",role:"tablist"},...tabs.values()),...names.map(([id]) => views[id].element));
+    const element = h("div",{className:"ccc-integrations"},h("div",{className:"ig-tabs",role:"tablist"},...tabs.values()),...names.map(([id]) => views[id].element));
     function show(tab: Tab) {
         for (const [id,item] of tabs) {
             item.ariaSelected = String(id === tab);
