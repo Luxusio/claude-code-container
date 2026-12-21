@@ -21,6 +21,11 @@ export function repositoryAt(connection: Connection, remote: string): string | u
     path = path.replace(/^\/+/,"").replace(/\/+$/,"").replace(/\.git$/,"");
     return validRepository(connection.kind,path) ? path : undefined;
 }
+/** Whether a remote lies at the server of this address. */
+export function sameHost(address: string, remote: string) {
+    const [,host] = /^https?:\/\/([^/:]+)/.exec(address) ?? [], [,at] = /^(?:[a-z]+:\/\/)?(?:[^@/]*@)?([^/:]+)/.exec(remote.slice(0,2048)) ?? [];
+    return host !== undefined && host.toLowerCase() === at?.toLowerCase();
+}
 /** Whether an address that a service offers for cloning and the remote of a folder name the same repository. */
 export function sameRepository(cloneUrl: string, remote: string) {
     if (cloneUrl === remote) return true;

@@ -8,12 +8,13 @@ import { addedKinds, addedService, readSettings } from "../adapters/extension.js
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
     type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { RecordChange } from "../ports/index.js";
 
 export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
-const shown = 200;
+const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
+export type Proposal = {checkout: string} & ({connection: Connection; repository: string; source: string; target: string} | {note: string; error?: IntegrationError; off?: IntegrationError});
 
 /** Connects trackers, mapping and the services of this server. Idle until the user configures something. */
 export function createIntegration(context: FeatureContext, options: IntegrationOptions = {}) {
@@ -126,6 +127,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed();
         for (const {before,after} of changes) try {
             const r = after ?? before!, key = "integration:" + r.id, project = r.plan?.project;
+            // Runs of automations that wait for this issue look again. A moved one goes on under another ID.
+            const moved = !after && changes.some(c => c.after?.connection === r.connection && [c.after.key,...(c.after.earlier ?? [])].includes(r.key));
+            if (moved || after && after.state !== before?.state && after.state !== "waiting" && after.state !== "starting")
+                events.publish({type:"integration.issue",...(project ? {project} : {}),data:{id:r.id,issue:r.key,state:moved ? "moved" : r.state}});
             // Being tried again. The outcome says what has changed.
             if (after?.state === "starting" && after.reason === undefined) continue;
             if (after && needsUser(after)) {
@@ -164,8 +169,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             }
             return {checkouts,existing};
         },
-        open:async (requestId,plan,[checkout,...others],prompt) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
-            profile:plan.profile,client,cols:120,rows:32,requestId,...(prompt === undefined ? {} : {prompt})}).catch((error: unknown) => {
+        open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
+            profile:plan.profile,client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
                 throw Object.assign(new Error((error as Error).message),{code:"environment-not-ready",details:{path:folder(plan.project,checkout)}});
             })).id,
@@ -234,6 +239,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         offered = now;
         const own = settings.read().connections.filter(c => kinds.some(k => k.kind === c.kind)).map(c => c.id), back = own.filter(id => !usable.has(id));
         usable = new Set(own);
+        // Known also while the extension is off.
+        const offers = (c: Connection) => { const kind = kinds.find(k => k.kind === c.kind); return kind ? kind.provider !== undefined : c.repositories; };
+        if (settings.read().connections.some(c => c.repositories !== offers(c))) settings.update(s => { for (const c of s.connections) c.repositories = offers(c); });
         contributed();
         // Their watches would otherwise rest until the pause after the last failure is over.
         for (const id of back) renew(id);
@@ -241,8 +249,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed();
     }
 
-    /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one. */
-    async function hosted(project: string, checkout: string) {
+    /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one.
+     *  `off`: none was found, but this one is turned off and nobody knows whether it hosts the folder. */
+    async function hosted(project: string, checkout: string): Promise<{branch?: string; connection?: Connection; repository?: string; off?: Connection}> {
         const {remote,branch} = await describeCheckout(projects.resolve(project,checkout).cwd), all = settings.read().connections;
         for (const c of all) {
             const repository = remote && secrets.has(c) ? repositoryAt(c,remote) : undefined;
@@ -257,9 +266,11 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         const locked = remote ? all.find(c => !secrets.has(c) && repositoryAt(c,remote)) : undefined;
         if (locked) throw noToken(locked);
         if (failure) throw failure;
-        const off = remote ? all.find(c => isExtension(c.kind) && !added(c)) : undefined;
-        if (off) throw turnedOff(off);
-        return {branch};
+        const off = remote ? all.filter(c => isExtension(c.kind) && !added(c) && c.repositories !== false) : [];
+        // At the same computer as the repository, so it is most likely the one.
+        const sure = off.find(c => c.baseUrl.split(" ").some(a => sameHost(a,remote!)));
+        if (sure) throw turnedOff(sure);
+        return {branch,...(off.length ? {off:off[0]} : {})};
     }
     function recordOf(id: string) {
         const found = records.read().find(r => r.id === id);
@@ -298,6 +309,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 const values = readSettings(kind,entered ?? {});
                 next.settings = values.settings;
                 next.baseUrl = values.address;
+                next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);
             if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
@@ -378,9 +390,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return Promise.all((record.checkouts ?? []).map(async c => {
                 const base = {checkout:c.checkout,target:c.base};
                 try {
-                    const {branch,connection:at,repository} = await hosted(record.plan!.project,c.checkout);
+                    const {branch,connection:at,repository,off} = await hosted(record.plan!.project,c.checkout);
                     const source = branch ?? c.branch;
-                    if (!at) return {...base,source,note:"이 저장소의 GitHub 또는 GitLab 연결이 없습니다."};
+                    if (!at || !repository) return {...base,source,note:off ? turnedOff(off).message : missing};
                     if (!source) return {...base,repository,note:"브랜치에 있지 않습니다."};
                     if (source === c.base) return {...base,source,repository,note:"기준 브랜치에서 작업 중이라 병합 요청이 없습니다."};
                     return {...base,source,repository,connection:at.id,service:at.name,kind:at.kind,requests:await forge(at).list(repository,source)};
@@ -390,23 +402,31 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         async createMerge(input: {id: string; checkout: string; connection: string; repository: string; source: string; target: string; title: string; body: string; requestId: string}) {
             const record = recordOf(input.id);
             if (!record.checkouts?.some(c => c.checkout === input.checkout)) throw new IntegrationError("not-found","이 이슈의 작업 폴더가 아닙니다.");
-            const {branch,connection:at,repository} = await hosted(record.plan!.project,input.checkout);
-            if (!at) throw new IntegrationError("not-configured","이 저장소의 GitHub 또는 GitLab 연결이 없습니다.");
+            const {branch,connection:at,repository,off} = await hosted(record.plan!.project,input.checkout);
+            if (!at) throw off ? turnedOff(off) : new IntegrationError("not-configured",missing);
             if (branch !== input.source) throw new IntegrationError("changed","작업 폴더의 브랜치가 바뀌었습니다. 다시 확인하세요.");
             // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
             if (at.id !== input.connection || repository !== input.repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + repository + "(으)로 바뀌었습니다. 다시 확인하세요.");
             const {source,target,title,body} = input;
             return mergeRequest(input.requestId,at,{repository,source,target,title,body});
         },
-        /** What a finished issue can propose for merging, folder by folder. `note` says why one is left out. */
-        async proposals(c: Connection, key: string) {
+        /** What a finished issue can propose for merging, folder by folder. `note` says why one is left out, `error` why nobody can tell now.
+         *  `off`: a connection that is turned off could still be the missing one. */
+        async proposals(c: Connection, key: string): Promise<Proposal[]> {
             const record = starter.find(c.id,key);
             if (!record?.checkouts?.length) throw new IntegrationError("not-found",key + "로 시작한 작업이 없습니다.");
             return Promise.all(record.checkouts.map(async ({checkout,base:target}) => {
-                const {branch:source,connection:at,repository} = await hosted(record.plan!.project,checkout);
-                const note = !at ? "이 저장소의 GitHub 또는 GitLab 연결이 없습니다." : !source ? "브랜치에 있지 않습니다." : !target ? "매핑에 대상 브랜치가 없습니다."
-                    : source === target ? "기준 브랜치에서 작업 중입니다." : undefined;
-                return note === undefined ? {checkout,connection:at!,repository:repository!,source:source!,target:target!} : {checkout,note};
+                try {
+                    const {branch:source,connection:at,repository,off} = await hosted(record.plan!.project,checkout);
+                    if (!at && off) return {checkout,note:missing,off:turnedOff(off)};
+                    const note = !at ? missing : !source ? "브랜치에 있지 않습니다." : !target ? "매핑에 대상 브랜치가 없습니다."
+                        : source === target ? "기준 브랜치에서 작업 중입니다." : undefined;
+                    return note === undefined ? {checkout,connection:at!,repository:repository!,source:source!,target:target!} : {checkout,note};
+                } catch (error) {
+                    // One repository must not hold back the others.
+                    if (error instanceof IntegrationError) return {checkout,note:error.message,error};
+                    throw error;
+                }
             }));
         },
         onConnections(listener: () => void) { contributed = listener; },

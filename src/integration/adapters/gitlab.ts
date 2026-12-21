@@ -24,7 +24,7 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
     const call = httpClient(connection,baseUrl + "/api/v4",() => ({"PRIVATE-TOKEN":token()}),options);
     function issue(raw: RawIssue): Issue {
         const key = issueKey("gitlab",raw?.references?.full);
-        return {key,url:issueUrl(connection,key),title:plain(raw.title),status:plain(raw.state,100),fields:{repository:[key.split("#")[0]],labels:texts(list(raw.labels)),
+        return {key,...(typeof raw.id === "number" ? {uid:String(raw.id)} : {}),...(typeof raw.moved_to_id === "number" ? {movedTo:String(raw.moved_to_id)} : {}),url:issueUrl(connection,key),title:plain(raw.title),status:plain(raw.state,100),fields:{repository:[key.split("#")[0]],labels:texts(list(raw.labels)),
             milestone:texts([raw.milestone?.title]),assignee:texts(list<{username?: unknown}>(raw.assignees).map(a => a?.username))}};
     }
     const at = (repository: string) => {
@@ -51,7 +51,9 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
                 for (const i of list<RawIssue>(value).flatMap(raw => readable(() => issue(raw)))) issues.set(i.key,i);
                 // The total is missing for large lists, the next page is always given.
                 const next = headers.get("x-next-page") ?? "", more = /^\d+$/.test(next) && Number(next) > Number(page);
-                if (!more || issues.size >= max || issues.size === before || count >= maxPages) return {issues:[...issues.values()].slice(0,max),complete:!more && issues.size <= max};
+                if (!more || issues.size >= max || issues.size === before || count >= maxPages) 
+                    // A moved issue leaves a closed one behind. The other one stands for both.
+                    return {issues:[...issues.values()].filter(i => i.movedTo === undefined).slice(0,max),complete:!more && issues.size <= max};
                 page = next;
             }
         },

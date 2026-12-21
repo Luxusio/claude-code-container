@@ -68,12 +68,12 @@ it("handles refusal, limits, slowness and redirects without showing the token", 
     s.faults.push({match:"/myself",status:302,headers:{Location:"http://127.0.0.1:1/steal"}});
     await expect(d.me()).rejects.toMatchObject({code:"redirected"});
     s.faults.push({match:"/myself",status:200,body:"<html>"});
-    await expect(d.me()).rejects.toMatchObject({code:"refused"});
+    await expect(d.me()).rejects.toMatchObject({code:"failed"});
 });
 it("tells a refusal of one issue from a failure of the whole connection", async () => {
     const s = await jira(token,[{key:"AB-1"}]);
     open.push(s);
-    for (const [status,code] of [[401,"login"],[403,"refused"],[410,"not-found"],[301,"redirected"],[500,"refused"],[503,"unreachable"]] as const) {
+    for (const [status,code] of [[401,"login"],[403,"refused"],[410,"not-found"],[301,"redirected"],[500,"failed"],[501,"failed"],[408,"failed"],[503,"unreachable"]] as const) {
         s.faults.push({match:"/issue/AB-1",status});
         await expect(connect("jira-server",s.url).get("AB-1",["fixVersions"]),String(status)).rejects.toMatchObject({code});
     }

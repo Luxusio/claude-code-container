@@ -1,4 +1,4 @@
-import { canonical, type Json, type JsonObject } from "./json.js";
+import { canonical, isObject, type Json, type JsonObject } from "./json.js";
 import type { Definition, StepDefinition } from "./rule.js";
 
 export type Reason = "answer" | "approval" | "limit" | "time" | "event" | "unconfirmed";
@@ -22,6 +22,12 @@ export const asks = (wait: Wait | undefined) => wait?.reason === "answer" || wai
 export interface Answer { choice?: string; text?: string }
 export interface Target { checkout: string; head?: string; branch?: string }
 export interface RunEvent { id: string; type: string; at: number; data: Json }
+/** The issue that an event is about, whoever sent it. */
+export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: string} | undefined {
+    const issue = isObject(data) ? data.issue : undefined;
+    if (!isObject(issue) || typeof issue.key !== "string" || !issue.key.trim()) return undefined;
+    return {key:issue.key.trim().slice(0,200),...(typeof issue.title === "string" && issue.title.trim() ? {title:issue.title.trim().slice(0,300)} : {})};
+}
 
 /** What is stored. The state of a run is only ever computed from this list. */
 export type Fact = {at: number} & (
@@ -68,10 +74,12 @@ export interface Activity {
     state: "started" | "ready" | "waiting" | "done" | "failed" | "skipped";
     startedAt: number;
     attempts: Attempt[];
-    /** Attempts since this request ID was issued. */
+    /** Attempts in a row that did not say what they led to. */
     tries: number;
     waits: number;
     wait?: Wait;
+    /** The wait for which the run gave its place away, until the step runs again. */
+    gave?: Wait;
     raised?: boolean;
     withdrawn?: boolean;
     /** Question of the limit it waits for, also while it looks again. */
@@ -145,11 +153,11 @@ function apply(run: Run, fact: Fact) {
     }
     if (!a) return;
     switch (fact.type) {
-        case "again": a.state = "started"; a.tries++; a.attempts.push({at:fact.at}); return;
+        case "again": a.state = "started"; a.tries++; a.attempts.push({at:fact.at}); a.gave = undefined; a.withdrawn = false; return;
         case "finished": a.state = "done"; a.output = fact.output; a.how = fact.how; a.note = fact.note; a.wait = undefined; a.limited = undefined; close("finished"); return;
         case "targets": a.targets = fact.targets; return;
         case "withdrawn": a.withdrawn = true; return;
-        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.waits++; a.raised = false; a.withdrawn = false; a.answer = undefined;
+        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.waits++; a.raised = false; a.withdrawn = false; a.answer = undefined; a.tries = 0;
             a.limited = fact.wait.reason === "limit" ? fact.wait.question ?? "" : undefined; close("waiting"); return;
         case "answered":
             if (a.wait?.id !== fact.wait) return;
@@ -161,7 +169,7 @@ function apply(run: Run, fact: Fact) {
             return;
         case "woken":
             // Somebody else may have its place now.
-            if (a.wait?.yields) run.admitted = false;
+            if (a.wait?.yields) { run.admitted = false; a.gave = a.wait; }
             a.state = "ready"; a.wait = undefined; a.withdrawn = false; return;
         case "retry":
             run.retried = true;

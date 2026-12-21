@@ -252,7 +252,7 @@ it("prepares only folders that are gone, and continues a branch only when the us
     expect([plan.repositories.map(r => r.repository),branch,existing]).toEqual([["app"],"feature/AB-1",["app"]]);
 });
 it("lets one refused issue wait alone, and asks no more only when the whole connection is silent", async () => {
-    for (const code of ["refused","redirected","unsupported"] as const) {
+    for (const code of ["refused","failed","redirected","unsupported"] as const) {
         const w = world();
         w.state.limit = 1;
         for (const n of [1,2,3,4]) { w.issue(n); await w.starter.start("c1","AB-" + n); }

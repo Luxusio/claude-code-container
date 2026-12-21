@@ -45,7 +45,7 @@ function address(value: unknown) {
         return ["https:","http:"].includes(url.protocol) && !url.username && !url.password && url.href.length <= 1000 ? url.href : "";
     } catch { return ""; }
 }
-const codes = new Set<string>(["not-found","login","limited","refused","unreachable","exists","unconfirmed","invalid"] satisfies IntegrationCode[]);
+const codes = new Set<string>(["not-found","login","limited","refused","unreachable","exists","unconfirmed","invalid","failed"] satisfies IntegrationCode[]);
 /** Reported by CCC because the process of the extension did not answer. */
 const silent = new Set(["timeout","cancelled","busy","extension-stopped","closing","crashed","hang","flood","protocol","activation-failed","activation-timeout","integrity"]);
 
@@ -69,7 +69,8 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
             const text = plain(Object.values(secrets).filter(s => s.length >= 4).reduce((all,s) => all.replaceAll(s,"***"),String(message)),300);
             if (code === "unconfirmed") throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
             if (life?.aborted) throw new IntegrationError("changed",connection.name + "의 연결 설정이 바뀌어 요청을 중단했습니다.");
-            throw new IntegrationError(silent.has(code) ? "unreachable" : codes.has(code) ? code as IntegrationCode : "refused",connection.name + ": " + (text || "요청을 처리하지 못했습니다."),typeof retryAt === "number" ? retryAt : undefined);
+            // Without a code nobody knows what the extension found.
+            throw new IntegrationError(silent.has(code) ? "unreachable" : codes.has(code) ? code as IntegrationCode : "failed",connection.name + ": " + (text || "요청을 처리하지 못했습니다."),typeof retryAt === "number" ? retryAt : undefined);
         }
     }
     function issue(value: unknown): Issue {

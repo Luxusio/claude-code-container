@@ -17,7 +17,7 @@ const part = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/);
 export const kinds = z.union([z.enum(["jira-cloud","jira-server","github","gitlab"]),z.templateLiteral([part,"/",part])]);
 export const connectionInput = {kind:kinds,name:short,baseUrl:z.string().max(8000),email:z.string().trim().max(200).optional(),
     settings:z.record(z.string().max(100),z.union([z.string().max(8000),z.number(),z.boolean()])).optional()};
-const connection = z.object({id:z.uuid(),...connectionInput}) satisfies z.ZodType<Connection>;
+const connection = z.object({id:z.uuid(),...connectionInput,repositories:z.boolean().optional()}) satisfies z.ZodType<Connection>;
 export const watchInput = {connection:z.uuid(),query:z.string().max(4000),everySeconds:z.int().min(30).max(86400),enabled:z.boolean(),autoStart:z.boolean()};
 const watch = z.object({id:z.uuid(),...watchInput}) satisfies z.ZodType<Watch>;
 export const limit = z.int().min(1).max(50);
@@ -27,7 +27,7 @@ export const settingsStore = () => jsonStore<Settings>({file:"integration/settin
     initial:() => ({connections:[],watches:[],limit:3,mapping:emptyMapping(),revision:0}),
     schema:z.object({connections:z.array(connection),watches:z.array(watch),limit,mapping,revision:z.int().nonnegative()})});
 
-const record = z.object({id:z.string(),connection:z.uuid(),key:z.string(),earlier:z.array(z.string()).optional(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
+const record = z.object({id:z.string(),connection:z.uuid(),key:z.string(),title:z.string().optional(),earlier:z.array(z.string()).optional(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
     state:z.enum(["waiting","starting","started","failed","dismissed","left"]),url:z.string().optional(),at:z.number(),
     reason:z.enum(["mapping","copy","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),repair:z.enum(["login","setup"]).optional(),
     copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string())}).optional(),onlyNew:z.boolean().optional(),

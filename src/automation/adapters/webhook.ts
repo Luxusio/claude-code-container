@@ -5,13 +5,18 @@ import { jsonStore } from "../../server/adapters/json-store.js";
 
 /** The secret itself is needed to check a signature. It stays in this private file and is shown once. */
 const store = jsonStore<Record<string,string>>({file:"automation/webhooks.json",version:1,schema:z.record(z.uuid(),z.string()),initial:() => ({})});
-export function renewSecret(rule: string) {
+/** The server that the sender of each rule was told about. */
+const origins = jsonStore<Record<string,string>>({file:"automation/webhook-origins.json",version:1,schema:z.record(z.uuid(),z.string()),initial:() => ({})});
+export const tellOrigin = (rule: string, origin: string) => { origins.update(all => { all[rule] = origin; }); };
+export const toldOrigin = (rule: string): string | undefined => origins.read()[rule];
+export function renewSecret(rule: string, origin: string) {
     const secret = randomBytes(32).toString("base64url");
     store.update(secrets => { secrets[rule] = secret; });
+    tellOrigin(rule,origin);
     return secret;
 }
 export const hasSecret = (rule: string) => Object.hasOwn(store.read(),rule);
-export const dropSecret = (rule: string) => { if (hasSecret(rule)) store.update(secrets => { delete secrets[rule]; }); };
+export const dropSecret = (rule: string) => { if (hasSecret(rule)) { store.update(secrets => { delete secrets[rule]; }); origins.update(all => { delete all[rule]; }); } };
 
 const same = (a: string, b: string) => timingSafeEqual(createHash("sha256").update(a).digest(),createHash("sha256").update(b).digest());
 const text = (value: string | string[] | undefined) => typeof value === "string" ? value : "";

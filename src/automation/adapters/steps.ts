@@ -16,8 +16,11 @@ const projectOf = (context: StepContext) => {
 /** Steps that work in the project of their run. */
 export const inProject: ReadonlySet<string> = new Set(["session.start","repository.prepare","git.summary"]);
 
-/** Steps that use other parts of CCC. They go through the same services as the page. */
-export function builtinSteps({projects,sessions,services}: FeatureContext): AutomationStep[] {
+/** Write steps that change nothing in a folder of the project. A session that one of them opens is known by itself. */
+export const outsideFolders: ReadonlySet<string> = new Set(["session.start","merge-request.create","issue.merge-requests"]);
+
+/** Steps that use other parts of CCC. They go through the same services as the page. `nameOf`: what the user knows a run by. */
+export function builtinSteps({projects,sessions,services}: FeatureContext, nameOf: (run: string) => string | undefined): AutomationStep[] {
     const result = (s: {id: string; project: string; refs: object}, input: Start) =>
         ({session:s.id,project:s.project,checkout:(s.refs as {cwdRef?: string}).cwdRef ?? "",runtime:input.runtime});
     const started = async (project: string, requestId: string) => (await sessions.list(project)).sessions.find(s => "requestId" in s && s.requestId === requestId);
@@ -45,7 +48,9 @@ export function builtinSteps({projects,sessions,services}: FeatureContext): Auto
                 if (!room.available) return {wait:{reason:"limit",cause:room.reason === "login" ? "login" : "account",key:"account:" + input.runtime,question:room.reason === "login" ? "로그인이 필요합니다." : "계정 한도가 풀리기를 기다립니다.",
                     ...(room.retryAt ? {until:room.retryAt} : {})}};
             }
-            const session = await sessions.start({...input,project,client,cols:120,rows:32,requestId:context.requestId});
+            // The user may have cancelled the run during the check.
+            context.signal.throwIfAborted();
+            const session = await sessions.start({...input,project,client,cols:120,rows:32,requestId:context.requestId,title:nameOf(context.run)});
             return {output:result(session,input)};
         },
         /** The terminal owner keeps the request ID with the session, also when the server or its answer was lost. */
