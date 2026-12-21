@@ -112,6 +112,11 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work"}});
     expect(box.args).toEqual(expect.arrayContaining(["/ccc/index.js","codex","exec","--json"]));
 
+    const several = agentCommand({...base,environment:"local",folders:["/a b","/c"],prompt:"시작"});
+    expect(several.args.slice(0,2)).toEqual(["--add-dir=/a b","--add-dir=/c"]);
+    expect(several.args.at(-1)).toBe("시작");
+    expect(() => agentCommand({...base,environment:"docker",folders:["/c"]})).toThrow(expect.objectContaining({code:"unsupported"}));
+
     const selectors = {} as PreparedDocker["invocation"]["selectors"];
     const invocation = {version:1,runtime:"podman",executable:"/x",transport:{},selectors} as unknown as PreparedDocker["invocation"];
     expect(() => dockerTerminal({invocation,containerId:"a".repeat(64),cwd:"/p"},randomUUID(),{})).toThrow(/Docker/);
@@ -144,6 +149,14 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect((await call("sessionStart",{...base,project:a.id,environment:"docker",requestId:randomUUID()})).status).toBe(409);
     expect(await call("sessionStart",{...base,project:a.id,argv:["sh"],requestId:randomUUID()})).toMatchObject({code:"invalid"});
     expect(await call("sessionList",{project:randomUUID()})).toMatchObject({code:"unknown-project"});
+
+    // One session may work in several folders of its project, never in one of another project.
+    mkdirSync(join(home,"lib"));
+    const lib = projects.connect(a.id,join(home,"lib")).checkouts[1].id;
+    const wide = await call("sessionStart",{...base,project:a.id,checkouts:[lib],requestId:randomUUID()});
+    expect(wide).toMatchObject({cwd:join(home,"a"),refs:{checkouts:[a.checkouts[0].id,lib]}});
+    expect(await call("sessionStart",{...base,project:a.id,checkouts:[b.checkouts[0].id],requestId:randomUUID()})).toMatchObject({code:"unknown-checkout"});
+    expect((await call("sessionStop",{project:a.id,id:wide.id,client})).status).toBe(200);
 
     const at = (id: string) => ({project:a.id,id,client});
     expect(await call("sessionComplete",{project:a.id,id:child.id,completed:true})).toMatchObject({completed:true,state:"running"});

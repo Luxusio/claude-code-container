@@ -54,9 +54,10 @@ async function become(entry: string, folder: string) {
             const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
             const from = refs && "cwdRef" in refs ? refs : undefined;
             const {checkout} = projects.resolve(project,from?.cwdRef);
+            const others = (from?.checkouts ?? []).filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
             const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
-                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,entry})};
+            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
+                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,folders:others.map(o => o.cwd),entry})};
         }),undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
             resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
         // Running agents know this port. Keep it, or say that they lost messaging.
