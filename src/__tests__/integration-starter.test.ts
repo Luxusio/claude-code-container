@@ -569,3 +569,38 @@ it("names the session after the issue", async () => {
     await w.starter.start("c1","AB-1");
     expect((w.open.mock.calls[0] as unknown[])[4]).toBe("AB-1 로그인 오류");
 });
+it("makes a waiting issue of an automation the user's own when he starts it", async () => {
+    const w = world(), prepare = w.prepare.getMockImplementation()!;
+    let go = () => { /* set below */ };
+    w.state.limit = 0;
+    w.issue(1); w.issue(2);
+    for (const n of [1,2]) expect(await w.starter.start("c1","AB-" + n,"auto")).toMatchObject({state:"waiting",origin:"auto"});
+    // There is still no place for this one.
+    expect(await w.starter.start("c1","AB-2")).toMatchObject({state:"waiting",reason:"limit",origin:"manual"});
+    w.state.limit = 3;
+    w.prepare.mockImplementationOnce(async (...args) => { await new Promise<void>(done => { go = done; }); return prepare(...args); });
+    const own = w.starter.start("c1","AB-1");
+    await w.settled();
+    expect(w.record(1)).toMatchObject({state:"starting"});
+    // The runs are cancelled.
+    for (const n of [1,2]) await w.starter.withdraw(w.record(n)!.id);
+    go();
+    expect(await own).toMatchObject({state:"started",origin:"manual"});
+    await w.starter.pump();
+    await w.settled();
+    expect(w.record(2)).toMatchObject({state:"started",origin:"manual"});
+    // A run that asks as well does not take it over.
+    w.state.limit = 2;
+    w.issue(3);
+    await w.starter.start("c1","AB-3");
+    expect(await w.starter.start("c1","AB-3","auto")).toMatchObject({state:"waiting",origin:"manual"});
+});
+it("tells who found out that an issue waits for something else", async () => {
+    const w = world(), one = w.issue(1,["Other"]);
+    await w.starter.start("c1","AB-1","auto");
+    one.fields.fixVersions = ["Else"];
+    const changes = async (work: () => Promise<unknown>) => { w.state.changes = []; await work(); return w.state.changes.map(c => [c.before!.text !== c.after!.text,c.asked]); };
+    expect(await changes(() => w.starter.pump(true))).toEqual([[true,undefined]]);
+    one.fields.fixVersions = ["More"];
+    expect(await changes(() => w.starter.start("c1","AB-1","auto"))).toEqual([[true,true]]);
+});

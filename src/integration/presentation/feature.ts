@@ -2,7 +2,8 @@ import type { ZodType } from "zod";
 import { action, type Feature, type FeatureContext } from "../../server/presentation/feature.js";
 import { createIntegration, type IntegrationOptions } from "../composition/integration.js";
 import { checkMapping, decide, issueId, type Issue } from "../domain/index.js";
-import { localRegistry, register, translated } from "./contributions.js";
+import { translated } from "../adapters/errors.js";
+import { localRegistry, register } from "./contributions.js";
 import * as input from "./schemas.js";
 
 /** A page request must not hang while a repository is cloned. Progress arrives as an event. */

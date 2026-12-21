@@ -37,7 +37,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | `git.changed` | the Git feature for its own actions. Other changes of commit, branch, clean or dirty state and unfinished merges are read every 30 seconds, in folders of projects with such a rule |
 | `repository.changed` | the repository feature |
 
-Changes in Git while no server runs start nothing. `integration.issue` (`{id, issue, state}`) says that the start of an issue succeeded, failed or was given up, or that the issue has another key now (`moved`, sent for the old ID). It wakes runs that wait for that issue.
+Changes in Git while no server runs start nothing. `integration.issue` (`{id, issue, state}`) says that the start of an issue succeeded, failed or was given up, that the issue has another key now (`moved`, sent for the old ID), or that it waits for something else than before (`waiting`). It wakes runs that wait for that issue.
 
 A wait ends early when an event comes whose type is its `key`, optionally followed by `:` and the session, the project or the `id` in the data of the event.
 

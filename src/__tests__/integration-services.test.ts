@@ -114,7 +114,7 @@ it("does not take a merge request to another target for its own", async () => {
     const other = {id:"5",url:"",state:"open" as const,source:"feature/AB-1",target:"hotfix"}, request = {repository:"r",source:"feature/AB-1",target:"develop",title:"t",body:""};
     const create = vi.fn(async () => { throw new IntegrationError("unconfirmed","?"); }), forge = {list:async () => [other],create};
     // Nobody can tell whether ours exists behind it.
-    expect(await findCreated(forge,request)).toBeUndefined();
+    expect(await findCreated(forge,request,true)).toBeUndefined();
     await expect(ensureMergeRequest(forge,request,async () => undefined)).rejects.toMatchObject({code:"unconfirmed"});
     expect(create).toHaveBeenCalledTimes(1);
 });
@@ -130,14 +130,15 @@ it.each(["github","gitlab"] as const)("creates one merge request on %s, also aft
     const forge = connect(kind,s.url).mergeRequests!();
     const request = {repository:"team/app",source:"feature/AB-1",target:"main",title:"$(x)",body:""};
     const creations = () => s.requests.filter(r => r.method === "POST").length;
-    expect(await findCreated(forge,request)).toBe("not-done");
+    expect(await findCreated(forge,request,true)).toBe("not-done");
+    expect(await findCreated(forge,request,false)).toBeUndefined();
     s.faults.push({match:"POST",lose:true});
     const made = await ensureMergeRequest(forge,request,wait);
     expect(made).toMatchObject({id:"1",state:"open",source:"feature/AB-1",target:"main"});
     expect(made.url.startsWith(s.url + "/team/app/")).toBe(true);
     expect(await ensureMergeRequest(forge,request,wait)).toEqual(made);
     expect(creations()).toBe(1);
-    expect(await findCreated(forge,request)).toEqual({result:made});
+    expect(await findCreated(forge,request,false)).toEqual({result:made});
     // Refused as a duplicate because someone else was faster.
     const racing = {...forge,list:vi.fn(forge.list).mockResolvedValueOnce([])};
     expect(await ensureMergeRequest(racing,request,wait)).toEqual(made);
@@ -187,6 +188,11 @@ it("tells where a moved GitLab issue went when only its ID is known, and lists n
     expect(await gl.get("group/app#1",[])).toMatchObject({key:"group/app#1",movedTo:"101"});
     expect(await gl.get("group/other#5",[])).toMatchObject({key:"group/other#5",uid:"101"});
     expect((await gl.search("state=all",[],10)).issues.map(i => i.key)).toEqual(["group/other#5"]);
+    // A refused search does not hide that it was moved.
+    for (const status of [400,403,404]) {
+        lab.faults.push({match:"GET /api/v4/issues",status});
+        expect(await gl.get("group/app#1",[]),String(status)).toMatchObject({key:"group/app#1",movedTo:"101"});
+    }
     // A search that fails tells nothing.
     lab.faults.push({match:"GET /api/v4/issues",status:500});
     await expect(gl.get("group/app#1",[])).rejects.toMatchObject({code:"failed"});

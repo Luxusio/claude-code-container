@@ -278,6 +278,21 @@ async function page({connection,project,close}) {
         await panel.getByRole("link",{name:"MR !1"}).waitFor();
         assert((await panel.getByRole("link",{name:"MR !1"}).getAttribute("href")).startsWith(lab.url + "/group/sub/app/-/merge_requests/1"));
         await shot("merge");
+        // A creation whose answer is lost. The same button only looks again and finds the late result.
+        const sent = () => lab.requests.filter(r => r.method === "POST").length, before = sent();
+        await item("AB-31").getByRole("button",{name:"병합 요청"}).click();
+        const fresh = panel.locator("details").filter({hasText:"새로 만들기 (feature/AB-31-2)"}).first(), make = fresh.getByRole("button",{name:"MR 만들기"});
+        await fresh.locator("summary").click();
+        lab.faults.push({match:"POST",status:502});
+        await make.click();
+        await said(/만들기 결과를 확인하지 못했습니다/);
+        await make.click();
+        await said(/만들어졌는지 아직 알 수 없습니다/);
+        await shot("merge-unclear");
+        lab.merges.push({iid:7,state:"opened",source:"feature/AB-31-2",target:"hotfix",title:"t"});
+        await make.click();
+        await panel.getByRole("link",{name:"MR !7"}).waitFor();
+        assert.equal(sent(),before + 1);
         await panel.getByLabel("동시에 개발할 이슈 수").fill("4");
         await press("적용");
         await panel.getByText(/개발 중 \d+ \/ 4/).waitFor();

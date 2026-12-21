@@ -324,3 +324,36 @@ it("waits instead of failing while nobody can tell whether an earlier attempt op
     await later(61000);
     expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
 },60000);
+it("names at once what is still missing after the user corrected a part of the mapping",async () => {
+    const rule = make(3), four = await begin(rule,"AB-4"), question = () => status(s.run(four)).wait?.question;
+    expect(question()).toContain("연결된 솔루션이 없습니다");
+    const solution = (cycle: string) => ({id:randomUUID(),name:"TMF",match:["TMF *","Other"],project,repositories:[{repository:checkout,mode:"fork",bases:[{cycle,branch:"develop"}]}]});
+    const save = (cycle: string) => call("MappingSave",{revision:revision++,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"docker",prompt:"/talos:develop {{issue.key}}",solutions:[solution(cycle)]}});
+    // The clock of the runs stands still.
+    await save("비정기");
+    await vi.waitFor(() => expect(question()).toContain("기준 브랜치가 없습니다"));
+    await save("정기");
+    await vi.waitFor(() => expect(shown(four)[0]).toBe("done"));
+    expect(opened()).toEqual(["AB-4"]);
+},60000);
+it("keeps the place of an equal key at another connection when only one run is cancelled",async () => {
+    await call("LimitSave",{limit:1});
+    const named = s.rules.create(randomUUID(),{name:"이름",draft:{trigger:{type:"manual",settings:{}},limit:5,steps:[{id:"start",type:"issue.start",input:{issue:"{{key}}",connection:"{{connection}}"}}]}});
+    s.rules.activate(named.id,1);
+    const ask = async (key: string, connection: string) => { const {run} = s.start(named.id,randomUUID(),{key,connection}); await s.engine.idle(); clock++; await new Promise(done => setTimeout(done,5)); return run; };
+    const second = await jira(token,[{key:"AB-2",versions:["TMF 1"],cycle:"정기"}]);
+    try {
+        const {id} = await call("ConnectionSave",{kind:"jira-server",name:"둘째",baseUrl:second.url});
+        await call("TokenSet",{id,token,baseUrl:second.url});
+        await ask("AB-1","Jira");
+        const first = await ask("AB-2","둘째"), other = await ask("AB-3","Jira"), cancelled = await ask("AB-2","Jira");
+        expect([first,other,cancelled].map(shown)).toEqual([["limit","places"],["limit","places"],["limit","places"]]);
+        s.engine.cancel(cancelled);
+        await vi.waitFor(() => expect(s.run(cancelled).activities.start.withdrawn).toBe(true));
+        // The run at the other connection asks again.
+        await vi.waitFor(async () => { await later(2000); expect(shown(first)).toEqual(["limit","places"]); expect(((await call("State",{})) as unknown as {records: {connection: string; key: string; state: string}[]}).records.find(r => r.connection === id)).toMatchObject({key:"AB-2",state:"waiting"}); });
+        await over(0);
+        await vi.waitFor(async () => { await later(1000); expect(shown(first)[0]).toBe("done"); });
+        expect([shown(other),opened()]).toEqual([["limit","places"],["AB-1","AB-2"]]);
+    } finally { second.close(); }
+},60000);

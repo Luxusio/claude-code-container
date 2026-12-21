@@ -44,7 +44,7 @@ export function activate(context) {
     context.register("repositoryProviders",{id:"work",title:"Forge",settings,
         search:async s => open(s,"repositories").state.repositories,
         findMergeRequest:async (s,repository,source) => open(s,"find").state.merges.filter(m => m.repository === repository && m.source === source).at(-1),
-        createMergeRequest:async (s,request) => { const {state,save} = open(s,"create"); const made = {id:String(state.merges.length + 1),url:"https://forge.example/m/" + (state.merges.length + 1),state:"open",...request}; state.merges.push(made); save(); if (state.crash) process.exit(1); return made; }});
+        createMergeRequest:async (s,request) => { const {state,save,faults:{lost,denied}} = open(s,"create"); if (lost) throw new TypeError("fetch failed"); if (denied) throw Object.assign(new Error("no commits"),{code:"refused"}); const made = {id:String(state.merges.length + 1),url:"https://forge.example/m/" + (state.merges.length + 1),state:"open",...request}; state.merges.push(made); save(); if (state.crash) process.exit(1); return made; }});
 }`;
 let home: string, service: string, logins: Awaited<ReturnType<typeof standinLogins>>;
 const cleanup: (() => unknown)[] = [];
@@ -72,7 +72,7 @@ const git = (...args: string[]) => execFileSync("git",args,{cwd:join(home,"app")
 const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://forge.example/i/" + n + " x",status:"open",fields:{product:{name:"TMF 1"},assignee:["me"],cycle:n === 3 ? [] : ["정기"]}});
 const stored = () => JSON.parse(readFileSync(service,"utf8")) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
 /** Read by the extension only, so the test may change it while the extension works. */
-const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
+const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. */ lost?: boolean; denied?: boolean; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
 type Session = {id: string; requestId: string; state: string; refs: {checkouts: string[]; runtime: string}};
@@ -481,13 +481,13 @@ async function library(w: World) {
     await w.call("integrationMappingSave",{revision:0,mapping:{solutionField:"product",cycleField:"cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
         solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match:["TMF *"],project:w.project,repositories:both}]}});
 }
-/** Another extension with one connection. It is turned off afterwards. */
-async function turnedOff(w: World, provides: "issueTrackers" | "repositoryProviders", settings: object) {
-    const code = `export function activate(context) { context.register("${provides}",{id:"work",title:"Old",settings:[{key:"address",title:"주소",type:"text"}],search:async () => [],get:async () => { throw new Error("none"); }}); }`;
+/** Another extension with one connection. It is turned off afterwards, or it is on and every search fails with this code. */
+async function turnedOff(w: World, provides: "issueTrackers" | "repositoryProviders", settings: object, failing?: string) {
+    const code = `export function activate(context) { context.register("${provides}",{id:"work",title:"Old",settings:[{key:"address",title:"주소",type:"text"}],search:async () => { ${failing ? `throw Object.assign(new Error("token expired"),{code:"${failing}"});` : "return [];"} },get:async () => { throw new Error("none"); }}); }`;
     const {extensions} = await w.call("extensionConnect",{path:writeExtension(join(home,"old"),code,{id:"test.old",name:"Old",capabilities:[provides]})}), {waiting} = extensions.find((e: any) => e.id === "test.old");
     await w.call("extensionApprove",{extension:"test.old",revision:waiting.revision,permissions:waiting.permissions});
     const c = await w.call("integrationConnectionSave",{kind:"test.old/work",name:"Old",settings});
-    await w.call("extensionEnable",{extension:"test.old",enabled:false});
+    if (!failing) await w.call("extensionEnable",{extension:"test.old",enabled:false});
     return c.id as string;
 }
 async function activated(w: World, draft: object = rule) {
@@ -577,4 +577,61 @@ it("offers a connected extension only with its connection, names its issues in t
     for (const o of operations) if (/^(issue|merge-request)\./.test(o.id)) { walk(o.input,o.id + " in"); walk(o.output,o.id + " out"); }
     walk(triggers.find((t: any) => t.id === "issue.assigned").output,"issue.assigned");
     expect(without).toEqual([]);
+});
+it.each([["https://elsewhere.example","done"],["https://bitbucket.example","limit"]])("waits for a failing extension only when it has the address of the repository: %s", {timeout:60000}, async (at,outcome) => {
+    change(s => { s.issues.splice(1); });
+    shiftable();
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await library(w);
+    await turnedOff(w,"repositoryProviders",{address:at},"login");
+    const runs = await activated(w);
+    await passing(async () => (await runs())[0]?.status === outcome,"outcome of the run");
+    const {output} = (await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity;
+    if (outcome === "done") expect(output).toMatchObject({requests:[{repository:"team/app"}],skipped:[{note:expect.stringContaining("Old: token expired")}]});
+    expect((await notices(w,"automation")).length).toBe(outcome === "done" ? 0 : 1);
+    expect(stored().merges).toHaveLength(1);
+});
+const merging = {id:"merge",type:"merge-request.create",input:{repository:"team/app",source:"feature/team/app-1",target:"develop",title:"t",connection:"Forge"}};
+it.each([["issue.merge-requests",rule],["merge-request.create",{...rule,steps:[rule.steps[0],merging]}]])("sends a creation without an answer once, asks the user and finds the late result: %s", {timeout:60000}, async (_step,draft) => {
+    change(s => { s.issues.splice(1); });
+    shiftable();
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await map(w);
+    faults({lost:true});
+    const runs = await activated(w,draft), sent = () => stored().calls.filter(([call]) => call === "create").length;
+    await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
+    // Looking again sends nothing, however often.
+    const again = async () => { const {id} = (await runs())[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity; await w.call("automationAnswer",{run:id,wait:wait.id,choice:"recheck"}); };
+    faults({});
+    await again();
+    await until(async () => (await runs())[0].status === "unconfirmed","second question");
+    ahead += 600000;
+    await rest(6000);
+    expect([(await runs())[0].status,sent()]).toEqual(["unconfirmed",1]);
+    change(s => { s.merges.push({id:"1",url:"https://forge.example/m/1",state:"open",repository:"team/app",source:"feature/team/app-1",target:"develop"}); });
+    await again();
+    await until(async () => (await runs())[0].status === "done","finished run");
+    expect([sent(),stored().merges.length]).toEqual([1,1]);
+});
+it("looks again under the same request ID after a lost answer, and repeats a refusal in the words of the service", {timeout:60000}, async () => {
+    const w = await serve([]);
+    await install(w);
+    const connection = await connect(w);
+    await map(w);
+    const {id} = await w.call("integrationIssueStart",{connection,key:"team/app#1"}), [link] = (await w.call("integrationMergeRequests",{id})).repositories, sent = () => stored().calls.filter(([call]) => call === "create").length;
+    const create = (requestId: string) => w.call("integrationMergeCreate",{id,checkout:link.checkout,connection,repository:"team/app",source:link.source,target:"develop",title:"t",body:"",requestId}), first = randomUUID(), other = randomUUID();
+    faults({denied:true});
+    for (let i = 0; i < 2; i++) await expect(create(other)).rejects.toMatchObject({code:"refused",message:"Forge: no commits"});
+    faults({lost:true});
+    await expect(create(first)).rejects.toMatchObject({code:"unconfirmed"});
+    faults({});
+    await expect(create(first)).rejects.toMatchObject({code:"unconfirmed",message:expect.stringContaining("아직 알 수 없습니다")});
+    expect(sent()).toBe(2);
+    change(s => { s.merges.push({id:"1",url:"https://forge.example/m/1",state:"open",repository:"team/app",source:link.source,target:"develop"}); });
+    expect(await create(first)).toMatchObject({id:"1"});
+    expect([sent(),stored().merges.length]).toEqual([2,1]);
 });

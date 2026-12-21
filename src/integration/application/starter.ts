@@ -38,7 +38,7 @@ export function createStarter(ports: StartPorts) {
     const background = (work: Promise<unknown>) => void work.catch(ports.report);
     const one = (id: string) => records.read().find(r => r.id === id);
     /** One write and one report for all of them. Nothing at all when nothing changed. */
-    function write(next: IssueRecord[], gone: string[] = []) {
+    function write(next: IssueRecord[], gone: string[] = [], asked = false) {
         if (ports.ended() || !next.length && !gone.length) return;
         const changes = records.update(all => {
             const result: RecordChange[] = [];
@@ -46,7 +46,7 @@ export function createStarter(ports: StartPorts) {
                 const at = all.findIndex(r => r.id === after.id), before = all[at];
                 if (before && meaning(before) === meaning(after)) continue;
                 if (before) all[at] = after; else all.push(after);
-                result.push({before,after});
+                result.push({before,after,...(asked ? {asked} : {})});
             }
             for (const id of gone) {
                 const at = all.findIndex(r => r.id === id);
@@ -153,7 +153,11 @@ export function createStarter(ports: StartPorts) {
             if (begun) return begun;
             const queued = old?.state === "waiting" ? old : undefined;
             const watched = watch ?? queued?.watch, choice = chosen ?? queued?.choice;
-            const base: IssueRecord = {id,connection,key:issue.key,...(issue.title ? {title:issue.title} : {}),...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin:queued?.origin ?? (asked === "manual" ? "manual" : "auto"),at:queued?.at ?? now,state:"waiting",
+            // The user takes over what only an automation wanted. An issue of a watch leaves the queue together with its watch.
+            const origin = asked === "manual" && !watched ? "manual" : queued?.origin ?? "auto";
+            // An automation that lost its issue because another one was cancelled asks again and must not lose its place.
+            const at = queued?.at ?? (old?.withdrawn ? old.at : now);
+            const base: IssueRecord = {id,connection,key:issue.key,...(issue.title ? {title:issue.title} : {}),...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin,at,state:"waiting",
                 ...(watched ? {watch:watched} : {}),...(old?.earlier ? {earlier:old.earlier} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
             // The answer of the user stays until it was used.
             const wait = (reason: IssueRecord["reason"], text: string, until?: number, bases?: IssueRecord["bases"]): IssueRecord => ({...base,reason,text,
@@ -198,7 +202,7 @@ export function createStarter(ports: StartPorts) {
             all.set(id,next);
             result.push(next);
         }
-        write(result);
+        write(result,[],asks.every(a => a.asked === "auto"));
         return result;
     }
     function launch(record: IssueRecord): Promise<IssueRecord> {

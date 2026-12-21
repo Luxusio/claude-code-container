@@ -83,14 +83,14 @@ export interface IssueRecord {
     title?: string;
     /** Other keys of the same issue, because it was moved to another project. Others may still use them. */
     earlier?: string[];
-    /** Who put it into the queue. Looking again does not change that. */
+    /** Who wants it. What the user asked for is his, unless a watch put it into the queue. */
     origin: "manual" | "auto";
     watch?: string;
     /** `left`: it left the queue by itself, but folders were made for it. A watch may take it up again. */
     state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left";
     /** Address of an issue of an extension. Others are built from the connection. */
     url?: string;
-    /** Place in the queue. */
+    /** Place in the queue. An issue that was withdrawn gets it back. */
     at: number;
     reason?: WaitReason;
     text?: string;

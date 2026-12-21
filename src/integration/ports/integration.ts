@@ -8,8 +8,8 @@ export interface Trackers {
     get(connection: string, key: string): Promise<Issue>;
 }
 export interface RecordStore { read(): IssueRecord[]; update<T>(change: (records: IssueRecord[]) => T): T }
-/** Without `after` the record was removed. */
-export interface RecordChange { before?: IssueRecord; after?: IssueRecord }
+/** Without `after` the record was removed. `asked`: an automation asked for the issue and gets the answer itself. */
+export interface RecordChange { before?: IssueRecord; after?: IssueRecord; asked?: boolean }
 export interface StartPorts {
     trackers: Trackers;
     records: RecordStore;

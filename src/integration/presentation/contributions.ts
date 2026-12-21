@@ -1,6 +1,6 @@
 import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
 import type { ExtensionService } from "../../server/presentation/services.js";
-import { ServerError } from "../../server/adapters/errors.js";
+import { translated } from "../adapters/errors.js";
 import { silence } from "../application/index.js";
 import type { Integration } from "../composition/integration.js";
 import { IntegrationError, isExtension, issueKey, repairOf, type Connection, type ConnectionKind, type IntegrationCode, type Issue, type IssueRecord, type Repair } from "../domain/index.js";
@@ -16,15 +16,6 @@ const issueSchema = {type:"object",title:"이슈",required:["key","title","url",
 const branches = {source:text("작업 브랜치"),target:text("대상 브랜치")}, checkout = text("작업 폴더");
 const mergeSchema = {type:"object",title:"병합 요청",required:["id","url","state","source","target"],properties:{id:text("번호"),url:text("주소"),state:{enum:["open","merged","closed"],title:"상태"},...branches}};
 const issueInput = text("이슈 키",{description:"예: {{issue.key}}"}), connectionInput = text("연결 이름",{description:"비워 두면 하나뿐인 연결을 사용합니다."}), written = {title:text("제목"),body:text("본문")};
-
-/** The reason in the user's words, for the page as well as for other features. */
-export async function translated<T>(work: () => Promise<T> | T): Promise<T> {
-    try { return await work(); }
-    catch (error) {
-        if (error instanceof IntegrationError) throw new ServerError(error.code,error.message,error.retryAt === undefined ? undefined : {retryAt:error.retryAt});
-        throw error;
-    }
-}
 
 /** Keeps the feature usable when no extension service exists. Offers the same removal. */
 export function localRegistry(): Pick<ExtensionService,"registerBuiltin" | "list" | "changed" | "settings"> {
@@ -157,7 +148,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         async execute(input,{signal,run}) {
             const {c,title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [];
             /** What keeps a folder waiting. The others go first. */
-            let held: {error: unknown; at: Connection} | undefined, off: IntegrationError | undefined;
+            let held: {error: unknown; at: Connection} | undefined, off: IntegrationError | undefined, unclear: IntegrationError | undefined;
             for (const p of await all()) {
                 signal.throwIfAborted();
                 if ("note" in p) {
@@ -169,10 +160,13 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                 try { requests.push({...await integration.ensure(at,{...where,title,body},signal),repository:where.repository,checkout}); }
                 catch (error) {
                     // A repository without a pushed change must not stop the others.
-                    if (!(error instanceof IntegrationError) || !["exists","refused","not-found"].includes(error.code)) held ??= {error,at};
+                    if (error instanceof IntegrationError && error.code === "unconfirmed") unclear ??= error;
+                    else if (!(error instanceof IntegrationError) || !["exists","refused","not-found"].includes(error.code)) held ??= {error,at};
                     else skipped.push({checkout,note:error.message});
                 }
             }
+            // First of all: a run that only waited would come back and send it again.
+            if (unclear) throw unclear;
             if (held) return later(held.error,run,held.at);
             // It may have nothing to do with this issue, so it is only waited for when nothing else could be done.
             if (!requests.length && off) return later(off,run,c);
@@ -181,13 +175,21 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         },
         async reconcile(input) {
             const {title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [];
+            let missing = false;
             for (const p of await all()) {
-                if ("note" in p) { if (p.error) throw p.error; skipped.push({checkout:p.checkout,note:p.note}); continue; }
+                if ("note" in p) {
+                    if (p.error) throw p.error;
+                    // The request may have gone through this connection.
+                    if (p.off) return undefined;
+                    skipped.push({checkout:p.checkout,note:p.note});
+                    continue;
+                }
                 const {checkout,connection:at,...where} = p, found = await integration.findCreated(at,{...where,title,body});
-                if (typeof found !== "object") return found;
-                requests.push({...found.result,repository:where.repository,checkout});
+                // One unclear folder is enough: running the step again would send its request again.
+                if (found === undefined) return undefined;
+                if (found === "not-done") missing = true; else requests.push({...found.result,repository:where.repository,checkout});
             }
-            return requests.length ? {output:{requests,skipped}} : "not-done";
+            return requests.length && !missing ? {output:{requests,skipped}} : "not-done";
         }};
     const git = ["github","gitlab"] as const, titles = {github:"GitHub",gitlab:"GitLab"};
     const offered = new Map<string,{names: string; remove(): void}>();
