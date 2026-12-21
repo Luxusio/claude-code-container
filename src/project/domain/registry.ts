@@ -41,15 +41,15 @@ export function locate(registry: Registry, path: string) {
         if (checkout) return {project,checkout};
     }
 }
-/** The same directory under a new path, once nothing of it is left at the old one. */
-function moved(registry: Registry, folder: Folder, observe: Observe) {
+/** The same directory under another path: it was moved, or its name was once written in another letter case or Unicode form. */
+function moved(registry: Registry, folder: Folder) {
     for (const project of registry.projects) for (const checkout of project.checkouts)
-        if (sameFolder(checkout.identity,folder.identity) && checkoutState(checkout,observe) !== "ready") return {project,checkout};
+        if (sameFolder(checkout.identity,folder.identity)) return {project,checkout};
 }
 
 /** The user opened this folder. Reuse its project or create one. Mutates the registry. */
-export function open(registry: Registry, folder: Folder, observe: Observe, id: () => string, now: number) {
-    const known = locate(registry,folder.path) ?? moved(registry,folder,observe);
+export function open(registry: Registry, folder: Folder, id: () => string, now: number) {
+    const known = locate(registry,folder.path) ?? moved(registry,folder);
     if (known) {
         known.checkout.path = folder.path;
         known.checkout.identity = folder.identity;
@@ -63,9 +63,9 @@ export function open(registry: Registry, folder: Folder, observe: Observe, id: (
 }
 
 /** Connect one more folder. A folder belongs to one project at a time. */
-export function connect(registry: Registry, projectId: string, folder: Folder, observe: Observe, id: () => string) {
+export function connect(registry: Registry, projectId: string, folder: Folder, id: () => string) {
     const project = projectOf(registry,projectId);
-    const known = locate(registry,folder.path) ?? moved(registry,folder,observe);
+    const known = locate(registry,folder.path) ?? moved(registry,folder);
     if (known && known.project !== project) throw new ProjectError("folder-taken","This folder is connected to the project " + known.project.name + ".");
     if (known) {
         known.checkout.path = folder.path;

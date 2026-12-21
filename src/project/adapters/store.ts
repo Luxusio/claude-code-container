@@ -26,7 +26,7 @@ function fromCoordinators(clock: Clock): Registry {
             const path = join(directory,name);
             if (!lstatSync(path).isFile()) continue;
             const {project} = JSON.parse(readFileSync(path,"utf8")) as {project?: unknown};
-            if (typeof project === "string") open(result,nativeFolders.canonical(project),nativeFolders.observe,clock.id,clock.now());
+            if (typeof project === "string") open(result,nativeFolders.canonical(project),clock.id,clock.now());
         } catch { /* A deleted folder or damaged file is not a project. */ }
     }
     return result;

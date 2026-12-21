@@ -9,11 +9,11 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         find: (path: string) => locate(store.read(),path),
         open(path: string) {
             const folder = folders.canonical(path);
-            return store.update(registry => open(registry,folder,folders.observe,clock.id,clock.now()));
+            return store.update(registry => open(registry,folder,clock.id,clock.now()));
         },
         connect(project: string, path: string) {
             const folder = folders.canonical(path);
-            return store.update(registry => { connect(registry,project,folder,folders.observe,clock.id); return describe(projectOf(registry,project)); });
+            return store.update(registry => { connect(registry,project,folder,clock.id); return describe(projectOf(registry,project)); });
         },
         relink(project: string, checkout: string, path: string) {
             const folder = folders.canonical(path);
