@@ -5,6 +5,7 @@ import { locksDir } from "../../home-layout.js";
 import { withSharedMutationLock, withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { createNativeSessionClaims, ensureNativeSessionClaimsDirectory } from "../composition/session-claims.js";
 import { armNativeSessionOwnership, assertNativeSessionOwnership, validateNativeSessionOwnership } from "../composition/session-ownership.js";
+import { awaitsCleanupSuccessor } from "../adapters/session-cleanup.js";
 import { captureNativeSessionOwnership, nativeSessionOwnershipMatches, removeCapturedNativeSessionOwnership } from "../adapters/session-ownership.js";
 import { createSessionAcquisition } from "../application/session-acquisition.js";
 import { createSessionPublicationCoordinator } from "../application/session-publication-coordinator.js";
@@ -486,14 +487,26 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
         );
     }
 
+    /** A shell that was just opened in the page may still get the process that takes this duty over. */
+    function settleSession(): void {
+        for (const end = Date.now() + 8000; ;) {
+            try { return void sessionCleanup.cleanupSession(); }
+            catch (error) {
+                const { lockFile, projectPath, profile } = sessionCleanup.getCurrentSession();
+                if (Date.now() > end || !lockFile || !projectPath || !(error instanceof Error)
+                    || !error.message.startsWith("session-cleanup-responsibility-incomplete:")
+                    || !getActiveSessionsForContainer(sessionClaimPrefix(getProjectId(projectPath), profile))
+                        .some(name => awaitsCleanupSuccessor(join(locksDir(), name)))) throw error;
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+            }
+        }
+    }
+
     function cleanupSession(): void {
         if (acquiringOwnership) throw new Error("Cannot clean up host session ownership during acquisition.");
         if (armingOwnership) throw new Error("Cannot clean up host session ownership while its guardian is arming.");
-        if (capturedRuntimeInvocation) {
-            void runWithNativeRuntimeInvocation(capturedRuntimeInvocation, () => sessionCleanup.cleanupSession());
-        } else {
-            void sessionCleanup.cleanupSession();
-        }
+        if (capturedRuntimeInvocation) runWithNativeRuntimeInvocation(capturedRuntimeInvocation, settleSession);
+        else settleSession();
         if (!sessionCleanup.getCurrentSession().lockFile) {
             const previous = ownership;
             ownership = null;

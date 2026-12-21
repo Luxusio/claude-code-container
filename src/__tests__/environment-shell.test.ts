@@ -120,6 +120,18 @@ it.skipIf(process.platform === "win32")("stops the container after the last shel
     expect(stops()).toBe(1);
 },60000);
 
+it.skipIf(process.platform === "win32")("lets a terminal end without an error right after a shell was opened in the page",async () => {
+    const terminal = await session("terminal","command"), shell = run("/bin/sleep",["600"]);
+    await page("shell",shell.pid);
+    // The process that can take over the duty has only been started.
+    expect(locks().filter(responsible)).toHaveLength(1);
+    expect(await terminal.end()).toEqual({code:0,text:""});
+    expect(stops()).toBe(0);
+    shell.end();
+    await until(() => expect(locks()).toHaveLength(0));
+    expect(stops()).toBe(1);
+},60000);
+
 it.skipIf(process.platform === "win32")("leaves no process behind for a shell in a container that the page keeps",async () => {
     const keeper = await session("keeper","environment"), shell = run("/bin/sleep",["600"]);
     await page("shell",shell.pid);

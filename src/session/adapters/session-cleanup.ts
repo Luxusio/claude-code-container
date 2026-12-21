@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "fs";
 import { bindNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
 import { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } from "./session-ownership.js";
 import { sessionLockOwner } from "../domain/session-lock.js";
@@ -9,6 +10,15 @@ import { processStartToken } from "../../session-lock-liveness.js";
 
 export function removeNativeSessionClaim(lockFile: string): undefined {
     return removeNativeOwnedSessionClaim(lockFile);
+}
+
+/** The shell of a page is a docker client, whose new claim has no ownership kind. The process that can stop the
+ *  container for it registers about a second later. Older claims of this kind have no such process. */
+export function awaitsCleanupSuccessor(lockFile: string): boolean {
+    try {
+        const owner = sessionLockOwner(readFileSync(lockFile, "utf8"));
+        return !!owner && owner.ownershipKind === undefined && Date.now() - statSync(lockFile).mtimeMs < 10_000;
+    } catch { return false; }
 }
 
 export function cleanupNativeSessionDevices(projectPath: string, timeoutMs: number, profile?: string): SessionDeviceCleanupCounts {
