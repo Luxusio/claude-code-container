@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { decodePackage, encodePackage } from "../extension/adapters/copies.js";
@@ -43,7 +42,9 @@ it("installs from a Git server without running anything of the repository, updat
     writeFileSync(join(home,"gitconfig"),`[core]\n\thooksPath = ${join(home,"hooks")}\n[filter "run"]\n\tsmudge = sh -c 'echo filter >> ${proof}; cat'\n\trequired = true\n`);
     const http = await gitServer(root);
     cleanup.push(http.close);
-    const s = server(), url = http.url + "/ext.git", requestId = randomUUID(), before = readdirSync(tmpdir()).filter(n => n.startsWith("ccc-extension-")).length;
+    const s = server(), url = http.url + "/ext.git", requestId = randomUUID();
+    // Its own temporary folder: other test files use the common one at the same time.
+    const temporary = join(home,"tmp"); mkdirSync(temporary); vi.stubEnv("TMPDIR",temporary);
     const first = await s.call("extensionInstallGit",{url,ref:"v1",requestId});
     expect(first).toMatchObject({status:200});
     expect(first.extensions[0]).toMatchObject({state:"review",source:{type:"git",url,ref:"v1",commit:git("rev-parse","HEAD").trim()}});
@@ -53,7 +54,7 @@ it("installs from a Git server without running anything of the repository, updat
     await s.call("extensionApprove",{extension:"test.one",revision:first.extensions[0].waiting!.revision,permissions:[]});
     expect(await who(s)).toBe("git 1");
     expect(existsSync(proof)).toBe(false);
-    expect(readdirSync(tmpdir()).filter(n => n.startsWith("ccc-extension-")).length).toBe(before);
+    expect(readdirSync(temporary).filter(n => n.startsWith("ccc-"))).toEqual([]);
 
     // A moved tag is an update the user asked for.
     writeExtension(work,code("git 2"),{version:"1.1.0"});
