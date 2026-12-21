@@ -19,27 +19,38 @@ function general(root: HTMLElement, app: App): Panel {
     const button = (label: string, run: () => void | Promise<void>, primary = false) => h("button",{type:"button",class:primary ? "primary" : "plain",onclick:() => void run()},label);
     const changes = h("section",{hidden:true},h("h2",{},"변경 내용"),diff,h("div",{class:"line"},button("적용",apply,true),button("취소",() => { if (saved) fill(saved); reset(); })));
     const controls = h("fieldset",{disabled:true},row("기본 도구",tool),row("Inbox에서 확인한 알림도 표시",showRead),row("알림 갱신 주기 (초)",seconds),row("잔여 사용량 경고 기준 (%)",warning),
-        h("div",{class:"line"},button("변경 검토",() => { if (seconds.reportValidity() && warning.reportValidity()) return review(entered()); },true)),changes);
+        h("div",{class:"line"},button("변경 검토",() => { if (seconds.reportValidity() && warning.reportValidity()) return review(); },true)),changes);
     root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"이 컴퓨터에서 사용하는 CCC 설정입니다. 기본 도구는 새 세션부터 적용됩니다."),controls,message,
         h("p",{class:"quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),h("div",{class:"line"},button("설정 파일",() => page().store.show({page:"settings-file"})))));
 
     const entered = (): Settings => ({version:1,defaultTool:tool.value,inbox:{showRead:showRead.checked,refreshSeconds:seconds.valueAsNumber},usage:{warningPercent:warning.valueAsNumber}});
-    function fill(s: Settings) { tool.value = s.defaultTool; showRead.checked = s.inbox.showRead; seconds.value = String(s.inbox.refreshSeconds); warning.value = String(s.usage.warningPercent); }
+    /** With `was`, a field that no longer shows that value was changed by the user and is left alone. */
+    function fill(s: Settings, was?: Settings) {
+        const now = entered();
+        if (!was || now.defaultTool === was.defaultTool) tool.value = s.defaultTool;
+        if (!was || now.inbox.showRead === was.inbox.showRead) showRead.checked = s.inbox.showRead;
+        if (!was || now.inbox.refreshSeconds === was.inbox.refreshSeconds) seconds.value = String(s.inbox.refreshSeconds);
+        if (!was || now.usage.warningPercent === was.usage.warningPercent) warning.value = String(s.usage.warningPercent);
+    }
     function reset(text = "") { preview = undefined; changes.hidden = true; message.textContent = text; }
-    const edited = () => Boolean(saved) && JSON.stringify(entered()) !== JSON.stringify(saved);
     controls.oninput = () => reset();
+    /** Another window or an imported file may have changed the settings. Only what the user entered here stays. */
     async function load() {
         try {
             const next = await app.request<Settings>("pageSettings");
-            if (edited()) return;
-            saved = next; fill(saved); controls.disabled = false; reset();
+            if (preview && JSON.stringify(next) === JSON.stringify(saved)) return true;
+            const outdated = Boolean(preview);
+            fill(next,saved); saved = next; controls.disabled = false;
+            reset(outdated ? "그 사이 설정이 바뀌었습니다. 변경을 다시 검토하세요." : "");
+            return true;
         }
-        catch (error) { reset("설정을 읽지 못했습니다. " + (error as Error).message); }
+        catch (error) { reset("설정을 읽지 못했습니다. " + (error as Error).message); return false; }
     }
-    async function review(candidate: unknown) {
+    async function review() {
         reset();
+        if (!await load()) return;
         try {
-            preview = await app.request<{current: Settings; incoming: Settings}>("pageSettingsPreview",{candidate});
+            preview = await app.request<{current: Settings; incoming: Settings}>("pageSettingsPreview",{candidate:entered()});
             const {current:a,incoming:b} = preview, shown = (v: boolean) => v ? "표시" : "숨김";
             saved = a;
             fill(b);
@@ -55,8 +66,7 @@ function general(root: HTMLElement, app: App): Panel {
         try { saved = await app.request<Settings>("pageSettingsApply",{candidate:incoming,expected:current}); fill(saved); reset("설정을 적용했습니다."); }
         catch (error) { reset((error as {code?: string}).code === "changed" ? "그 사이 설정이 바뀌었습니다. 변경 검토로 최신 값과 비교하세요." : (error as Error).message); }
     }
-    // An imported settings file may have changed them meanwhile. What the user has entered here stays.
-    return {setVisible(visible) { if (visible && !edited()) void load(); },dispose() {}};
+    return {setVisible(visible) { if (visible) void load(); },dispose() {}};
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */

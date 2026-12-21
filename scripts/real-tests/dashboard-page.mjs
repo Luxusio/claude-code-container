@@ -102,8 +102,30 @@ await sandbox(async t => {
     await page.getByText("설정을 적용했습니다.").waitFor();
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "25","the imported value in the basic settings");
-    // Entered but not applied: it stays.
-    await seconds.fill("30"); await l('[data-section="settings-file"]').click(); await l('[data-section="general"]').click(); await t.delay(400);
-    assert.equal(await seconds.inputValue(),"30");
+    // Entered but not applied: it stays. Everything else follows the file, so applying the entry does not undo the import.
+    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].map(e => e.type === "checkbox" ? e.checked : e.value));
+    const diff = () => l(".general .diff .setting").allTextContents(), values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
+    await seconds.fill("30"); await l('[data-section="settings-file"]').click();
+    const second = page.waitForEvent("filechooser");
+    await page.getByRole("button",{name:"파일 가져오기"}).click();
+    await (await second).setFiles({name:"y.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(values("codex",true,26,44)))});
+    await l("dialog").getByRole("button",{name:"적용"}).click();
+    await l("dialog").waitFor({state:"detached"});
+    await t.until(async () => (await server.api("pageSettings")).usage.warningPercent === 44,"the second file");
+    await l('[data-section="general"]').click();
+    await t.until(async () => (await form())[0] === "codex","the imported tool");
+    assert.deepEqual(await form(),["codex",true,"30","44"]);
+    const review = async () => { await l(".general").getByRole("button",{name:"변경 검토"}).click(); await l(".general .diff .setting").first().waitFor(); return await diff(); };
+    assert.deepEqual(await review(),["갱신 주기26초 → 30초"]);
+    // Another window changes them while this review is open. Applying is refused, and the next review again lists only the entry.
+    await server.api("pageSettingsApply",{candidate:values("claude",true,26,50),expected:values("codex",true,26,44)});
+    await l(".general").getByRole("button",{name:"적용"}).click();
+    await l(".general").getByText("그 사이 설정이 바뀌었습니다.").waitFor();
+    await l(".general").getByRole("button",{name:"변경 검토"}).click();
+    await t.until(async () => (await form())[0] === "claude" && await l(".general .diff").isVisible(),"the new review");
+    assert.deepEqual(await diff(),["갱신 주기26초 → 30초"]);
+    await l(".general").getByRole("button",{name:"적용"}).click();
+    await l(".general").getByText("설정을 적용했습니다.").waitFor();
+    assert.deepEqual(await server.api("pageSettings"),values("claude",true,30,50));
     console.log("PASS one place for settings files");
 });
