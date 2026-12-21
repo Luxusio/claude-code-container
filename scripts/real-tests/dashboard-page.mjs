@@ -1,0 +1,109 @@
+// Dashboard, Graph, Inbox and the settings file inside the built page, before and after a Git panel was open there.
+// Every panel shares one document, so the style sheet of one area must not change another one.
+//   PW=<playwright-core> BIN=<chromium> [SHOTS=<folder>] node scripts/real-tests/dashboard-page.mjs   (after a build)
+import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+const { sandbox } = createRequire(import.meta.url)("./web-support.cjs");
+
+await sandbox(async t => {
+    const app = t.folder("app"), git = (...args) => execFileSync("git",["-c","user.name=t","-c","user.email=t@example.org",...args],{cwd:app,stdio:"pipe",env:{HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"}});
+    const commit = text => { writeFileSync(join(app,"login.ts"),text + "\n"); git("add","."); git("commit","-qm",text); };
+    git("init","-qb","main"); commit("base"); git("switch","-qc","side"); commit("side"); git("switch","-q","main"); commit("main");
+    assert.throws(() => git("merge","side"));
+    writeFileSync(join(app,"note.txt"),"new\n");
+    // Stand-in for the CLI: the first one breaks down, the others stay.
+    t.program("claude",`const {existsSync,writeFileSync} = require("node:fs"), f = process.env.HOME + "/crashed"; if (existsSync(f)) setInterval(() => {},1000); else setTimeout(() => { writeFileSync(f,""); process.exit(3); },1500);`);
+    const server = await t.serve(app), {browser} = await t.browser();
+    const context = await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true}), page = await t.page(context,server.url), l = s => page.locator(s);
+    const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,name + ".png")}) : undefined;
+    const start = async () => {
+        await l(".project").getByLabel("app에 새 세션").click();
+        await l("dialog select[name=runtime]").selectOption("claude");
+        await l("dialog button[type=submit]").click();
+        await l("dialog").waitFor({state:"detached"});
+    };
+    await start();
+    const notices = async () => (await server.api("inboxList")).notices;
+    await t.until(async () => { const kinds = (await notices()).map(n => n.kind); return kinds.includes("failed") && kinds.includes("conflict"); },"notices of the crash and the conflict",30000);
+    await start();
+
+    const go = async name => {
+        if (!await l("#settings").isVisible()) await page.getByLabel("사이드바",{exact:true}).click();
+        if (name === "settings-file") { await l("#settings").click(); await l('[data-section="settings-file"]').click(); }
+        else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
+        else await l('[data-key="v:' + name + '"]').click();
+    };
+    const ready = {dashboard:".dash-widget .dash-row",graph:".dash-canvas .node",inbox:".dash-card","settings-file":".dash-main h2"};
+    /** What the style sheets decide about every element of the shown panel. */
+    const look = () => page.evaluate(() => [...document.querySelectorAll(".dash-root")].filter(r => r.offsetParent).flatMap(r => [r,...r.querySelectorAll("*")]).map(e => {
+        const s = getComputedStyle(e), b = e.getBoundingClientRect();
+        return [e.tagName,e.getAttribute("class"),s.display,s.position,s.padding,s.margin,s.borderWidth,s.backgroundColor,s.color,s.font,s.flex,s.gridTemplateColumns,s.visibility,Math.round(b.width),Math.round(b.height)].join("|");
+    }));
+    const seen = {};
+    for (const when of ["before","after"]) {
+        for (const width of [1440,700]) {
+            await page.setViewportSize({width,height:900});
+            for (const name of Object.keys(ready)) {
+                await go(name);
+                await l(ready[name] + ":visible").first().waitFor();
+                if (name === "graph") { await l(".dash-canvas .node:visible").first().click(); await l(".dash-side").waitFor(); }
+                // The page sizes every svg like an icon.
+                if (name === "graph" || name === "dashboard") assert((await l(".dash-canvas:visible svg").first().boundingBox()).width > 200,"the graph has its own size");
+                await t.delay(700);
+                await shot([name,width,when].join("-"));
+                const now = await look(), key = name + width;
+                assert(now.length > 3);
+                if (when === "before") seen[key] = now; else assert.deepEqual(now,seen[key],name + " at " + width + " px looks the same after the Git panel was open");
+                // Nothing is wider than the window, and nothing that belongs to the panel is cut off at its side.
+                assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".dash-root")].filter(r => r.offsetParent).every(r => [...r.querySelectorAll(".dash-bar>*,.dash-rest>*,.dash-side")].every(e => { const b = e.getBoundingClientRect(); return !b.width || b.right <= r.getBoundingClientRect().right + 1; }))),name + " fits into " + width + " px");
+            }
+            await go("git");
+            await l(".git-panel2").waitFor();
+            await t.delay(1200);
+            await shot(["git",width,when].join("-"));
+        }
+    }
+    console.log("PASS the panels look the same before and after a Git panel, at 1440 and 700 px");
+
+    for (const width of [1440,700]) {
+        await page.setViewportSize({width,height:900});
+        await go("dashboard");
+        for (const [kind,view] of [["대시보드","편집"],["대시보드","코드"],["화면 배치","편집"],["화면 배치","코드"]]) {
+            const by = name => l(".dash-root:visible").getByRole("button",{name,exact:true});
+            await by(kind).click(); await by(view).click(); await by("편집 끝내기").waitFor(); await t.delay(400);
+            await shot(["edit",kind === "대시보드" ? "dashboard" : "layout",view === "편집" ? "visual" : "code",width].join("-"));
+            assert(await page.evaluate(() => [...document.querySelectorAll(".dash-root")].filter(r => r.offsetParent).every(r => r.scrollWidth <= r.clientWidth && [...r.querySelectorAll(".dash-rest>*")].every(e => { const b = e.getBoundingClientRect(); return !b.width || b.right <= r.getBoundingClientRect().right + 1; }))),kind + " " + view + " fits into " + width + " px");
+            await by("편집 끝내기").click();
+        }
+    }
+    await go("git"); await l(".git-panel2").getByText("기록",{exact:true}).click().catch(() => {}); await t.delay(500); await shot("git-history");
+    console.log("PASS editing fits at 1440 and 700 px");
+
+    // One place for files: the basic settings point there, and an applied file shows up in them.
+    await page.setViewportSize({width:1440,height:900});
+    await l("#settings").click(); await l('[data-section="general"]').click();
+    const seconds = l(".general input[type=number]").first();
+    await t.until(async () => await seconds.inputValue() === "10","basic settings");
+    assert.equal(await l('.general :text("내보내기"),.general :text("가져오기")').count(),0);
+    await shot("general");
+    await l(".general").getByRole("button",{name:"설정 파일"}).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("button",{name:"파일로 내보내기"}).click();
+    assert.equal((await download).suggestedFilename(),"ccc-settings.json");
+    await l("#status").getByText("다른 사람에게 주기 전에 확인하세요.").waitFor();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button",{name:"파일 가져오기"}).click();
+    await (await chooser).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:25},usage:{warningPercent:20}}))});
+    await shot("import");
+    await l("dialog").getByRole("button",{name:"적용"}).click();
+    await page.getByText("설정을 적용했습니다.").waitFor();
+    await l('[data-section="general"]').click();
+    await t.until(async () => await seconds.inputValue() === "25","the imported value in the basic settings");
+    // Entered but not applied: it stays.
+    await seconds.fill("30"); await l('[data-section="settings-file"]').click(); await l('[data-section="general"]').click(); await t.delay(400);
+    assert.equal(await seconds.inputValue(),"30");
+    console.log("PASS one place for settings files");
+});

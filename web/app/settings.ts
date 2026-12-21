@@ -13,23 +13,27 @@ function general(root: HTMLElement, app: App): Panel {
     let saved: Settings | undefined, preview: {current: Settings; incoming: Settings} | undefined;
     const tool = choices(tools), showRead = h("input",{type:"checkbox"});
     const seconds = h("input",{type:"number",min:"3",max:"300",required:true}), warning = h("input",{type:"number",min:"0",max:"100",required:true});
-    const file = h("input",{type:"file",accept:".json,application/json",hidden:true});
     const message = h("p",{class:"hint"}), diff = h("div",{class:"diff"});
     message.setAttribute("role","status");
     const row = (label: string, input: HTMLElement) => h("label",{class:"setting"},label,input);
     const button = (label: string, run: () => void | Promise<void>, primary = false) => h("button",{type:"button",class:primary ? "primary" : "plain",onclick:() => void run()},label);
     const changes = h("section",{hidden:true},h("h2",{},"변경 내용"),diff,h("div",{class:"line"},button("적용",apply,true),button("취소",() => { if (saved) fill(saved); reset(); })));
     const controls = h("fieldset",{disabled:true},row("기본 도구",tool),row("Inbox에서 확인한 알림도 표시",showRead),row("알림 갱신 주기 (초)",seconds),row("잔여 사용량 경고 기준 (%)",warning),
-        h("div",{class:"line"},button("변경 검토",() => { if (seconds.reportValidity() && warning.reportValidity()) return review(entered()); },true),
-            button("파일 가져오기",() => file.click()),button("파일 내보내기",download)),file,changes);
-    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"이 컴퓨터에서 사용하는 CCC 설정입니다. 기본 도구는 새 세션부터 적용됩니다. 내보낸 파일에는 아래 네 가지만 들어갑니다."),controls,message));
+        h("div",{class:"line"},button("변경 검토",() => { if (seconds.reportValidity() && warning.reportValidity()) return review(entered()); },true)),changes);
+    root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"quiet"},"이 컴퓨터에서 사용하는 CCC 설정입니다. 기본 도구는 새 세션부터 적용됩니다."),controls,message,
+        h("p",{class:"quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),h("div",{class:"line"},button("설정 파일",() => page().store.show({page:"settings-file"})))));
 
     const entered = (): Settings => ({version:1,defaultTool:tool.value,inbox:{showRead:showRead.checked,refreshSeconds:seconds.valueAsNumber},usage:{warningPercent:warning.valueAsNumber}});
     function fill(s: Settings) { tool.value = s.defaultTool; showRead.checked = s.inbox.showRead; seconds.value = String(s.inbox.refreshSeconds); warning.value = String(s.usage.warningPercent); }
     function reset(text = "") { preview = undefined; changes.hidden = true; message.textContent = text; }
-    controls.oninput = event => { if (event.target !== file) reset(); };
+    const edited = () => Boolean(saved) && JSON.stringify(entered()) !== JSON.stringify(saved);
+    controls.oninput = () => reset();
     async function load() {
-        try { saved = await app.request<Settings>("pageSettings"); fill(saved); controls.disabled = false; reset(); }
+        try {
+            const next = await app.request<Settings>("pageSettings");
+            if (edited()) return;
+            saved = next; fill(saved); controls.disabled = false; reset();
+        }
         catch (error) { reset("설정을 읽지 못했습니다. " + (error as Error).message); }
     }
     async function review(candidate: unknown) {
@@ -43,7 +47,7 @@ function general(root: HTMLElement, app: App): Panel {
                 ["갱신 주기",a.inbox.refreshSeconds + "초",b.inbox.refreshSeconds + "초"],["잔여량 경고",a.usage.warningPercent + "%",b.usage.warningPercent + "%"]];
             diff.replaceChildren(...lines.filter(([,x,y]) => x !== y).map(([label,x,y]) => h("div",{class:"setting"},h("span",{},label),h("b",{},x + " → " + y))));
             if (diff.childElementCount) changes.hidden = false; else reset("저장된 설정과 같습니다.");
-        } catch { reset("설정 형식이나 값이 올바르지 않습니다. 파일을 확인하세요."); }
+        } catch { reset("설정 값이 올바르지 않습니다."); }
     }
     async function apply() {
         if (!preview) return;
@@ -51,22 +55,8 @@ function general(root: HTMLElement, app: App): Panel {
         try { saved = await app.request<Settings>("pageSettingsApply",{candidate:incoming,expected:current}); fill(saved); reset("설정을 적용했습니다."); }
         catch (error) { reset((error as {code?: string}).code === "changed" ? "그 사이 설정이 바뀌었습니다. 변경 검토로 최신 값과 비교하세요." : (error as Error).message); }
     }
-    async function download() {
-        try {
-            const url = URL.createObjectURL(new Blob([JSON.stringify(await app.request("pageSettings"),null,2)],{type:"application/json"}));
-            h("a",{href:url,download:"ccc-settings.json"}).click();
-            setTimeout(() => URL.revokeObjectURL(url),1000);
-        } catch (error) { reset("내보내지 못했습니다. " + (error as Error).message); }
-    }
-    file.onchange = async () => {
-        const chosen = file.files?.[0];
-        file.value = "";
-        if (!chosen) return;
-        if (chosen.size > 32768) return reset("32 KB 이하의 JSON 파일을 선택하세요.");
-        try { await review(JSON.parse(await chosen.text())); }
-        catch { reset("JSON 파일을 읽을 수 없습니다."); }
-    };
-    return {setVisible(visible) { if (visible && !saved) void load(); },dispose() {}};
+    // An imported settings file may have changed them meanwhile. What the user has entered here stays.
+    return {setVisible(visible) { if (visible && !edited()) void load(); },dispose() {}};
 }
 
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */

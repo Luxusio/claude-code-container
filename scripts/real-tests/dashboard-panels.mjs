@@ -19,15 +19,15 @@ try {
 
     // --- dashboard: live, drag, keyboard, undo, code, review
     await open("dashboard",{project});
-    await page.waitForSelector('.g-widget[data-id="recent"]');
+    await page.waitForSelector('.dash-widget[data-id="recent"]');
     await page.getByText("아직 세션이 없습니다.").waitFor();
     await shot("dashboard-live");
     const before = (await calls()).length;
     await by("편집").click();
-    await page.waitForSelector(".g-edit");
-    const rect = async id => { const r = await page.evaluate(id => document.querySelector('.g-widget[data-id="' + id + '"]').style.gridArea,id); return r.replace(/span /g,"").split(" / ").map(Number); };
+    await page.waitForSelector(".dash-edit");
+    const rect = async id => { const r = await page.evaluate(id => document.querySelector('.dash-widget[data-id="' + id + '"]').style.gridArea,id); return r.replace(/span /g,"").split(" / ").map(Number); };
     assert.deepEqual(await rect("recent"),[1,1,4,6]);
-    const header = await page.locator('.g-widget[data-id="recent"]>header').boundingBox();
+    const header = await page.locator('.dash-widget[data-id="recent"]>header').boundingBox();
     await page.mouse.move(header.x + 40,header.y + 12); await page.mouse.down();
     await page.mouse.move(header.x + 300,header.y + 60,{steps:5}); await page.mouse.move(header.x + 40 + 640,header.y + 12,{steps:8}); await page.mouse.up();
     assert.deepEqual(await rect("recent"),[1,7,4,6]);
@@ -41,12 +41,12 @@ try {
     assert.deepEqual([await rect("recent"),await rect("attention")],[[1,1,4,6],[1,7,4,6]]);
     await by("다시 실행").click();
     assert.deepEqual(await rect("recent"),[1,7,4,6]);
-    await page.locator('.g-widget[data-id="usage"]').focus();
+    await page.locator('.dash-widget[data-id="usage"]').focus();
     await page.keyboard.press("ArrowLeft"); await page.keyboard.press("Shift+ArrowDown");
     const usage = await rect("usage");
     assert.equal(usage[1],8); assert.equal(usage[2],6);
     assert.equal(await page.evaluate(() => document.activeElement.dataset.id),"usage");
-    const handle = await page.locator('.g-widget[data-id="changes"] .g-handle'); await handle.scrollIntoViewIfNeeded();
+    const handle = await page.locator('.dash-widget[data-id="changes"] .dash-handle'); await handle.scrollIntoViewIfNeeded();
     const h = await handle.boundingBox(); await page.mouse.move(h.x + 10,h.y + 10); await page.mouse.down(); await page.mouse.move(h.x - 300,h.y + 10,{steps:6}); await page.mouse.up();
     assert.ok((await rect("changes"))[3] < 12);
     pass("drag, resize, keyboard, cancel, undo and redo");
@@ -55,18 +55,18 @@ try {
     assert.deepEqual((await calls()).slice(quiet).filter(a => a !== "eventList"),[]); // editing reads nothing
 
     await by("코드").click();
-    const code = page.locator(".g-code>textarea"), text = await code.inputValue(), document_ = JSON.parse(text);
+    const code = page.locator(".dash-code>textarea"), text = await code.inputValue(), document_ = JSON.parse(text);
     document_.theme = {kept:[1,{deep:null}]}; document_.widgets[0].filter = {runtime:["codex"]};
     document_.widgets.push({memo:"mine",id:"later",type:"acme.unknown",rect:[0,60,3,2],settings:{q:"a \"b\""}});
     await code.fill(JSON.stringify(document_).replace('"columns":12','"columns":12,"columns":6'));
     await page.getByText("같은 항목이 두 번 있습니다: columns").waitFor();
-    assert.equal(await page.locator(".g-code .g-widget").count(),5); // the last readable state stays
+    assert.equal(await page.locator(".dash-code .dash-widget").count(),5); // the last readable state stays
     await code.fill(JSON.stringify(document_,null,2));
     await page.getByText("이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다: acme.unknown").waitFor();
     await shot("dashboard-code");
     await by("화면").click();
-    await page.locator('.g-widget[data-id="later"]').focus(); await page.keyboard.press("ArrowRight");
-    await page.locator('.g-widget[data-id="recent"]').getByRole("button",{name:"설정"}).click();
+    await page.locator('.dash-widget[data-id="later"]').focus(); await page.keyboard.press("ArrowRight");
+    await page.locator('.dash-widget[data-id="recent"]').getByRole("button",{name:"설정"}).click();
     await page.getByLabel("이름").last().fill("내 세션"); await by("적용").click();
     await by("코드").click();
     const expected = structuredClone(document_); expected.widgets.at(-1).rect = [1,60,3,2]; expected.widgets.find(w => w.id === "recent").title = "내 세션";
@@ -76,13 +76,13 @@ try {
     await page.getByRole("dialog").getByText("widgets[later]",{exact:true}).waitFor();
     await shot("dashboard-review");
     await by("저장").click();
-    await page.waitForFunction(() => !document.querySelector(".g-edit") && document.querySelector(".g-grid"));
+    await page.waitForFunction(() => !document.querySelector(".dash-edit") && document.querySelector(".dash-grid"));
     assert.equal(JSON.stringify((await saved("default")).doc),JSON.stringify(expected));
     pass("visual -> code -> visual keeps every field, saved after a review");
 
     // --- a second editor saves first
     await by("편집").click();
-    await page.locator('.g-widget[data-id="graph"]').focus(); await page.keyboard.press("Delete");
+    await page.locator('.dash-widget[data-id="graph"]').focus(); await page.keyboard.press("Delete");
     const other = await saved("default");
     await api("dashboardSave",{kind:"dashboard",id:"default",base:other.revision,doc:{...other.doc,title:"다른 창"}});
     await by("변경 검토").click(); await by("저장").click();
@@ -90,7 +90,7 @@ try {
     assert.equal((await saved("default")).doc.title,"다른 창"); // nothing overwritten yet
     await shot("dashboard-conflict");
     await by("내 내용으로 저장").click();
-    await page.waitForFunction(() => !document.querySelector(".g-edit") && document.querySelector(".g-grid"));
+    await page.waitForFunction(() => !document.querySelector(".dash-edit") && document.querySelector(".dash-grid"));
     assert.equal((await saved("default")).doc.widgets.some(w => w.id === "graph"),false);
     pass("a second editor is not overwritten without a decision");
 
@@ -119,16 +119,16 @@ try {
 
     // --- narrow screen
     await page.setViewportSize({width:420,height:800});
-    await page.waitForFunction(() => document.querySelector(".g-narrow"));
-    const lefts = await page.evaluate(() => [...document.querySelectorAll(".g-widget")].map(w => Math.round(w.getBoundingClientRect().left)));
+    await page.waitForFunction(() => document.querySelector(".dash-narrow"));
+    const lefts = await page.evaluate(() => [...document.querySelectorAll(".dash-widget")].map(w => Math.round(w.getBoundingClientRect().left)));
     assert.equal(new Set(lefts).size,1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await shot("dashboard-narrow");
     await page.setViewportSize({width:1280,height:900});
     // --- layout: drag a panel to an edge
-    await by("화면 배치").click(); await page.waitForSelector(".g-scheme"); await by("편집").click();
+    await by("화면 배치").click(); await page.waitForSelector(".dash-scheme"); await by("편집").click();
     await page.getByLabel("패널 추가").selectOption("git");
-    const chip = await page.locator('.g-chip[data-panel="git"]').boundingBox(), first = await page.locator('.g-group[data-path="0"]').boundingBox();
+    const chip = await page.locator('.dash-chip[data-panel="git"]').boundingBox(), first = await page.locator('.dash-group[data-path="0"]').boundingBox();
     await page.mouse.move(chip.x + 8,chip.y + 8); await page.mouse.down(); await page.mouse.move(first.x + first.width / 2,first.y + first.height - 8,{steps:6}); await shot("layout-drag"); await page.mouse.up();
     await by("변경 검토").click(); await by("저장").click();
     await until(async () => (await api("dashboardList",{kind:"layout"})).items[0].doc.root.split === "column","layout saved");
@@ -207,7 +207,7 @@ try {
     assert.equal(await page.locator(".node.session").count(),200);
     await by("작업 사본").click();
     const cost = await page.evaluate(async () => {
-        const times = [], input = document.querySelector("input[type=search]"), box = document.querySelector(".g-canvas");
+        const times = [], input = document.querySelector("input[type=search]"), box = document.querySelector(".dash-canvas");
         for (const value of ["로","로그","로그인",""]) { const t = performance.now(); input.value = value; input.dispatchEvent(new Event("input")); box.getBoundingClientRect(); await new Promise(requestAnimationFrame); times.push(performance.now() - t); }
         const t = performance.now(); document.querySelector('.node[data-id="s-5"]').dispatchEvent(new MouseEvent("click",{bubbles:true})); box.getBoundingClientRect();
         return {search:Math.max(...times),select:performance.now() - t,width:box.scrollWidth,height:box.scrollHeight};
@@ -239,7 +239,7 @@ try {
     const {extension,revision:copy} = await (async () => { await api("extensionConnect",{path:widget}); const found = JSON.stringify(await api("extensionList")); return {extension:"test.board",revision:/"revision":"([^"]+)"/.exec(found)[1]}; })();
     await api("extensionApprove",{extension,revision:copy,permissions:[]});
     await until(async () => (await api("dashboardCatalog")).widgets.some(w => w.id === "test.board/list"),"extension widgets");
-    await open("dashboard",{project}); await page.waitForSelector(".g-grid"); await by("편집").click();
+    await open("dashboard",{project}); await page.waitForSelector(".dash-grid"); await by("편집").click();
     const offered = await page.getByLabel("위젯 추가").locator("option").allTextContents();
     assert.ok(offered.includes("목록 위젯") && !offered.includes("이슈"),"no tracker, no issue widget: " + offered);
     await by("편집 끝내기").click();
@@ -251,9 +251,9 @@ try {
     await api("dashboardSelect",{kind:"dashboard",id:"mix"});
     await open("dashboard",{project});
     await page.getByText("<b>QA</b>").waitFor();
-    await page.frameLocator(".g-widget iframe").getByText("<b>FRAME</b>").waitFor();
+    await page.frameLocator(".dash-widget iframe").getByText("<b>FRAME</b>").waitFor();
     const link = page.getByRole("link",{name:/AB-1/}); await link.waitFor();
-    assert.equal(await link.getAttribute("href"),tracker.url + "/browse/AB-1"); assert.equal(await page.locator(".g-widget i:not(.g-dot)").count(),0);
+    assert.equal(await link.getAttribute("href"),tracker.url + "/browse/AB-1"); assert.equal(await page.locator(".dash-widget i:not(.dash-dot)").count(),0);
     await shot("dashboard-extensions");
     pass("extension query and page widgets, and issues of a connected tracker");
 
@@ -287,7 +287,7 @@ try {
     await page.getByText("<b>first</b>").waitFor();
     await shot("action");
     await by("편집").click();
-    const spot = await page.locator(".g-widget .g-button.main").boundingBox(); await page.mouse.click(spot.x + 5,spot.y + 5); await delay(100);
+    const spot = await page.locator(".dash-widget .dash-button.main").boundingBox(); await page.mouse.click(spot.x + 5,spot.y + 5); await delay(100);
     assert.equal(await page.evaluate(() => window.starts.length),3);
     pass("an action button starts one run per press and nothing while editing");
 
