@@ -14,6 +14,8 @@ import {
     inspectDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentityAsync,
+    withOwnFacts,
+    withOwnFactsAsync,
 } from "./device-lab-process-identity.js";
 import { DeviceLabStateFileError, readDeviceLabBinaryFile, withDeviceLabReadableFile } from "./device-lab-state-file.js";
 
@@ -306,8 +308,8 @@ const lockPorts: SharedMutationLockPorts<DirectoryIdentity[]> = {
     readRaw: readRawLock,
     mtime: file => { try { return lstatSync(file).mtimeMs; } catch { return null; } },
     alive: processIsAlive,
-    identitySync: (pid, remainingMs) => readDeviceRuntimeProcessIdentity(pid, { remainingMs }),
-    identityAsync: readDeviceRuntimeProcessIdentityAsync,
+    identitySync: (pid, remainingMs) => withOwnFacts(readDeviceRuntimeProcessIdentity(pid, { remainingMs }), remainingMs),
+    identityAsync: async pid => withOwnFactsAsync(await readDeviceRuntimeProcessIdentityAsync(pid)),
     observe: (identity, pid, remainingMs) => inspectDeviceRuntimeProcessIdentity(identity, pid, { remainingMs }).status,
     compare: compareDeviceRuntimeProcess,
     moveQualified: (file, token, suffix, fence) => moveIfTokenMatches(file, token, suffix, () => assertStateDirectoriesUnchanged(fence)),

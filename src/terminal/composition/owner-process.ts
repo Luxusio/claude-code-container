@@ -6,7 +6,7 @@ import type { Server } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
+import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
@@ -58,7 +58,7 @@ async function main() {
         if (process.platform !== "win32" && Buffer.byteLength(socket) > 103) throw new Error("The home folder path is too long for a local socket.");
         next.listen(socket);
         await once(next,"listening");
-        const identity = readDeviceRuntimeProcessIdentity(process.pid);
+        const identity = ownProcessRecord();
         if (!identity) throw new Error("Unable to identify the terminal owner process.");
         publishDescriptor(directory,{version:1,id,key,socket,identity});
         self = identity;
