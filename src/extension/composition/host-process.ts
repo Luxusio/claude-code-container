@@ -3,7 +3,7 @@ import { Socket } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { methods, type Kind } from "../domain/index.js";
+import { methods, settingValues, type Kind, type SettingDefinition } from "../domain/index.js";
 import { eventIdLimit, lineLimit, lines, nameLimit, type FromExtension, type ToExtension } from "../adapters/protocol.js";
 
 // Entry of the process that runs one version of one extension. It is separate from the server,
@@ -43,7 +43,7 @@ const items = new Map<string,Item>();
 const calls = new Map<number,{resolve(value: unknown): void; reject(error: Error): void}>();
 const active = new Map<number,AbortController>();
 const listeners = new Set<(settings: object) => void>();
-let settings: Readonly<Record<string,unknown>> = {}, module: {activate?: unknown; deactivate?: unknown} = {}, ready = false, announced = false, announcedAt = 0, next = 0;
+let settings: Readonly<Record<string,unknown>> = {}, stored: Extract<ToExtension,{t: "settings"}>["settings"] = {values:{},secrets:{}}, module: {activate?: unknown; deactivate?: unknown} = {}, ready = false, announced = false, announcedAt = 0, next = 0;
 
 const contributions = () => [...items.values()].map(({kind,id,value}) => ({kind,id,
     data:Object.fromEntries(Object.entries(value).filter(([key,v]) => (key !== "id" || kind === "settings") && typeof v !== "function" && v !== undefined)),
@@ -63,6 +63,10 @@ function call(operation: string, input?: unknown) {
         calls.set(n,{resolve,reject});
     });
 }
+/** Checked here, because only this process knows what the running code declares, also while it starts. */
+function applySettings() {
+    settings = Object.freeze(settingValues([...items.values()].filter(i => i.kind === "settings").map(i => i.value as unknown as SettingDefinition),stored.values,stored.secrets));
+}
 const context = (id: string, version: string) => ({
     extension:Object.freeze({id,version}),
     get settings() { return settings; },
@@ -71,9 +75,10 @@ const context = (id: string, version: string) => ({
         if (!Object.hasOwn(methods,kind)) throw new Error("모르는 기능 종류입니다: " + String(kind));
         const id = String(kind === "settings" ? value.key : value.id), key = kind + "\n" + id, item = {kind,id,value};
         if (items.has(key)) throw new Error("같은 ID를 두 번 등록했습니다: " + kind + " " + id);
+        const changed = () => { if (kind === "settings") applySettings(); announce(); };
         items.set(key,item);
-        announce();
-        return () => { if (items.get(key) === item) { items.delete(key); announce(); } };
+        changed();
+        return () => { if (items.get(key) === item) { items.delete(key); changed(); } };
     },
     call,signal:ended.signal,
 });
@@ -89,16 +94,18 @@ function received(value: unknown, signal: AbortSignal): unknown {
 async function invoke({n,kind,id,method,args}: Extract<ToExtension,{t: "invoke"}>) {
     const controller = new AbortController();
     active.set(n,controller);
+    let finished = false;
     try {
         const item = items.get(kind + "\n" + id)?.value;
         if (!item || typeof item[method] !== "function") throw new Error("등록이 해제된 기능입니다: " + kind + " " + id);
         const value = await (item[method] as (...args: unknown[]) => unknown)(...args.map(a => received(a,controller.signal)));
+        finished = true;
         send({t:"done",n,ok:true,...(value === undefined ? {} : {value})});
-    } catch (error) { send({t:"done",n,ok:false,error:describeError(error)}); }
+    } catch (error) { send({t:"done",n,ok:false,error:describeError(error),...(finished ? {finished} : {})}); }
     finally { active.delete(n); }
 }
 async function start({directory,main,id,version,settings:initial}: Extract<ToExtension,{t: "start"}>) {
-    settings = Object.freeze({...initial});
+    stored = initial;
     try {
         const loaded = await import(pathToFileURL(join(directory,main)).href) as {default?: object; activate?: unknown; deactivate?: unknown};
         module = {...loaded.default,...loaded};
@@ -128,7 +135,8 @@ lines(pipe,value => {
         case "invoke": void invoke(message); break;
         case "cancel": active.get(message.n)?.abort(); break;
         case "settings":
-            settings = Object.freeze({...message.settings});
+            stored = message.settings;
+            applySettings();
             for (const listener of listeners) try { listener(settings); } catch (error) { send({t:"problem",message:describeError(error).message}); }
             break;
         case "result": {

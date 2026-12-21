@@ -123,6 +123,100 @@ it("a full failure to store a problem is reported and does not end the server", 
     expect((await who(s)).version).toBe("a");
 });
 
+it("a late registration and the last crash do not end the server while the state cannot be read", async () => {
+    const s = server({restart:[]}), state = join(home,".ccc/server/extensions/state.json");
+    await s.connect(writeExtension(join(home,"one"),code(`context.register("queries",{id:"later",run:async () => {
+        setTimeout(() => context.register("queries",{id:"extra",run:async () => "here"}),400); setTimeout(() => process.exit(9),1500); }});`)));
+    const saved = readFileSync(state,"utf8"), ids = () => s.service.list("queries").map(q => q.id), extra = "test.one/extra";
+    await query(s,"later");
+    // Written by a newer CCC, for example.
+    writeFileSync(state,saved.replace(/"version":\s*1/,'"version":2'));
+    await until(() => ids().includes(extra),"late registration");
+    expect(await s.service.get("queries",extra)!.run({},{signal:new AbortController().signal})).toBe("here");
+    await until(() => ids().length === 0,"end after the last crash");
+    expect(s.report).toHaveBeenCalledWith(expect.objectContaining({code:"state-newer"}));
+    writeFileSync(state,saved);
+    expect(await s.find("test.one")).toMatchObject({state:"failed",contributions:[]});
+});
+
+it("a new version that cannot be recorded leaves the earlier one in place", async () => {
+    const s = server(), folder = join(home,"one"), state = join(home,".ccc/server/extensions/state.json"), log = join(home,"log");
+    await s.connect(writeExtension(folder,code("")));
+    const {pid} = await who(s);
+    writeExtension(folder,code(`fs.appendFileSync(${JSON.stringify(log)},"b\\n"); return new Promise(ok => setTimeout(ok,700));`,"b"),{version:"2.0.0"});
+    await until(() => logged(log).length > 0,"second version starts");
+    const saved = readFileSync(state);
+    writeFileSync(state,"{");
+    await until(() => s.report.mock.calls.length > 0,"report");
+    writeFileSync(state,saved);
+    expect(await who(s)).toMatchObject({pid,version:"a"});
+});
+
+it("a change of the folder does not undo a return that is still starting", async () => {
+    const s = server(), folder = join(home,"one"), slow = join(home,"slow");
+    await s.connect(writeExtension(folder,code(`if (fs.existsSync(${JSON.stringify(slow)})) return new Promise(ok => setTimeout(ok,1500));`,"a")));
+    const first = (await s.find("test.one")).active!;
+    writeExtension(folder,code("","b"),{version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b","second");
+    writeFileSync(slow,"");
+    const back = s.call("extensionRestore",{extension:"test.one",revision:first});
+    await pause(300);
+    writeExtension(folder,code("","c"),{version:"3.0.0"});
+    expect(await back).toMatchObject({status:200});
+    await pause(1500);
+    expect(await s.find("test.one")).toMatchObject({active:first,follow:false,state:"running"});
+    expect((await who(s)).version).toBe("a");
+    // Asked for by the user, the folder counts again.
+    await s.call("extensionReload",{extension:"test.one"});
+    expect((await who(s)).version).toBe("c");
+});
+
+it("work that finished without a usable answer is unconfirmed, never a plain failure", async () => {
+    const s = server(), log = join(home,"log");
+    const done = (id: string, result: string) => ["read","write"].map(effect => step(id + "-" + effect,effect,`async () => { fs.appendFileSync(${JSON.stringify(log)},"done\\n"); return {output:${result}}; }`)).join("");
+    await s.connect(writeExtension(join(home,"one"),code(done("large",'"x".repeat(1100000)') + done("odd","1n")
+        + `context.register("gitActions",{id:"g",title:"G",target:"checkout",effect:"write",run:async () => ({text:"x".repeat(1100000)})});`),{capabilities:["queries","steps","gitActions"]}));
+    expect(await run(s,"large-write")).toMatchObject({code:"unconfirmed",message:expect.stringContaining("1MB")});
+    expect(await run(s,"odd-write")).toMatchObject({code:"unconfirmed"});
+    expect(logged(log)).toHaveLength(2);
+    // Reading again does no harm.
+    expect(await run(s,"large-read")).toMatchObject({code:"extension-error"});
+    const target = {project:"p",checkout:"c",path:home,commits:[],requestId:"q"};
+    await expect(s.service.get("gitActions","test.one/g")!.run(target,new AbortController().signal)).rejects.toMatchObject({code:"unconfirmed"});
+});
+
+it("a version sees settings by its own definitions from its first start on", async () => {
+    const s = server(), folder = join(home,"one"), change = {capabilities:["queries","settings"]};
+    const declare = (limit: string, token: string, version: string, fallback?: number) => code(`const before = {...context.settings};
+        const off = context.register("settings",{key:"limit",title:"Limit",type:"${limit}"${fallback ? ",default:" + fallback : ""}}); context.register("settings",{key:"token",title:"Token",type:"${token}"});
+        const starting = {...context.settings}; context.register("queries",{id:"starting",run:async () => ({before,starting})});
+        context.register("queries",{id:"without",run:async () => { off(); return {...context.settings}; }});`,version);
+    await s.connect(writeExtension(folder,declare("text","secret","a"),change));
+    await s.call("extensionSettings",{extension:"test.one",values:{limit:"abc"},secrets:{token:"stored-secret"}});
+    writeExtension(folder,declare("number","text","b",7),{...change,version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b","number");
+    expect(await query(s,"starting")).toEqual({before:{},starting:{limit:7}});
+    writeExtension(folder,declare("text","secret","c"),{...change,version:"3.0.0"});
+    await until(async () => (await who(s)).version === "c","text again");
+    expect(await query(s,"starting")).toEqual({before:{},starting:{limit:"abc",token:"stored-secret"}});
+    expect(await query(s,"without")).toEqual({token:"stored-secret"});
+});
+
+it("settings of earlier versions give way when the space for settings ends", async () => {
+    const s = server(), folder = join(home,"one"), change = {capabilities:["queries","settings"]}, long = "x".repeat(8000);
+    const declare = (prefix: string) => code(`for (let i = 0; i < 20; i++) context.register("settings",{key:"${prefix}" + i,title:"T",type:"text"}); context.register("settings",{key:"${prefix}-key",title:"K",type:"secret"});`,prefix);
+    const save = (prefix: string) => s.call("extensionSettings",{extension:"test.one",values:Object.fromEntries(Array.from({length:20},(_,i) => [prefix + i,long])),secrets:{[prefix + "-key"]:prefix + "-secret"}});
+    await s.connect(writeExtension(folder,declare("a"),change));
+    expect(await save("a")).toMatchObject({status:200});
+    writeExtension(folder,declare("b"),{...change,version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b","second");
+    expect(await save("b")).toMatchObject({status:200});
+    expect(Object.keys((await who(s)).settings)).toHaveLength(21);
+    const saved = (name: string) => (JSON.parse(readFileSync(join(home,".ccc/server/extensions",name),"utf8")) as {content: {settings: Record<string,object>; "test.one": object}}).content;
+    expect(Object.keys(saved("state.json").settings["test.one"]).every(key => key.startsWith("b"))).toBe(true);
+    expect(saved("secrets.json")["test.one"]).toEqual({"b-key":"b-secret"});
+});
+
 it("returning, then approving the newest version follows the folder again", async () => {
     const s = server(), folder = join(home,"one");
     await s.connect(writeExtension(folder,code("","a")));
@@ -201,7 +295,7 @@ it("files written by relative path stay apart from the copy, across a crash, a r
 /** A process that speaks the protocol itself, so that the order of its messages is exact. */
 function rawHost(script: string, events: Partial<Parameters<typeof extensionHost>[0]["events"]> = {}) {
     const quiet = {contributions:vi.fn(),problem:vi.fn(),gaveUp:vi.fn(),idle:vi.fn(),...events};
-    const host = extensionHost({directory:home,data:home,main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{},secrets:() => [],prepare:async () => undefined,admit:items => items,
+    const host = extensionHost({directory:home,data:home,main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{values:{},secrets:{}},secrets:() => [],prepare:async () => undefined,admit:items => items,
         call:async () => null,events:quiet,limits:{...defaultLimits,grace:200},
         launcher:{command:process.execPath,args:["-e",`const pipe = new (require("node:net").Socket)({fd:3}); pipe.on("error",() => {}); pipe.on("close",() => process.exit()); pipe.resume();
             const line = (t,ids) => JSON.stringify({t,contributions:ids.map(id => ({kind:"queries",id,data:{},methods:["run"]}))}) + "\\n"; ${script}`]}});
