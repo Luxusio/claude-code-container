@@ -394,7 +394,7 @@ async function page({connection,project,close}) {
         tracker.issues.push(issue(61));
         await press("조회");
         await item("AB-61").getByRole("button",{name:/^(시작|다시 확인)$/}).first().click();
-        await item("AB-61").getByText("이 프로젝트의 세션 기록이 가득 찼습니다. 필요 없는 세션을 제거하세요.").waitFor();
+        await item("AB-61").getByText("이 프로젝트의 세션 기록이 가득 찼습니다. 보관한 세션 중 필요 없는 세션을 제거하면 시작합니다.").waitFor();
         await item("AB-61").getByText("준비 대기").waitFor();
         await shot("history-full");
         assert.equal((await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text.includes("세션 기록이 가득")).length,1);
