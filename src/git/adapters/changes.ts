@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, copyFile, lstat, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
@@ -8,7 +8,7 @@ import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
 import { compare } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
-import { commitOf, identify, indexHash, published, snapshot, staged as stagedFiles, type Item, type Repository } from "./repository.js";
+import { commitOf, identify, indexHash, published, series, snapshot, staged as stagedFiles, type Item, type Repository } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { absent, brought, displaced, hidden, protect, written as files } from "./unsaved.js";
 
@@ -87,6 +87,7 @@ async function hooksOf(repo: Repository) {
 export async function commit({repo,now}: Context, request: Of<"commit">): Promise<Plan> {
     const {message,amend = false} = request, active = now.operation;
     const [staged,hooks,identity,open] = await Promise.all([now.conflicts ? [] : stagedFiles(repo,now.head),hooksOf(repo),maybe(repo.cwd,["var","GIT_AUTHOR_IDENT"]),amend && now.head ? published(repo,now.head) : false]);
+    const queue = active?.kind === "cherry-pick" || active?.kind === "revert" ? await series(repo) : undefined, more = queue && queue.kind === active?.kind ? queue.todo.length - 1 : 0, next = active?.current;
     const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? ""};
     const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),...listed(staged),...(hooks.length ? {hooks} : {})};
     const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.")
@@ -126,7 +127,8 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const kept = await indexHash(repo,env) !== now.index && !await installIndex(repo,copy,now.index);
             return {state:"done",head,...(altered ? {altered} : {}),...(kept ? {indexKept:true} : {})};
         } finally { await rm(copy,{force:true}); await rm(copy + ".lock",{force:true}); }
-    },{...reason,...(open ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
+    },{...reason,warnings:queue && active?.waiting && !queue.moved ? [`Git은 이 커밋을 만들면 다음 커밋을 이미 처리한 것으로 봅니다. '계속'을 눌러도 적용하지 않습니다: ${next?.sha.slice(0,8)} ${next?.subject}`]
+        : more ? [`${active!.kind}할 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(open ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
 }
 /** After a lost answer: is HEAD exactly the commit that was asked for? */
 export async function committed(repo: Repository, {message,amend}: Of<"commit">, seen: Record<string,string>): Promise<Outcome | undefined> {
@@ -233,7 +235,7 @@ const kinds: Record<string,string> = {DD:"양쪽에서 삭제",AU:"현재 쪽에
 export async function conflict({repo,now}: Context, id: string): Promise<Conflict> {
     const [row] = rowsOf(now,[id],["conflict"]);
     if (!row) throw new ServerError("changed","이 파일의 충돌은 이미 해결되었습니다.");
-    const {hashes,code,modes} = row.entry, active = now.operation;
+    const {hashes,code,modes} = row.entry, active = now.operation?.waiting ? undefined : now.operation;
     const side = async (n: number, label: string) => {
         if (/^0*$/.test(modes[n])) return decode(undefined,label,false);
         if (modes[n] === "160000") return {label,exists:true,binary:true};
@@ -261,11 +263,24 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
         const {full,stat} = await working(repo,row.path);
         // Git would delete a folder in this place with everything in it.
         if (row.submodule ? remove : stat?.isDirectory()) throw new ServerError("whole-file","서브모듈이나 폴더의 충돌은 터미널에서 해결하세요.");
-        if (remove) await rm(full,{force:true});
+        // And a file or link in the place of a parent folder.
+        for (let at = dirname(row.path); at !== "." && !remove && choice !== "file"; at = dirname(at)) {
+            const parent = await lstat(join(repo.cwd,at)).catch(() => undefined);
+            if (parent && !parent.isDirectory()) throw new ServerError("whole-file","폴더가 있던 자리에 파일이 있습니다. 먼저 다른 곳으로 옮기세요: " + at);
+        }
+        if (remove) { if (stat) await rm(full,{force:true}); }
         else if (choice === "ours" || choice === "theirs") {
+            const side = choice === "ours" ? 1 : 2;
+            if (modes[side] === "160000") {
+                // Only the commit is recorded. Git would take the one the folder is at now, or with submodule.recurse replace the files in there.
+                await must(repo,["update-index","-z","--index-info"],"stage-failed",busy(repo),{input:`160000 ${row.entry.hashes[side]}\t${row.path}\0`});
+                return {state:"done"};
+            }
+            if (row.submodule) throw new ServerError("whole-file","서브모듈이나 폴더의 충돌은 터미널에서 해결하세요.");
             await must(repo,["checkout","--" + choice,"--",":(literal)" + row.path],"resolve-failed","선택한 내용을 파일에 쓰지 못했습니다.");
         } else if (choice === "content") {
             if (stat && !stat.isFile()) throw new ServerError("whole-file","일반 파일이 아닙니다. 터미널에서 해결하세요.");
+            await mkdir(dirname(full),{recursive:true});
             const next = join(dirname(full),"." + basename(full).slice(0,100) + ".ccc-" + randomUUID());
             // A complete new file replaces the old one, so an interruption never leaves half of it.
             try { await writeFile(next,request.content ?? "",{flag:"wx",mode:stat ? stat.mode & 0o777 : 0o644}); await rename(next,full); }

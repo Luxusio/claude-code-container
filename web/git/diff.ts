@@ -44,10 +44,10 @@ export class DiffView {
     private at = 0;
     private anchor: number | undefined;
     private actions: DiffActions = {};
-    private readonly body = el("div",{class:"g-code",tabIndex:0,"aria-label":"변경 내용",role:"grid"});
+    private readonly body = el("div",{class:"git-code",tabIndex:0,"aria-label":"변경 내용",role:"grid"});
     private readonly list = new VirtualList(this.body,20,i => this.draw(i));
     private readonly pick = button("",() => this.actions.apply?.([...this.chosen].sort((a,b) => a - b)),{class:"primary"});
-    readonly bar = el("span",{class:"g-pick",hidden:true},this.pick,button("선택 해제",() => { this.chosen.clear(); this.refresh(); }));
+    readonly bar = el("span",{class:"git-pick",hidden:true},this.pick,button("선택 해제",() => { this.chosen.clear(); this.refresh(); }));
     constructor(readonly root: HTMLElement, public split: boolean) {
         root.append(this.body);
         this.body.addEventListener("keydown",e => {

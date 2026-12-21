@@ -60,8 +60,8 @@ let browser, page;
 const errors = [];
 const shot = async name => { if (pictures) await page.screenshot({path:join(pictures,name + ".png")}); };
 const text = name => page.getByRole("button",{name,exact:true});
-const sheet = () => page.locator(".g-sheet");
-const row = name => page.locator(".g-work .g-row",{hasText:name});
+const sheet = () => page.locator(".git-sheet");
+const row = name => page.locator(".git-work .git-row",{hasText:name});
 async function open(scope, width = 1400, height = 860) {
     await page.setViewportSize({width,height});
     await page.goto(`http://127.0.0.1:${front.address().port}/`);
@@ -77,16 +77,16 @@ const steps = {
         await serve(root);
         const project = (await api("projectList",{})).projects[0].id;
         await open({project,session:randomUUID()});
-        await page.locator(".g-graph .subject",{hasText:"처음 버전"}).waitFor();
+        await page.locator(".git-graph .subject",{hasText:"처음 버전"}).waitFor();
         put("login.ts",readFileSync(join(root,"login.ts"),"utf8").replace("줄 5","메인 5").replace("줄 25\n","줄 25\n추가 A\n추가 B\n"));
         // The panel notices the change by itself.
         await row("login.ts").first().click();
-        await page.locator(".g-code .plus",{hasText:"추가 A"}).locator(".gutter").click();
+        await page.locator(".git-code .plus",{hasText:"추가 A"}).locator(".gutter").click();
         await shot("wide-diff");
         await text("선택한 1줄 스테이징").click();
         await until(() => git("diff","--cached").includes("+추가 A"),"staged line");
         assert(!git("diff","--cached").includes("추가 B") && !git("diff","--cached").includes("메인 5"));
-        await page.locator(".g-commit textarea").fill("한 줄만 커밋");
+        await page.locator(".git-commit textarea").fill("한 줄만 커밋");
         await text("커밋…").click();
         await sheet().getByText("커밋할 파일 1").waitFor();
         put("AI.txt","AI\n"); git("add","AI.txt"); // another program, after the user looked
@@ -100,13 +100,13 @@ const steps = {
         await sheet().getByRole("button",{name:"커밋",exact:true}).click();
         await sheet().waitFor({state:"detached"});
         assert.equal(git("show","--format=%s","--name-only"),"한 줄만 커밋\n\nlogin.ts");
-        await page.locator(".g-graph .subject",{hasText:"한 줄만 커밋"}).waitFor();
-        assert.equal(await page.locator(".g-commit textarea").inputValue(),"");
+        await page.locator(".git-graph .subject",{hasText:"한 줄만 커밋"}).waitFor();
+        assert.equal(await page.locator(".git-commit textarea").inputValue(),"");
         assert(git("diff").includes("추가 B"),"the rest stays in the working file");
         console.log("  staged one line, held back a commit twice, committed one file");
 
         rmSync(join(root,"AI.txt")); git("commit","-qam","나머지");
-        const branch = page.locator(".g-refs .g-row",{hasText:"feature/login"}); await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click();
+        const branch = page.locator(".git-refs .git-row",{hasText:"feature/login"}); await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click();
         await page.getByRole("menuitem",{name:"main에 병합"}).click();
         await sheet().getByText("충돌이 예상되는 파일: login.ts").waitFor(); await shot("merge-preview");
         await sheet().getByRole("button",{name:"병합",exact:true}).click();
@@ -114,22 +114,22 @@ const steps = {
         await end("SIGKILL"); await serve(root); await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project});
         await page.getByText("병합 진행 중").waitFor();
         await row("login.ts").click();
-        await page.locator(".g-conflict").getByRole("button",{name:"아래쪽 사용"}).click(); await shot("conflict");
+        await page.locator(".git-conflict").getByRole("button",{name:"아래쪽 사용"}).click(); await shot("conflict");
         await text("이 내용으로 해결").click();
         await until(() => git("ls-files","-u") === "","resolved");
-        await page.locator(".g-op").getByRole("button",{name:"계속"}).click(); await sheet().getByRole("button",{name:"계속"}).click();
+        await page.locator(".git-op").getByRole("button",{name:"계속"}).click(); await sheet().getByRole("button",{name:"계속"}).click();
         await until(() => git("log","-1","--format=%P").includes(" "),"merge commit");
         assert(readFileSync(join(root,"login.ts"),"utf8").includes("로그인 5"));
         console.log("  merge conflict, server killed, resolved and continued on a new server");
 
         git("switch","-qc","topic","HEAD^1"); put("login.ts",readFileSync(join(root,"login.ts"),"utf8").replace("메인 5","토픽 5")); git("commit","-qam","토픽"); const tip = git("rev-parse","HEAD");
         for (const way of ["중단","계속"]) {
-            const main = page.locator(".g-refs .g-row",{hasText:/^main/}); await main.hover(); await main.getByRole("button",{name:"메뉴"}).click();
+            const main = page.locator(".git-refs .git-row",{hasText:/^main/}); await main.hover(); await main.getByRole("button",{name:"메뉴"}).click();
             await page.getByRole("menuitem",{name:/이 위로 rebase/}).click(); await sheet().getByText("다시 적용할 커밋 1").waitFor(); if (way === "중단") await shot("rebase-preview");
             await sheet().getByRole("button",{name:"Rebase",exact:true}).click(); await page.getByText("Rebase 진행 중").waitFor();
             await end("SIGTERM"); await serve(root); await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project}); await page.getByText("Rebase 진행 중").waitFor();
-            if (way === "계속") { await row("login.ts").click(); await page.locator(".g-side,.side",{hasText:"내 커밋"}).getByRole("button",{name:"이쪽 전체 사용"}).click(); await until(() => git("ls-files","-u") === "","resolved"); }
-            await page.locator(".g-op").getByRole("button",{name:way}).click(); await sheet().getByRole("button",{name:way}).click(); await sheet().waitFor({state:"detached"});
+            if (way === "계속") { await row("login.ts").click(); await page.locator(".git-side,.side",{hasText:"내 커밋"}).getByRole("button",{name:"이쪽 전체 사용"}).click(); await until(() => git("ls-files","-u") === "","resolved"); }
+            await page.locator(".git-op").getByRole("button",{name:way}).click(); await sheet().getByRole("button",{name:way}).click(); await sheet().waitFor({state:"detached"});
             await until(() => !existsSync(join(root,".git/rebase-merge")),"rebase over");
             assert.equal(git("branch","--show-current"),"topic"); if (way === "중단") assert.equal(git("rev-parse","HEAD"),tip); else assert.equal(git("rev-parse","HEAD^"),git("rev-parse","main"));
         }
@@ -147,17 +147,17 @@ const steps = {
         console.log("  server killed during a hook: committed once, answer found again");
 
         await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project});
-        await page.locator(".g-graph .changes").waitFor(); await page.locator(".g-graph .g-row",{hasText:"늦은 커밋"}).click({button:"right"});
+        await page.locator(".git-graph .changes").waitFor(); await page.locator(".git-graph .git-row",{hasText:"늦은 커밋"}).click({button:"right"});
         await page.getByRole("menuitem",{name:"새 작업 사본에서 열기"}).click(); await sheet().locator("input").fill("work/tree"); await sheet().getByText("app--work-tree",{exact:false}).waitFor(); await sheet().getByRole("button",{name:"만들기"}).click();
-        const copy = join(home,"app--work-tree"); await until(() => existsSync(copy),"worktree"); await page.locator(".g-refs .g-row",{hasText:"app--work-tree"}).waitFor();
+        const copy = join(home,"app--work-tree"); await until(() => existsSync(copy),"worktree"); await page.locator(".git-refs .git-row",{hasText:"app--work-tree"}).waitFor();
         writeFileSync(join(copy,"unsaved"),"keep");
-        const tree = async () => { const r = page.locator(".g-refs .g-row",{hasText:"app--work-tree"}); await r.hover(); await r.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"제거"}).click(); };
+        const tree = async () => { const r = page.locator(".git-refs .git-row",{hasText:"app--work-tree"}); await r.hover(); await r.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"제거"}).click(); };
         await tree(); await sheet().getByText("커밋하지 않은 변경 1개").waitFor(); assert(await sheet().getByRole("button",{name:"제거"}).isDisabled()); await shot("worktree-refused"); await sheet().getByRole("button",{name:"닫기"}).click();
         // The repositories panel opens the Git panel for one folder.
         const connected = (await api("projectList",{})).projects[0].checkouts, other = connected.find(c => c.path === copy).id, own = connected.find(c => c.path === root).id;
-        await page.evaluate(s => window.panel.setScope(s),{project,checkout:other}); await page.locator(".g-bar .g-branch",{hasText:"work/tree"}).waitFor(); await row("unsaved").waitFor();
-        assert.equal(await page.locator(".g-bar select").inputValue(),other); await page.evaluate(s => window.panel.setScope(s),{project,checkout:own}); await page.locator(".g-bar .g-branch",{hasText:"topic"}).waitFor();
-        await page.locator(".g-refs .g-row",{hasText:"app--work-tree"}).waitFor();
+        await page.evaluate(s => window.panel.setScope(s),{project,checkout:other}); await page.locator(".git-bar .git-branch",{hasText:"work/tree"}).waitFor(); await row("unsaved").waitFor();
+        assert.equal(await page.locator(".git-bar select").inputValue(),other); await page.evaluate(s => window.panel.setScope(s),{project,checkout:own}); await page.locator(".git-bar .git-branch",{hasText:"topic"}).waitFor();
+        await page.locator(".git-refs .git-row",{hasText:"app--work-tree"}).waitFor();
         rmSync(join(copy,"unsaved")); await tree(); await sheet().getByRole("button",{name:"제거"}).click(); await until(() => !existsSync(copy),"removed");
         console.log("  worktree created and connected, removal refused with a new file, then removed");
 
@@ -166,17 +166,17 @@ const steps = {
         writeFileSync(join(tools,"main.mjs"),`export function activate(c) { c.register("gitActions",{id:"list",title:"커밋 검사",target:"commit",effect:"write",run:async t => ({text:"검사:" + t.commits.join(",") + ":" + t.path})}); }`);
         await api("extensionConnect",{path:tools}); const offered = JSON.stringify(await api("extensionList",{})), revision = /"revision":"([^"]+)"/.exec(offered)?.[1]; assert(revision,offered);
         await api("extensionApprove",{extension:"test.git",revision,permissions:[]}); await until(async () => (await api("extensionContributed",{kinds:["gitActions"]})).contributions.gitActions.length,"extension command");
-        const [upper,lower] = [page.locator(".g-graph .g-row",{hasText:"늦은 커밋"}),page.locator(".g-graph .g-row",{hasText:"나머지"})]; await delay(500); await upper.click(); await lower.click({modifiers:["ControlOrMeta"]});
+        const [upper,lower] = [page.locator(".git-graph .git-row",{hasText:"늦은 커밋"}),page.locator(".git-graph .git-row",{hasText:"나머지"})]; await delay(500); await upper.click(); await lower.click({modifiers:["ControlOrMeta"]});
         await page.getByText(/^비교 /).waitFor(); await lower.click({button:"right"}); await page.getByRole("menuitem",{name:"커밋 검사 (커밋 2개)"}).click();
-        await page.locator(".g-notice pre",{hasText:"검사:" + git("rev-parse","HEAD") + "," + git("log","-1","--format=%H","--grep=나머지","main")}).waitFor();
+        await page.locator(".git-notice pre",{hasText:"검사:" + git("rev-parse","HEAD") + "," + git("log","-1","--format=%H","--grep=나머지","main")}).waitFor();
         console.log("  two commits compared and handed to a real extension command");
 
         // Keyboard only, in a narrow side panel.
         put("late.txt","y\n"); await open({project},380,760);
-        await row("late.txt").waitFor(); await page.locator(".g-work .g-list").focus(); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
-        await page.locator(".g-code .plus").waitFor(); await shot("narrow-work"); await page.locator(".g-work .g-list").focus(); await page.keyboard.press("Space"); await until(() => git("diff","--cached","--name-only") === "late.txt","staged by key");
-        await page.getByRole("tab",{name:"기록"}).click(); await page.locator(".g-graph").focus(); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await delay(400); await shot("narrow-graph");
-        assert(await page.locator(".g-graph").isVisible(),"arrow keys stay in the graph"); await page.keyboard.press("Enter"); await page.locator(".g-detail").waitFor({state:"visible"});
+        await row("late.txt").waitFor(); await page.locator(".git-work .git-list").focus(); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+        await page.locator(".git-code .plus").waitFor(); await shot("narrow-work"); await page.locator(".git-work .git-list").focus(); await page.keyboard.press("Space"); await until(() => git("diff","--cached","--name-only") === "late.txt","staged by key");
+        await page.getByRole("tab",{name:"기록"}).click(); await page.locator(".git-graph").focus(); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await delay(400); await shot("narrow-graph");
+        assert(await page.locator(".git-graph").isVisible(),"arrow keys stay in the graph"); await page.keyboard.press("Enter"); await page.locator(".git-detail").waitFor({state:"visible"});
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),380);
         await page.evaluate(() => window.panel.setVisible(false)); await delay(300); const calls = await page.evaluate(() => window.calls.length); put("late.txt","z\n"); await delay(4500);
         assert.equal(await page.evaluate(() => window.calls.length),calls,"a hidden panel asks nothing");
@@ -192,21 +192,21 @@ const steps = {
         const client = randomUUID(), session = await api("sessionStart",{project,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
         await open({project,session:session.id}); const press = async (button,name = button) => { await text(button).click(); await sheet().getByRole("button",{name,exact:true}).click(); await sheet().waitFor({state:"detached"}); };
         await until(() => text("Push").isEnabled(),"remote known"); await text("Push").click(); await sheet().getByText("없음 (새 브랜치)").waitFor(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"});
-        assert.equal(gitIn(bare)("rev-parse","main"),git("rev-parse","HEAD")); await page.locator(".g-bar").getByText("↑0 ↓0").waitFor();
-        gitIn(home)("clone","-q",bare,other); const mate = gitIn(other); mate("commit","-q","--allow-empty","-m","동료 커밋"); mate("push","-q"); put("a.txt","2\n"); git("commit","-qam","내 커밋"); await page.locator(".g-bar").getByText("↑1 ↓0").waitFor();
+        assert.equal(gitIn(bare)("rev-parse","main"),git("rev-parse","HEAD")); await page.locator(".git-bar").getByText("↑0 ↓0").waitFor();
+        gitIn(home)("clone","-q",bare,other); const mate = gitIn(other); mate("commit","-q","--allow-empty","-m","동료 커밋"); mate("push","-q"); put("a.txt","2\n"); git("commit","-qam","내 커밋"); await page.locator(".git-bar").getByText("↑1 ↓0").waitFor();
         await text("Pull").click(); await sheet().getByText("공통 조상").waitFor(); await sheet().locator("select").selectOption("rebase"); await sheet().getByText("다시 적용할 커밋 1").waitFor(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"});
-        await page.locator(".g-bar").getByText("↑1 ↓0").waitFor(); await press("Push"); assert.equal(gitIn(bare)("log","--format=%s","main"),"내 커밋\n동료 커밋\n첫 커밋");
-        git("commit","-q","--amend","-m","고친 커밋"); await page.locator(".g-bar").getByText("↑1 ↓1").waitFor(); await text("Push").click(); await sheet().getByText("사라지는 커밋 1").waitFor(); assert(await sheet().getByRole("button",{name:"Push",exact:true}).isDisabled()); await shot("push-rewrite");
+        await page.locator(".git-bar").getByText("↑1 ↓0").waitFor(); await press("Push"); assert.equal(gitIn(bare)("log","--format=%s","main"),"내 커밋\n동료 커밋\n첫 커밋");
+        git("commit","-q","--amend","-m","고친 커밋"); await page.locator(".git-bar").getByText("↑1 ↓1").waitFor(); await text("Push").click(); await sheet().getByText("사라지는 커밋 1").waitFor(); assert(await sheet().getByRole("button",{name:"Push",exact:true}).isDisabled()); await shot("push-rewrite");
         await sheet().getByText(/이력을 다시 씁니다/).click(); await sheet().getByRole("button",{name:"Push",exact:true}).click(); await sheet().waitFor({state:"detached"}); assert.equal(gitIn(bare)("log","-1","--format=%s","main"),"고친 커밋");
         console.log("  pushed, pulled with rebase, rewrote the remote only after an extra confirmation");
 
-        git("commit","-q","--allow-empty","-m","사라질 커밋"); const lost = git("rev-parse","HEAD"); git("reset","-q","--hard","HEAD^"); await text("복구").click(); await page.locator(".g-card",{hasText:"어느 브랜치에도 없음"}).getByText("사라질 커밋",{exact:true}).waitFor(); await shot("recovery");
-        await page.locator(".g-card",{hasText:"어느 브랜치에도 없음"}).first().getByRole("button",{name:"새 브랜치로 되살리기"}).click(); await sheet().locator("input").first().fill("살린-브랜치"); await sheet().getByRole("button",{name:"만들기"}).click(); await sheet().waitFor({state:"detached"}); await until(() => git("branch","--list","살린-브랜치") !== "","branch"); assert.equal(git("rev-parse","살린-브랜치"),lost);
+        git("commit","-q","--allow-empty","-m","사라질 커밋"); const lost = git("rev-parse","HEAD"); git("reset","-q","--hard","HEAD^"); await text("복구").click(); await page.locator(".git-card",{hasText:"어느 브랜치에도 없음"}).getByText("사라질 커밋",{exact:true}).waitFor(); await shot("recovery");
+        await page.locator(".git-card",{hasText:"어느 브랜치에도 없음"}).first().getByRole("button",{name:"새 브랜치로 되살리기"}).click(); await sheet().locator("input").first().fill("살린-브랜치"); await sheet().getByRole("button",{name:"만들기"}).click(); await sheet().waitFor({state:"detached"}); await until(() => git("branch","--list","살린-브랜치") !== "","branch"); assert.equal(git("rev-parse","살린-브랜치"),lost);
         put("a.txt","보관\n"); await row("a.txt").waitFor(); await text("Stash…").click(); await sheet().locator("input").first().fill("잠깐"); await sheet().getByRole("button",{name:"Stash"}).click(); await sheet().waitFor({state:"detached"}); assert.equal(readFileSync(join(root,"a.txt"),"utf8"),"2\n");
-        await page.locator(".g-pad .g-line",{hasText:"잠깐"}).getByRole("button").click(); await page.getByRole("menuitem",{name:"적용 (stash는 유지)"}).click(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"}); assert.equal(readFileSync(join(root,"a.txt"),"utf8"),"보관\n");
+        await page.locator(".git-pad .git-line",{hasText:"잠깐"}).getByRole("button").click(); await page.getByRole("menuitem",{name:"적용 (stash는 유지)"}).click(); await sheet().getByRole("button",{name:"적용"}).click(); await sheet().waitFor({state:"detached"}); assert.equal(readFileSync(join(root,"a.txt"),"utf8"),"보관\n");
         await text("시점 기록").click(); await sheet().getByText("되돌릴 수 없습니다",{exact:false}).waitFor(); await sheet().locator("input").fill("수정 전"); await sheet().getByRole("button",{name:"기록"}).click();
-        await page.locator(".g-card",{hasText:"수정 전"}).getByText("커밋하지 않은 파일 1개 (복원 불가)").waitFor(); await shot("points");
-        await row("a.txt").first().click(); await text("나란히").click(); await page.locator(".g-code.split .plus",{hasText:"보관"}).waitFor(); await shot("split");
+        await page.locator(".git-card",{hasText:"수정 전"}).getByText("커밋하지 않은 파일 1개 (복원 불가)").waitFor(); await shot("points");
+        await row("a.txt").first().click(); await text("나란히").click(); await page.locator(".git-code.split .plus",{hasText:"보관"}).waitFor(); await shot("split");
         await api("sessionStop",{project,id:session.id,client}); await end("SIGTERM");
         console.log("  lost commit back as a branch, stash kept and applied, point recorded, side by side");
     },
@@ -216,9 +216,9 @@ const steps = {
         const remotes = ["origin","upstream"].map(name => { const bare = folder("guard/" + name); gitIn(bare)("init","-q","--bare"); git("remote","add",name,bare); git("push","-q",name,"main"); return gitIn(bare); });
         git("branch","-q","--set-upstream-to=origin/main"); await serve(root);
         const project = (await api("projectList",{})).projects.find(p => p.checkouts[0].path === root).id; await open({project});
-        put("a.txt","mine\n"); git("add","a.txt"); await row("a.txt").waitFor(); await page.locator(".g-commit textarea").fill("내 커밋"); await text("커밋…").click(); await sheet().getByText("커밋할 파일 1").waitFor();
+        put("a.txt","mine\n"); git("add","a.txt"); await row("a.txt").waitFor(); await page.locator(".git-commit textarea").fill("내 커밋"); await text("커밋…").click(); await sheet().getByText("커밋할 파일 1").waitFor();
         put("a.txt","AI REPLACED\n"); git("add","a.txt"); await button("커밋").click();
-        await sheet().getByText("내용이 바뀜 M a.txt").waitFor(); await sheet().locator(".g-change .plus",{hasText:"AI REPLACED"}).waitFor(); await shot("content-changed"); assert.equal(git("rev-parse","HEAD"),first);
+        await sheet().getByText("내용이 바뀜 M a.txt").waitFor(); await sheet().locator(".git-change .plus",{hasText:"AI REPLACED"}).waitFor(); await shot("content-changed"); assert.equal(git("rev-parse","HEAD"),first);
         await button("커밋").click(); await sheet().waitFor({state:"detached"}); assert.equal(git("show","HEAD:a.txt"),"AI REPLACED");
         console.log("  staged content replaced under an open sheet: named, shown, and only then committed");
 
@@ -227,15 +227,15 @@ const steps = {
         console.log("  the second remote fetched from the menu");
 
         const copy = join(home,"guard/copy"); git("worktree","add","-q","-b","task",copy); gitIn(copy)("commit","-q","--allow-empty","-m","작업 결과"); const task = gitIn(copy)("rev-parse","HEAD"); git("worktree","remove",copy);
-        const branch = page.locator(".g-refs .g-row",{hasText:"task"}); await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"삭제"}).click(); await sheet().getByText("확인했습니다").click(); await button("삭제").click(); await page.getByText(task).waitFor();
-        await page.locator(".g-notice").getByRole("button",{name:"닫기"}).click(); await text("복구").click(); await text("찾기").click(); const card = page.locator(".g-pad .g-pad .g-card",{hasText:"작업 결과"}); await card.waitFor(); await shot("lost"); await card.getByRole("button",{name:"내용 보기"}).click();
-        await page.locator(".g-detail").getByRole("button",{name:"여기서 새 브랜치"}).click(); await sheet().locator("input").first().fill("되살린"); await button("만들기").click(); await sheet().waitFor({state:"detached"}); assert.equal(git("rev-parse","되살린"),task);
+        const branch = page.locator(".git-refs .git-row",{hasText:"task"}); await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"삭제"}).click(); await sheet().getByText("확인했습니다").click(); await button("삭제").click(); await page.getByText(task).waitFor();
+        await page.locator(".git-notice").getByRole("button",{name:"닫기"}).click(); await text("복구").click(); await text("찾기").click(); const card = page.locator(".git-pad .git-pad .git-card",{hasText:"작업 결과"}); await card.waitFor(); await shot("lost"); await card.getByRole("button",{name:"내용 보기"}).click();
+        await page.locator(".git-detail").getByRole("button",{name:"여기서 새 브랜치"}).click(); await sheet().locator("input").first().fill("되살린"); await button("만들기").click(); await sheet().waitFor({state:"detached"}); assert.equal(git("rev-parse","되살린"),task);
         console.log("  commit of a removed copy and deleted branch found and brought back");
 
         git("switch","-qc","side",first); put("a.txt","side\n"); git("commit","-qam","side"); git("switch","-q","main"); try { git("merge","side"); } catch { /* conflict */ }
-        await page.getByText("병합 진행 중").waitFor(); await text("작업 변경 보기").click(); await row("a.txt").click(); await page.locator(".g-conflict textarea").fill("long careful hand resolution\n");
-        page.removeAllListeners("dialog"); page.once("dialog",d => d.dismiss()); await text("이쪽 전체 사용").first().click(); await delay(500); assert.equal(await page.locator(".g-conflict textarea").inputValue(),"long careful hand resolution\n"); assert.notEqual(git("ls-files","-u"),"");
-        page.on("dialog",d => d.accept()); await text("이쪽 전체 사용").first().click(); await page.locator(".g-notice pre",{hasText:"long careful hand resolution"}).waitFor(); assert.equal(git("ls-files","-u"),""); git("merge","--abort");
+        await page.getByText("병합 진행 중").waitFor(); await text("작업 변경 보기").click(); await row("a.txt").click(); await page.locator(".git-conflict textarea").fill("long careful hand resolution\n");
+        page.removeAllListeners("dialog"); page.once("dialog",d => d.dismiss()); await text("이쪽 전체 사용").first().click(); await delay(500); assert.equal(await page.locator(".git-conflict textarea").inputValue(),"long careful hand resolution\n"); assert.notEqual(git("ls-files","-u"),"");
+        page.on("dialog",d => d.accept()); await text("이쪽 전체 사용").first().click(); await page.locator(".git-notice pre",{hasText:"long careful hand resolution"}).waitFor(); assert.equal(git("ls-files","-u"),""); git("merge","--abort");
         console.log("  typed resolution asked about and kept for copying");
 
         git("switch","-qc","long",first); for (let i = 1; i <= 5; i++) { put("s" + i,"x"); git("add","."); git("commit","-qm","s" + i); }
@@ -243,13 +243,13 @@ const steps = {
         const request = {kind:"rebase",onto:"refs/heads/main"}, {ids} = await api("gitPreview",{project,request}), sent = api("gitRun",{project,request,requestId:randomUUID(),seen:ids}).catch(() => "lost");
         await delay(2000); await end("SIGKILL"); assert.equal(await sent,"lost"); await serve(root); assert.equal((await api("gitStatus",{project})).running,true);
         for (const kind of ["continue","skip","abort"]) assert.equal((await api("gitPreview",{project,request:{kind}})).blocked.code,"running");
-        await page.getByText("Git 실행 중").waitFor(); assert.equal(await page.locator(".g-op").getByRole("button").count(),0); await shot("still-running");
-        await until(async () => !(await api("gitStatus",{project})).running,"Git ended",40000); assert(!existsSync(join(root,".git/rebase-merge"))); assert.equal(git("log","--reverse","--format=%s","main..long"),"s1\ns2\ns3\ns4\ns5"); await page.locator(".g-op").waitFor({state:"hidden"});
+        await page.getByText("Git 실행 중").waitFor(); assert.equal(await page.locator(".git-op").getByRole("button").count(),0); await shot("still-running");
+        await until(async () => !(await api("gitStatus",{project})).running,"Git ended",40000); assert(!existsSync(join(root,".git/rebase-merge"))); assert.equal(git("log","--reverse","--format=%s","main..long"),"s1\ns2\ns3\ns4\ns5"); await page.locator(".git-op").waitFor({state:"hidden"});
         for (const h of ["post-commit","post-checkout"]) rmSync(join(root,".git/hooks",h));
         console.log("  server killed during a rebase: nothing offered until the surviving Git ended, history right");
 
         const proof = join(home,"guard/ran"); git("config","filter.x.clean","touch " + proof + "; cat"); writeFileSync(join(root,".git/info/attributes"),"* filter=x\n"); put("a.txt","neu\n");
-        await page.getByText("확인 필요").waitFor(); await delay(3500); assert(!existsSync(proof),"polling runs nothing"); await shot("untrusted"); await text("명령 보기…").click(); await page.locator(".g-op").waitFor({state:"hidden"}); await until(() => existsSync(proof),"allowed");
+        await page.getByText("확인 필요").waitFor(); await delay(3500); assert(!existsSync(proof),"polling runs nothing"); await shot("untrusted"); await text("명령 보기…").click(); await page.locator(".git-op").waitFor({state:"hidden"}); await until(() => existsSync(proof),"allowed");
         console.log("  a command in the configuration of the repository ran only after it was allowed");
         await end("SIGTERM");
     },
@@ -276,16 +276,16 @@ const steps = {
         await end("SIGKILL"); await serve(root); const [cold,same] = await timed(() => api("gitGraph",{project,graph:one.graph,from:25000,count:200})); assert.equal(same.graph,one.graph); assert.deepEqual(same.rows,pages[3].rows);
         console.log(`  first page ${first} ms, later pages ${next.join("/")} ms, status ${status} ms, page 125 after a server change ${cold} ms, server ${before} -> ${after} MiB`);
 
-        await open({project}); await page.locator(".g-graph .g-row").nth(10).waitFor(); await page.locator(".g-graph .subject",{hasText:/변경|병합/}).first().waitFor();
+        await open({project}); await page.locator(".git-graph .git-row").nth(10).waitFor(); await page.locator(".git-graph .subject",{hasText:/변경|병합/}).first().waitFor();
         const cdp = await page.context().newCDPSession(page), heap = async () => { await cdp.send("HeapProfiler.collectGarbage"); return Math.round((await cdp.send("Runtime.getHeapUsage")).usedSize / 104857.6) / 10; };
         const start = await heap(); await shot("large");
-        const frames = await page.evaluate(async () => { const g = document.querySelector(".g-graph"), gaps = []; let last = performance.now(), most = 0; for (let i = 0; i < 400; i++) { g.scrollTop = g.scrollHeight * i / 400; await new Promise(requestAnimationFrame); const now = performance.now(); gaps.push(now - last); last = now; most = Math.max(most,g.querySelectorAll(".g-row").length); } gaps.sort((a,b) => a - b); return {median:gaps[200],p95:gaps[380],worst:gaps[399],most}; });
-        await until(() => page.locator(".g-graph .loading").count().then(n => n === 0),"rows at the end");
+        const frames = await page.evaluate(async () => { const g = document.querySelector(".git-graph"), gaps = []; let last = performance.now(), most = 0; for (let i = 0; i < 400; i++) { g.scrollTop = g.scrollHeight * i / 400; await new Promise(requestAnimationFrame); const now = performance.now(); gaps.push(now - last); last = now; most = Math.max(most,g.querySelectorAll(".git-row").length); } gaps.sort((a,b) => a - b); return {median:gaps[200],p95:gaps[380],worst:gaps[399],most}; });
+        await until(() => page.locator(".git-graph .loading").count().then(n => n === 0),"rows at the end");
         const finish = await heap(); assert(frames.most < 80,"only visible rows exist"); assert(finish < start + 25,"pages are dropped again");
         console.log(`  400 jumps over all commits: median ${frames.median.toFixed(1)} ms, p95 ${frames.p95.toFixed(1)} ms, worst ${frames.worst.toFixed(1)} ms, at most ${frames.most} rows, JS heap ${start} -> ${finish} MiB`);
         // New commits above keep the selected one selected and in view.
-        await page.locator(".g-search,input[aria-label='커밋 찾기']").fill("변경 25001"); await page.keyboard.press("Enter"); await page.locator(".g-graph .g-row[aria-selected=true]",{hasText:"변경 25001"}).waitFor();
-        git("commit","-q","--allow-empty","-m","방금 생긴 커밋"); await delay(6000); await page.locator(".g-graph .g-row[aria-selected=true]",{hasText:"변경 25001"}).waitFor(); await shot("large-selected");
+        await page.locator(".git-search,input[aria-label='커밋 찾기']").fill("변경 25001"); await page.keyboard.press("Enter"); await page.locator(".git-graph .git-row[aria-selected=true]",{hasText:"변경 25001"}).waitFor();
+        git("commit","-q","--allow-empty","-m","방금 생긴 커밋"); await delay(6000); await page.locator(".git-graph .git-row[aria-selected=true]",{hasText:"변경 25001"}).waitFor(); await shot("large-selected");
         await end("SIGTERM");
     },
 };

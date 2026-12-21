@@ -24,9 +24,9 @@ export async function written(repo: Repository, from: string, to: string, env?: 
     const base = from || (await maybe(repo.cwd,["hash-object","-t","tree","--stdin"],{input:""}))!;
     return targets(await text(repo.cwd,["diff-tree","-r",...format,"--diff-filter=d","--end-of-options",base,to],{...large,env}),"after");
 }
-/** Files that single commits add, although a later one may delete them again. */
-export const added = async (repo: Repository, range: string[]) =>
-    targets(await text(repo.cwd,["log","--format=",...format,"--diff-filter=A",...range,"--"],large),"after");
+/** Files that single commits write, although a later one may delete them again. Also a changed file counts: where it is gone, Git writes it for the conflict. */
+export const applied = async (repo: Repository, range: string[]) =>
+    targets(await text(repo.cwd,["log","--format=",...format,"--diff-filter=d",...range,"--"],large),"after");
 /** Files of a commit that are not in the index. Going back to that commit writes them again. */
 export const absent = async (repo: Repository, commit: string) =>
     targets(await text(repo.cwd,["diff-index","--cached",...format,"--diff-filter=D",commit,"--"],large),"before");
@@ -36,8 +36,8 @@ export async function brought(repo: Repository, stash: string, fresh: string): P
     return all.filter(path => !known.has(path)).map(path => ({path,rule:"fresh"}));
 }
 /** Tracked files that a folder or another file may have replaced on disk. A reset writes them all again. */
-export const displaced = (now: Snapshot): Target[] => now.all.filter(row => row.layer === "conflict" || row.layer === "unstaged" && "DT".includes(row.code))
-    .map(({path,layer,entry:{modes}}) => ({path,link:layer === "conflict" ? modes.slice(0,3).includes(gitlink) : modes[1] === gitlink,rule:"reset"}));
+export const displaced = (now: Snapshot): Target[] => now.all.filter(row => row.layer === "conflict" || row.layer === "unstaged" && "DTR".includes(row.code))
+    .map(({path,from,layer,entry:{modes}}) => ({path:from ?? path,link:layer === "conflict" ? modes.slice(0,3).includes(gitlink) : modes[1] === gitlink,rule:"reset"}));
 
 /**
  * Files on disk that would be replaced although Git has no copy of them. Git refuses this for new files, but not for
