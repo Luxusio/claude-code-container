@@ -53,6 +53,18 @@ it("follows a moved folder and never mistakes a new one for it", () => {
     expect(() => projects.resolve(project.id)).toThrow(expect.objectContaining({code:"folder-missing"}));
 });
 
+it("keeps two projects apart when their folders are exchanged", () => {
+    const projects = nativeProjects();
+    const a = projects.open(folder("a")).project, b = projects.open(folder("b")).project;
+    renameSync(join(home,"a"),join(home,"t"));
+    renameSync(join(home,"b"),join(home,"a"));
+    expect(projects.open(join(home,"a")).project.id).toBe(b.id);
+    expect(projects.find(join(home,"a"))?.project.id).toBe(b.id);
+    expect(projects.open(join(home,"t")).project.id).toBe(a.id);
+    expect(projects.resolve(a.id).cwd).toBe(join(home,"t"));
+    expect(projects.resolve(b.id).cwd).toBe(join(home,"a"));
+});
+
 it("recognises a folder on a volume that was mounted under another device number", () => {
     const projects = nativeProjects();
     const {project} = projects.open(folder("volume/app"));

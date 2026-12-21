@@ -1,3 +1,64 @@
-import type { FeatureFactory } from "../../server/presentation/feature.js";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { nativeGit } from "../adapters/git.js";
+import { nativePlaces } from "../adapters/places.js";
+import { exclusive, guard, nativeStore } from "../adapters/store.js";
+import { outsideUsers } from "../adapters/users.js";
+import { createRepositories } from "../application/repositories.js";
+import { parseRemote, RepositoryError } from "../domain/index.js";
+import { ServerError } from "../../server/adapters/errors.js";
+import { action, type FeatureContext, type FeatureFactory } from "../../server/presentation/feature.js";
 
-export const createRepositoryFeature: FeatureFactory = () => ({});
+/** Codes and details of this feature reach the page like every other refusal. */
+async function answer<T>(work: () => Promise<T> | T): Promise<T> {
+    try { return await work(); }
+    catch (error) { throw error instanceof RepositoryError ? new ServerError(error.code,error.message,error.details) : error; }
+}
+export function nativeRepositories({projects,sessions,events,operations}: Pick<FeatureContext,"projects" | "sessions" | "events" | "operations">, users = outsideUsers) {
+    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,operations,outsideUsers:users,clock:{id:randomUUID,now:Date.now},
+        async busy(project) {
+            return (await sessions.list(project)).sessions.flatMap(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs ? s.refs.checkouts : []);
+        },
+        changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }});
+}
+
+const project = {project:z.uuid()}, checkout = {...project,checkout:z.uuid()}, requestId = {requestId:z.uuid()}, copy = {...project,copy:z.uuid()};
+const name = z.string().trim().min(1).max(255);
+const remote = z.object({id:z.string().max(500),name:z.string().max(500),cloneUrl:z.string().max(2048),defaultBranch:z.string().max(255).optional()});
+
+export const createRepositoryFeature: FeatureFactory = context => {
+    const repositories = nativeRepositories(context);
+    context.services.repositories = {prepare:request => answer(() => repositories.prepare(request)),list:repositories.list};
+    const providers = () => context.services.extensions?.list("repositoryProviders") ?? [];
+    return {actions:{
+        repositoryList:action(z.strictObject(project),({project}) => answer(() => repositories.overview(project))),
+        repositoryAdd:action(z.strictObject({...project,...requestId,url:z.string().min(1).max(2048)}),input => answer(() => repositories.add(input))),
+        repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:name.optional(),branch:name.optional()}),({project,requestId,...item}) =>
+            answer(async () => (await repositories.prepare({requestId,project,repositories:[{...item,mode:"fork"}]})).checkouts[0])),
+        repositoryTarget:action(z.strictObject({...checkout,...requestId}),input => answer(() => repositories.target(input))),
+        repositoryInspect:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.inspect(project,copy))),
+        repositoryResume:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.resume(project,copy))),
+        repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional()}),input => answer(() => repositories.clean(input))),
+        repositoryRelink:action(z.strictObject({...checkout,path:z.string().min(1).max(4096)}),({project,checkout,path}) => answer(() => repositories.relink(project,checkout,path))),
+        repositoryProviders:action(z.strictObject({}),() => ({providers:providers().map(({id,title,extension}) => ({id,title,extension:extension.id}))})),
+        repositorySearch:action(z.strictObject({provider:z.string().min(1).max(200),query:z.string().trim().max(200)}),async ({provider,query}) => {
+            const found = providers().find(p => p.id === provider);
+            if (!found) throw new ServerError("unknown-provider","This repository service is not active any more.");
+            // An extension service that keeps settings adds the saved values and secrets. They go back to the same extension only.
+            const saved = context.services.extensions as {settings?(extension: string): Readonly<Record<string,unknown>>} | undefined;
+            const settings = {...Object.fromEntries(found.settings.flatMap(s => s.default === undefined ? [] : [[s.key,s.default]])),...saved?.settings?.(found.extension.id)};
+            let rows: unknown;
+            try { rows = await found.search(settings,query,AbortSignal.timeout(20000)); }
+            catch (error) {
+                if (error instanceof ServerError) throw error;
+                throw new ServerError("provider-failed",found.title + " did not answer. Check its connection in the settings.");
+            }
+            // The answer of an outside service: only complete entries with an address CCC would clone.
+            return {repositories:z.array(z.unknown()).parse(rows).slice(0,100).flatMap(row => {
+                const value = remote.safeParse(row);
+                if (!value.success) return [];
+                try { parseRemote(value.data.cloneUrl); return [value.data]; } catch { return []; }
+            })};
+        }),
+    }};
+};

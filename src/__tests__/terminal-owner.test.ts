@@ -51,6 +51,74 @@ afterEach(async () => {
     rmSync(home,{recursive:true,force:true});
 });
 
+local("replaces a dead owner whose address is unreadable", async () => {
+    const client = connect();
+    const {id} = await start(client);
+    const owner = ownerPid(home)!;
+    process.kill(owner,"SIGKILL");
+    await gone(owner);
+    writeFileSync(join(directory,"owner.json"),"",{mode:0o600});
+    const next = await start(connect());
+    expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state])).toEqual([[id,"lost"],[next.id,"running"]]);
+});
+
+local("shows a session until its end is confirmed, also if the owner dies meanwhile", async () => {
+    const client = connect();
+    const job = await start(client,"a",{label:"Task",command:{...localShell(home),args:["-c","trap '' TERM; echo ready; while :; do sleep 1; done"],mode:"pipe"}});
+    await until(client,job.id,"ready");
+    const waiting = client.call("settled",{project:"a",id:job.id,wait:15000});
+    const stopping = client.call("stop",{project:"a",id:job.id,client:me});
+    await new Promise(next => setTimeout(next,400));
+    expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{id:job.id,state:"running",ending:true}]);
+    await expect(type(client,job.id,"x")).rejects.toMatchObject({code:"exited"});
+    let answered = false;
+    void waiting.then(() => { answered = true; });
+    await new Promise(next => setTimeout(next,100));
+    expect([answered,alive(job.pid)]).toEqual([false,true]);
+    await stopping;
+    expect(await waiting).toMatchObject({state:"exited"});
+    expect(alive(job.pid)).toBe(false);
+
+    const second = await start(client,"a",{label:"Task",command:{...localShell(home),args:["-c","trap '' TERM; echo ready; while :; do sleep 1; done"],mode:"pipe"}});
+    await until(client,second.id,"ready");
+    client.call("stop",{project:"a",id:second.id,client:me}).catch(() => undefined);
+    await new Promise(next => setTimeout(next,300));
+    process.kill(ownerPid(home)!,"SIGKILL");
+    await gone(ownerPid(home)!);
+    expect(client.leftovers("a")).toMatchObject([{id:second.id,state:"unknown"}]);
+    process.kill(-second.pid,"SIGKILL");
+});
+
+local("ends or forgets a container session whose container is gone", async () => {
+    const client = connect();
+    const cleanup = (remains?: string[]) => ({command:{...localShell(home),cleanup:{file:"/bin/sh",args:["-c","exit 1"],...(remains ? {remains} : {})}}});
+    const removed = await start(client,"a",cleanup(["-c","exit 0"]));
+    const present = await start(client,"a",cleanup(["-c","echo id"]));
+    const unreachable = await start(client,"a",cleanup(["-c","exit 1"]));
+    await client.call("stop",{project:"a",id:removed.id,client:me});
+    for (const {id} of [present,unreachable]) await expect(client.call("stop",{project:"a",id,client:me})).rejects.toMatchObject({code:"unconfirmed"});
+    expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state])).toEqual([[present.id,"unknown"],[unreachable.id,"unknown"]]);
+    const running = await start(client);
+    await expect(client.call("forget",{project:"a",id:running.id})).rejects.toMatchObject({code:"invalid"});
+    await client.call("forget",{project:"a",id:present.id});
+    // An owner that ends normally must not turn this uncertainty into "gone".
+    const last = await start(client,"a",cleanup());
+    process.kill(ownerPid(home)!,"SIGTERM");
+    await gone(ownerPid(home)!);
+    expect(client.leftovers("a").find(s => s.id === last.id)?.state).toBe("unknown");
+});
+
+local("leaves no start in doubt while an owner ends", async () => {
+    const client = connect();
+    await start(client);
+    for (let round = 0; round < 6; round++) {
+        const owner = ownerPid(home)!;
+        process.kill(owner,"SIGTERM");
+        await new Promise(next => setTimeout(next,round * 45));
+        await start(connect());
+    }
+},40000);
+
 it("reports the exact range that left the buffer", () => {
     const replay = new TerminalReplay();
     replay.append("x".repeat(300 * 1024));
@@ -305,12 +373,16 @@ local("repairs a damaged address without a second owner, and survives the deleti
     const client = connect();
     const {id} = await start(client);
     const owner = ownerPid(home);
-    writeFileSync(join(directory,"owner.json"),"{",{mode:0o600});
-    await expect(start(connect())).rejects.toMatchObject({code:"owner-unresponsive"});
-    await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{timeout:5000,interval:50});
-    rmSync(join(home,".ccc/run"),{recursive:true,force:true});
-    await start(connect());
-    expect(ownerPid(home)).toBe(owner);
+    // Each time the next client waits for the repair instead of starting another owner.
+    for (const damage of [
+        () => writeFileSync(join(directory,"owner.json"),"{",{mode:0o600}),
+        () => rmSync(directory,{recursive:true}),
+        () => rmSync(join(home,".ccc/run"),{recursive:true,force:true}),
+    ]) {
+        damage();
+        await start(connect());
+        expect(ownerPid(home)).toBe(owner);
+    }
     expect((await client.call("list",{project:"a"})).sessions.map(s => s.id)).toContain(id);
 });
 

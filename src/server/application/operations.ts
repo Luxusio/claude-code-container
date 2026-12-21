@@ -7,7 +7,10 @@ export interface OperationRecord {
     result?: unknown;
     code?: string;
     message?: string;
+    /** The process that carries it out. While it lives, its write may still be on the way. */
+    executor?: Executor;
 }
+export interface Executor { pid: number; started?: string }
 export interface OperationStore { update<T>(change: (records: OperationRecord[]) => T): T }
 export interface OperationErrors {
     conflict(): Error;
@@ -20,21 +23,36 @@ const kept = 2000;
 /** Writes that must not happen twice: commits, pushes, clones, merge requests, automation steps.
  *  The intent is stored first. If the server ends before the outcome is known, repeating the
  *  request reports `unconfirmed` instead of writing again. `reconcile` may look up what happened. */
-export function createOperations(store: OperationStore, now: () => number, errors: OperationErrors) {
+export function createOperations(store: OperationStore, now: () => number, errors: OperationErrors, self: Executor, lives: (executor: Executor) => boolean,
+    pause: (milliseconds: number) => Promise<void> = async () => undefined) {
+    const mine = (e?: Executor) => e?.pid === self.pid && e.started === self.started;
+    const elsewhere = ({executor}: OperationRecord) => executor !== undefined && !mine(executor) && lives(executor);
     const running = new Map<string,{meaning: string; task: Promise<unknown>}>();
     async function attempt<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T> {
-        const earlier = store.update(records => {
+        const look = () => store.update(records => {
             const found = records.find(r => r.id === id);
-            if (found) return {...found};
-            records.push({id,meaning,state:"started",at:now()});
+            if (found) {
+                const before = {...found};
+                // Take over in the same step, so that two successors cannot both do it.
+                if (found.state === "started" && found.meaning === meaning && !elsewhere(found)) found.executor = self;
+                return before;
+            }
+            records.push({id,meaning,state:"started",at:now(),executor:self});
             // Unfinished intents are evidence. Drop only finished ones.
             for (let i = 0; records.length > kept && i < records.length;) if (records[i].state === "started") i++; else records.splice(i,1);
         });
+        let earlier = look();
+        // Another process of this user is carrying it out right now. Its result is the answer.
+        for (let waited = 0; waited < 60000 && earlier?.state === "started" && earlier.meaning === meaning && elsewhere(earlier); waited += 250) {
+            await pause(250);
+            earlier = look();
+        }
         if (earlier && earlier.meaning !== meaning) throw errors.conflict();
         if (earlier?.state === "done") return earlier.result as T;
         if (earlier?.state === "failed") throw errors.repeat(earlier.code,earlier.message ?? "");
         const finish = (change: Partial<OperationRecord>) => store.update(records => { Object.assign(records.find(r => r.id === id) ?? {},change); });
         if (earlier) {
+            if (elsewhere(earlier)) throw errors.unconfirmed();
             const known = await reconcile?.();
             if (known === undefined) throw errors.unconfirmed();
             if (known !== "not-done") { finish({state:"done",result:known.result}); return known.result; }

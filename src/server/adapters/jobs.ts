@@ -33,35 +33,51 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             if (part.exited) return text;
         }
     }
-    async function follow(id: string, provider: Provider, finish: Finish, cancelled: () => boolean) {
+    /** Undefined: still open, or this server is closing. */
+    interface Handle { cancelled(): Promise<boolean | undefined> | undefined; cancel(): void }
+    async function follow(id: string, provider: Provider, finish: Finish, job: Handle) {
         const end = await ended(id);
         if (!end) return;
-        if (cancelled()) return finish(false,missing);
+        const cancelled = job.cancelled();
+        if (cancelled) {
+            const confirmed = await cancelled;
+            if (confirmed === undefined) return;
+            return confirmed ? finish(false,missing) : finish(undefined,"CCC could not confirm that this job ended. Check its session.");
+        }
         if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
         const result = end.exitCode === 0 ? await output(id).then(text => finalText(provider,text),() => undefined) : undefined;
         finish(result !== undefined,result ?? missing);
     }
-    function handle(id: string, ready: Promise<unknown>) {
-        let cancelled = false;
-        return {cancelled:() => cancelled, cancel() {
-            cancelled = true;
-            void ready.then(async () => {
-                await owner.call("claim",{project,id,client});
+    function handle(id: string, ready: Promise<unknown>): Handle {
+        let outcome: Promise<boolean | undefined> | undefined;
+        return {cancelled:() => outcome, cancel() {
+            outcome ??= ready.then(async () => {
+                await owner.call("claim",{project,id,client},owner.leftovers(project).some(s => s.id === id && s.state === "unknown"));
                 await owner.call("stop",{project,id,client});
-            }).catch(() => { /* `ended` reports what really happened. */ });
+                return true;
+            }).catch(error => {
+                if (code(error) === "closing") return undefined;
+                // Only a session whose end was confirmed is ever removed.
+                return code(error) === "not-found" || (code(error) === "owner-absent" && !owner.leftovers(project).some(s => s.id === id));
+            });
         }};
     }
     return {
-        launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>) {
+        launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
+            /** Gets the process, or nothing if none was started. Not called while that is unknown. */
+            opened?: (pid?: number) => void) {
             const started = prepare().then(request => owner.call("start",{...request,project,client,id},true));
             const job = handle(id,started);
-            void started.then(() => follow(id,provider,finish,job.cancelled),
-                error => finish(["unconfirmed","closing"].includes(code(error) ?? "") ? undefined : false,(error as Error).message));
+            void started.then(({pid}) => { opened?.(pid); return follow(id,provider,finish,job); },error => {
+                const unclear = ["unconfirmed","closing"].includes(code(error) ?? "");
+                if (!unclear) opened?.();
+                finish(unclear ? undefined : false,(error as Error).message);
+            });
             return job.cancel;
         },
         resume(id: string, provider: Provider, finish: Finish) {
             const job = handle(id,Promise.resolve());
-            void follow(id,provider,finish,job.cancelled);
+            void follow(id,provider,finish,job);
             return job.cancel;
         },
         /** Resolves when a hosted terminal ends. Undefined while its fate is not known here. */

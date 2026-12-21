@@ -8,7 +8,7 @@ import { recovered, TerminalError, type SessionRecord, type TerminalErrorCode, t
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
-import { ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, type OwnerDescriptor } from "./state.js";
+import { ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, showsLife, socketAnswers, type OwnerDescriptor } from "./state.js";
 
 export interface OwnerReplies {
     /** `release` is missing in owners of earlier versions. */
@@ -23,6 +23,7 @@ export interface OwnerReplies {
     input: {duplicate?:boolean};
     resize: object;
     stop: object;
+    forget: object;
     complete: TerminalSummary;
 }
 
@@ -60,11 +61,14 @@ function exchange(target: OwnerDescriptor, method: string, params: unknown, time
     });
 }
 
-type Status = {kind:"live"; owner:OwnerDescriptor} | {kind:"absent"} | {kind:"unresponsive"};
+/** `hidden`: an owner lives, but its address is missing or damaged. It repairs that by itself. */
+type Status = {kind:"live"; owner:OwnerDescriptor} | {kind:"absent"} | {kind:"unresponsive"} | {kind:"hidden"};
 
 export async function ownerStatus(directory: string): Promise<Status> {
-    const owner = readDescriptor(directory);
-    if (!owner) return {kind:"absent"};
+    let owner: OwnerDescriptor | undefined;
+    try { owner = readDescriptor(directory); }
+    catch (error) { if ((error as Error).message.startsWith("Expected a private")) throw error; }
+    if (!owner) return {kind:showsLife("terminals") || await socketAnswers(directory) ? "hidden" : "absent"};
     try {
         const hello = await exchange(owner,"hello",{},3000) as OwnerReplies["hello"];
         if (hello.protocol !== protocol) throw new TerminalError("owner-unresponsive","Close the open terminals, then update CCC again. They belong to an incompatible version.");
@@ -86,16 +90,16 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     async function current() {
         // Skip the handshake while the published owner is the one already verified.
         let published: OwnerDescriptor | undefined;
-        try { published = readDescriptor(directory); }
-        catch (error) {
-            if ((error as Error).message.startsWith("Expected a private")) throw error;
-            // A living owner repairs this within a second. Starting another one could strand its shells.
-            throw new TerminalError("owner-unresponsive","The terminal owner's address is damaged. Try again in a few seconds.");
-        }
+        try { published = readDescriptor(directory); } catch { /* ownerStatus decides */ }
         if (known && published?.id === known.id) return known;
-        const status = await ownerStatus(directory);
-        if (status.kind === "unresponsive") throw new TerminalError("owner-unresponsive","The terminal owner is not responding. Its shells may still be running.");
-        return known = status.kind === "live" ? status.owner : undefined;
+        for (const patience = Date.now() + 6000;;) {
+            const status = await ownerStatus(directory);
+            if (status.kind === "live") return known = status.owner;
+            if (status.kind === "absent") return known = undefined;
+            if (status.kind === "unresponsive" || Date.now() > patience || closed.signal.aborted)
+                throw new TerminalError("owner-unresponsive","The terminal owner is not responding. Its shells may still be running.");
+            await new Promise(next => setTimeout(next,150));
+        }
     }
     async function launch() {
         preparePrivateDirectory(directory);
@@ -118,7 +122,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     }
     async function call<K extends keyof OwnerReplies & keyof OwnerRequests>(method: K, params: OwnerRequests[K], start = false): Promise<OwnerReplies[K]> {
         const patience = Date.now() + 12000;
-        for (let attempt = 0;; attempt++) {
+        for (let lost = 0;;) {
             if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
             let owner = await current();
             if (!owner && start) owner = await (launching ??= launch().finally(() => { launching = undefined; }));
@@ -136,7 +140,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
                     continue;
                 }
                 if (refused !== "undelivered") throw error;
-                if (attempt > 0) throw error;
+                if (lost++) throw error;
             }
         }
     }

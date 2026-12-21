@@ -1,0 +1,70 @@
+import { isObject, type Json } from "./json.js";
+import { references, wholeReference } from "./template.js";
+
+/** The part of JSON Schema that the editor uses to check connections. Values are validated fully when a step runs. */
+export interface Schema {
+    type?: string | string[];
+    title?: string;
+    description?: string;
+    properties?: Record<string,Schema>;
+    required?: string[];
+    additionalProperties?: boolean | Schema;
+    items?: Schema;
+    enum?: Json[];
+    default?: Json;
+    /** The text must begin with fixed words, so an event alone cannot choose the command. */
+    "x-ccc-fixed-start"?: boolean;
+    /** The editor offers what the project has. */
+    "x-ccc-choices"?: "checkouts" | "repositories" | "profiles";
+    [key: string]: unknown;
+}
+const kinds = (s: Schema) => s.type === undefined ? undefined : Array.isArray(s.type) ? s.type : [s.type];
+
+/** Schema at a path. Undefined: the path cannot exist. An empty schema: nobody declared it. */
+export function schemaAt(schema: Schema, path: string[]): Schema | undefined {
+    for (const key of path) {
+        const types = kinds(schema);
+        if (types?.includes("array")) { if (!/^\d+$/.test(key)) return undefined; schema = schema.items ?? {}; continue; }
+        if (types && !types.includes("object")) return undefined;
+        const next = schema.properties && Object.hasOwn(schema.properties,key) ? schema.properties[key] : undefined;
+        if (next) { schema = next; continue; }
+        if (isObject(schema.additionalProperties)) { schema = schema.additionalProperties as Schema; continue; }
+        if (!schema.properties || schema.additionalProperties === true) return {};
+        return undefined;
+    }
+    return schema;
+}
+/** Type of a written value before its references are known. */
+export function inferred(value: Json, at: (path: string[]) => Schema | undefined): Schema {
+    if (typeof value === "string") {
+        const whole = wholeReference(value);
+        return whole ? at(whole.split(".")) ?? {} : {type:"string"};
+    }
+    if (value === null) return {type:"null"};
+    if (Array.isArray(value)) return {type:"array",...(value.length ? {items:inferred(value[0],at)} : {})};
+    if (isObject(value)) return {type:"object",properties:Object.fromEntries(Object.entries(value).map(([k,v]) => [k,inferred(v,at)])),required:Object.keys(value)};
+    return {type:typeof value === "number" ? Number.isInteger(value) ? "integer" : "number" : "boolean"};
+}
+export function fits(from: Schema, to: Schema): boolean {
+    const a = kinds(from), b = kinds(to);
+    if (!a || !b) return true;
+    return a.some(t => b.includes(t) || t === "integer" && b.includes("number"));
+}
+/** Problems of one written input against the schema of its step. */
+export function mismatches(value: Json, target: Schema, at: (path: string[]) => Schema | undefined, name = ""): string[] {
+    const label = name || "입력", actual = inferred(value,at);
+    if (!fits(actual,target)) return [`${label}: ${kinds(target)!.join("/")} 형식이 필요합니다. 연결한 값은 ${kinds(actual)!.join("/")}입니다.`];
+    const problems: string[] = [];
+    if (target.enum && !references(value).length && !target.enum.includes(value)) problems.push(`${label}: 선택할 수 없는 값입니다.`);
+    if (target["x-ccc-fixed-start"] && typeof value === "string" && /^\s*(\{\{|-)/.test(value)) problems.push(`${label}: 고정된 문구로 시작해야 합니다.`);
+    if (isObject(value)) {
+        for (const key of target.required ?? []) if (!Object.hasOwn(value,key) || value[key] === "") problems.push(`${name ? name + "." : ""}${key}: 값이 필요합니다.`);
+        for (const [key,item] of Object.entries(value)) {
+            const field = target.properties && Object.hasOwn(target.properties,key) ? target.properties[key] : undefined;
+            if (field) problems.push(...mismatches(item,field,at,name ? name + "." + key : key));
+            else if (target.properties && target.additionalProperties === false) problems.push(`${name ? name + "." : ""}${key}: 이 단계가 받지 않는 값입니다.`);
+        }
+    }
+    if (Array.isArray(value) && target.items) value.forEach((item,i) => problems.push(...mismatches(item,target.items!,at,`${label}.${i}`)));
+    return problems;
+}

@@ -1,9 +1,8 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { homedir } from "node:os";
-import { startInbox } from "../../agent/presentation/inbox.js";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { coordinator } from "../../agent/adapters/server.js";
+import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
 import { serverProcess } from "../../system/adapters/installation.js";
@@ -12,32 +11,24 @@ import { survivor } from "../../terminal/adapters/node-pty.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
+import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, coordinatorIsSaved, publishCoordinator, publishServer, republishServer, readCoordinator, runningServer, saveCoordinator,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
+import { ServerError } from "../adapters/errors.js";
 import { sessionApi } from "../presentation/api.js";
 import type { FeatureContext } from "../presentation/feature.js";
+import type { AccountAssignment } from "../presentation/services.js";
+import { createFileFeature } from "../../files/presentation/feature.js";
+import { savedAddress, saveAddress } from "../../web/adapters/address.js";
+import { createPageFeature } from "../../web/presentation/feature.js";
+import { pastedImage } from "../../web/presentation/images.js";
+import { received, reply, startPage } from "../../web/presentation/server.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { agentCommand, createSessions, type HostedProject } from "./sessions.js";
 
-interface Host extends HostedProject { root: string }
-
-async function body(req: IncomingMessage) {
-    let text = "";
-    req.setEncoding("utf8");
-    for await (const chunk of req) {
-        text += chunk;
-        if (text.length > 131072) throw new Error("Request too large");
-    }
-    return JSON.parse(text) as unknown;
-}
-function reply(res: ServerResponse, status: number, value: unknown) {
-    res.setHeader("Cache-Control","no-store");
-    res.setHeader("X-Content-Type-Options","nosniff");
-    res.writeHead(status,{"Content-Type":"application/json"}).end(JSON.stringify(value));
-}
+interface Host extends HostedProject { root: string; project: string }
 
 /** Without a folder it serves the projects that are already connected. */
 async function become(entry: string, folder?: string) {
@@ -54,15 +45,20 @@ async function become(entry: string, folder?: string) {
         const jobs = delegatedJobs(owner,project,client);
         const saved = readCoordinator(project);
         let port = 0;
-        const agents = coordinator((agentKey,provider,task,finish,session,parent) => jobs.launch(session,provider,finish,async () => {
-            // A child works where its parent works. Without a parent it uses the project defaults.
-            const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
-            const from = refs && "cwdRef" in refs ? refs : undefined;
-            const {checkout} = projects.resolve(project,from?.cwdRef);
-            const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
-                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,entry})};
-        }),undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
+        const agents = coordinator((agentKey,provider,task,finish,session,parent) => {
+            let account: AccountAssignment | undefined;
+            return jobs.launch(session,provider,finish,async () => {
+                // A child works where its parent works. Without a parent it uses the project defaults.
+                const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
+                const from = refs && "cwdRef" in refs ? refs : undefined;
+                const {checkout} = projects.resolve(project,from?.cwdRef);
+                const others = (from?.checkouts ?? []).filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
+                const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
+                if (environment === "docker") account = await context.services.accounts?.assign({session,profile,runtime:provider});
+                return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
+                    command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,folders:others.map(o => o.cwd),entry,account})};
+            },pid => pid === undefined ? account?.failed() : account?.started(pid));
+        },undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
             resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
@@ -73,7 +69,7 @@ async function become(entry: string, folder?: string) {
         else await listen(0);
         port = (agents.server.address() as {port: number}).port;
         const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session); });
-        hosts.set(project,{coordinator:agents,port,root,watch});
+        hosts.set(project,{coordinator:agents,port,root,watch,project});
         agents.save();
         // Terminals that ended while no server ran are closed now.
         const external = new Map(agents.external());
@@ -113,50 +109,67 @@ async function become(entry: string, folder?: string) {
             if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
         }).catch(report);
     }
-    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),started(session) {
+    const services: FeatureContext["services"] = {};
+    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),async host(project) {
+        if (!hosts.has(project)) await refresh();
+        const found = hosts.get(project);
+        if (found) return found;
+        const root = projects.resolve(project).checkout.path;
+        if (await folderIsServed(root)) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
+        throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
+    },accounts:() => services.accounts,extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime}});
         observe(session.project,session.id,runtime);
     }});
 
-    const dashboard = await startInbox(undefined,undefined,first?.checkout.path ?? homedir());
-    const page = new URL(dashboard.url);
+    const page = await startPage({address:savedAddress()});
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
-    const control = {id,release:CLI_VERSION,startedAt,entry,replace,end:() => void stop()};
-    const context: FeatureContext = {server:control,projects,owner,sessions,events,operations:nativeOperations(),services:{},origin:() => page.origin,report};
-    const features = factories.map(create => create(context));
+    const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end:() => void stop()},projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
+        events,operations:nativeOperations(),services,origin:() => page.origin,report};
+    const features = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
+    // A feature may have connected, moved or removed a folder.
+    events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
-    /** Requests this server adds. Everything else stays with the existing page handler. */
-    async function extra(req: IncomingMessage, res: ServerResponse) {
-        if (req.method !== "POST" || req.headers.host !== page.host || req.headers["content-type"] !== "application/json") return res.writeHead(403).end();
-        if (req.url === "/control") {
-            // Another `ccc agent serve` of this user. A browser always sends an Origin.
-            const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);
-            if (req.headers.origin || given.length !== expected.length || !timingSafeEqual(given,expected)) return res.writeHead(403).end();
-            try {
-                const {action,path} = await body(req) as {action?: string; path?: unknown};
-                if (action === "open" && typeof path === "string") { projects.open(path); await refresh(); }
-                else if (action !== "hello") throw new Error("Unknown request");
-                return reply(res,200,{id});
-            } catch (error) { return reply(res,409,{message:(error as Error).message}); }
-        }
-        if (req.headers.origin !== page.origin) return res.writeHead(403).end();
+    /** Another `ccc agent serve` of this user. */
+    async function control(req: IncomingMessage, res: ServerResponse) {
+        const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);
+        if (req.headers["content-type"] !== "application/json" || given.length !== expected.length || !timingSafeEqual(given,expected)) return void res.writeHead(403).end();
         try {
-            const {status,body:value} = await api(await body(req));
-            return reply(res,status,value);
-        } catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
+            const {action,path} = JSON.parse((await received(req,131072)).toString("utf8")) as {action?: string; path?: unknown};
+            if (action === "open" && typeof path === "string") { projects.open(path); await refresh(); events.publish({type:"project.changed"}); }
+            else if (action === "hello") repair();
+            else throw new Error("Unknown request");
+            reply(res,200,{id});
+        } catch (error) { reply(res,409,{message:(error as Error).message}); }
     }
-    const server: Server = dashboard.server;
-    const existing = server.listeners("request") as ((req: IncomingMessage, res: ServerResponse) => void)[];
-    server.removeAllListeners("request");
-    server.on("request",(req: IncomingMessage,res: ServerResponse) => {
-        if (req.url === "/control" || req.url === page.pathname + "/api") void extra(req,res).catch(() => res.destroy());
-        else for (const listener of existing) listener.call(server,req,res);
-    });
+    const hooks = new Map(features.flatMap(f => Object.entries(f.hooks ?? {})));
+    async function hook(req: IncomingMessage, res: ServerResponse) {
+        const [,name,path] = /^\/hooks\/([a-z-]{1,40})\/([A-Za-z0-9-]{1,100})$/.exec(req.url ?? "") ?? [];
+        const handle = hooks.get(name);
+        if (!handle) return void res.writeHead(403).end();
+        const content = Number(req.headers["content-length"] ?? 0) > 262144 ? undefined : await received(req,262144).catch(() => undefined);
+        if (!content) { res.setHeader("Connection","close"); return reply(res,413,{code:"too-large"}); }
+        const {status,body} = await handle({path,headers:req.headers,body:content});
+        reply(res,status,body);
+    }
+    page.serve({api,image:pastedImage(projects,sessions),
+        outside:(req,res) => req.url === "/control" ? control(req,res) : hook(req,res).catch(error => { report(error); res.destroy(); })});
+    const {server} = page;
 
+    const descriptor = {id,port:page.address.port,key,url:page.url,release:CLI_VERSION};
+    /** The server's own address and saved links, wherever they were deleted. */
+    function repair() {
+        try {
+            republishServer(descriptor);
+            for (const {coordinator:agents,project} of hosts.values()) if (!coordinatorIsSaved(project)) agents.save(true);
+        } catch (error) { report(error); }
+    }
     // Clients of every version find coordinators in run/, which may be deleted at any time.
     const republish = setInterval(() => {
+        if (closing) return;
+        repair();
         for (const {root,port,coordinator:agents} of hosts.values()) if (!closing && !coordinatorIsPublished(root,agents.admin)) {
             void folderIsServed(root).then(taken => {
                 if (closing || taken) return;
@@ -185,14 +198,17 @@ async function become(entry: string, folder?: string) {
     }
     try {
         await refresh();
+        // The page and other folders must stay usable even if one list cannot be read now.
         // Sessions that an earlier server started are watched again. Nothing is started for this.
-        for (const project of projects.list(true)) for (const s of (await sessions.list(project.id)).sessions)
-            if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+        for (const project of projects.list(true)) try {
+            for (const s of (await sessions.list(project.id)).sessions) if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+        } catch (error) { report(error); }
         // A feature that cannot recover its own state must not keep the terminals unreachable.
         for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }
-        publishServer({id,port:Number(page.port),key,url:dashboard.url,release:CLI_VERSION});
+        saveAddress(page.address);
+        publishServer(descriptor);
     } catch (error) { await stop(); throw error; }
-    return {url:dashboard.url,stop,agents:!first || hosts.has(first.project.id),replaced};
+    return {url:page.url,stop,agents:!first || hosts.has(first.project.id),replaced};
 }
 
 /** `ccc agent serve`: adds this folder to the user's server, or becomes that server.
