@@ -5,7 +5,7 @@ func routeProxyConnection[Client proxyConnectionOwner, Upstream proxyConnectionO
 	var clientOwner proxyConnectionOwner = client
 	defer clientOwner.Close()
 	port, err := ports.originalDestinationPort(client)
-	if err != nil || port == 0 {
+	if err != nil || port == 0 || port == proxyPort {
 		return
 	}
 	upstream, err := ports.connect(localProxyAddress, port)

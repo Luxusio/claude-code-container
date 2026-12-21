@@ -12,6 +12,10 @@ vi.mock("../../container-runtime.js", async original => ({
 }));
 const setup = await import("../../container-setup.js");
 const { getToolByName } = await import("../../tool-registry.js");
+// Use a fixture so the npm installation contract stays independent of real providers.
+const fixtureRegistry = await import("../../tool-registry.js");
+fixtureRegistry.getAllTools().push({...getToolByName("codex")!, name: "fixturecli", binary: "fixturecli",
+    installCommand: "npm install -g fixture-cli"});
 const result = (status: number | null, stdout = "", stderr = "") => ({ status, stdout, stderr });
 const timedOut = () => ({ ...result(null), error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }) });
 const spawnCalls = () => native.spawn.mock.calls.map(call => normalizeNativeRuntimeCall(call) as [string, string[], unknown]);
@@ -87,36 +91,36 @@ describe("container installation native composition", () => {
 
     it.each([124, 137])("treats npm wrapper exit %s as failure and never reaches cache or mutations", status => {
         native.spawn.mockReturnValueOnce(result(status));
-        expect(() => setup.ensureTools("target", getToolByName("gemini")!)).toThrow("Container npm tool probe failed");
+        expect(() => setup.ensureTools("target", getToolByName("fixturecli")!)).toThrow("Container npm tool probe failed");
         expect(native.spawn).toHaveBeenCalledTimes(1);
     });
 
     it.each([124, 137])("treats npm cache exit %s as timeout and prevents cleanup", status => {
-        native.spawn.mockReturnValueOnce(result(0, "gemini")).mockReturnValueOnce(result(status));
-        expect(() => setup.ensureTools("target", getToolByName("gemini")!)).toThrow("Container gemini cached executable probe timed out");
+        native.spawn.mockReturnValueOnce(result(0, "fixturecli")).mockReturnValueOnce(result(status));
+        expect(() => setup.ensureTools("target", getToolByName("fixturecli")!)).toThrow("Container fixturecli cached executable probe timed out");
         expect(native.spawn).toHaveBeenCalledTimes(2);
     });
 
     it.each([124, 137])("treats npm cleanup exit %s as timeout and prevents installation", status => {
-        native.spawn.mockReturnValueOnce(result(0, "gemini")).mockReturnValueOnce(result(0, "MISSING"))
+        native.spawn.mockReturnValueOnce(result(0, "fixturecli")).mockReturnValueOnce(result(0, "MISSING"))
             .mockReturnValueOnce(result(status));
-        expect(() => setup.ensureTools("target", getToolByName("gemini")!)).toThrow("Container gemini cleanup timed out");
+        expect(() => setup.ensureTools("target", getToolByName("fixturecli")!)).toThrow("Container fixturecli cleanup timed out");
         expect(native.spawn).toHaveBeenCalledTimes(3);
         expect(spawnCalls()[2][1].slice(0, 6)).toEqual(["exec", "-w", "/home/ccc", "target", "sh", "-c"]);
         expect(spawnCalls()[2][2]).toEqual({ stdio: "ignore", timeout: setup.CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS });
     });
 
     it("creates a wrapper for a ready persisted npm executable without reinstalling", () => {
-        native.spawn.mockReturnValueOnce(result(0, "gemini")).mockReturnValueOnce(result(0, "READY"))
+        native.spawn.mockReturnValueOnce(result(0, "fixturecli")).mockReturnValueOnce(result(0, "READY"))
             .mockReturnValueOnce(result(0)).mockReturnValueOnce(result(0));
-        setup.ensureTools("target", getToolByName("gemini")!);
+        setup.ensureTools("target", getToolByName("fixturecli")!);
         const calls = spawnCalls();
         expect(calls).toHaveLength(4);
         expect(calls[1][1].slice(0, 6)).toEqual(["exec", "-w", "/home/ccc", "target", "sh", "-c"]);
         expect(calls[2][1].slice(0, 6)).toEqual(["exec", "-w", "/home/ccc", "target", "sh", "-c"]);
         expect(calls[2][2]).toEqual({ stdio: "pipe", timeout: setup.CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS });
-        expect(console.log).not.toHaveBeenCalledWith("Installing gemini...");
-        expect(calls[3][1]).toEqual(["exec", "target", "test", "-x", "/home/ccc/.local/bin/gemini"]);
+        expect(console.log).not.toHaveBeenCalledWith("Installing fixturecli...");
+        expect(calls[3][1]).toEqual(["exec", "target", "test", "-x", "/home/ccc/.local/bin/fixturecli"]);
     });
 
     it.each([124, 137])("treats uv probe exit %s as failure without installation", status => {

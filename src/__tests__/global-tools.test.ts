@@ -22,6 +22,10 @@ vi.mock("../container-runtime.js", async original => ({
 // Must import AFTER vi.mock so the mock is in effect
 const { ensureTools } = await import("../container-setup.js");
 const { getToolByName } = await import("../tool-registry.js");
+// Use a fixture so the npm installation contract stays independent of real providers.
+const fixtureRegistry = await import("../tool-registry.js");
+fixtureRegistry.getAllTools().push({...getToolByName("codex")!, name: "fixturecli", binary: "fixturecli",
+    installCommand: "npm install -g fixture-cli"});
 const runtime = await import("../container-runtime.js");
 
 function makeResult(status: number, stdout = ""): SpawnSyncReturns<string> {
@@ -55,24 +59,41 @@ describe("ensureTools (npm tools)", () => {
         spawnSyncMock.mockReturnValueOnce(makeResult(0, ""));
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // requested-tool proof
 
-        ensureTools(container, getToolByName("gemini")!);
+        ensureTools(container, getToolByName("fixturecli")!);
 
         // Selected-tool check + exact requested-tool proof, no install.
         expect(spawnSyncMock).toHaveBeenCalledTimes(2);
         expect(console.log).not.toHaveBeenCalled();
     });
 
+    it("installs agy natively and verifies the exact executable without npm", () => {
+        spawnSyncMock.mockReturnValueOnce(makeResult(127)).mockReturnValueOnce(makeResult(0))
+            .mockReturnValueOnce(makeResult(0)).mockReturnValueOnce(makeResult(0));
+        ensureTools(container, getToolByName("agy")!);
+        const commands = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
+        expect(commands[0]).toEqual(["exec",container,"/home/ccc/.local/bin/agy","--version"]);
+        expect(commands[1].at(-1)).toContain("https://antigravity.google/cli/install.sh");
+        expect(commands[2]).toEqual(commands[0]);
+        expect(commands.flat().join(" ")).not.toContain("npm");
+    });
+
+    it("never reinstalls agy after an inconclusive probe", () => {
+        spawnSyncMock.mockReturnValueOnce(makeResult(1));
+        expect(() => ensureTools(container, getToolByName("agy")!)).toThrow("Antigravity CLI probe failed");
+        expect(spawnSyncMock).toHaveBeenCalledOnce();
+    });
+
     it("installs the selected missing tool and creates its wrapper", () => {
-        spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale dirs
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale shims
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // npm install success
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // mise reshim
-        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // wrapper gemini
+        spawnSyncMock.mockReturnValueOnce(makeResult(0)); // wrapper fixturecli
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // requested-tool proof
 
-        ensureTools(container, getToolByName("gemini")!);
+        ensureTools(container, getToolByName("fixturecli")!);
 
         expect(spawnSyncMock).toHaveBeenCalledTimes(8);
 
@@ -84,7 +105,7 @@ describe("ensureTools (npm tools)", () => {
         expect(installArgs).toContain(container);
         const shCmd = installArgs[installArgs.length - 1];
         expect(shCmd).toContain("mise exec node@22");
-        expect(shCmd).toContain("@google/gemini-cli");
+        expect(shCmd).toContain("fixture-cli");
         expect(shCmd).not.toContain("@openai/codex");
         expect(shCmd).not.toContain("opencode-ai");
 
@@ -92,32 +113,32 @@ describe("ensureTools (npm tools)", () => {
         const wrapperCall = spawnSyncMock.mock.calls[6];
         const wrapperArgs = wrapperCall[1] as string[];
         const wrapperCmd = wrapperArgs[wrapperArgs.length - 1];
-        expect(wrapperCmd).toContain("mise exec node@22 -- gemini");
+        expect(wrapperCmd).toContain("mise exec node@22 -- fixturecli");
         expect(wrapperCmd).toContain("chmod +x");
 
-        expect(console.log).toHaveBeenCalledWith("Installing gemini...");
+        expect(console.log).toHaveBeenCalledWith("Installing fixturecli...");
     });
 
     it("does not inspect missing inactive tools", () => {
         spawnSyncMock.mockReturnValueOnce(makeResult(0, ""));
         spawnSyncMock.mockReturnValueOnce(makeResult(0));
-        ensureTools(container, getToolByName("gemini")!);
+        ensureTools(container, getToolByName("fixturecli")!);
         expect(spawnSyncMock).toHaveBeenCalledTimes(2);
         const shCmd = (spawnSyncMock.mock.calls[0][1] as string[]).at(-1) as string;
-        expect(shCmd).toContain("gemini");
+        expect(shCmd).toContain("fixturecli");
         expect(shCmd).not.toContain("codex");
         expect(shCmd).not.toContain("opencode");
     });
 
     it("warns, skips wrappers, and fails when install leaves the requested tool absent", () => {
-        spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale dirs
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // cleanup stale shims
         spawnSyncMock.mockReturnValueOnce(makeResult(1)); // npm install FAIL
 
-        expect(() => ensureTools(container, getToolByName("gemini")!)).toThrow(
-            "Container gemini installation failed",
+        expect(() => ensureTools(container, getToolByName("fixturecli")!)).toThrow(
+            "Container fixturecli installation failed",
         );
 
         // 1 check + 2 cleanups + failed install; no later mutation or proof.
@@ -128,52 +149,52 @@ describe("ensureTools (npm tools)", () => {
         spawnSyncMock.mockReturnValueOnce(makeResult(0, ""));
         spawnSyncMock.mockReturnValueOnce(makeResult(0));
 
-        ensureTools(container, getToolByName("gemini")!);
+        ensureTools(container, getToolByName("fixturecli")!);
 
         const checkCall = spawnSyncMock.mock.calls[0];
         const checkArgs = checkCall[1] as string[];
         const shCmd = checkArgs[checkArgs.length - 1];
-        expect(shCmd).toContain("[ -x /home/ccc/.local/bin/gemini ]");
+        expect(shCmd).toContain("[ -x /home/ccc/.local/bin/fixturecli ]");
         expect(shCmd).not.toContain("[ -x /home/ccc/.local/bin/codex ]");
         expect(shCmd).not.toContain("[ -x /home/ccc/.local/bin/opencode ]");
     });
     it("restores a healthy cached tool wrapper without installs or shim removal", () => {
-        spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "READY\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // wrapper
         spawnSyncMock.mockReturnValueOnce(makeResult(0)); // executable proof
-        ensureTools(container, getToolByName("gemini")!);
+        ensureTools(container, getToolByName("fixturecli")!);
         expect(spawnSyncMock).toHaveBeenCalledTimes(4);
         const commands = spawnSyncMock.mock.calls.map(call => (call[1] as string[]).at(-1)).join("\n");
         expect(commands).toContain("MISE_OFFLINE=1");
-        expect(commands).toContain('"$node_dir/bin/gemini" --version');
-        expect(commands).toContain("chmod +x /home/ccc/.local/bin/gemini");
+        expect(commands).toContain('"$node_dir/bin/fixturecli" --version');
+        expect(commands).toContain("chmod +x /home/ccc/.local/bin/fixturecli");
         expect(commands).not.toContain("npm install");
         expect(commands).not.toContain("rm -f ~/.local/share/mise/shims");
         expect(commands).not.toContain("mise reshim");
     });
 
     it.each([1, 42, 126, 127, 124, 137])("does not reinstall when persisted binary verification fails with %s", status => {
-        spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(status));
-        expect(() => ensureTools(container, getToolByName("gemini")!)).toThrow(/cached executable probe/);
+        expect(() => ensureTools(container, getToolByName("fixturecli")!)).toThrow(/cached executable probe/);
         expect(spawnSyncMock).toHaveBeenCalledTimes(2);
         const commands = spawnSyncMock.mock.calls.map(call => (call[1] as string[]).at(-1)).join("\n");
         expect(commands).not.toMatch(/npm install|rm -rf|rm -f|mise reshim|cat > /);
     });
 
     it("rejects unexpected cache probe output before changing the installation", () => {
-        spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "noise\nREADY\n"));
-        expect(() => ensureTools(container, getToolByName("gemini")!)).toThrow("invalid result");
+        expect(() => ensureTools(container, getToolByName("fixturecli")!)).toThrow("invalid result");
         expect(spawnSyncMock).toHaveBeenCalledTimes(2);
     });
 
     it("fails when a cached tool wrapper cannot be created", () => {
-        spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+        spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(0, "READY\n"));
         spawnSyncMock.mockReturnValueOnce(makeResult(1));
-        expect(() => ensureTools(container, getToolByName("gemini")!)).toThrow("wrapper creation failed");
+        expect(() => ensureTools(container, getToolByName("fixturecli")!)).toThrow("wrapper creation failed");
         expect(spawnSyncMock).toHaveBeenCalledTimes(3);
     });
         // This runs the Linux container probe verbatim, including coreutils timeout.

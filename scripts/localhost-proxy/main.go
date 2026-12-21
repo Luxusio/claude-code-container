@@ -22,7 +22,6 @@ import (
 )
 
 const (
-	proxyPort      = 19999
 	connectTimeout = 3 * time.Second
 	soOriginalDst  = 80 // SO_ORIGINAL_DST (linux/netfilter_ipv4.h)
 )

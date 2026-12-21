@@ -80,7 +80,7 @@ ccc labs smoke             # Non-starting lab-runner VM smoke check
 ccc labs shell             # Open bash in the built-in lab-runner profile
 ccc clean                  # Clean stopped containers/images
 ccc runtime                # Print detected container runtime + flavor
-ccc ui                     # Launch the desktop app (Tauri 2). Set CCC_DEV=1 for live reload.
+ccc agent serve            # Start the project coordinator and print the private CCC Web link
 ```
 
 ## Container VM Labs
@@ -416,7 +416,8 @@ ccc runtime                # e.g. runtime=podman version=5.2.3 flavor=podman-roo
   enforcing. Gate via `CCC_SELINUX_RELABEL=auto|force|off` (default `auto`).
 - **podman machine (macOS/Windows)**: treated like Docker Desktop —
   `host.docker.internal` rewriting and the localhost proxy both apply.
-- **Podman socket**: `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless) or
+- **Host daemon access** is off by default. Use `CCC_DOCKER_SOCKET=1 ccc claude` only for trusted projects. This grants control of the host daemon. A legacy container with the socket is preserved and requires explicit opt-in or manual recreation after saving its files.
+- **Podman socket** (opt-in only): `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless) or
   `/run/podman/podman.sock` (rootful) is substituted for `/var/run/docker.sock`
   on the host side; containers still see `/var/run/docker.sock`. Start it
   with `systemctl --user start podman.socket` if tools inside the container
@@ -440,7 +441,7 @@ The example uses the default Colima context; use the context shown for your
 profile. `DOCKER_CONTEXT` takes precedence over `DOCKER_HOST`. Failed context
 inspection does not select the shadowed host or grant Docker Desktop features.
 
-`CCC_RUNTIME_SOCKET` specifies the socket **on the daemon host or VM** that is
+With `CCC_DOCKER_SOCKET=1`, `CCC_RUNTIME_SOCKET` specifies the socket **on the daemon host or VM** that is
 mounted into the CCC container, where it appears as `/var/run/docker.sock`.
 Without an override, Docker retains the daemon's `/var/run/docker.sock` source.
 The macOS `~/.colima/<profile>/docker.sock` connection endpoint is not
@@ -454,6 +455,20 @@ configure additional mounts as described in the [Colima FAQ](https://colima.run/
 Real Mac Colima acceptance for writes/ownership, socket access, SSH, networking
 and join/restart remains pending; portable tests alone do not certify those paths.
 
+## Antigravity CLI
+
+Use `ccc agy` or `ccc antigravity`. Run `ccc agy login` for interactive sign-in.
+CCC installs Google's native CLI on first use and retains the existing
+`~/.gemini` mount because Antigravity keeps data under `~/.gemini/antigravity-cli`.
+A saved Gemini preference resolves to agy. Use `ccc --default agy` to save it explicitly.
+
+## Project agent sessions
+
+Start `ccc agent serve` in a trusted repository. In another terminal run
+`ccc agent open claude` or `ccc agent open codex`. See the
+[delegation commands and limits](doc/agent/REQ__session-delegation.md)
+before launching children in the same working tree.
+
 ## Profiles
 
 Switch between different Claude and Codex accounts. Each profile has its own Claude login, Codex login and container, fully isolated. The account used without `CCC_PROFILE` is the built-in profile `default`.
@@ -465,6 +480,89 @@ ccc profile rm work        # Remove profile (default cannot be removed)
 
 CCC_PROFILE=work ccc       # Run with profile
 ```
+
+### CCC Web
+
+Open the private loopback URL printed by the existing `ccc agent serve` process.
+The link works while that coordinator runs. **Anyone with this link can run
+commands with your OS account.** Keep it private and start only in a trusted folder.
+The sidebar lists running projects and their sessions. Choose **로컬 작업**
+under the current project to use the tools without starting an agent. Restart older coordinators
+manually after their jobs finish. Notifications live until their coordinator exits.
+
+**Terminal (터미널)** starts a local interactive shell only when you click **새 셸**.
+The shell starts in the folder where you launched the coordinator. This is direct
+host access. The shell can access files outside that folder. Switching the Inbox
+filter cannot change the shell or Git target. Use **입력권 가져오기** to take input
+control after reloading. Closing a tab leaves the shell running. Stopping this
+coordinator ends its shells. The terminal requires the optional node-pty package.
+
+**Git changes (Git 변경)** shows staged, unstaged and untracked changes for the
+coordinator's working tree root. Select a file to request a read-only preview.
+Status is limited to 1,000 items and previews to 128 KiB or 1,500 lines. Renames
+are shown as delete/add and submodule-only changes are omitted.
+
+**Session tools** appear in the upper right for sessions in this server's project.
+Git and Files open on the right and Terminal opens below the session. Narrow
+windows use tabs. Drag tabs between groups or to an edge to split the view.
+Reopening a session at the same browser origin restores the desktop layout.
+Use **배치 초기화** to reset it. The server's port can change after a restart.
+
+**Files (파일 탐색기)** opens the browser's file or directory picker. Chrome
+can edit one local UTF-8 text file up to 2 MiB at a time. Save checks for
+external changes, then reads back the result. Keep a copy of unsaved changes
+before leaving the page. The file stays in the browser and is not uploaded to CCC.
+
+**Inbox** shows questions, results and replies.
+Interactive sessions can call `notify_operator` with kind `input`, `conflict`
+or `limit` and a short question. Replies go to the existing prompt hook or
+`read_agent_inbox`. They do not inject keystrokes. Delegated jobs report final
+status automatically. The panel does not parse arbitrary terminal output.
+
+**Account and settings (계정 및 설정)** stays at the bottom of the sidebar.
+Open it to edit preferences or select a JSON file in the browser.
+Review the changes and choose **적용** to save. If another window saved changes
+after preview, review again. **파일 내보내기** downloads the saved preferences.
+Version 1 includes defaultTool, inbox.showRead, inbox.refreshSeconds (3–300)
+and usage.warningPercent (0–100). Credentials, local paths and remote
+configuration stay on the machine.
+
+**Remaining allowance** appears in the bottom bar when you enter a session.
+Click it for profiles, time windows and reset times for that runtime. Local
+work shows all runtimes. The summary names the first profile with measurements.
+The session does not identify which account the router selected. Values are
+cached for 60 seconds. Opening Inbox or Settings starts no usage queries.
+
+`CCC_PROFILE` selects a single profile. Otherwise, each tool uses its configured account pool. On macOS, the fallback shows `mac` and `default` for Claude and Codex, and `mac` for Antigravity. Two profiles can refer to the same account and share one allowance.
+
+Claude and Codex query provider usage endpoints with existing access tokens. These internal endpoints may change. Sign in or renew with the corresponding CLI if necessary. Antigravity uses its native `agy usage --json` command. Missing windows are omitted. No prompts are sent.
+
+### Optional account routing
+
+```bash
+export CCC_CLAUDE_ACCOUNTS=mac,work
+export CCC_CODEX_ACCOUNTS=mac,work
+export CCC_AGY_ACCOUNTS=mac
+ccc agy
+ccc claude
+ccc codex
+```
+
+Use `mac` alone for the default macOS login, or list existing CCC profiles such as
+`default` and `work`. Each new launch chooses the eligible account with the fewest
+active routed sessions for that tool. Order breaks ties. Explicit `CCC_PROFILE`
+wins. The pool does not measure remaining quota or move running sessions.
+Use `CCC_PROFILE=work` for account administration or to resume a specific profile.
+
+The Mac route reads the Claude Code or Antigravity Keychain login, or Codex's default
+ChatGPT file login. The host CLI handles renewal. Only short-lived access
+credentials and required account metadata enter container shared memory.
+Use only trusted projects and runtimes. Antigravity supports the Mac account only in this pool. Mac sessions omit the Claude, Antigravity and Codex
+profile binds and use separate container-local settings and history. Replacing
+that container can discard those settings and history. Host profile MCP
+forwarding and Codex harness setup are skipped in this mode. For those features
+use an ordinary CCC profile, which retains its existing mounts and CLI renewal.
+Changing the Mac account while a session is running stops renewal for that session.
 
 Everything ccc keeps on the host lives in `~/.ccc`:
 

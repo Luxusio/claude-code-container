@@ -619,7 +619,26 @@ export function remoteContainerStartScript(projectPath: string, profile?: string
     const projectId = getProjectId(projectPath);
     const containerName = getContainerName(projectPath, profile);
     const resolveRemoteClaudeDir = remoteClaudeDirScript(profile);
-    const command = `${resolveRemoteClaudeDir}; _ccc_container_id=$(docker inspect --format ${shellEscapeArg("{{.Id}}")} ${shellEscapeArg(containerName)} 2>/dev/null || true); if [ -n "$_ccc_container_id" ]; then _ccc_bind_assert || exit 74; docker start "$_ccc_container_id" >/dev/null; else
+    const managerSocket = process.env.CCC_DOCKER_SOCKET === "1";
+    const verifyMounts = managerSocket ? "" : `
+        _ccc_mounts=$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$_ccc_container_id") || exit 1
+        while IFS= read -r _ccc_destination; do
+            case "$_ccc_destination" in
+                /var/run/docker.sock|/run/docker.sock)
+                    echo 'Existing container has host Docker access. Recreate it or set CCC_DOCKER_SOCKET=1.' >&2
+                    exit 1 ;;
+            esac
+        done <<CCC_MOUNTS
+$_ccc_mounts
+CCC_MOUNTS
+`;
+    const command = `${resolveRemoteClaudeDir}
+    _ccc_container_id=$(docker inspect --format ${shellEscapeArg("{{.Id}}")} ${shellEscapeArg(containerName)} 2>/dev/null || true)
+    if [ -n "$_ccc_container_id" ]; then
+        _ccc_bind_assert || exit 74
+        ${verifyMounts}
+        docker start "$_ccc_container_id" >/dev/null
+    else
         _ccc_remote_image=$(docker image inspect ${shellEscapeArg(IMAGE_NAME)} --format '{{.Id}}') || exit 1
         [ "\${#_ccc_remote_image}" -eq 71 ] && printf '%s\\n' "$_ccc_remote_image" | grep -Eq '^sha256:[a-f0-9]{64}$' || { echo 'Invalid remote image ID' >&2; exit 1; }
         _ccc_bind_assert || exit 74
@@ -631,7 +650,7 @@ export function remoteContainerStartScript(projectPath: string, profile?: string
         --network host \
         -v "$_ccc_claude_dir:/home/ccc/.claude" \
         -v "${MISE_VOLUME_NAME}-v${IDENTITY_CONTRACT_VERSION}-remote-$_ccc_mise_identity:/home/ccc/.local/share/mise" \
-        -v /var/run/docker.sock:/var/run/docker.sock \
+        ${managerSocket ? "-v /var/run/docker.sock:/var/run/docker.sock" : ""} \
         -w /project/${projectId} \
         --pids-limit ${CONTAINER_PID_LIMIT} \
         "$_ccc_remote_image" sleep infinity); fi`;

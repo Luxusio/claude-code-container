@@ -20,13 +20,14 @@ export interface ContainerLaunchOptions<Identity> {
     profile?: string;
     credentialMounts: Array<{ hostPath: string; containerPath: string }>;
     gitIdentityMounts?: Array<{ hostPath: string; containerPath: string }>;
-    claudeJsonFile: string;
+    claudeJsonFile: string | null;
     miseVolumeName: string;
     codexPackagesVolumeName?: string;
     identity?: Identity;
     pidsLimit: string;
     imageName: string;
     hostSshDir: string | null;
+    managerSocket?: boolean;
     sshAgentSocket: string | null;
     extraMounts?: Array<{
         readonly?: boolean;

@@ -1,0 +1,139 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { nativeProjects } from "../project/composition/native.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+let home: string, file: string;
+const folder = (path: string) => { mkdirSync(join(home,path),{recursive:true}); return join(home,path); };
+beforeEach(() => {
+    home = temporaryHome();
+    file = join(home,".ccc/server/projects.json");
+    vi.stubEnv("HOME",home);
+});
+afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home,{recursive:true,force:true});
+});
+
+it("keeps one persistent ID per folder, whatever its name or link", () => {
+    const a = folder("one/app"), b = folder("two/app");
+    symlinkSync(a,join(home,"link"));
+    const first = nativeProjects().open(a).project;
+    expect(nativeProjects().open(join(home,"link")).project.id).toBe(first.id);
+    const second = nativeProjects().open(b).project;
+    expect(second.id).not.toBe(first.id);
+    expect(second.name).toBe(first.name);
+    expect(nativeProjects().find(a)?.project.id).toBe(first.id);
+    expect(lstatSync(file).mode & 0o777).toBe(0o600);
+    expect(lstatSync(join(home,".ccc/server")).mode & 0o777).toBe(0o700);
+});
+
+it("follows a moved folder and never mistakes a new one for it", () => {
+    const projects = nativeProjects();
+    const original = folder("app");
+    const {project,checkout} = projects.open(original);
+    renameSync(original,join(home,"renamed"));
+    expect(projects.list()[0].checkouts[0].state).toBe("missing");
+    expect(() => projects.resolve(project.id)).toThrow(expect.objectContaining({code:"folder-missing"}));
+    // Someone else's folder appears at the old path.
+    folder("app");
+    expect(projects.list()[0].checkouts[0].state).toBe("replaced");
+    expect(() => projects.resolve(project.id)).toThrow(expect.objectContaining({code:"folder-replaced"}));
+    const found = projects.open(join(home,"renamed"));
+    expect([found.project.id,found.checkout.id]).toEqual([project.id,checkout.id]);
+    expect(projects.resolve(project.id).cwd).toBe(join(home,"renamed"));
+    expect(projects.open(original).project.id).not.toBe(project.id);
+    // A path replaced by a link is not the registered folder either.
+    renameSync(join(home,"renamed"),join(home,"third"));
+    symlinkSync(join(home,"third"),join(home,"renamed"));
+    expect(() => projects.resolve(project.id)).toThrow(expect.objectContaining({code:"folder-missing"}));
+});
+
+it("connects several folders to one project, each to one project only", () => {
+    const projects = nativeProjects();
+    const a = projects.open(folder("a")).project, b = projects.open(folder("b")).project;
+    const {checkouts} = projects.connect(a.id,folder("lib"));
+    expect(checkouts.map(c => c.path)).toEqual([join(home,"a"),join(home,"lib")]);
+    expect(projects.connect(a.id,join(home,"lib")).checkouts).toHaveLength(2);
+    expect(() => projects.connect(b.id,join(home,"lib"))).toThrow(expect.objectContaining({code:"folder-taken"}));
+    expect(() => projects.relink(b.id,b.checkouts[0].id,join(home,"lib"))).toThrow(expect.objectContaining({code:"folder-taken"}));
+    expect(() => projects.resolve(b.id,checkouts[1].id)).toThrow(expect.objectContaining({code:"unknown-checkout"}));
+    expect(() => projects.disconnect(b.id,b.checkouts[0].id)).toThrow(expect.objectContaining({code:"in-use"}));
+    for (const path of ["relative","/nonexistent-folder-of-ccc"]) expect(() => projects.connect(a.id,path)).toThrow();
+    writeFileSync(join(home,"file"),"");
+    expect(() => projects.connect(a.id,join(home,"file"))).toThrow(expect.objectContaining({code:"folder-invalid"}));
+});
+
+it("resolves folders inside the checkout only, and archives without touching files", () => {
+    const projects = nativeProjects();
+    const root = folder("app"), inside = folder("app/pkg"), outside = folder("outside");
+    symlinkSync(outside,join(root,"escape"));
+    symlinkSync(inside,join(root,"alias"));
+    const {project} = projects.open(root);
+    expect(projects.resolve(project.id,undefined,"pkg").cwd).toBe(inside);
+    expect(projects.resolve(project.id,undefined,"alias").cwd).toBe(inside);
+    for (const path of ["escape","../outside",outside,"pkg/../../outside"])
+        expect(() => projects.resolve(project.id,undefined,path), path).toThrow(expect.objectContaining({code:"folder-outside"}));
+    projects.archive(project.id,true);
+    expect(projects.list()).toEqual([]);
+    expect(projects.list(true)).toMatchObject([{id:project.id,archived:true}]);
+    expect(existsSync(inside)).toBe(true);
+    // Opening the folder again is an explicit request to work in it.
+    expect(projects.open(root).project).toMatchObject({id:project.id,archived:false});
+});
+
+it("reads the state of earlier versions and imports existing folders once", () => {
+    const agents = join(home,".ccc/run/agents");
+    mkdirSync(agents,{recursive:true});
+    const known = folder("known");
+    const old = (name: string, value: object | string) => writeFileSync(join(agents,name.repeat(24) + ".json"),typeof value === "string" ? value : JSON.stringify(value),{mode:0o600});
+    old("a",{port:1,admin:"x",pid:1,project:known});
+    old("b",{port:1,admin:"x",pid:1,project:join(home,"deleted")});
+    old("c",{port:1,admin:"x",pid:1}); // before the path was recorded
+    old("d","{");
+    const projects = nativeProjects();
+    expect(projects.list().map(p => p.checkouts[0].path)).toEqual([known]);
+    expect(existsSync(file)).toBe(false); // reading alone writes nothing
+    const {project} = projects.open(known);
+    projects.archive(project.id,true);
+    expect(projects.list(true).map(p => p.id)).toEqual([project.id]);
+    expect(projects.list()).toEqual([]);
+});
+
+it("refuses newer, damaged or exposed state without changing it", () => {
+    const projects = nativeProjects();
+    projects.open(folder("app"));
+    const saved = readFileSync(file,"utf8");
+    for (const [content,code] of [['{"version":2,"projects":[]}',"state-newer"],["{\"version\":1,","state-unreadable"],['{"version":1,"projects":[{}]}',"state-unreadable"]]) {
+        writeFileSync(file,content);
+        expect(() => projects.open(folder("other"))).toThrow(expect.objectContaining({code}));
+        expect(readFileSync(file,"utf8")).toBe(content);
+    }
+    writeFileSync(file,saved);
+    chmodSync(file,0o644);
+    expect(() => projects.list()).toThrow(expect.objectContaining({code:"state-unreadable"}));
+});
+
+it.skipIf(process.platform === "win32")("loses no project when processes register at once, also after one died in the middle", async () => {
+    folder(".ccc/server");
+    chmodSync(join(home,".ccc/server"),0o700);
+    // A lock whose holder is gone and a half-written file it left behind.
+    writeFileSync(file + ".lock",JSON.stringify({token:"dead",pid:2147480000}),{mode:0o600});
+    writeFileSync(file + ".2147480000.0f0f0f0f-0000-4000-8000-000000000000.tmp","{\"vers",{mode:0o600});
+    const module = pathToFileURL(fileURLToPath(new URL("../project/composition/native.ts",import.meta.url))).href;
+    const script = `const {nativeProjects}=await import(${JSON.stringify(module)});for(const p of process.argv.slice(1))nativeProjects().open(p);`;
+    const runs = Array.from({length:5},(_,n) => {
+        const own = [0,1,2].map(i => folder(`p${n}/app${i}`));
+        return spawn(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",script,...own,folder("shared")],
+            {env:{...process.env,HOME:home},stdio:["ignore","ignore","inherit"]});
+    });
+    expect((await Promise.all(runs.map(run => once(run,"close")))).map(([code]) => code)).toEqual([0,0,0,0,0]);
+    const paths = nativeProjects().list().map(p => p.checkouts[0].path);
+    expect(paths).toHaveLength(16);
+    expect(new Set(paths).size).toBe(16);
+    expect(readdirSync(join(home,".ccc/server")).filter(f => f.endsWith(".lock"))).toEqual([]);
+});

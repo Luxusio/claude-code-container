@@ -1,0 +1,256 @@
+// Real owner processes and real shells in a temporary HOME.
+import { randomUUID } from "node:crypto";
+import { chmodSync, lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { localShell } from "../terminal/adapters/shell.js";
+import { recovered, type SessionRecord } from "../terminal/domain/session.js";
+import { TerminalReplay } from "../terminal/domain/replay.js";
+import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+
+const local = it.skipIf(process.platform === "win32");
+const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
+const me = randomUUID(), other = randomUUID();
+let home: string, directory: string, clients: OwnerClient[];
+
+function connect() {
+    const client = ownerClient({launcher});
+    clients.push(client);
+    return client;
+}
+const start = (client: OwnerClient, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
+    refs,command:localShell(home),...more},true);
+const type = (client: OwnerClient, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
+async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a") {
+    let output = "";
+    for (const end = Date.now() + 8000; Date.now() < end;) {
+        const part = await client.call("read",{project,id,client:me,after,wait:250});
+        output += part.data;
+        after = part.cursor;
+        if (output.includes(text)) return {output,cursor:after};
+    }
+    throw new Error("Not printed: " + text + "\n" + output);
+}
+const descriptor = () => JSON.parse(readFileSync(join(directory,"owner.json"),"utf8"));
+
+beforeEach(() => {
+    home = temporaryHome();
+    directory = join(home,".ccc/run/pty");
+    clients = [];
+    vi.stubEnv("HOME",home);
+    vi.stubEnv("SHELL","/bin/sh");
+    vi.stubEnv("ENV","");
+    vi.stubEnv("LANG","en_US.UTF-8");
+});
+afterEach(async () => {
+    for (const client of clients) client.close();
+    await stopOwner(home);
+    vi.unstubAllEnvs();
+    rmSync(home,{recursive:true,force:true});
+});
+
+it("reports the exact range that left the buffer", () => {
+    const replay = new TerminalReplay();
+    replay.append("x".repeat(300 * 1024));
+    expect(replay.read(10)).toMatchObject({gap:true,missing:{from:10,to:49152}});
+    expect(replay.read(300 * 1024).missing).toBeUndefined();
+});
+
+it("never reports a session as running once its owner is gone", () => {
+    const record = {state:"running"} as SessionRecord;
+    expect(recovered(record,"gone").state).toBe("lost");
+    expect(recovered(record,"alive").state).toBe("unknown");
+    expect(recovered(record,"unverifiable").state).toBe("unknown");
+    // The container process may outlive the client that was observed.
+    expect(recovered({...record,cleanup:{file:"docker",args:[]}},"gone").state).toBe("unknown");
+    expect(recovered({...record,state:"exited"},"alive").state).toBe("exited");
+});
+
+local("elects one owner when many servers start at once and keeps every shell", async () => {
+    const started = await Promise.all(Array.from({length:6},() => start(connect())));
+    expect(new Set(started.map(s => s.pid)).size).toBe(6);
+    const owners = await Promise.all(clients.map(c => c.current()));
+    expect(new Set(owners.map(o => o!.identity.pid)).size).toBe(1);
+    expect((await clients[0].call("list",{project:"a"})).sessions).toHaveLength(6);
+    // The losing processes ended by themselves.
+    expect(readdirSync(directory).filter(f => f.endsWith(".s"))).toHaveLength(1);
+});
+
+local("keeps the socket, key and journal private and out of other projects", async () => {
+    const client = connect();
+    const secret = "private-" + randomUUID();
+    const {id} = await start(client,"a",{command:{...localShell(home),env:{...localShell(home).env,SECRET:secret}}});
+    await type(client,id,"printf '%s\\n' \"$SECRET\"\r");
+    await until(client,id,secret);
+    expect(lstatSync(directory).mode & 0o777).toBe(0o700);
+    for (const name of readdirSync(directory)) expect(lstatSync(join(directory,name)).mode & 0o077, name).toBe(0);
+    expect(readFileSync(join(directory,"sessions.json"),"utf8")).toContain(id);
+    for (const name of ["sessions.json","owner.json","owner.log"]) expect(readFileSync(join(directory,name),"utf8")).not.toContain(secret);
+
+    expect((await client.call("list",{project:"b"})).sessions).toEqual([]);
+    const target = {project:"b",id,client:me};
+    await expect(client.call("read",{...target,after:0})).rejects.toMatchObject({code:"not-found"});
+    await expect(client.call("claim",target)).rejects.toMatchObject({code:"not-found"});
+    await expect(client.call("input",{...target,data:"x"})).rejects.toMatchObject({code:"not-found"});
+    await expect(client.call("stop",target)).rejects.toMatchObject({code:"not-found"});
+
+    const {socket} = descriptor();
+    const status = (authorization?: string) => new Promise(done => request({socketPath:socket,path:"/list",method:"POST",
+        headers:authorization ? {authorization} : {}},res => { res.resume(); done(res.statusCode); }).end("{}"));
+    expect(await status()).toBe(403);
+    expect(await status("Bearer " + "0".repeat(64))).toBe(403);
+    chmodSync(directory,0o755);
+    await expect(connect().call("list",{project:"a"})).rejects.toThrow(/private/);
+    chmodSync(directory,0o700);
+});
+
+local("accepts one writer, refuses late input and never types a retry twice", async () => {
+    const client = connect();
+    const requestId = randomUUID();
+    const [first,again] = await Promise.all([start(client,"a",{requestId}),start(client,"a",{requestId})]);
+    expect(again.id).toBe(first.id);
+    await expect(start(client,"b",{requestId})).rejects.toMatchObject({code:"conflict"});
+    const {id} = first;
+    await type(client,id,"stty -echo\r",{lease:1,sequence:1});
+    await type(client,id,"printf 'n%s;' 1\r",{lease:1,sequence:2});
+    expect(await type(client,id,"printf 'n%s;' 1\r",{lease:1,sequence:2})).toEqual({duplicate:true});
+    await expect(type(client,id,"x",{lease:1,sequence:4})).rejects.toMatchObject({code:"input-order"});
+    await type(client,id,"printf 'end%s\\n' ok\r",{lease:1,sequence:3});
+    expect((await until(client,id,"endok")).output.match(/n1;/g)).toHaveLength(1);
+
+    // Two browsers race for the terminal. Exactly one of them holds it.
+    await Promise.all([me,other].map(who => client.call("claim",{project:"a",id,client:who})));
+    const views = await Promise.all([me,other].map(who => client.call("read",{project:"a",id,client:who,after:0})));
+    expect(views.filter(v => v.owner)).toHaveLength(1);
+    // Input sent before losing and regaining the terminal belongs to an old claim.
+    const {lease} = await client.call("claim",{project:"a",id,client:me});
+    await expect(type(client,id,"late",{lease:1,sequence:4})).rejects.toMatchObject({code:"stale-lease"});
+    await expect(client.call("stop",{project:"a",id,client:me,lease:1})).rejects.toMatchObject({code:"stale-lease"});
+    await expect(client.call("input",{project:"a",id,client:other,data:"x"})).rejects.toMatchObject({code:"not-owner"});
+    await type(client,id,"printf '한글 %s\\n' 입력\r",{lease,sequence:1});
+    await until(client,id,"한글 입력");
+
+    // A repeated stop is acknowledged. It cannot reach the next session.
+    const next = await start(client);
+    await client.call("stop",{project:"a",id,client:me,lease,settle:true});
+    await client.call("stop",{project:"a",id,client:me,lease});
+    expect(await gone(first.pid)).toBe(true);
+    expect(alive(next.pid)).toBe(true);
+});
+
+local("a new server continues the same shell, command, cursor and size", async () => {
+    const before = connect();
+    const {id,pid} = await start(before);
+    await type(before,id,"stty -echo; cd /usr; i=0; while :; do i=$((i+1)); echo \"tick $i;\"; sleep 0.1; done\r");
+    const {cursor} = await until(before,id,"tick 3;");
+    await before.call("resize",{project:"a",id,client:me,cols:101,rows:37});
+    before.close();
+    await expect(before.call("list",{project:"a"})).rejects.toMatchObject({code:"closing"});
+
+    const after = connect();
+    expect((await after.call("list",{project:"a"})).sessions).toMatchObject([{id,pid,state:"running",cols:101,rows:37}]);
+    const {output} = await until(after,id,"tick 12;",cursor);
+    const ticks = [...output.matchAll(/tick (\d+);/g)].map(m => Number(m[1]));
+    expect(ticks).toEqual(Array.from({length:ticks.length},(_,i) => ticks[0] + i));
+    expect(ticks[0]).toBeLessThanOrEqual(5);
+    await after.call("claim",{project:"a",id,client:other});
+    await after.call("input",{project:"a",id,client:other,data:"\x03"});
+    await after.call("input",{project:"a",id,client:other,data:"pwd; stty size; echo $$\r"});
+    expect((await until(after,id,"" + pid)).output).toMatch(new RegExp("/usr\\r\\n37 101\\r\\n" + pid));
+
+    // More output than the buffer holds is reported, not silently skipped.
+    await after.call("input",{project:"a",id,client:other,data:"seq 1 80000; echo all-$((1))done\r"});
+    let end = 0;
+    for (const limit = Date.now() + 10000; Date.now() < limit;) {
+        const part = await after.call("read",{project:"a",id,client:other,after:end});
+        end = part.cursor;
+        if (part.data.includes("all-1done")) break;
+    }
+    expect(await after.call("read",{project:"a",id,client:other,after:cursor})).toMatchObject({gap:true,missing:{from:cursor}});
+});
+
+local("reports sessions of a killed owner and never starts them again", async () => {
+    const client = connect();
+    const plain = await start(client);
+    const stubborn = await start(client);
+    await type(client,stubborn.id,"trap '' HUP; echo ready; exec sleep 300\r");
+    await until(client,stubborn.id,"ready\r\n");
+    const owner = ownerPid(home)!;
+    process.kill(owner,"SIGKILL");
+    expect(await gone(owner)).toBe(true);
+    expect(await gone(plain.pid)).toBe(true);
+    expect(alive(stubborn.pid)).toBe(true);
+
+    await expect(type(client,plain.id,"echo again\r")).rejects.toMatchObject({code:"owner-absent"});
+    await expect(client.call("list",{project:"a"})).rejects.toMatchObject({code:"owner-absent"});
+    const states = () => Object.fromEntries(client.leftovers("a").map(s => [s.id,s.state]));
+    expect(states()).toEqual({[plain.id]:"lost",[stubborn.id]:"unknown"});
+    expect(client.leftovers("b")).toEqual([]);
+    expect(ownerPid(home)).toBe(owner); // still the dead one: reading started nothing
+
+    // The next explicit start brings a new owner that keeps reporting both.
+    const fresh = await start(client);
+    const list = (await client.call("list",{project:"a"})).sessions;
+    expect(list.map(s => [s.id,s.state])).toEqual([[plain.id,"lost"],[stubborn.id,"unknown"],[fresh.id,"running"]]);
+    await expect(client.call("input",{project:"a",id:stubborn.id,client:me,data:"x"})).rejects.toMatchObject({code:"not-owner"});
+    await client.call("claim",{project:"a",id:stubborn.id,client:me});
+    await expect(type(client,stubborn.id,"x")).rejects.toMatchObject({code:"exited"});
+    await client.call("stop",{project:"a",id:stubborn.id,client:me,settle:true});
+    expect(await gone(stubborn.pid)).toBe(true);
+});
+
+local("replaces a stale owner whose PID was reused, but not one that is only silent", async () => {
+    const client = connect();
+    const {pid} = await start(client);
+    const owner = ownerPid(home)!;
+    process.kill(owner,"SIGSTOP");
+    try {
+        const second = connect();
+        await expect(start(second)).rejects.toMatchObject({code:"owner-unresponsive"});
+        expect(alive(pid)).toBe(true);
+    } finally { process.kill(owner,"SIGCONT"); }
+    expect((await client.call("list",{project:"a"})).sessions).toHaveLength(1);
+
+    const stale = descriptor();
+    process.kill(owner,"SIGKILL");
+    await gone(owner);
+    // The old PID now belongs to this unrelated test process.
+    writeFileSync(join(directory,"owner.json"),JSON.stringify({...stale,identity:{...stale.identity,pid:process.pid}}),{mode:0o600});
+    writeFileSync(join(directory,"owner.lock"),JSON.stringify({token:"dead"}),{mode:0o600});
+    await start(connect());
+    expect(ownerPid(home)).not.toBe(process.pid);
+    expect(ownerPid(home)).not.toBe(owner);
+    expect(alive(process.pid)).toBe(true);
+},40000);
+
+local("ends a foreground program that ignores hangup, and exits when nothing is left", async () => {
+    const client = connect();
+    const {id,pid} = await start(client);
+    await type(client,id,"/bin/sh -c 'trap \"\" HUP; echo child:$$:; sleep 300; :'\r");
+    const child = Number(/child:(\d+):/.exec((await until(client,id,":\r\n")).output)?.[1]);
+    expect(child).toBeGreaterThan(1);
+    await client.call("stop",{project:"a",id,client:me,settle:true});
+    expect(await gone(pid,500)).toBe(true);
+    expect(await gone(child,500)).toBe(true);
+    expect(await gone(ownerPid(home)!,9000)).toBe(true);
+    expect(readdirSync(directory).filter(f => f !== "owner.log")).toEqual([]);
+});
+
+local("becomes reachable again after run/ was deleted and refuses a linked state folder", async () => {
+    const client = connect();
+    const {id} = await start(client);
+    const owner = ownerPid(home);
+    rmSync(join(home,".ccc/run"),{recursive:true});
+    await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{timeout:5000,interval:50});
+    expect((await connect().call("list",{project:"a"})).sessions).toMatchObject([{id}]);
+
+    const elsewhere = temporaryHome();
+    try {
+        vi.stubEnv("HOME",elsewhere);
+        const linked = join(elsewhere,"pty");
+        symlinkSync(directory,linked);
+        await expect(ownerClient({launcher,directory:linked}).call("list",{project:"a"})).rejects.toThrow(/private/);
+    } finally { rmSync(elsewhere,{recursive:true,force:true}); }
+});

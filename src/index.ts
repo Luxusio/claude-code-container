@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 
+import { createHash } from "node:crypto";
+import { reserveAccount } from "./credentials/adapters/account-routing.js";
+import { readMacLogin } from "./credentials/adapters/mac-login.js";
+import { sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
@@ -367,7 +371,26 @@ const containerExec = createContainerExec(createNativeContainerExecPorts({
 
 async function exec(projectPath: string, cmd: string[], options: ContainerExecOptions = {}, profile?: string): Promise<void> {
     const invocation = getRuntimeInvocation();
-    const status = await runWithNativeRuntimeInvocation(invocation, () => containerExec.exec(projectPath, cmd, options, profile));
+    const selection = options.tool && cmd !== options.tool.updateCommand
+        ? sessionPool(options.tool.name, cmd.slice(1), process.env) : undefined;
+    const lease = selection && reserveAccount(selection.tool, selection.pool, () => readMacLogin(selection.tool));
+    let status: number;
+    try {
+        if (lease && selection) {
+            if (lease.macIdentity) {
+                const key = createHash("sha256").update(lease.macIdentity).digest("hex").slice(0, 24);
+                profile = `mac-${selection.tool}-${key}`;
+                options.macLogin = { tool: selection.tool, identity: lease.macIdentity };
+            } else {
+                profile = normalizeProfile(lease.name);
+            }
+            options.routed = true;
+            console.error(`[ccc] ${selection.tool} account: ${lease.name}`);
+        }
+        status = await runWithNativeRuntimeInvocation(invocation, () => containerExec.exec(projectPath, cmd, options, profile));
+    } finally {
+        lease?.dispose();
+    }
     process.exit(status);
 }
 
@@ -785,12 +808,18 @@ USAGE:
 
 TOOLS:
     ccc claude              Run Claude Code
-    ccc gemini              Run Gemini CLI
+    ccc agy                 Run Antigravity CLI
     ccc codex               Run Codex
+    ccc agent serve         Start the local coordinator and show its private web link
+    ccc agent open <tool>   Open a Claude or Codex terminal with an inbox
+    ccc agent list|graph    Show sessions or Mermaid delegation edges
     ccc opencode            Run OpenCode
 
 PROFILES (separate Claude and Codex logins; "default" is used without CCC_PROFILE):
-    CCC_PROFILE=<name> ccc      Run with profile
+    CCC_PROFILE=<name> ccc      Run with profile (overrides automatic account routing)
+    CCC_CLAUDE_ACCOUNTS=mac,work ccc claude   Choose an available account at launch
+    CCC_AGY_ACCOUNTS=mac ccc agy             Use Antigravity login on macOS
+    CCC_CODEX_ACCOUNTS=mac,work ccc codex     Same for Codex
     ccc profile list            List all profiles
     ccc profile add <name>      Create profile
     ccc profile rm <name>       Remove profile
@@ -853,7 +882,7 @@ REMOTE (run on remote host via Tailscale + Mutagen):
 OPTIONS:
     --env KEY=VALUE         Set environment variable
     --runtime <name>        Use docker or podman for this invocation
-    --default <tool>        Set default tool (claude/gemini/codex/opencode)
+    --default <tool>        Set default tool (claude/agy/codex/opencode)
     --default               Show current default tool
     -v, --version           Show the CCC CLI version
     -h, --help              Show this help
@@ -861,13 +890,13 @@ OPTIONS:
 EXAMPLES:
     ccc                     # Run default tool in current project
     ccc claude              # Run Claude Code
-    ccc gemini              # Run Gemini CLI
+    ccc agy              # Run Antigravity CLI
     ccc --continue          # Continue previous session (default tool)
     ccc shell               # Open shell in current project
     ccc npm install         # Run npm install in container
     CCC_PROFILE=work ccc    # Run with 'work' profile
     ccc --env API_KEY=xxx   # Run with custom env var
-    ccc --default gemini    # Set Gemini as default tool
+    ccc --default agy    # Set Antigravity as default tool
     ccc @feature            # Create workspace + run default tool
     ccc @feature/login      # Branch with / (dir name uses -)
     ccc @                   # List workspaces
@@ -931,6 +960,14 @@ function migrateHostHomeLayout(preparation?: RuntimeBindHomePreparation): void {
 export async function main(): Promise<void> {
     const args = process.argv.slice(2);
 
+    // Don't pass retired invocations through to a command inside the project.
+    if (["inbox", "usage", "settings"].includes(args[0])) {
+        throw new Error("Use the CCC web sidebar. Open the private link printed by ccc agent serve.");
+    }
+    if (args[0] === "agent") {
+        const { agentCli } = await import("./agent/presentation/cli.js");
+        return agentCli(args.slice(1), __filename);
+    }
     // Unified parsing: @branch and remaining args
     const { worktreeArg, filteredArgs } = parseArgs(args);
 

@@ -1,0 +1,30 @@
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { OwnerLauncher } from "../../terminal/adapters/owner-client.js";
+
+/** Runs the real owner process from the TypeScript sources. */
+export const launcher: OwnerLauncher = {command:process.execPath,
+    args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../terminal/composition/owner-process.ts",import.meta.url))]};
+
+// A Unix socket path is limited to about 100 bytes, so avoid the long macOS TMPDIR.
+export const temporaryHome = () => realpathSync(mkdtempSync("/tmp/ccc-t-"));
+
+export const alive = (pid: number) => { try { process.kill(pid,0); return true; } catch { return false; } };
+export async function gone(pid: number, timeout = 5000) {
+    for (const end = Date.now() + timeout; Date.now() < end;) {
+        if (!alive(pid)) return true;
+        await new Promise(next => setTimeout(next,30));
+    }
+    return false;
+}
+export function ownerPid(home: string): number | undefined {
+    const file = join(home,".ccc/run/pty/owner.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined;
+}
+export async function stopOwner(home: string) {
+    const pid = ownerPid(home);
+    if (!pid || !alive(pid)) return;
+    process.kill(pid,"SIGTERM");
+    if (!await gone(pid)) process.kill(pid,"SIGKILL");
+}

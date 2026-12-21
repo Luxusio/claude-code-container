@@ -39,6 +39,9 @@ export default defineConfig({
     // Distribution tests separately exercise compiled package exports.
     resolve: {
         alias: [
+            ...['extension-sdk', 'environment-local', 'runtime-shell'].map(name => ({
+                find: '@ccc/' + name, replacement: fileURLToPath(new URL('./packages/' + name + '/src/index.ts', import.meta.url)),
+            })),
             { find: /^(?:@ccc\/device-lab|#device-lab)\/providers\/(.+)$/, replacement: fileURLToPath(new URL('./packages/device-lab/providers/', import.meta.url)) + '$1' },
             { find: /^(?:@ccc\/device-lab|#device-lab)\/(.+)\.js(\?.*)?$/, replacement: fileURLToPath(new URL('./packages/device-lab/src/', import.meta.url)) + '$1.ts$2' },
             { find: /^@ccc\/device-lab$/, replacement: fileURLToPath(new URL('./packages/device-lab/src/index.ts', import.meta.url)) },

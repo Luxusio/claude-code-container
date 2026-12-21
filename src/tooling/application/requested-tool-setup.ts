@@ -12,6 +12,9 @@ export function createRequestedToolSetup(ports: RequestedToolSetupPorts) {
     function ensure(target: string, activeTool: ToolDefinition): undefined {
         if (activeTool.name === "claude") {
             ports.ensureClaudeLauncher(target);
+        } else if (activeTool.name === "agy") {
+            if (!ports.ensureAntigravity) throw new Error("Antigravity setup unavailable");
+            ports.ensureAntigravity(target);
         } else {
             ports.ensureNpmTool(target, activeTool);
         }

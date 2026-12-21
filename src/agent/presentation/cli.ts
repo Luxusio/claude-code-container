@@ -1,0 +1,108 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { once } from "node:events";
+import { setTimeout as pause } from "node:timers/promises";
+import { readDeviceRuntimeProcessStartToken } from "@ccc/device-lab/device-lab-process-identity.js";
+import { nativeProjects } from "../../project/composition/native.js";
+import { coordinatorFile } from "../../server/adapters/state.js";
+import { isProvider, type Provider } from "../domain/session.js";
+import { containerAgent } from "../adapters/launch.js";
+import { envelope } from "../adapters/rpc.js";
+import { endpoint } from "../adapters/endpoint.js";
+
+function start(entry: string, port: number, key: string, provider: Provider) {
+    const {file,args,env} = containerAgent(entry, provider, port, key);
+    return spawn(file, args, {stdio: "inherit", env: {...process.env, ...env}});
+}
+
+export async function agentCli(args: string[], entry: string) {
+    const [action, target, ...rest] = args;
+    const folder = realpathSync(process.cwd());
+    if (action === "serve") {
+        const { serveUser } = await import("../../server/composition/user-server.js");
+        return serveUser(entry, folder);
+    }
+    let file = coordinatorFile(folder);
+    // Folders of one project share one coordinator.
+    if (!existsSync(file)) {
+        try { file = nativeProjects().find(folder)?.project.checkouts.map(c => coordinatorFile(c.path)).find(existsSync) ?? file; }
+        catch { /* Without a readable project list only this folder can match. */ }
+    }
+    let data: ReturnType<typeof endpoint>;
+    try { data = endpoint(file); } catch { throw new Error("Run ccc agent serve first in the same project."); }
+    try { process.kill(data.pid, 0); }
+    catch { throw new Error("Coordinator is no longer available. Start ccc agent serve again."); }
+    async function post(path: string, params: object, key = data.admin, stream = false) {
+        const response = await fetch("http://127.0.0.1:" + data.port + "/" + path, {method: "POST", redirect: "error",
+            headers: {Authorization: "Bearer " + key, "Content-Type": "application/json"}, body: JSON.stringify(params),
+            signal: stream ? undefined : AbortSignal.timeout(5000)});
+        if (!response.ok) throw new Error("Agent request refused. Check the session, capacity and command.");
+        return response;
+    }
+    if (action === "open" && (target === "claude" || target === "codex")) {
+        const {id, key} = await (await post("open", {provider: target,
+            process: {pid: process.pid, started: readDeviceRuntimeProcessStartToken(process.pid) ?? undefined}})).json() as {id: string; key: string};
+        console.error("CCC session " + id + " (bell signals pending inbox)");
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        let ended = false;
+        const subscribe = async () => { reader = (await post("notify", {}, key, true)).body!.getReader(); };
+        try {
+            await subscribe();
+            const child = start(entry, data.port, key, target);
+            const listen = async () => {
+                let buffer = "";
+                for (;;) {
+                    const {value, done} = await reader!.read();
+                    if (done) return;
+                    buffer += Buffer.from(value).toString();
+                    const frames = buffer.split("\n\n");
+                    buffer = frames.pop() ?? "";
+                    if (frames.includes("data: inbox")) process.stderr.write("\x07");
+                }
+            };
+            // The server can be restarted while this terminal works. Its key stays valid.
+            void (async () => {
+                for (let announced = false; !ended;) {
+                    await listen().catch(() => undefined);
+                    if (ended) return;
+                    if (!announced) console.error("Agent notifications disconnected. Reconnecting when the CCC server is back.");
+                    announced = true;
+                    for (;;) {
+                        await pause(1000, undefined, {ref: false});
+                        if (ended) return;
+                        try { data = endpoint(file); await subscribe(); announced = false; break; }
+                        catch { /* not back yet */ }
+                    }
+                }
+            })();
+            const [code] = await once(child, "close");
+            process.exitCode = code ?? 1;
+        } finally {
+            ended = true;
+            await reader?.cancel().catch(() => { /* A disconnected notification stream must not change the CLI exit code. */ });
+            try { data = endpoint(file); } catch { /* The next server notices that this process ended. */ }
+            await post("close", {key}).catch(() => undefined);
+        }
+        return;
+    }
+    const text = rest.join(" ");
+    if (action === "graph") {
+        const rows = await (await post("list", {})).json() as Array<{id:string; provider:string; phase:string; parent?:string; peers:string[]}>;
+        console.log("flowchart LR");
+        for (const row of rows) {
+            console.log(`  s${row.id}["${row.provider} · ${row.phase} · ${row.id.slice(0,8)}"]`);
+            for (const peer of row.peers) if (peer > row.id) console.log(`  s${row.id} <--> s${peer}`);
+            if (row.parent) console.log(`  s${row.parent} --> s${row.id}`);
+        }
+        return;
+    }
+    const response = action === "send" ? await post("a2a", {jsonrpc: "2.0", id: randomUUID(), method: "SendMessage",
+        params: {message: envelope(target, text)}})
+        : action === "spawn" && isProvider(target) ? await post("spawn", {provider: target, text})
+        : ["link","unlink"].includes(action) ? await post(action, {id: target, peer: rest[0]})
+        : ["list","preview","result","cancel"].includes(action) ? await post(action, {id: target})
+        : undefined;
+    if (!response) throw new Error("Usage: ccc agent serve|open|spawn|list|graph|link|unlink|send|preview|result|cancel");
+    console.log(JSON.stringify(await response.json(), null, 2));
+}

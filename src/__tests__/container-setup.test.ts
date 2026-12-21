@@ -74,6 +74,10 @@ const {
 } = await import("../container-setup.js");
 
 const { getDefaultTool, getToolByName } = await import("../tool-registry.js");
+// Use a fixture so the npm installation contract stays independent of real providers.
+const fixtureRegistry = await import("../tool-registry.js");
+fixtureRegistry.getAllTools().push({...getToolByName("codex")!, name: "fixturecli", binary: "fixturecli",
+    installCommand: "npm install -g fixture-cli"});
 
 function makeResult(status: number, stdout = "", stderr = ""): SpawnSyncReturns<string> {
     return { pid: 1, output: [], stdout, stderr, status, signal: null };
@@ -461,19 +465,19 @@ describe("container-setup.ts module", () => {
         });
 
         it("skips ensureClaudeInContainer when activeTool is not claude", () => {
-            const geminiTool = getToolByName("gemini")!;
+            const fixturecliTool = getToolByName("fixturecli")!;
             // Active npm tool exists.
             spawnSyncMock.mockReturnValueOnce(makeResult(0, ""));
             // requested-tool readiness proof
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            ensureTools(container, geminiTool);
+            ensureTools(container, fixturecliTool);
             // Combined npm check + exact requested-tool proof, no claude install
             expect(spawnSyncMock).toHaveBeenCalledTimes(2);
         });
 
         it("installs only the requested npm tool", () => {
-            const geminiTool = getToolByName("gemini")!;
-            spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+            const fixturecliTool = getToolByName("fixturecli")!;
+            spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
             // cleanup partial install dirs
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
@@ -487,21 +491,21 @@ describe("container-setup.ts module", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // requested-tool readiness proof
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            ensureTools(container, geminiTool);
+            ensureTools(container, fixturecliTool);
             // check + cleanup + shim-nuke + install + reshim + wrapper + proof
             expect(spawnSyncMock).toHaveBeenCalledTimes(8);
-            const geminiWrapperCall = spawnSyncMock.mock.calls[6];
-            const geminiCmd = (geminiWrapperCall[1] as string[]).at(-1) as string;
-            expect(geminiCmd).toContain("gemini");
+            const fixturecliWrapperCall = spawnSyncMock.mock.calls[6];
+            const fixturecliCmd = (fixturecliWrapperCall[1] as string[]).at(-1) as string;
+            expect(fixturecliCmd).toContain("fixturecli");
             const installCmd = (spawnSyncMock.mock.calls[4][1] as string[]).at(-1) as string;
-            expect(installCmd).toContain("@google/gemini-cli");
+            expect(installCmd).toContain("fixture-cli");
             expect(installCmd).not.toContain("@openai/codex");
             expect(installCmd).not.toContain("opencode-ai");
         });
 
         it("fails closed when npm install leaves the requested tool unavailable", () => {
-            const geminiTool = getToolByName("gemini")!;
-            spawnSyncMock.mockReturnValueOnce(makeResult(0, "gemini\n"));
+            const fixturecliTool = getToolByName("fixturecli")!;
+            spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
             // cleanup
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
@@ -509,8 +513,8 @@ describe("container-setup.ts module", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // npm install fails
             spawnSyncMock.mockReturnValueOnce(makeResult(1));
-            expect(() => ensureTools(container, geminiTool)).toThrow(
-                "Container gemini installation failed",
+            expect(() => ensureTools(container, fixturecliTool)).toThrow(
+                "Container fixturecli installation failed",
             );
             // Later mutations and readiness proof must not run.
             expect(spawnSyncMock).toHaveBeenCalledTimes(5);
@@ -550,14 +554,14 @@ describe("container-setup.ts module", () => {
         });
 
         it("does not inspect or install inactive npm tools", () => {
-            const geminiTool = getToolByName("gemini")!;
+            const fixturecliTool = getToolByName("fixturecli")!;
             // Gemini exists even if other registered tools do not.
             spawnSyncMock.mockReturnValueOnce(makeResult(0, ""));
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            ensureTools(container, geminiTool);
+            ensureTools(container, fixturecliTool);
             expect(spawnSyncMock).toHaveBeenCalledTimes(2);
             const probe = (spawnSyncMock.mock.calls[0][1] as string[]).at(-1) as string;
-            expect(probe).toContain("gemini");
+            expect(probe).toContain("fixturecli");
             expect(probe).not.toContain("codex");
             expect(probe).not.toContain("opencode");
             expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Installing"));

@@ -36,7 +36,7 @@ describe("tool preference application construction", () => {
 
     for (const member of portNames) {
         it.each([undefined, null, 1, "x", {}])(`rejects noncallable ${member} (%s) before any port runs`, value => {
-            const { ports, log } = recordingPorts("gemini", "codex");
+            const { ports, log } = recordingPorts("agy", "codex");
             expect(() => createToolPreferences({ ...ports, [member]: value } as unknown as ToolPreferencePorts))
                 .toThrow(new TypeError(`Tool preferences requires a callable ${member} port.`));
             expect(log).toEqual([]);
@@ -44,7 +44,7 @@ describe("tool preference application construction", () => {
     }
 
     it("construction reads no port", () => {
-        const { ports, log } = recordingPorts("gemini", "codex");
+        const { ports, log } = recordingPorts("agy", "codex");
         createToolPreferences(ports);
         expect(log).toEqual([]);
     });
@@ -52,13 +52,13 @@ describe("tool preference application construction", () => {
 
 describe("saved preference decoding", () => {
     it.each(["codex", "", "unknown-xyz", " Gemini "])("returns string %j unchanged after one read", value => {
-        const { ports, log } = recordingPorts("gemini", value);
+        const { ports, log } = recordingPorts("agy", value);
         expect(createToolPreferences(ports).getDefaultToolPreference()).toBe(value);
         expect(log).toEqual(["read"]);
     });
 
     it.each([undefined, null, 1, true, {}, ["codex"]])("returns null for non-string %j after one read", value => {
-        const { ports, log } = recordingPorts("gemini", value);
+        const { ports, log } = recordingPorts("agy", value);
         expect(createToolPreferences(ports).getDefaultToolPreference()).toBeNull();
         expect(log).toEqual(["read"]);
     });
@@ -71,7 +71,7 @@ describe("saved preference decoding", () => {
 
 describe("saving a preference", () => {
     it("saves the name exactly once without validation or reads", () => {
-        const { ports, log } = recordingPorts("gemini", "codex");
+        const { ports, log } = recordingPorts("agy", "codex");
         expect(createToolPreferences(ports).setDefaultToolPreference(" not-a-tool ")).toBeUndefined();
         expect(log).toEqual(["save: not-a-tool "]);
     });
@@ -84,9 +84,9 @@ describe("saving a preference", () => {
 
 describe("tool resolution order", () => {
     it("a known override wins without reading the saved preference", () => {
-        const { ports, log } = recordingPorts("gemini", "codex");
-        expect(createToolPreferences(ports).resolveTool()).toBe(tool("gemini"));
-        expect(log).toEqual(["override", "find:gemini"]);
+        const { ports, log } = recordingPorts("agy", "codex");
+        expect(createToolPreferences(ports).resolveTool()).toBe(tool("agy"));
+        expect(log).toEqual(["override", "find:agy"]);
     });
 
     it("an unknown override falls to a known saved preference with one read", () => {
@@ -134,11 +134,11 @@ describe("tool resolution order", () => {
 
     it("override lookup failure propagates without reading the saved preference", () => {
         const failure = new Error("lookup");
-        const { ports, log } = recordingPorts("gemini", "codex", {
+        const { ports, log } = recordingPorts("agy", "codex", {
             findTool: (name: string) => { log.push(`find:${name}`); throw failure; },
         });
         expect(thrown(() => createToolPreferences(ports).resolveTool())).toBe(failure);
-        expect(log).toEqual(["override", "find:gemini"]);
+        expect(log).toEqual(["override", "find:agy"]);
     });
 
     it("saved-name lookup failure propagates without the default port", () => {

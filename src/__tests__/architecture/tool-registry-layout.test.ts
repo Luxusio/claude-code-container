@@ -20,9 +20,9 @@ describe("shared tool launcher authority", () => {
                     { hostDir: ".ccc/claude", containerDir: "/home/ccc/.claude" },
                     { hostDir: ".claude/ide", containerDir: "/home/ccc/.claude/ide" }],
                 needsNodeRuntime: true, updateCommand: ["claude", "update"], installCommand: "curl -fsSL https://claude.ai/install.sh | bash" },
-            { name: "gemini", displayName: "Gemini CLI", binary: "gemini", defaultFlags: ["--yolo"],
+            { name: "agy", displayName: "Antigravity CLI", binary: "agy", defaultFlags: [],
                 credentialMounts: [{ hostDir: ".gemini", containerDir: "/home/ccc/.gemini" }],
-                needsNodeRuntime: false, updateCommand: ["gemini", "update"], installCommand: "npm install -g @google/gemini-cli" },
+                needsNodeRuntime: false, updateCommand: ["agy", "update"], installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/ccc/.local/bin" },
             { name: "codex", displayName: "Codex", binary: "codex", defaultFlags: ["--dangerously-bypass-approvals-and-sandbox"],
                 subcommands: ["exec", "e", "review", "login", "logout", "mcp", "plugin", "mcp-server", "app-server", "remote-control", "completion", "update", "doctor", "migrate-rollouts", "sandbox", "debug", "apply", "a", "resume", "fork", "cloud", "exec-server", "features", "help"],
                 subcommandsAcceptingDefaultFlags: ["exec", "e", "resume", "fork"], credentialMounts: [
@@ -35,8 +35,7 @@ describe("shared tool launcher authority", () => {
                 needsNodeRuntime: false, updateCommand: ["opencode", "update"], installCommand: "npm install -g opencode-ai" },
         ]);
         expect(registry.getAllCredentialMounts()).toEqual(tools.flatMap(tool => tool.credentialMounts));
-        expect(registry.getNpmTools()).toEqual([{ cmd: "gemini", pkg: "@google/gemini-cli" },
-            { cmd: "codex", pkg: "@openai/codex" }, { cmd: "opencode", pkg: "opencode-ai" }]);
+        expect(registry.getNpmTools()).toEqual([{ cmd: "codex", pkg: "@openai/codex" }, { cmd: "opencode", pkg: "opencode-ai" }]);
     });
 
     it.each([false, true])("keeps the public setup paths on actual ensureTools (install needed=%s)", async installNeeded => {

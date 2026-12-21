@@ -66,8 +66,8 @@ describe("tool preference compatibility facade", () => {
     });
 
     it("creates the config on first save", () => {
-        detect.setDefaultToolPreference("gemini");
-        expect(JSON.parse(readFileSync(configPath(), "utf-8"))).toEqual({ defaultTool: "gemini" });
+        detect.setDefaultToolPreference("agy");
+        expect(JSON.parse(readFileSync(configPath(), "utf-8"))).toEqual({ defaultTool: "agy" });
         if (process.platform !== "win32") expect(statSync(cccDir()).mode & 0o777).toBe(0o700);
     });
 
@@ -86,14 +86,14 @@ describe("tool preference compatibility facade", () => {
         detect.setDefaultToolPreference("codex");
         expect(detect.resolveTool({ CCC_TOOL: "opencode" })).toBe(registry.getToolByName("opencode"));
         expect(detect.resolveTool({ CCC_TOOL: "unknown-xyz" })).toBe(registry.getToolByName("codex"));
-        process.env.CCC_TOOL = "gemini";
-        expect(detect.resolveTool(process.env)).toBe(registry.getToolByName("gemini"));
+        process.env.CCC_TOOL = "agy";
+        expect(detect.resolveTool(process.env)).toBe(registry.getToolByName("agy"));
     });
 
     it("a valid CCC_TOOL does not locate or read the config", () => {
         detect.setDefaultToolPreference("codex");
         fixture.homeReads = 0;
-        expect(detect.resolveTool({ CCC_TOOL: "gemini" })).toBe(registry.getToolByName("gemini"));
+        expect(detect.resolveTool({ CCC_TOOL: "agy" })).toBe(registry.getToolByName("agy"));
         expect(fixture.homeReads).toBe(0);
         expect(detect.resolveTool({ CCC_TOOL: "unknown-xyz" })).toBe(registry.getToolByName("codex"));
         expect(fixture.homeReads).toBeGreaterThan(0);

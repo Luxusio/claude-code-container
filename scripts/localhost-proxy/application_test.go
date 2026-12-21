@@ -18,7 +18,7 @@ func (owner *traceOwner) Close() error {
 }
 
 func TestRoutingPolicyOrdering(t *testing.T) {
-	for _, mode := range []string{"local", "fallback", "both-fail", "metadata-error", "zero", "relay-panic", "metadata-panic", "connect-panic", "close-panic"} {
+	for _, mode := range []string{"local", "fallback", "both-fail", "metadata-error", "zero", "self", "relay-panic", "metadata-panic", "connect-panic", "close-panic"} {
 		t.Run(mode, func(t *testing.T) {
 			events := []string{}
 			client := &traceOwner{name:"client", events:&events}
@@ -31,6 +31,7 @@ func TestRoutingPolicyOrdering(t *testing.T) {
 					if owned != client { t.Fatal("client identity replaced") }; events = append(events, "metadata")
 					if mode == "metadata-panic" { panic(raw) }
 					if mode == "metadata-error" { return 123, errors.New("raw metadata") }
+					if mode == "self" { return proxyPort, nil }
 					if mode == "zero" { return 0, nil }; return 123, nil
 				},
 				connect: func(host string, port uint16) (*traceOwner, error) {
@@ -48,7 +49,7 @@ func TestRoutingPolicyOrdering(t *testing.T) {
 			func() { defer func() { recovered = recover() }(); routeProxyConnection(client, ports) }()
 			want := []string{"metadata"}
 			switch mode {
-			case "metadata-error", "zero", "metadata-panic":
+			case "metadata-error", "zero", "self", "metadata-panic":
 			case "connect-panic": want = append(want, "dial:127.0.0.1")
 			case "both-fail": want = append(want, "dial:127.0.0.1", "dial:host.docker.internal")
 			default:

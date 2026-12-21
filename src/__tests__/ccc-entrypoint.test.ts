@@ -143,6 +143,23 @@ function runEntrypoint(
 describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
     let fx: Fixture;
 
+    it('detects only the exact Linux loopback listener without opening a connection', () => {
+        const probe = readFileSync(ENTRYPOINT, 'utf8').match(/^is_proxy_listening\(\) \{[^]*?^\}/m)?.[0];
+        expect(probe).toContain('/proc/net/tcp');
+        expect(probe).not.toContain('/dev/tcp');
+        const bash = probe!.replace('/proc/net/tcp', '-') + '\nPROXY_PORT=19999; is_proxy_listening';
+        const check = (input: string) => spawnSync('/bin/bash', ['-c', bash], {
+            env: { PATH: '/usr/bin:/bin' }, input,
+        }).status;
+        const noise = [
+            '0: 0100007F:4E1F 00000000:0000 06',
+            '1: 0100007F:4E20 00000000:0000 0A',
+            '2: 0200007F:4E1F 00000000:0000 0A',
+        ].join('\n');
+        expect(check(noise)).toBe(1);
+        expect(check(noise + '\n3: 0100007F:4E1F 00000000:0000 0A\n')).toBe(0);
+    });
+
     beforeEach(() => {
         fx = makeFixture();
     });

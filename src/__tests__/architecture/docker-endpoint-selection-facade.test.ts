@@ -74,7 +74,7 @@ describe("native Docker endpoint composition", () => {
             return result(0, JSON.stringify([{ Source: "/srv/daemon", Destination: "/daemon" }]));
         });
         const args = buildDockerRunArgs({
-            containerName: "ccc-fixture", fullPath: "/daemon/project", projectMountPath: "/project/fixture",
+            managerSocket: true, containerName: "ccc-fixture", fullPath: "/daemon/project", projectMountPath: "/project/fixture",
             credentialMounts: [], gitIdentityMounts: [], claudeJsonFile: "/fixture/claude.json", miseVolumeName: "ccc-fixture-mise",
             pidsLimit: "-1", imageName: "ccc-fixture", hostSshDir: null, sshAgentSocket: null,
         });

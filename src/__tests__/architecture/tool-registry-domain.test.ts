@@ -63,7 +63,7 @@ describe("explicit tool catalog domain", () => {
         const first = createDefaultToolCatalog();
         const second = createDefaultToolCatalog();
         expectFreshGraph(first, second);
-        expect(first.map(value => value.name)).toEqual(["claude", "gemini", "codex", "opencode"]);
+        expect(first.map(value => value.name)).toEqual(["claude", "agy", "codex", "opencode"]);
         const before = structuredClone(second);
         for (const value of first) {
             value.name = "changed";

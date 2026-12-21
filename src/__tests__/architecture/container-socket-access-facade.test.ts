@@ -51,6 +51,7 @@ function thrown(operation: () => unknown): unknown {
     throw new Error("Expected an exception");
 }
 beforeEach(() => {
+    vi.stubEnv("CCC_DOCKER_SOCKET", "1");
     vi.resetAllMocks();
     preloadNativeRuntimeFixture(runtime, { runtime: "docker" });
     docker.resetContainerManagerSocketAccessWarningForTest();
@@ -60,6 +61,7 @@ beforeEach(() => {
     });
 });
 afterEach(() => {
+    vi.unstubAllEnvs();
     expect(native.filesystem).not.toHaveBeenCalled();
     docker.resetContainerManagerSocketAccessWarningForTest();
     runtime._resetRuntimeCacheForTest();
@@ -67,6 +69,11 @@ afterEach(() => {
 });
 
 describe("container socket access actual public facade", () => {
+    it("does not probe or grant daemon access by default", () => {
+        vi.stubEnv("CCC_DOCKER_SOCKET", undefined);
+        docker.ensureContainerManagerSocketAccess("selected-target");
+        expect(native.spawn).not.toHaveBeenCalled();
+    });
     it("preserves both literal native script exports", () => {
         expect(docker.CONTAINER_MANAGER_SOCKET_PROBE).toBe(probeScript);
         expect(docker.CONTAINER_MANAGER_SOCKET_GRANT).toBe(grantScript);

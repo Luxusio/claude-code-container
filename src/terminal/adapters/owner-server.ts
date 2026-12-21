@@ -1,0 +1,59 @@
+import { timingSafeEqual } from "node:crypto";
+import { createServer, type RequestListener } from "node:http";
+import { ZodError } from "zod";
+import type { TerminalSessions } from "../application/sessions.js";
+import { TerminalError } from "../domain/session.js";
+import { protocol } from "./state.js";
+import { requests, type OwnerRequests } from "./protocol.js";
+
+const bodyLimit = 4 * 1024 * 1024; // includes the environment of a new shell
+
+/** The socket is private to the user. The key also proves which owner a client means. */
+export function ownerListener(id: string, key: string, sessions: TerminalSessions, active: () => void): RequestListener {
+    const expected = Buffer.from("Bearer " + key);
+    async function call(method: string, params: unknown): Promise<unknown> {
+        if (!Object.hasOwn(requests,method)) throw new TerminalError("invalid","Unknown terminal request.");
+        const input = requests[method as keyof OwnerRequests].parse(params);
+        switch (method as keyof OwnerRequests) {
+            case "hello": return {id,protocol,pid:process.pid};
+            case "list": return sessions.list(requests.list.parse(input).project);
+            case "start": return sessions.start(requests.start.parse(input));
+            case "read": { const r = requests.read.parse(input); return sessions.read(r.project,r.id,r.after,r.client,r.wait); }
+            case "settled": { const r = requests.settled.parse(input); return sessions.settled(r.project,r.id,r.wait); }
+            case "claim": { const r = requests.claim.parse(input); return sessions.claim(r.project,r.id,r.client); }
+            case "input": { const r = requests.input.parse(input); return sessions.input(r.project,r.id,r.client,r.data,r.lease,r.sequence); }
+            case "resize": { const r = requests.resize.parse(input); return sessions.resize(r.project,r.id,r.client,{cols:r.cols,rows:r.rows},r.lease); }
+            case "stop": {
+                const r = requests.stop.parse(input);
+                const ending = sessions.stop(r.project,r.id,r.client,r.lease);
+                if (r.settle) await ending;
+                return;
+            }
+            case "complete": { const r = requests.complete.parse(input); return sessions.complete(r.project,r.id,r.completed); }
+        }
+    }
+    return async (req,res) => {
+        const given = Buffer.from(req.headers.authorization ?? "");
+        if (given.length !== expected.length || !timingSafeEqual(given,expected) || req.method !== "POST") return void res.writeHead(403).end();
+        active();
+        let status = 200, reply: unknown;
+        try {
+            const chunks: Buffer[] = [];
+            let length = 0;
+            for await (const chunk of req) {
+                length += (chunk as Buffer).length;
+                if (length > bodyLimit) throw new TerminalError("invalid","The request is too large.");
+                chunks.push(chunk as Buffer);
+            }
+            reply = await call((req.url ?? "").slice(1),JSON.parse(Buffer.concat(chunks).toString("utf8"))) ?? {};
+        } catch (error) {
+            status = 409;
+            const known = error instanceof TerminalError;
+            reply = {code:known ? error.code : "invalid", message:known ? error.message
+                : error instanceof ZodError || error instanceof SyntaxError ? "Invalid terminal request." : "The terminal could not complete this request."};
+            if (!known && !(error instanceof ZodError)) console.error((error as Error).message);
+        }
+        res.writeHead(status,{"Content-Type":"application/json"}).end(JSON.stringify(reply));
+    };
+}
+export const ownerHttp = (listener: RequestListener) => createServer({requestTimeout:30000},listener);

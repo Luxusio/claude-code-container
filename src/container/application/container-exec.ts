@@ -58,7 +58,10 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         const fullPath = ports.resolveProject(projectPath);
 
         // Ensure directories exist before syncing credentials
-        ports.ensureDirectories(profile);
+        const prepareDirectories = () => {
+            if (!options.macLogin) ports.ensureDirectories(profile);
+        };
+        prepareDirectories();
 
 
         // Check for mise.toml and offer to create if not exists
@@ -174,7 +177,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                         let readyContainerId: string | null = null;
                         startup.start(
                             fullPath,
-                            () => ports.ensureDirectories(profile),
+                            prepareDirectories,
                             mounts,
                             selectedPortFile,
                             profile,
@@ -219,10 +222,10 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             // commands or configuring the container.
             ports.report({ kind: "progress", phase: "setup" });
             let containerName = await ports.setupLock(sessionContainerPrefix, async () => {
-                startup = ports.prepareContainer();
+                startup = options.macLogin ? ports.prepareContainer({ omitProfiles: true }) : ports.prepareContainer();
                 let readyContainerName = await startContainer();
                 await ports.confirmOwnership();
-                ports.configLock(() => ports.restoreConfig(readyContainerName, profile), profile);
+                if (!options.macLogin) ports.configLock(() => ports.restoreConfig(readyContainerName, profile), profile);
 
                 // Skip heavy setup if the container was already running before this
                 // launch; the setup lock guarantees a simultaneous creator has finished
@@ -235,7 +238,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     ports.ensureUv(readyContainerName);
 
                     ports.report({ kind: "progress", phase: "mcp" });
-                    const forwardedMcp = await ports.buildMcpConfig(profile, () => ports.restoreConfig(readyContainerName, profile));
+                    const forwardedMcp = options.macLogin ? [] : await ports.buildMcpConfig(profile, () => ports.restoreConfig(readyContainerName, profile));
 
                     ports.report({ kind: "progress", phase: "proxy" });
                     ports.setupProxy(readyContainerName);
@@ -252,7 +255,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     await ports.confirmOwnership();
                 } else {
                     // Container already running — only rebuild MCP config (lightweight, may have changed)
-                    const forwardedMcp = await ports.buildMcpConfig(profile, () => ports.restoreConfig(readyContainerName, profile));
+                    const forwardedMcp = options.macLogin ? [] : await ports.buildMcpConfig(profile, () => ports.restoreConfig(readyContainerName, profile));
                     if (forwardedMcp.length > 0) {
                         ports.report({ kind: "mcp-forwarded", names: forwardedMcp });
                     }
@@ -278,7 +281,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     // Re-verify after mise because a project shim can replace the fixed
                     // command path while setup owns the readiness lock.
                     ports.ensureClaude(readyContainerName);
-                } else if (commandTool?.name === "codex") {
+                } else if (commandTool?.name === "codex" && !options.macLogin) {
                     ports.configLock(() => ports.prepareCodexConfig(readyContainerName, profile), profile);
                     ports.assertCodexState(readyContainerName, profile);
                     ports.ensureCodexHarness(readyContainerName, profile);
@@ -342,6 +345,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 prepared = ports.prepareCommand({
                     runtime: ports.runtime(), target: containerName, workdir: projectMountPath,
                     environment: envEntries,
+                    ...(options.routed ? { routed: true, macLogin: options.macLogin } : {}),
                     command: commandTool?.name === "claude"
                         ? { kind: "claude", arguments: cmd.slice(1) }
                         : { kind: "command", arguments: resolvedCmd },
@@ -366,7 +370,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 failures.push(error);
             } finally {
                 try {
-                    ports.configLock(() => ports.restoreConfig(containerName, profile), profile);
+                    if (!options.macLogin) ports.configLock(() => ports.restoreConfig(containerName, profile), profile);
                 } catch (error) {
                     try {
                         ports.report({ kind: "restore-failed", cause: error });

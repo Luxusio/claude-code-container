@@ -1,0 +1,169 @@
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { startInbox } from "../../agent/presentation/inbox.js";
+import { coordinator } from "../../agent/adapters/server.js";
+import { nativeProjects } from "../../project/composition/native.js";
+import { ownerClient } from "../../terminal/adapters/owner-client.js";
+import { survivor } from "../../terminal/adapters/node-pty.js";
+import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
+import { CLI_VERSION } from "../../utils.js";
+import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
+import { agentsDirectory, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
+    serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
+import { delegatedJobs } from "../adapters/jobs.js";
+import { sessionApi } from "../presentation/api.js";
+import { agentCommand, createSessions, type HostedProject } from "./sessions.js";
+
+interface Host extends HostedProject { root: string }
+
+async function body(req: IncomingMessage) {
+    let text = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) {
+        text += chunk;
+        if (text.length > 131072) throw new Error("Request too large");
+    }
+    return JSON.parse(text) as unknown;
+}
+function reply(res: ServerResponse, status: number, value: unknown) {
+    res.setHeader("Cache-Control","no-store");
+    res.setHeader("X-Content-Type-Options","nosniff");
+    res.writeHead(status,{"Content-Type":"application/json"}).end(JSON.stringify(value));
+}
+
+async function become(entry: string, folder: string) {
+    const id = randomUUID(), client = randomUUID(), key = randomBytes(32).toString("hex");
+    const projects = nativeProjects();
+    const owner = ownerClient();
+    const first = projects.open(folder);
+    const hosts = new Map<string,Host>();
+    let closing = false;
+
+    async function host(project: string, root: string) {
+        if (await folderIsServed(root)) return;
+        const jobs = delegatedJobs(owner,project,client);
+        const saved = readCoordinator(project);
+        let port = 0;
+        const agents = coordinator((agentKey,provider,task,finish,session,parent) => jobs.launch(session,provider,finish,async () => {
+            // A child works where its parent works. Without a parent it uses the project defaults.
+            const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
+            const from = refs && "cwdRef" in refs ? refs : undefined;
+            const {checkout} = projects.resolve(project,from?.cwdRef);
+            const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
+            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
+                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,entry})};
+        }),undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
+            resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
+        // Running agents know this port. Keep it, or say that they lost messaging.
+        const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
+        if (saved) await listen(saved.port).catch(async () => {
+            console.error("Agents that already run in " + root + " cannot exchange messages: their port is in use. They keep running.");
+            await listen(0);
+        });
+        else await listen(0);
+        port = (agents.server.address() as {port: number}).port;
+        const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session); });
+        hosts.set(project,{coordinator:agents,port,root,watch});
+        agents.save();
+        // Terminals that ended while no server ran are closed now.
+        const external = new Map(agents.external());
+        for (const s of agents.registry.list()) if (s.phase === "open") {
+            const terminal = external.get(s.id);
+            if (!external.has(s.id)) watch(s.id);
+            else if (terminal && survivor(terminal) === "gone") agents.close(s.id);
+        }
+        publishCoordinator(root,{port,admin:agents.admin});
+    }
+    /** One coordinator per project. */
+    let refreshing = Promise.resolve();
+    const refresh = () => refreshing = refreshing.catch(() => undefined).then(async () => {
+        for (const project of projects.list(true)) {
+            const known = hosts.get(project.id);
+            const checkout = project.checkouts.find(c => c.path === known?.root && c.state === "ready") ?? project.checkouts.find(c => c.state === "ready");
+            if (closing || !checkout) continue;
+            if (!known) {
+                // Archiving hides a project. Agents that still work in it keep their connection.
+                if (project.archived && !readCoordinator(project.id)?.sessions.some(s => s.phase === "open" || s.phase === "running")) continue;
+                await host(project.id,checkout.path).catch(error => console.error("Agents are unavailable in " + checkout.path + ": " + (error as Error).message));
+            } else if (known.root !== checkout.path && !await folderIsServed(checkout.path)) {
+                withdrawCoordinator(known.root,known.coordinator.admin);
+                publishCoordinator(checkout.path,{port:known.port,admin:known.coordinator.admin});
+                known.root = checkout.path;
+            }
+        }
+    });
+    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project)});
+    const api = sessionApi({projects,owner,sessions,changed:refresh});
+
+    const dashboard = await startInbox(undefined,undefined,first.checkout.path);
+    const page = new URL(dashboard.url);
+    /** Requests this server adds. Everything else stays with the existing page handler. */
+    async function extra(req: IncomingMessage, res: ServerResponse) {
+        if (req.method !== "POST" || req.headers.host !== page.host || req.headers["content-type"] !== "application/json") return res.writeHead(403).end();
+        if (req.url === "/control") {
+            // Another `ccc agent serve` of this user. A browser always sends an Origin.
+            const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);
+            if (req.headers.origin || given.length !== expected.length || !timingSafeEqual(given,expected)) return res.writeHead(403).end();
+            try {
+                const {action,path} = await body(req) as {action?: string; path?: unknown};
+                if (action === "open" && typeof path === "string") { projects.open(path); await refresh(); }
+                else if (action !== "hello") throw new Error("Unknown request");
+                return reply(res,200,{id});
+            } catch (error) { return reply(res,409,{message:(error as Error).message}); }
+        }
+        if (req.headers.origin !== page.origin) return res.writeHead(403).end();
+        try {
+            const {status,body:value} = await api(await body(req));
+            return reply(res,status,value);
+        } catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
+    }
+    const server: Server = dashboard.server;
+    const existing = server.listeners("request") as ((req: IncomingMessage, res: ServerResponse) => void)[];
+    server.removeAllListeners("request");
+    server.on("request",(req: IncomingMessage,res: ServerResponse) => {
+        if (req.url === "/control" || req.url === page.pathname + "/api") void extra(req,res).catch(() => res.destroy());
+        else for (const listener of existing) listener.call(server,req,res);
+    });
+
+    function stop() {
+        if (closing) return;
+        closing = true;
+        withdrawServer(id);
+        for (const {root,coordinator:agents} of hosts.values()) {
+            withdrawCoordinator(root,agents.admin);
+            agents.detach();
+        }
+        owner.close();
+        server.close();
+        server.closeAllConnections();
+    }
+    try {
+        await refresh();
+        publishServer({id,port:Number(page.port),key,url:dashboard.url,release:CLI_VERSION});
+    } catch (error) { stop(); throw error; }
+    return {url:dashboard.url,stop,agents:hosts.has(first.project.id)};
+}
+
+/** `ccc agent serve`: adds this folder to the user's server, or becomes that server. */
+export async function serveUser(entry: string, folder: string) {
+    preparePrivateDirectory(agentsDirectory());
+    preparePrivateDirectory(serverDirectory());
+    const result = await withSharedMutationLockAsync(serverLock(),async () => {
+        const running = await runningServer();
+        if (!running) return {own:await become(entry,folder)};
+        await openFolder(running,folder);
+        return {running};
+    },{waitMs:60000});
+    if (result.running) {
+        console.log("CCC Web  " + result.running.url + "\nThis folder was added to the CCC server that already runs. Private local link with host shell access. Do not share it.");
+        if (result.running.release !== CLI_VERSION) console.log("That server runs CCC " + result.running.release + ". Restart it to use " + CLI_VERSION + ". Open terminals keep running.");
+        return;
+    }
+    const {own} = result;
+    for (const signal of ["SIGINT","SIGTERM","SIGHUP"] as const) process.once(signal,own.stop);
+    console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it.");
+    console.log(own.agents ? "CCC agent coordinator ready. Run ccc agent open claude or ccc agent open codex from this project."
+        : "An earlier CCC server still coordinates agents in this folder. Stop it and restart this one to move them.");
+    console.log("Open terminals keep running after this server stops.");
+}

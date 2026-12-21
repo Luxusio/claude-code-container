@@ -118,13 +118,15 @@ setup_iptables() {
     return 1
 }
 
-# bash /dev/tcp probe — no external command dependency. CCC_TEST_PROXY_LISTENING
-# is a test-only backdoor; production never sets it.
+# Inspect listeners without opening a connection. Test fixtures can pin the result.
 is_proxy_listening() {
     if [ "${CCC_TEST_PROXY_LISTENING:-0}" = "1" ]; then return 0; fi
     if [ "${CCC_TEST_PROXY_LISTENING:-0}" = "force-absent" ]; then return 1; fi
-    (exec 3<>/dev/tcp/127.0.0.1/"${PROXY_PORT}") 2>/dev/null && { exec 3>&-; return 0; }
-    return 1
+    # A direct TCP probe looks like a redirected connection back to the listener.
+    [[ "$PROXY_PORT" =~ ^[0-9]{1,5}$ ]] || return 1
+    local addr
+    printf -v addr '0100007F:%04X' "$((10#$PROXY_PORT))"
+    awk -v addr="$addr" '$2 == addr && $4 == "0A" { found=1; exit } END { exit !found }' /proc/net/tcp
 }
 
 # Copy the host gitconfig from its read-only staging mount into HOME, so the

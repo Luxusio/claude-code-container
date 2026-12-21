@@ -257,6 +257,24 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         expect(posts).toEqual([local]);
     });
 
+    it("serves the new PNG to repeated paste readers without a text transition or a mounted record", async () => {
+        const small = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ioAAAAASUVORK5CYII=", "base64");
+        const large = createSlackSizedClipboardImageFixture().png;
+        rmSync(join(dir, "port"));
+        env.CCC_CLIPBOARD_GENERATION = "123456abcdef";
+        hostText = Buffer.alloc(0);
+        await startControl();
+        for (const png of [small, large, small]) {
+            hostImage = png;
+            expect(await cycle()).toBe("DONE:0");
+            expect((await read("TARGETS")).toString()).toContain("image/png");
+            for (let reader = 0; reader < 2; reader++) {
+                expect((await read("image/png")).equals(png)).toBe(true);
+            }
+        }
+        expect(posts).toEqual([]);
+    }, 30000);
+
     it("delivers a Slack-sized generated PNG through real X11 and removes its image target when text replaces it", async () => {
         const fixture = createSlackSizedClipboardImageFixture();
         expect(fixture.png.length).toBeGreaterThanOrEqual(slackClipboardImageMinimums.pngBytes);

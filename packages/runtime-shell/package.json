@@ -1,0 +1,10 @@
+{
+  "name": "@ccc/runtime-shell",
+  "version": "1.1.90",
+  "type": "module",
+  "private": true,
+  "exports": "./dist/index.js",
+  "devDependencies": {
+    "@ccc/extension-sdk": "1.1.90"
+  }
+}

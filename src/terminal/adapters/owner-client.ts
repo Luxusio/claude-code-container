@@ -1,0 +1,133 @@
+import { spawn } from "node:child_process";
+import { existsSync, openSync, closeSync } from "node:fs";
+import { request as send } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
+import type { TerminalSummary } from "../application/sessions.js";
+import type { OwnerRequests } from "./protocol.js";
+import { survivor } from "./node-pty.js";
+import { ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, type OwnerDescriptor } from "./state.js";
+
+export interface OwnerReplies {
+    hello: {id:string; protocol:number; pid:number};
+    list: {sessions:TerminalSummary[]};
+    start: TerminalSummary;
+    read: {data:string; cursor:number; gap:boolean; missing?:{from:number;to:number}; owner:boolean; exited:boolean; state:TerminalState;
+        cols:number; rows:number; lease?:number; sequence?:number};
+    settled: {state:TerminalState; exitCode?:number};
+    claim: {lease:number};
+    input: {duplicate?:boolean};
+    resize: object;
+    stop: object;
+    complete: TerminalSummary;
+}
+
+/** How to start the owner. Tests that run from TypeScript sources add a loader. */
+export interface OwnerLauncher { command: string; args: string[] }
+const defaultLauncher = (): OwnerLauncher => ({command:process.execPath,
+    args:[fileURLToPath(new URL("../composition/owner-process.js",import.meta.url))]});
+
+function exchange(target: OwnerDescriptor, method: string, params: unknown, timeout: number, signal?: AbortSignal) {
+    return new Promise<unknown>((done,fail) => {
+        const body = JSON.stringify(params);
+        let connected = false;
+        const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:false,signal,timeout,
+            headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)}},res => {
+            const chunks: Buffer[] = [];
+            res.on("data",(chunk:Buffer) => chunks.push(chunk));
+            res.on("error",lost);
+            res.on("end",() => {
+                try {
+                    if (!res.complete) return lost();
+                    if (res.statusCode === 403) return fail(new TerminalError("undelivered","The terminal owner has changed."));
+                    const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {code:TerminalErrorCode;message:string};
+                    if (res.statusCode === 200) done(value);
+                    else fail(new TerminalError(value.code,value.message));
+                } catch { lost(); }
+            });
+        });
+        // Once connected the request may have taken effect. It is never repeated here.
+        const lost = () => fail(connected ? new TerminalError("unconfirmed","The terminal did not confirm this request.")
+            : new TerminalError("undelivered","The terminal owner is not reachable."));
+        req.on("socket",socket => { if (socket.connecting) socket.once("connect",() => { connected = true; }); else connected = true; });
+        req.on("timeout",() => req.destroy());
+        req.on("error",lost);
+        req.end(body);
+    });
+}
+
+type Status = {kind:"live"; owner:OwnerDescriptor} | {kind:"absent"} | {kind:"unresponsive"};
+
+export async function ownerStatus(directory: string): Promise<Status> {
+    const owner = readDescriptor(directory);
+    if (!owner) return {kind:"absent"};
+    try {
+        const hello = await exchange(owner,"hello",{},3000) as OwnerReplies["hello"];
+        if (hello.protocol !== protocol) throw new TerminalError("owner-unresponsive","Close the open terminals, then update CCC again. They belong to an incompatible version.");
+        if (hello.id === owner.id) return {kind:"live",owner};
+    } catch (error) {
+        if (error instanceof TerminalError && error.code === "owner-unresponsive") throw error;
+    }
+    // A silent owner may still hold running shells. Only a dead one is replaced.
+    const status = ownerProcess(owner);
+    return {kind:status === "exited" || status === "mismatch" ? "absent" : "unresponsive"};
+}
+
+export function ownerClient(options: {launcher?: OwnerLauncher; directory?: string} = {}) {
+    const directory = options.directory ?? ownerDirectory();
+    const closed = new AbortController();
+    let launching: Promise<OwnerDescriptor> | undefined;
+    let known: OwnerDescriptor | undefined;
+
+    async function current() {
+        // Skip the handshake while the published owner is the one already verified.
+        const published = readDescriptor(directory);
+        if (known && published?.id === known.id) return known;
+        const status = await ownerStatus(directory);
+        if (status.kind === "unresponsive") throw new TerminalError("owner-unresponsive","The terminal owner is not responding. Its shells may still be running.");
+        return known = status.kind === "live" ? status.owner : undefined;
+    }
+    async function launch() {
+        preparePrivateDirectory(directory);
+        const {command,args} = options.launcher ?? defaultLauncher();
+        const log = openSync(join(directory,"owner.log"),"a",0o600);
+        try {
+            // A new session and no inherited terminal: closing the server's terminal must not reach it.
+            const child = spawn(command,args,{cwd:homedir(),detached:true,stdio:["ignore","ignore",log],windowsHide:true,env:process.env});
+            child.on("error",() => { /* reported by the deadline below */ });
+            child.unref();
+        } finally { closeSync(log); }
+        // If several servers launch at once, the owner's own lock lets one win.
+        for (const deadline = Date.now() + 15000; Date.now() < deadline;) {
+            if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
+            const status = existsSync(directory) ? await ownerStatus(directory) : {kind:"absent" as const};
+            if (status.kind === "live") return known = status.owner;
+            await new Promise(next => setTimeout(next,40));
+        }
+        throw new TerminalError("owner-absent","The terminal owner did not start. See " + join(directory,"owner.log"));
+    }
+    async function call<K extends keyof OwnerReplies & keyof OwnerRequests>(method: K, params: OwnerRequests[K], start = false): Promise<OwnerReplies[K]> {
+        for (let attempt = 0;; attempt++) {
+            if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
+            let owner = await current();
+            if (!owner && start) owner = await (launching ??= launch().finally(() => { launching = undefined; }));
+            if (!owner) throw new TerminalError("owner-absent","No terminal is open.");
+            const wait = (params as {wait?:number}).wait ?? 0;
+            try { return await exchange(owner,method,params,wait + 15000,closed.signal) as OwnerReplies[K]; }
+            catch (error) {
+                if (closed.signal.aborted) throw new TerminalError("closing","The server is closing.");
+                // Never connected, so nothing ran. Look for the owner again once.
+                if (!(error instanceof TerminalError) || error.code !== "undelivered") throw error;
+                known = undefined;
+                if (attempt > 0) throw error;
+            }
+        }
+    }
+    /** What an owner that is gone left behind. Reading it starts nothing. */
+    const leftovers = (project: string): SessionRecord[] => readJournal(directory).filter(r => r.project === project)
+        .map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone"));
+    return {call, leftovers, current, close: () => closed.abort()};
+}
+export type OwnerClient = ReturnType<typeof ownerClient>;

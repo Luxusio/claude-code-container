@@ -30,3 +30,7 @@ Run `npm run typecheck:architecture` and the architecture tests, including
 `core-boundary.test.ts` and `module-graph.test.ts`. They cover inward dependencies,
 cross-feature entry points and cycles, including type edges. Run `npm run build`
 before integration tests that load emitted modules.
+
+## Extension migration
+
+See the [platform design](DESIGN__extension-platform.md), [dashboard and Git interactions](DESIGN__dashboard-git.md), and [migration plan](ROADMAP__extension-platform.md). These describe proposed changes. The current layer rules above still apply.

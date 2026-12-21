@@ -63,9 +63,10 @@ describe("actual tool registry compatibility facade", () => {
         await withRegistry((registry, catalog) => {
             const added = createDefaultToolCatalog()[1];
             added.name = "custom";
+            added.installCommand = "npm install -g fixture-cli";
             catalog.push(added);
             expect(registry.getToolByName("custom")).toBe(added);
-            expect(registry.getNpmTools().at(-1)).toEqual({ cmd: "custom", pkg: "@google/gemini-cli" });
+            expect(registry.getNpmTools().at(-1)).toEqual({ cmd: "custom", pkg: "fixture-cli" });
             expect(registry.getAllCredentialMounts().at(-1)).toBe(added.credentialMounts[0]);
             const duplicate = createDefaultToolCatalog()[1];
             duplicate.name = "custom";
@@ -109,7 +110,7 @@ describe("actual tool registry compatibility facade", () => {
             expect(again).not.toBe(npm);
             for (let index = 0; index < npm.length; index++) expect(again[index]).not.toBe(npm[index]);
             npm[0].pkg = "only projection";
-            expect(registry.getNpmTools()[0].pkg).toBe("@google/gemini-cli");
+            expect(registry.getNpmTools()[0].pkg).toBe("@openai/codex");
             catalog[1].name = "new-name";
             catalog[1].binary = "different-binary";
             catalog[1].installCommand = "npm install -g npm install -g custom";

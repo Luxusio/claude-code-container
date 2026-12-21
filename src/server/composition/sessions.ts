@@ -1,0 +1,140 @@
+import { randomUUID } from "node:crypto";
+import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
+import { nativeArguments } from "../../agent/adapters/native.js";
+import type { Coordinator } from "../../agent/adapters/server.js";
+import { isProvider, type Provider } from "../../agent/domain/session.js";
+import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
+import type { PreparedDocker } from "../../execution/adapters/docker.js";
+import type { Projects } from "../../project/application/projects.js";
+import { ProjectError } from "../../project/domain/registry.js";
+import type { OwnerClient, OwnerReplies } from "../../terminal/adapters/owner-client.js";
+import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
+import { TerminalError } from "../../terminal/domain/session.js";
+import type { Command } from "../../terminal/ports/host.js";
+import { claimContainer, executable, preparedContainer } from "../adapters/environments.js";
+import { ServerError } from "../adapters/errors.js";
+
+export interface StartSession {
+    project: string;
+    checkout?: string;
+    folder?: string;
+    environment: "local" | "docker";
+    runtime: "shell" | Provider;
+    profile?: string;
+    parent?: string;
+    client: string;
+    cols: number;
+    rows: number;
+    requestId: string;
+}
+export interface HostedProject { coordinator: Coordinator; port: number; watch(id: string): void }
+export interface SessionPorts {
+    projects: Projects;
+    owner: OwnerClient;
+    entry: string;
+    /** Coordinator of a project, or undefined if an earlier CCC version still serves it. */
+    hosted(project: string): HostedProject | undefined;
+    container?: (root: string, cwd: string, profile?: string) => PreparedDocker;
+    claim?: typeof claimContainer;
+}
+const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+
+export function profileId(value = process.env.CCC_PROFILE || "default") {
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(value)) throw new ServerError("invalid","Select an existing profile.");
+    return value;
+}
+
+/** Turns the choice of environment and runtime into one command. Decides nothing about accounts. */
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; entry: string}): Command {
+    const {environment,provider,cwd,profile,port,key,task,entry} = request;
+    const env = terminalEnvironment(cwd);
+    const mode = task === undefined ? "pty" as const : "pipe" as const;
+    if (environment === "local") {
+        // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
+        if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
+        const url = hostUrl(port);
+        const [name,...args] = nativeArguments(provider,url,task);
+        return {file:executable(name,env),args,cwd,mode,env:{...env,...agentIdentity(key,url)}};
+    }
+    if (profile === "default") delete env.CCC_PROFILE; else env.CCC_PROFILE = profile;
+    const command = containerAgent(entry,provider,port,key,task);
+    return {...command,cwd,mode,env:{...env,...command.env}};
+}
+
+export function createSessions(ports: SessionPorts) {
+    const {projects,owner} = ports;
+    const pending = new Map<string,Promise<OwnerReplies["start"]>>();
+
+    async function terminals(project: string) {
+        try { return (await owner.call("list",{project})).sessions; }
+        catch (error) {
+            if (!(error instanceof TerminalError) || error.code !== "owner-absent") throw error;
+            return owner.leftovers(project).map(({cleanup:_cleanup,started:_started,...s}) => ({...s,exited:s.state !== "running"}));
+        }
+    }
+    async function list(project: string) {
+        if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
+        const hosted = await terminals(project);
+        const agents = ports.hosted(project)?.coordinator.registry.list() ?? [];
+        const links = new Map(agents.map(a => [a.id,{phase:a.phase,peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
+        return {sessions:[
+            ...hosted.map(s => ({...s,source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
+            // Opened in the user's own terminal, or a finished job whose output is no longer kept.
+            ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,title:labels[a.provider],
+                refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
+                agent:links.get(a.id)})),
+        ]};
+    }
+    async function open(request: StartSession) {
+        const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
+        if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+        const profile = profileId(request.profile);
+        const {environment,runtime,parent,client,requestId} = request;
+        if (parent && !(await list(project.id)).sessions.some(s => s.id === parent)) throw new ServerError("invalid","The parent session is not in this project.");
+        const refs = {checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime,...(parent ? {parent} : {})};
+        const start = (id: string, command: Command) => owner.call("start",{project:project.id,client,id,requestId,
+            size:{cols:request.cols,rows:request.rows},label:labels[runtime],refs,command},true);
+
+        if (!isProvider(runtime)) {
+            if (environment === "local") return start(randomUUID(),localShell(cwd));
+            const id = randomUUID(), named = profile === "default" ? undefined : profile;
+            const env = terminalEnvironment(checkout.path);
+            const session = await start(id,{...dockerTerminal((ports.container ?? preparedContainer)(checkout.path,cwd,named),id,env),cwd:checkout.path,mode:"pty"} as Command);
+            await (ports.claim ?? claimContainer)(checkout.path,named,session.pid);
+            return session;
+        }
+        const host = ports.hosted(project.id);
+        if (!host) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
+        const {id,key} = host.coordinator.open(runtime,parent);
+        try {
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry}));
+            host.watch(id);
+            return session;
+        } catch (error) {
+            // Without an answer the terminal may exist. Its key stays valid until its end is seen.
+            if (error instanceof TerminalError && error.code === "unconfirmed") host.watch(id);
+            else host.coordinator.close(id);
+            throw error;
+        }
+    }
+    return {
+        list,
+        /** Safe to repeat with the same request ID, also after a server change. */
+        async start(request: StartSession) {
+            const {client:_client,cols:_cols,rows:_rows,...choice} = request;
+            const same = pending.get(JSON.stringify(choice));
+            if (same) return same;
+            const task = (async () => {
+                const earlier = (await terminals(request.project)).find(s => s.requestId === request.requestId);
+                if (!earlier) return open(request);
+                const r = earlier.refs;
+                if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent
+                    || (request.checkout !== undefined && r.cwdRef !== request.checkout)) throw new TerminalError("conflict","This request ID already started a different session.");
+                return earlier;
+            })().finally(() => pending.delete(JSON.stringify(choice)));
+            pending.set(JSON.stringify(choice),task);
+            return task;
+        },
+    };
+}
+export type Sessions = ReturnType<typeof createSessions>;

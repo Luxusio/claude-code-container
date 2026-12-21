@@ -1,0 +1,28 @@
+import { z } from "zod";
+
+const text = z.string().min(1).max(4096);
+export const size = {cols:z.int().min(2).max(500),rows:z.int().min(2).max(250)};
+const lease = z.int().positive().optional();
+const target = {project:text,id:z.uuid()};
+const holder = {...target,client:z.uuid()};
+
+/** Requests a web server may send to the terminal owner. */
+export const requests = {
+    hello:z.strictObject({}),
+    list:z.strictObject({project:text}),
+    start:z.strictObject({
+        project:text, client:z.uuid(), size:z.strictObject(size), label:z.string().regex(/^[A-Za-z]{1,32}$/),
+        id:z.uuid().optional(), requestId:z.uuid().optional(),
+        refs:z.strictObject({checkouts:z.array(text).max(64), cwdRef:text, environment:text, profile:text, runtime:text, parent:z.uuid().optional()}),
+        command:z.strictObject({file:text, args:z.array(z.string()).max(4096), cwd:text, env:z.record(z.string(),z.string()), mode:z.enum(["pty","pipe"]),
+            cleanup:z.strictObject({file:text,args:z.array(z.string()).max(64)}).optional()}),
+    }),
+    read:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(20000).optional()}),
+    settled:z.strictObject({...target,wait:z.int().min(0).max(20000)}),
+    claim:z.strictObject(holder),
+    input:z.strictObject({...holder,data:z.string().min(1).max(16384),lease,sequence:z.int().positive().optional()}),
+    resize:z.strictObject({...holder,...size,lease}),
+    stop:z.strictObject({...holder,lease,settle:z.boolean().optional()}),
+    complete:z.strictObject({...target,completed:z.boolean()}),
+};
+export type OwnerRequests = { [K in keyof typeof requests]: z.input<typeof requests[K]> };

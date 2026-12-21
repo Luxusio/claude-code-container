@@ -74,7 +74,8 @@
     "prepublishOnly": "npm run build",
     "postinstall": "node scripts/install.js --postinstall",
     "build:packages": "node scripts/workspace-build.mjs build",
-    "assemble:packages": "node scripts/workspace-build.mjs assemble",
+    "build:web": "tsc -p web && node scripts/build-web.mjs",
+    "assemble:packages": "node scripts/workspace-build.mjs assemble && npm run build:web",
     "test:packages": "npm run test --workspace @ccc/hyper-v && npm run test --workspace @ccc/device-lab && npm run test --workspace @ccc/device-lab-mcp && node scripts/test-workspace-packages.mjs"
   },
   "engines": {
@@ -93,17 +94,27 @@
     "url": "git+https://github.com/Luxusio/claude-code-container.git"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
+    "@ccc/device-lab": "1.1.90",
+    "@ccc/environment-local": "1.1.90",
+    "@ccc/extension-sdk": "1.1.90",
+    "@ccc/hyper-v": "1.1.90",
+    "@ccc/runtime-shell": "1.1.90",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/theme-one-dark": "^6.1.3",
     "@types/node": "^22.0.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "codemirror": "^6.0.2",
+    "dockview-core": "^4.13.1",
     "esbuild-wasm": "^0.28.0",
     "eslint": "^9.0.0",
     "eslint-plugin-n": "^17.0.0",
     "tsx": "^4.21.0",
     "typescript": "^5.7.0",
     "typescript-eslint": "^8.56.1",
-    "vitest": "^4.1.2",
-    "@ccc/device-lab": "1.1.90",
-    "@ccc/hyper-v": "1.1.90"
+    "vitest": "^4.1.2"
   },
   "workspaces": [
     "packages/*",
@@ -117,5 +128,13 @@
     "#hyper-v/lifecycle": "./dist/packages/hyper-v/dist/lifecycle/index.js",
     "#hyper-v/*.js": "./dist/packages/hyper-v/dist/*.js",
     "#hyper-v/powershell/*": "./dist/packages/hyper-v/powershell/*"
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "^1.3.0",
+    "@modelcontextprotocol/sdk": "^1.31.0",
+    "zod": "^4.3.6"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.1.0"
   }
 }

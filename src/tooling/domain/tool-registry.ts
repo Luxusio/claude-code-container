@@ -71,16 +71,16 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
             installCommand: "curl -fsSL https://claude.ai/install.sh | bash",
         },
         {
-            name: "gemini",
-            displayName: "Gemini CLI",
-            binary: "gemini",
-            defaultFlags: ["--yolo"],
+            name: "agy",
+            displayName: "Antigravity CLI",
+            binary: "agy",
+            defaultFlags: [],
             credentialMounts: [
                 { hostDir: ".gemini", containerDir: "/home/ccc/.gemini" },
             ],
             needsNodeRuntime: false,
-            updateCommand: ["gemini", "update"],
-            installCommand: "npm install -g @google/gemini-cli",
+            updateCommand: ["agy", "update"],
+            installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/ccc/.local/bin",
         },
         {
             name: "codex",

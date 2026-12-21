@@ -21,6 +21,12 @@ ownership. Do not infer intent by globally reversing mixed image/text priority.
 Use synthetic data in an owned device-lab fixture; report Linux component,
 native Mac, native Windows and actual CLI TUI evidence separately.
 
+If legacy bind coverage is incomplete and no authenticated shared bridge
+is available, a local exec can start a private loopback clipboard child.
+The endpoint and token travel by parent IPC and authenticated health checks
+verify the child before use. It exits when the parent disconnects. This
+path leaves the shared port records and their historical binds untouched.
+
 Known current policies publish `clipboard.<12hex>.port` beside the legacy
 `clipboard.port`, with an independent `clipboard.<12hex>.starting` slot.
 Authenticated matching health and exact publication identity qualify reuse.

@@ -2,13 +2,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { remoteContainerStartScript } from "../remote.js";
 import { MISE_VOLUME_NAME } from "../utils.js";
 import { IDENTITY_CONTRACT_VERSION } from "../container-identity.js";
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function execute(overrides: NodeJS.ProcessEnv = {}) {
     const root = mkdtempSync(join(tmpdir(), "ccc-remote-cache-"));
@@ -18,7 +18,7 @@ function execute(overrides: NodeJS.ProcessEnv = {}) {
     writeFileSync(join(root, "docker"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALL_LOG"
 case "$1 $2" in
-  'inspect --format') if [ -n "$EXISTING" ]; then printf '%s\\n' "$EXISTING"; else exit 1; fi;;
+  'inspect --format') case "$3" in *Mounts*) [ "$FAIL_MOUNTS" != 1 ] || exit 1; printf '%s\\n' "$MOUNTS"; exit 0;; esac; if [ -n "$EXISTING" ]; then printf '%s\\n' "$EXISTING"; else exit 1; fi;;
   'start '*) exit 0;;
   'image inspect') [ "$FAIL_IMAGE" != 1 ] || exit 1; printf '%s\\n' "$IMAGE_ID";;
   'run --rm') [ "$FAIL_PROBE" != 1 ] || exit 1; printf '%s\\n' "$REMOTE_IDS";;
@@ -34,6 +34,21 @@ esac
 }
 
 describe.runIf(process.platform !== "win32")("remote image identity cache", () => {
+    it.each([undefined, "0", "true", "1"])("maps the daemon socket only on explicit opt-in (%s)", opt => {
+        vi.stubEnv("CCC_DOCKER_SOCKET", opt);
+        const result = execute();
+        expect(result.status, result.stderr).toBe(0);
+        const creation = result.calls.find(line => line.startsWith("run -d"))!;
+        expect(creation.includes("-v /var/run/docker.sock:/var/run/docker.sock")).toBe(opt === "1");
+    });
+    it.each([{ MOUNTS: "/home/ccc\n/var/run/docker.sock\n/project" }, { MOUNTS: "/run/docker.sock" }, { FAIL_MOUNTS: "1" }])(
+        "preserves legacy containers without starting them when daemon isolation is unproven (%j)", mounts => {
+            vi.stubEnv("CCC_DOCKER_SOCKET", undefined);
+            const result = execute({ EXISTING: "abcdef0123456789", ...mounts });
+            expect(result.status).not.toBe(0);
+            expect(result.calls.some(line => /^(start|run|rm) /.test(line))).toBe(false);
+        },
+    );
     it("uses the pinned remote image's identity and preserves remote profile paths", () => {
         const result = execute();
         expect(result.status, result.stderr).toBe(0);
@@ -44,10 +59,11 @@ describe.runIf(process.platform !== "win32")("remote image identity cache", () =
         expect(result.calls.find(line => line.startsWith("run --rm"))).toContain(`--network none --entrypoint /bin/sh sha256:${"a".repeat(64)}`);
     });
     it("keeps an existing container without probing or changing its mounted cache", () => {
+        vi.stubEnv("CCC_DOCKER_SOCKET", undefined);
         const result = execute({ EXISTING: "abcdef0123456789", FAIL_IMAGE: "1" });
         expect(result.status, result.stderr).toBe(0);
-        expect(result.calls).toHaveLength(2);
-        expect(result.calls[1]).toBe("start abcdef0123456789");
+        expect(result.calls).toHaveLength(3);
+        expect(result.calls[2]).toBe("start abcdef0123456789");
     });
     it.each([
         { FAIL_IMAGE: "1" }, { FAIL_PROBE: "1" }, { IMAGE_ID: "ccc:latest" },

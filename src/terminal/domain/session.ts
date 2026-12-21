@@ -1,0 +1,50 @@
+// "lost": the owner died and the process is gone. "unknown": it may still run,
+// but nobody holds its terminal. Neither state is ever restarted implicitly.
+export type TerminalState = "running" | "exited" | "lost" | "unknown";
+
+export interface SessionReferences {
+    checkouts: string[];
+    cwdRef: string;
+    environment: string;
+    profile: string;
+    runtime: string;
+    parent?: string;
+}
+
+/** Everything the owner persists. No environment, argv, input or output. */
+export interface SessionRecord {
+    id: string;
+    project: string;
+    title: string;
+    mode: "pty" | "pipe";
+    refs: SessionReferences;
+    cwd: string;
+    cols: number;
+    rows: number;
+    pid: number;
+    started?: string;
+    createdAt: number;
+    state: TerminalState;
+    exitCode?: number;
+    completed: boolean;
+    /** Lets a repeated start find its session, even after the session was lost. */
+    requestId?: string;
+    cleanup?: { file: string; args: string[] };
+}
+
+export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "input-order" | "exited"
+    | "limit" | "conflict" | "closing" | "owner-absent" | "owner-unresponsive" | "undelivered" | "unconfirmed" | "invalid";
+
+export class TerminalError extends Error {
+    constructor(readonly code: TerminalErrorCode, message: string) {
+        super(message);
+        this.name = "TerminalError";
+    }
+}
+
+/** State of a journaled session once the owner that wrote it is gone. */
+export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable"): SessionRecord {
+    if (record.state === "exited" || record.state === "lost") return record;
+    // Losing a container client says nothing about the process inside.
+    return {...record, state: survivor === "gone" && !record.cleanup ? "lost" : "unknown"};
+}

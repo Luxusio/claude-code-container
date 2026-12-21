@@ -16,7 +16,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
         bind(opts.fullPath, opts.projectMountPath);
         for (const mount of opts.credentialMounts) bind(mount.hostPath, mount.containerPath);
         for (const mount of opts.gitIdentityMounts ?? []) bind(mount.hostPath, mount.containerPath, true);
-        bind(opts.claudeJsonFile, "/home/ccc/.claude.json");
+        if (opts.claudeJsonFile !== null) bind(opts.claudeJsonFile, "/home/ccc/.claude.json");
         if (opts.deviceLabStateHostDir) {
             bind(opts.deviceLabStateHostDir, "/home/ccc/.ccc/devices", true);
             tmpfs("/home/ccc/.ccc/devices/owners");
@@ -32,7 +32,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
         bind(opts.miseVolumeName, "/home/ccc/.local/share/mise");
         bind(opts.codexPackagesVolumeName ?? ports.readCodexPackagesVolumeName(), ports.readCodexPackagesContainerDir());
         if (opts.labRunner?.status === "ready") bind(opts.labRunner.stateVolumeName, opts.labRunner.stateContainerDir);
-        operations.push({ kind: "socket" });
+        if (opts.managerSocket) operations.push({ kind: "socket" });
         operations.push({ kind: "execution", workdir: opts.projectMountPath, pidsLimit: opts.pidsLimit });
         operations.push({ kind: "runtime-extras" });
         if (opts.hostSshDir) {

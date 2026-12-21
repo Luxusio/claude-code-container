@@ -1,0 +1,110 @@
+// The process that owns every PTY of one OS user. Web servers come and go around it.
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, renameSync, rmSync } from "node:fs";
+import type { Server } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
+import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
+import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
+import { recovered, type SessionRecord } from "../domain/session.js";
+import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
+import { ownerStatus } from "../adapters/owner-client.js";
+import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
+import { journalFile, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
+    removeStaleSockets, withdrawDescriptor, writeJournal } from "../adapters/state.js";
+
+const emptyMs = 5000;           // nothing to keep
+const finishedMs = 30 * 60000;  // only ended sessions, kept for reading
+const watchMs = 1000;
+
+function earlier(directory: string): SessionRecord[] {
+    try {
+        return readJournal(directory).map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone"));
+    } catch (error) {
+        // Never overwrite evidence of sessions that may still run.
+        console.error("Session journal set aside: " + (error as Error).message);
+        renameSync(journalFile(directory),journalFile(directory) + "." + Date.now() + ".unreadable");
+        return [];
+    }
+}
+
+async function main() {
+    process.umask(0o077);
+    const directory = ownerDirectory();
+    preparePrivateDirectory(directory);
+    const id = randomUUID(), key = randomBytes(32).toString("hex");
+    let sessions: TerminalSessions | undefined;
+    let server: Server | undefined;
+    let lastUse = Date.now();
+    let stopping = false;
+
+    const journal = () => {
+        if (!sessions) return;
+        try { writeJournal(directory,id,sessions.records()); }
+        catch (error) { console.error("Session journal not saved: " + (error as Error).message); }
+    };
+    async function listen(manager: TerminalSessions) {
+        const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); }));
+        const socket = process.platform === "win32" ? "\\\\.\\pipe\\ccc-pty-" + randomUUID() : join(directory,randomBytes(3).toString("hex") + ".s");
+        if (process.platform !== "win32" && Buffer.byteLength(socket) > 103) throw new Error("The home folder path is too long for a local socket.");
+        next.listen(socket);
+        await once(next,"listening");
+        const identity = readDeviceRuntimeProcessIdentity(process.pid);
+        if (!identity) throw new Error("Unable to identify the terminal owner process.");
+        publishDescriptor(directory,{version:1,id,key,socket,identity});
+        server?.close();
+        server = next;
+    }
+
+    const won = await withSharedMutationLockAsync(lockFile(directory),async () => {
+        if ((await ownerStatus(directory)).kind !== "absent") return false;
+        removeStaleSockets(directory);
+        const host = await nativeTerminalHost(journal);
+        sessions = terminalSessions(host,earlier(directory));
+        await listen(sessions);
+        return true;
+    },{waitMs:15000});
+    if (!won) process.exit(0);
+    const manager = sessions!;
+
+    async function shutdown() {
+        if (stopping) return;
+        stopping = true;
+        withdrawDescriptor(directory,id);
+        server?.close();
+        await manager.dispose();
+        if (existsSync(directory)) {
+            // Nothing left to report, so leave no state either.
+            if (manager.size()) journal();
+            else rmSync(journalFile(directory),{force:true});
+        }
+        process.exit(0);
+    }
+    for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,() => void shutdown());
+    process.on("SIGHUP",() => { /* The terminal that started the server closed. */ });
+    // One faulty request must not take down every shell of the user.
+    process.on("uncaughtException",error => console.error("Unexpected: " + error.message));
+    process.on("unhandledRejection",error => console.error("Unexpected: " + String((error as Error)?.message ?? error)));
+
+    let checking = false;
+    setInterval(() => {
+        const idle = Date.now() - lastUse;
+        if (!manager.busy() && idle > (manager.size() ? finishedMs : emptyMs)) return void shutdown();
+        if (checking || stopping) return;
+        checking = true;
+        void (async () => {
+            // run/ is documented as disposable. Become reachable again if it was removed.
+            if (!existsSync(homedir())) return shutdown();
+            if (!existsSync(directory) || !readDescriptor(directory)) {
+                preparePrivateDirectory(directory);
+                await withSharedMutationLockAsync(lockFile(directory),async () => {
+                    if (!readDescriptor(directory)) { await listen(manager); journal(); }
+                },{waitMs:5000});
+            }
+        })().catch(error => console.error("State check: " + (error as Error).message)).finally(() => { checking = false; });
+    },watchMs);
+}
+
+main().catch(error => { console.error("Terminal owner: " + (error as Error).message); process.exit(1); });

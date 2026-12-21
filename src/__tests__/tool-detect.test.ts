@@ -60,8 +60,8 @@ describe("tool-detect.ts", () => {
 
         it("returns defaultTool value when present in config", () => {
             mockExistsSync.mockReturnValue(true);
-            mockReadFileSync.mockReturnValue(JSON.stringify({ defaultTool: "gemini" }));
-            expect(getDefaultToolPreference()).toBe("gemini");
+            mockReadFileSync.mockReturnValue(JSON.stringify({ defaultTool: "agy" }));
+            expect(getDefaultToolPreference()).toBe("agy");
         });
 
         it("reads from the correct config file path", () => {
@@ -90,19 +90,19 @@ describe("tool-detect.ts", () => {
         it("creates the config dir and writes config atomically when none exists", () => {
             mockExistsSync.mockReturnValue(false);
 
-            setDefaultToolPreference("gemini");
+            setDefaultToolPreference("agy");
 
             expect(mockMkdirSync).toHaveBeenCalledWith(DATA_DIR, { recursive: true, mode: 0o700 });
-            expect(writtenConfig()).toEqual({ defaultTool: "gemini" });
+            expect(writtenConfig()).toEqual({ defaultTool: "agy" });
         });
 
         it("preserves existing config keys, including remote configs", () => {
             mockExistsSync.mockReturnValue(true);
             mockReadFileSync.mockReturnValue(JSON.stringify({ someOtherKey: "value", remote: { abc: { host: "h" } }, defaultTool: "claude" }));
 
-            setDefaultToolPreference("gemini");
+            setDefaultToolPreference("agy");
 
-            expect(writtenConfig()).toEqual({ someOtherKey: "value", remote: { abc: { host: "h" } }, defaultTool: "gemini" });
+            expect(writtenConfig()).toEqual({ someOtherKey: "value", remote: { abc: { host: "h" } }, defaultTool: "agy" });
         });
 
         it("refuses to overwrite an unparseable config", () => {
@@ -125,8 +125,8 @@ describe("tool-detect.ts", () => {
         it("returns tool specified by CCC_TOOL env var (Layer 1)", () => {
             mockExistsSync.mockReturnValue(true);
             mockReadFileSync.mockReturnValue(JSON.stringify({ defaultTool: "codex" }));
-            const tool = resolveTool({ CCC_TOOL: "gemini" });
-            expect(tool.name).toBe("gemini");
+            const tool = resolveTool({ CCC_TOOL: "agy" });
+            expect(tool.name).toBe("agy");
         });
 
         it("CCC_TOOL env var takes precedence over saved preference", () => {
@@ -151,9 +151,9 @@ describe("tool-detect.ts", () => {
 
         it("falls back to saved preference when CCC_TOOL is empty string", () => {
             mockExistsSync.mockReturnValue(true);
-            mockReadFileSync.mockReturnValue(JSON.stringify({ defaultTool: "gemini" }));
+            mockReadFileSync.mockReturnValue(JSON.stringify({ defaultTool: "agy" }));
             const tool = resolveTool({ CCC_TOOL: "" });
-            expect(tool.name).toBe("gemini");
+            expect(tool.name).toBe("agy");
         });
 
         it("falls back to claude when saved preference is unknown tool name", () => {

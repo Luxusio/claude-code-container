@@ -1,0 +1,153 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { coordinator } from "../agent/adapters/server.js";
+import { envelope } from "../agent/adapters/rpc.js";
+import { nativeArguments, finalText } from "../agent/adapters/native.js";
+
+let host: ReturnType<typeof coordinator>;
+let url: string;
+const cancel = vi.fn();
+const jobs: { key: string; finish: (ok:boolean,result:string) => void }[] = [];
+beforeEach(async () => {
+    jobs.length = 0;
+    cancel.mockClear();
+    host = coordinator((key, _provider, _text, finish) => { jobs.push({key,finish}); return cancel; }, 100);
+    host.server.listen(0, "127.0.0.1");
+    await once(host.server, "listening");
+    url = "http://127.0.0.1:" + (host.server.address() as {port:number}).port;
+});
+afterEach(() => host.shutdown());
+
+function post(path: string, data: object, key = host.admin) {
+    return fetch(url + "/" + path, {method: "POST", headers: {
+        Authorization: "Bearer " + key, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+    },body: JSON.stringify(data)});
+}
+async function open() { return await (await post("open", {provider: "claude"})).json() as {id:string;key:string}; }
+async function tool(key:string,name:string,args:object) {
+    const res = await post("mcp",{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},key);
+    const payload = await res.json() as {result:{content:{text:string}[];isError?:boolean}};
+    if (payload.result.isError) throw new Error("rejected");
+    return JSON.parse(payload.result.content[0].text);
+}
+
+it("queues Korean text, signals the terminal and consumes once via the real prompt hook", async () => {
+    const a = await open();
+    const response = await post("notify",{},a.key);
+    const reader = response.body!.getReader();
+    await reader.read();
+    expect(Buffer.from((await reader.read()).value!).toString()).toContain(": keepalive");
+    const params = {message:envelope(a.id,"한글 입력 중 👋\n$(echo injected)")};
+    expect((await post("a2a",{id:"1",jsonrpc:"2.0",method:"SendMessage",params})).ok).toBe(true);
+    let frames = "";
+    while (!frames.includes("data: inbox")) {
+        const next = await reader.read();
+        if (next.done) throw new Error("SSE ended before delivery");
+        frames += Buffer.from(next.value).toString();
+    }
+    await reader.cancel();
+    expect(await (await post("preview",{id:a.id})).json()).toMatchObject([{from:"operator"}]);
+    expect(await (await post("list",{})).json()).toMatchObject([{queued:1,retrieved:0}]);
+    const args = nativeArguments("claude",url);
+    const command = JSON.parse(args[args.indexOf("--settings")+1]).hooks.UserPromptSubmit[0].hooks[0].command;
+    const run = () => promisify(execFile)("/bin/sh",["-c",command],{env:{PATH:process.env.PATH,CCC_AGENT_URL:url,CCC_AGENT_KEY:a.key}});
+    const message = JSON.parse((await run()).stdout).hookSpecificOutput.additionalContext;
+    expect(message).toContain("한글 입력 중 👋");
+    expect(message).toContain("$(echo injected)");
+    expect((await run()).stdout).toBe("");
+    expect(await (await post("list",{})).json()).toMatchObject([{retrieved:1,queued:0}]);
+});
+
+it("accepts a caller-bound MCP spawn, feedback and result, with no sibling or admin access", async () => {
+    const a = await open(), b = await open();
+    const child = await tool(a.key,"spawn_agent",{provider:"codex",task:"review"});
+    expect((await post("list",{},a.key)).status).toBe(403);
+    expect((await post("mcp",{},"invalid")).status).toBe(403);
+    await expect(tool(b.key,"cancel_agent",child)).rejects.toThrow();
+    await expect(tool(b.key,"send_agent_message",{...child,message:"no"})).rejects.toThrow();
+    await tool(jobs[0].key,"send_agent_message",{id:a.id,message:"확인 요청"});
+    expect(await tool(a.key,"read_agent_inbox",{})).toMatchObject([{from:child.id,text:"확인 요청"}]);
+    jobs[0].finish(true,"verified");
+    expect(await tool(a.key,"get_agent_result",child)).toMatchObject({result:"verified",phase:"completed"});
+    await expect(tool(b.key,"get_agent_result",child)).rejects.toThrow();
+    expect((await post("inbox",{},jobs[0].key)).status).toBe(403);
+    expect(await (await post("list",{})).json()).toContainEqual(expect.objectContaining({id:child.id,parent:a.id}));
+});
+
+it("bounds active jobs and keeps cancellation pending until process exit", async () => {
+    const task = {provider:"claude",text:"test"};
+    const first = await (await post("spawn",task)).json() as {id:string};
+    await post("spawn",task); await post("spawn",task);
+    expect((await post("spawn",task)).status).toBe(400);
+    await post("cancel",first);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await (await post("result",first)).json()).toMatchObject({phase:"cancelling"});
+    jobs[0].finish(false,"interrupted");
+    expect(await (await post("result",first)).json()).toMatchObject({phase:"cancelled"});
+    expect((await post("spawn",task)).ok).toBe(true);
+});
+
+it("extracts final provider output without treating CLI chatter as a result", () => {
+    expect(finalText("claude",'noise\n{"type":"result","result":"ok"}')).toBe("ok");
+    expect(finalText("codex",'{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}')).toBe("ok");
+    expect(finalText("antigravity",'{"response":"ok"}')).toBe("ok");
+    expect(finalText("codex","initialized")).toBeUndefined();
+});
+
+it("limits two-way messaging to operator-linked terminals and revokes on unlink and close", async () => {
+    const a = await open(), b = await open(), c = await open();
+    const pair = {id:a.id,peer:b.id};
+    const send = (from:typeof a, to:typeof b) => tool(from.key,"send_agent_message",{id:to.id,message:"한글"});
+    await expect(send(a,b)).rejects.toThrow();
+    expect((await post("link",pair,a.key)).status).toBe(403);
+    expect((await post("link",pair)).ok).toBe(true);
+    await send(a,b); await send(b,a);
+    expect(await tool(b.key,"read_agent_inbox",{})).toMatchObject([{from:a.id,text:"한글"}]);
+    expect(await tool(a.key,"read_agent_inbox",{})).toMatchObject([{from:b.id,text:"한글"}]);
+    await expect(send(c,b)).rejects.toThrow();
+    await expect(tool(a.key,"get_agent_result",{id:b.id})).rejects.toThrow();
+    await post("unlink",pair);
+    await expect(send(b,a)).rejects.toThrow();
+    await post("link",pair);
+    await post("close",{key:a.key});
+    await expect(send(b,a)).rejects.toThrow();
+});
+
+it("pins trust to the constant Codex submission hook without a global override", () => {
+    const args = nativeArguments("codex","http://localhost:9876");
+    expect(args.join(" ")).not.toContain("bypass-hook-trust");
+    expect(args.find(a => a.startsWith("hooks.state="))).toMatch(/^hooks.state=\{"\/<session-flags>\/config.toml:user_prompt_submit:0:0"=\{trusted_hash="sha256:[a-f0-9]{64}"\}\}$/);
+});
+
+it("keeps operator requests separate and sends a single reply to the requesting session", async () => {
+    const a = await open(), b = await open();
+    const message = {kind:"input",text:"어느 브랜치인가요?"};
+    const request = await tool(a.key, "notify_operator", message);
+    expect(await tool(a.key, "notify_operator", message)).toEqual(request);
+    expect((await post("notifications",{},b.key)).status).toBe(403);
+    expect((await post("respond",request,a.key)).status).toBe(403);
+    expect(await tool(a.key,"read_agent_inbox",{})).toEqual([]);
+    expect(await (await post("notifications",{})).json()).toMatchObject([{...message,session:a.id,status:"new"}]);
+    const results = await Promise.all([1,2].map(() => post("respond",{...request,reply:"main"})));
+    expect(results.map(r=>r.status).sort()).toEqual([200,400]);
+    expect(await tool(b.key,"read_agent_inbox",{})).toEqual([]);
+    expect(await tool(a.key,"read_agent_inbox",{})).toEqual([{id:expect.any(String),from:"operator",text:"main"}]);
+    expect(await (await post("notifications",{})).json()).toMatchObject([{status:"queued"}]);
+});
+
+it("expires pending requests on close and reports job outcomes without copying result text", async () => {
+    const a = await open();
+    const question = await tool(a.key,"notify_operator",{kind:"conflict",text:"충돌"});
+    await post("close",{key:a.key});
+    expect((await post("respond",{...question,reply:"late"})).ok).toBe(false);
+    for (const ok of [false,true]) {
+        await post("spawn",{provider:"codex",text:"test"});
+        jobs.at(-1)!.finish(ok,"private result");
+    }
+    const rows = await (await post("notifications",{})).json();
+    expect(rows).toMatchObject([{kind:"completed"},{kind:"failed"},{status:"closed"}]);
+    expect(JSON.stringify(rows)).not.toContain("private result");
+    expect(await (await post("respond",{id:rows[0].id})).json()).toEqual({status:"read"});
+});

@@ -32,7 +32,7 @@ describe("semantic launch plan", () => {
             { kind: "bind", source: "/claude.json", destination: "/home/ccc/.claude.json" },
         ]);
         expect(plan.operations).toContainEqual({ kind: "execution", workdir: "/guest", pidsLimit: "300" });
-        expect(plan.operations).toContainEqual({ kind: "socket" });
+        expect(plan.operations).not.toContainEqual({ kind: "socket" });
         expect(plan.operations).toContainEqual({ kind: "ssh-command" });
     });
     it("propagates worktree protection and writable index overlays", () => {
@@ -85,4 +85,11 @@ describe("semantic launch plan", () => {
         expect(unsupported.some(op => op.kind === "device" || op.kind === "group" || (op.kind === "bind" && op.source === "labs"))).toBe(false);
         expect(unsupported).toContainEqual({ kind: "env", key: "CCC_LAB_RUNNER_UNSUPPORTED_REASON", value: "unavailable" });
     });
+});
+
+it("omits all profile binds for Mac launch plans", () => {
+    const { app, options } = fixture();
+    const plan = app.buildPlan({ ...options, credentialMounts: [], claudeJsonFile: null });
+    expect(plan.operations.filter(op => op.kind === "bind").map(op => op.destination))
+        .not.toContain("/home/ccc/.claude.json");
 });

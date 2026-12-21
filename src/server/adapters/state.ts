@@ -1,0 +1,112 @@
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { inspectDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
+import { endpoint } from "../../agent/adapters/endpoint.js";
+import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { runDir } from "../../home-layout.js";
+import { ServerError } from "./errors.js";
+
+export const serverDirectory = () => join(runDir(),"server");
+export const agentsDirectory = () => join(runDir(),"agents");
+const file = () => join(serverDirectory(),"server.json");
+export const serverLock = () => join(serverDirectory(),"server.lock");
+/** File name earlier versions already use for the coordinator of a folder. */
+export const coordinatorFile = (path: string) => join(agentsDirectory(),createHash("sha256").update(path).digest("hex").slice(0,24) + ".json");
+const savedFile = (project: string) => join(serverDirectory(),"coordinator-" + project + ".json");
+
+const descriptor = z.object({version:z.literal(1),id:z.uuid(),port:z.int().min(1).max(65535),key:z.string().regex(/^[a-f0-9]{64}$/),
+    url:z.string().regex(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}$/),release:z.string(),
+    identity:z.object({pid:z.int().positive(),startToken:z.string(),commandHash:z.string()})});
+export type ServerDescriptor = z.infer<typeof descriptor>;
+
+function readPrivate(path: string): unknown {
+    let stat;
+    try { stat = lstatSync(path); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+    if (!stat.isFile() || stat.size > 4 * 1024 * 1024 || (stat.mode & 0o077) && process.platform !== "win32" || (process.getuid && stat.uid !== process.getuid()))
+        throw new Error("Unsafe server state file: " + path);
+    return JSON.parse(readFileSync(path,"utf8"));
+}
+
+async function control(target: Pick<ServerDescriptor,"port" | "key">, action: string, params: object) {
+    const response = await fetch("http://127.0.0.1:" + target.port + "/control",{method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+        headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json"},body:JSON.stringify({action,...params})});
+    const value = await response.json() as {id?: string; message?: string};
+    if (!response.ok) throw new ServerError("invalid",value.message ?? "The running server refused this folder.");
+    return value;
+}
+
+/** The server of this user, if one runs. A silent but living server is never replaced. */
+export async function runningServer(): Promise<ServerDescriptor | undefined> {
+    let value: ServerDescriptor;
+    try {
+        const content = readPrivate(file());
+        if (content === undefined) return undefined;
+        value = descriptor.parse(content);
+    } catch (error) {
+        if (error instanceof z.ZodError || error instanceof SyntaxError) return undefined; // written by an interrupted or different version
+        throw error;
+    }
+    try { if ((await control(value,"hello",{})).id === value.id) return value; }
+    catch { /* Decide from the process below. */ }
+    const {status} = inspectDeviceRuntimeProcessIdentity(value.identity,value.identity.pid);
+    if (status === "exited" || status === "mismatch") return undefined;
+    throw new ServerError("not-responding","The CCC server (PID " + value.identity.pid + ") is not responding. Stop it and try again. Its terminals keep running.");
+}
+export const openFolder = (server: ServerDescriptor, path: string) => control(server,"open",{path});
+
+export function publishServer(value: Omit<ServerDescriptor,"version" | "identity">) {
+    const identity = readDeviceRuntimeProcessIdentity(process.pid);
+    if (!identity) throw new Error("Unable to identify the server process.");
+    writeJsonFileAtomically(file(),descriptor.parse({version:1,identity,...value}));
+}
+export function withdrawServer(id: string) {
+    try { if ((readPrivate(file()) as {id?: string} | undefined)?.id === id) rmSync(file()); }
+    catch { /* Not ours, or already gone. */ }
+}
+
+/** Relations and key hashes of a project. A damaged file only costs messaging, never a process. */
+export function readCoordinator(project: string): SavedCoordinator | undefined {
+    try {
+        const value = readPrivate(savedFile(project));
+        return value === undefined ? undefined : parseCoordinator(value);
+    } catch (error) {
+        console.error("Agent links of one project could not be restored: " + (error as Error).message.split("\n")[0]);
+        return undefined;
+    }
+}
+export const saveCoordinator = (project: string, value: SavedCoordinator) => writeJsonFileAtomically(savedFile(project),value);
+
+type Published = ReturnType<typeof endpoint>;
+/** A coordinator of an earlier version may still serve this folder. PIDs alone cannot tell. */
+async function inUse(owner: Published) {
+    try { process.kill(owner.pid,0); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
+    try {
+        const response = await fetch("http://127.0.0.1:" + owner.port + "/list",{method:"POST",redirect:"error",signal:AbortSignal.timeout(2500),
+            headers:{Authorization:"Bearer " + owner.admin,"Content-Type":"application/json"},body:"{}"});
+        return response.ok;
+    } catch (error) { return (error as Error).name === "TimeoutError"; }
+}
+export async function folderIsServed(path: string) {
+    let owner: Published;
+    try { owner = endpoint(coordinatorFile(path)); }
+    catch { return false; } // none, or damaged beyond use by any client
+    return inUse(owner);
+}
+/** Replaces only the descriptor that was found unused. */
+export function publishCoordinator(path: string, value: {port: number; admin: string}) {
+    const target = coordinatorFile(path);
+    withSharedMutationLock(target + ".lock",() => {
+        if (existsSync(target)) unlinkSync(target);
+        writeFileSync(target,JSON.stringify({...value,pid:process.pid,project:path}),{flag:"wx",mode:0o600});
+    });
+}
+export function withdrawCoordinator(path: string, admin: string) {
+    const target = coordinatorFile(path);
+    try { withSharedMutationLock(target + ".lock",() => { if (endpoint(target).admin === admin) unlinkSync(target); }); }
+    catch { /* Not ours, or already gone. */ }
+}

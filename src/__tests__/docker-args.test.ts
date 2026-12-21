@@ -111,15 +111,18 @@ describe("Docker daemon-side socket source", () => {
     it("uses the configured daemon path even when the path is absent on the client", () => {
         const source = "/ccc-absent-client/daemon/docker.sock";
         _setRuntimeInfoForTest({ runtime: "docker", dockerDesktop: false, remote: true, socketPath: source });
-        expect(extractVolumeMounts(buildDockerRunArgs(makeOpts()))).toContain(`${source}:/var/run/docker.sock`);
+        expect(extractVolumeMounts(buildDockerRunArgs({ ...makeOpts(), managerSocket: true }))).toContain(`${source}:/var/run/docker.sock`);
     });
     it("retains the Docker daemon default when no source is configured", () => {
         _setRuntimeInfoForTest({ runtime: "docker", socketPath: null });
-        expect(extractVolumeMounts(buildDockerRunArgs(makeOpts()))).toContain("/var/run/docker.sock:/var/run/docker.sock");
+        expect(extractVolumeMounts(buildDockerRunArgs({ ...makeOpts(), managerSocket: true }))).toContain("/var/run/docker.sock:/var/run/docker.sock");
     });
     it("retains Podman's existing fallback when its configured client socket is absent", () => {
         _setRuntimeInfoForTest({ runtime: "podman", socketPath: "/ccc-absent-client/podman.sock" });
-        expect(extractVolumeMounts(buildDockerRunArgs(makeOpts()))).toContain("/var/run/docker.sock:/var/run/docker.sock");
+        expect(extractVolumeMounts(buildDockerRunArgs({ ...makeOpts(), managerSocket: true }))).toContain("/var/run/docker.sock:/var/run/docker.sock");
+    });
+    it("omits the manager socket by default", () => {
+        expect(extractVolumeMounts(buildDockerRunArgs(makeOpts())).some(m => m.endsWith(":/var/run/docker.sock"))).toBe(false);
     });
 });
 
@@ -515,42 +518,42 @@ describe("buildDockerRunArgs — volume mounts", () => {
         expect(extractEnvVars(args).CCC_DEVICE_BROKER_AUTH_FILE).toBe("/run/ccc-device-broker-auth/owner.json");
     });
 
-    it("mounts docker socket", () => {
-        const args = buildDockerRunArgs(makeOpts());
+    it("mounts docker socket on explicit opt-in", () => {
+        const args = buildDockerRunArgs({ ...makeOpts(), managerSocket: true });
         const mounts = extractVolumeMounts(args);
         expect(mounts).toContain(
             "/var/run/docker.sock:/var/run/docker.sock",
         );
     });
 
-    it("has exactly 8 volume mounts without SSH when device-lab state is mounted", () => {
+    it("has exactly 7 volume mounts without SSH when device-lab state is mounted", () => {
         const args = buildDockerRunArgs(makeOpts({ hostSshDir: null, sshAgentSocket: null, deviceLabStateHostDir: "/home/user/.ccc/devices" }));
         const mounts = extractVolumeMounts(args);
-        expect(mounts).toHaveLength(8);
+        expect(mounts).toHaveLength(7);
     });
 
-    it("has exactly 9 volume mounts with SSH keys only when device-lab state is mounted", () => {
+    it("has exactly 8 volume mounts with SSH keys only when device-lab state is mounted", () => {
         const args = buildDockerRunArgs(
             makeOpts({ hostSshDir: "/home/user/.ssh", sshAgentSocket: null, deviceLabStateHostDir: "/home/user/.ccc/devices" }),
         );
         const mounts = extractVolumeMounts(args);
-        expect(mounts).toHaveLength(9);
+        expect(mounts).toHaveLength(8);
     });
 
-    it("has exactly 9 volume mounts with agent socket only when device-lab state is mounted", () => {
+    it("has exactly 8 volume mounts with agent socket only when device-lab state is mounted", () => {
         const args = buildDockerRunArgs(
             makeOpts({ hostSshDir: null, sshAgentSocket: "/tmp/agent.sock", deviceLabStateHostDir: "/home/user/.ccc/devices" }),
         );
         const mounts = extractVolumeMounts(args);
-        expect(mounts).toHaveLength(9);
+        expect(mounts).toHaveLength(8);
     });
 
-    it("has exactly 10 volume mounts with both SSH keys and agent socket when device-lab state is mounted", () => {
+    it("has exactly 9 volume mounts with both SSH keys and agent socket when device-lab state is mounted", () => {
         const args = buildDockerRunArgs(
             makeOpts({ hostSshDir: "/home/user/.ssh", sshAgentSocket: "/tmp/agent.sock", deviceLabStateHostDir: "/home/user/.ccc/devices" }),
         );
         const mounts = extractVolumeMounts(args);
-        expect(mounts).toHaveLength(10);
+        expect(mounts).toHaveLength(9);
     });
 });
 

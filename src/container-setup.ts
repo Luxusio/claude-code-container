@@ -1009,6 +1009,23 @@ export function ensureTools(containerName: string, activeTool: ToolDefinition): 
         if (activeTool.name === "opencode") prepareOpenCodeDataDirectory(containerName);
         createRequestedToolSetup({
             ensureClaudeLauncher: target => { ensureClaudeInContainer(target); return undefined; },
+            ensureAntigravity(target) {
+                const launcher = "/home/ccc/.local/bin/agy";
+                const probe = () => runtimeSpawnSync(["exec", target, launcher, "--version"],
+                    { stdio: "ignore", timeout: CONTAINER_TOOL_PROBE_TIMEOUT_MS });
+                const check = probe();
+                if (check.status === 0) return undefined;
+                if (check.error || (check.status !== 126 && check.status !== 127)) {
+                    throw new Error("Antigravity CLI probe failed. Check the container and existing agy executable.");
+                }
+                const install = getToolByName("agy")!.installCommand;
+                const result = runtimeSpawnSync(["exec", "-w", "/tmp", target, "bash", "-o", "pipefail", "-c", install],
+                    { stdio: "inherit", timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS });
+                if (result.error || result.status !== 0 || probe().status !== 0) {
+                    throw new Error("Antigravity CLI installation failed. Check access to antigravity.google and retry.");
+                }
+                return undefined;
+            },
             ensureNpmTool: (target, tool) => { ensureNpmTool(target, tool); return undefined; },
             ensureLauncherReady: (target, path, originalTool) => {
                 const ready = runtimeSpawnSync(["exec", target, "test", "-x", path],

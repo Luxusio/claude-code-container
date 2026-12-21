@@ -588,6 +588,7 @@ function fullCredentialMountsJson(
 
 describe("docker.ts module exports", () => {
     beforeEach(() => {
+        vi.stubEnv("CCC_DOCKER_SOCKET", "1"); // Legacy socket-mounted fixtures.
         effectiveContainerIdentity = "1000:1000:ccc:/home/ccc";
         mockIdentity.uid = 1000;
         mockIdentity.gid = 1000;
@@ -890,11 +891,9 @@ describe("docker.ts module exports", () => {
 
     describe("isDockerDesktop", () => {
         const originalPlatform = process.platform;
-        const originalEnv = { ...process.env };
 
         afterEach(() => {
             Object.defineProperty(process, "platform", { value: originalPlatform });
-            process.env = { ...originalEnv };
             // Reset cached value by clearing module cache
             // Since isDockerDesktop caches, we need to reset between tests
             // The cache is module-scoped, so we test behavior on first call
@@ -4846,6 +4845,24 @@ describe("docker.ts module exports", () => {
             if (defer) {
                 expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
             }
+            expectNoContainerReplacement();
+        });
+
+        it.each(["/var/run/docker.sock", "/run/docker.sock"])("refuses legacy %s before reuse without opting in", destination => {
+            vi.stubEnv("CCC_DOCKER_SOCKET", undefined);
+            const inspected = JSON.parse(fullCredentialMountsJson([], {
+                status: "unsupported", kvmDevice: false, groupAdd: [],
+            }));
+            inspected.Mounts.find((m: { Destination: string }) => m.Destination === "/var/run/docker.sock").Destination = destination;
+            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
+                const args = argsValue as string[];
+                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
+                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
+                if (args[0] === "inspect") return makeResult(0, JSON.stringify(inspected));
+                if (args[0] === "ps") return makeResult(0, "abc123\n");
+                return makeResult(0);
+            });
+            expect(() => startProjectContainer(projectPath, ensureDirs)).toThrow("Existing container has host Docker access");
             expectNoContainerReplacement();
         });
 

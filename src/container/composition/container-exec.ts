@@ -1,10 +1,12 @@
+import { stageMacLogin } from "../../credentials/adapters/mac-login.js";
+import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
 import { basename, resolve } from "path";
 import type { ContainerExecPorts, ContainerExecReport, ContainerExecReadinessPorts, ContainerExecReplacementPorts, ContainerExecReplacementReason } from "../ports/container-exec.js";
 import { runContainerCommand } from "../../container-command.js";
 import { getProjectId, collectForwardedEnv, writeOwnedEnvFile, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE } from "../../utils.js";
-import { ensureClipboardSelection, validateClipboardSelection } from "../../clipboard-server.js";
+import { ensureExecClipboard, validateClipboardSelection } from "../../clipboard-server.js";
 import { clipboardPortFile } from "../../home-layout.js";
 import { runtimeCli, runtimeSpawnSync, getRuntimeInvocation, currentNativeRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation, type BoundNativeRuntimeRunner } from "../../container-runtime.js";
 import { getToolByName, getDefaultTool } from "../../tool-registry.js";
@@ -151,7 +153,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const observed = getManagedProjectContainerIdentity(exactOldId, path, guard);
             return observed?.containerId === exactOldId && !observed.running;
         },
-        ensureClipboard: () => ensureClipboardSelection(getCurrentSessionOwnershipReceipt()),
+        ensureClipboard: () => ensureExecClipboard(getCurrentSessionOwnershipReceipt()),
         validateClipboard: validateClipboardSelection,
         clipboardPortFile,
         clipboardConnection(selection) {
@@ -234,14 +236,27 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         },
         prepareCommand(intent) {
             // The use case owns this artifact's lifetime, including nested cleanup.
-            const file = writeOwnedEnvFile(intent.environment);
-            return {
-                runtime: intent.runtime, runner: bindNativeRuntimeInvocation(getRuntimeInvocation()), prefix: ["exec", "-w", intent.workdir, "--env-file", file.path], target: intent.target,
-                command: intent.command.kind === "claude" ? [CLAUDE_BIN_PATH, ...intent.command.arguments] : [...intent.command.arguments],
-                terminalEnvironment: terminalEnvironment(process.env, process.platform, intent.environment)
-                    .flatMap(([key, value]) => ["-e", `${key}=${value}`]),
-                dispose: () => file.dispose(),
-            };
+            const runner = bindNativeRuntimeInvocation(getRuntimeInvocation());
+            const login = intent.macLogin && stageMacLogin(intent.macLogin.tool, intent.macLogin.identity, intent.target, runner);
+            try {
+                const environment = intent.routed ? accountEnvironment(intent.environment) : intent.environment;
+                if (login) environment.push(...login.environment);
+                const terminal = terminalEnvironment(process.env, process.platform, environment);
+                const file = writeOwnedEnvFile(environment);
+                return {
+                    runtime: intent.runtime, runner, prefix: ["exec", "-w", intent.workdir, "--env-file", file.path], target: intent.target,
+                    command: intent.command.kind === "claude" ? [CLAUDE_BIN_PATH, ...intent.command.arguments] : intent.macLogin?.tool === "agy"
+                        ? ["/home/ccc/.local/bin/agy", "--no-server", ...intent.command.arguments.slice(1)]
+                        : [...intent.command.arguments],
+                    terminalEnvironment: terminal.flatMap(([key, value]) => ["-e", `${key}=${value}`]),
+                    dispose() {
+                        try { file.dispose(); } finally { login?.dispose(); }
+                    },
+                };
+            } catch (error) {
+                login?.dispose();
+                throw error;
+            }
         },
         prepareCodexCommand(prepared) {
             const result = prepareCodexLaunchSemantic(prepared.runtime, [...prepared.prefix, prepared.target], prepared.command,

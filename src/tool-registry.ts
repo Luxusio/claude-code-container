@@ -16,7 +16,7 @@ export type { CredentialMount, ToolDefinition } from "./tooling/domain/tool-regi
 const TOOLS = createDefaultToolCatalog();
 
 export function getToolByName(name: string): ToolDefinition | undefined {
-    return findToolByName(TOOLS, name);
+    return findToolByName(TOOLS, name === "antigravity" ? "agy" : name);
 }
 
 export function getDefaultTool(): ToolDefinition {

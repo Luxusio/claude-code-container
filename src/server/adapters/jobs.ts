@@ -1,0 +1,70 @@
+import { finalText } from "../../agent/adapters/native.js";
+import type { Provider } from "../../agent/domain/session.js";
+import type { Finish } from "../../agent/ports/host.js";
+import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { TerminalError } from "../../terminal/domain/session.js";
+import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
+
+const missing = "No confirmed final provider output. Check the CLI login and project setup.";
+const pause = (ms: number) => new Promise(next => setTimeout(next,ms));
+const code = (error: unknown) => error instanceof TerminalError ? error.code : undefined;
+
+/** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
+export function delegatedJobs(owner: OwnerClient, project: string, client: string) {
+    /** Waits for the process. Undefined: this server is closing and the next one takes over. */
+    async function ended(id: string): Promise<{exitCode?: number; known: boolean} | undefined> {
+        for (;;) {
+            try {
+                const {state,exitCode} = await owner.call("settled",{project,id,wait:20000});
+                if (state !== "running") return {exitCode,known:state === "exited"};
+            } catch (error) {
+                if (code(error) === "closing") return undefined;
+                if (code(error) === "not-found" || code(error) === "owner-absent") return {known:false};
+                await pause(1000); // still there, only this question failed
+            }
+        }
+    }
+    async function output(id: string) {
+        let text = "";
+        for (let after = 0;;) {
+            const part = await owner.call("read",{project,id,client,after,wait:0});
+            text += part.data;
+            after = part.cursor;
+            if (part.exited) return text;
+        }
+    }
+    async function follow(id: string, provider: Provider, finish: Finish, cancelled: () => boolean) {
+        const end = await ended(id);
+        if (!end) return;
+        if (cancelled()) return finish(false,missing);
+        if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
+        const result = end.exitCode === 0 ? await output(id).then(text => finalText(provider,text),() => undefined) : undefined;
+        finish(result !== undefined,result ?? missing);
+    }
+    function handle(id: string, ready: Promise<unknown>) {
+        let cancelled = false;
+        return {cancelled:() => cancelled, cancel() {
+            cancelled = true;
+            void ready.then(async () => {
+                await owner.call("claim",{project,id,client});
+                await owner.call("stop",{project,id,client,settle:true});
+            }).catch(() => { /* `ended` reports what really happened. */ });
+        }};
+    }
+    return {
+        launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>) {
+            const started = prepare().then(request => owner.call("start",{...request,project,client,id},true));
+            const job = handle(id,started);
+            void started.then(() => follow(id,provider,finish,job.cancelled),
+                error => finish(["unconfirmed","closing"].includes(code(error) ?? "") ? undefined : false,(error as Error).message));
+            return job.cancel;
+        },
+        resume(id: string, provider: Provider, finish: Finish) {
+            const job = handle(id,Promise.resolve());
+            void follow(id,provider,finish,job.cancelled);
+            return job.cancel;
+        },
+        /** Resolves when a hosted terminal ends. Undefined while its fate is not known here. */
+        ended,
+    };
+}

@@ -6,7 +6,7 @@ import ts from "typescript";
 import { isWindowsLxWorkspaceLink, removeWindowsLxWorkspaceLink } from "./windows-lx-workspace-link.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const runtimePackages = ["hyper-v", "device-lab"];
+const runtimePackages = ["hyper-v", "device-lab", "extension-sdk", "environment-local", "runtime-shell"];
 const sourceLockModule = new URL("../packages/device-lab/providers/state/shared-mutation-lock.mjs", import.meta.url);
 const embeddedLockModule = new URL("../dist/packages/device-lab/providers/state/shared-mutation-lock.mjs", import.meta.url);
 const { withSharedMutationLock } = await import(
@@ -192,7 +192,7 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
         const destination = join(embeddedRoot, name);
         rmSync(destination, { recursive: true, force: true });
         mkdirSync(destination, { recursive: true });
-        for (const path of ["package.json", "dist", "powershell", ...(name === "device-lab" ? ["providers", "appium-runtime"] : [])]) {
+        for (const path of ["package.json", "dist", ...(["hyper-v","device-lab"].includes(name) ? ["powershell"] : []), ...(name === "device-lab" ? ["providers", "appium-runtime"] : [])]) {
             cpSync(join(source, path), join(destination, path), { recursive: true,
                 filter: candidate => !relative(source, candidate).split(sep).includes("node_modules") });
         }
@@ -248,6 +248,7 @@ function buildAll(projectRoot = root) {
         const version = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")).version;
         writeFileSync(utils, readFileSync(utils, "utf8").replace("__CLI_VERSION__", version));
         npm("build:device-lab-mcp");
+        npm("build:web");
         assembleWorkspaceRuntimeInside(projectRoot);
     });
 }

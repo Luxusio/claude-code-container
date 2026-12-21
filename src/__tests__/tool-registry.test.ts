@@ -18,10 +18,10 @@ describe("getToolByName", () => {
         expect(tool!.name).toBe("claude");
     });
 
-    it("returns correct tool for 'gemini'", () => {
-        const tool = getToolByName("gemini");
+    it("returns correct tool for 'agy'", () => {
+        const tool = getToolByName("agy");
         expect(tool).toBeDefined();
-        expect(tool!.name).toBe("gemini");
+        expect(tool!.name).toBe("agy");
     });
 
     it("returns correct tool for 'codex'", () => {
@@ -68,10 +68,10 @@ describe("getAllTools", () => {
         expect(getAllTools()).toHaveLength(4);
     });
 
-    it("includes claude, gemini, codex, opencode", () => {
+    it("includes claude, agy, codex, opencode", () => {
         const names = getAllTools().map((t) => t.name);
         expect(names).toContain("claude");
-        expect(names).toContain("gemini");
+        expect(names).toContain("agy");
         expect(names).toContain("codex");
         expect(names).toContain("opencode");
     });
@@ -97,7 +97,7 @@ describe("getAllCredentialMounts", () => {
         expect(containerDirs).toContain("/home/ccc/.claude");
     });
 
-    it("includes gemini credential mount", () => {
+    it("includes agy credential mount", () => {
         const mounts = getAllCredentialMounts();
         const containerDirs = mounts.map((m) => m.containerDir);
         expect(containerDirs).toContain("/home/ccc/.gemini");
@@ -152,12 +152,12 @@ describe("claude tool definition", () => {
     });
 });
 
-describe("gemini tool definition", () => {
+describe("agy tool definition", () => {
     let tool: ToolDefinition;
-    beforeAll(() => { tool = getToolByName("gemini")!; });
+    beforeAll(() => { tool = getToolByName("agy")!; });
 
-    it("has binary 'gemini'", () => {
-        expect(tool.binary).toBe("gemini");
+    it("has binary 'agy'", () => {
+        expect(tool.binary).toBe("agy");
     });
 
     it("has needsNodeRuntime false", () => {

@@ -312,13 +312,14 @@ export interface DockerRunArgsOptions {
     profile?: string;
     credentialMounts: Array<{ hostPath: string; containerPath: string }>;
     gitIdentityMounts?: Array<{ hostPath: string; containerPath: string }>;
-    claudeJsonFile: string;
+    claudeJsonFile: string | null;
     miseVolumeName: string;
     codexPackagesVolumeName?: string;
     identity?: ContainerUserIdentity;
     pidsLimit: string;
     imageName: string;
     hostSshDir: string | null;
+    managerSocket?: boolean;
     sshAgentSocket: string | null;
     extraMounts?: Array<{
         readonly?: boolean;
@@ -789,7 +790,7 @@ const containerSocketAccess = createContainerSocketAccess({
  * up the group; processes already running keep theirs. Returned failures warn; thrown failures propagate.
  */
 export function ensureContainerManagerSocketAccess(containerName: string): void {
-    containerSocketAccess.run(containerName);
+    if (process.env.CCC_DOCKER_SOCKET === "1") containerSocketAccess.run(containerName);
 }
 
 /** Test hook: forget that the one-time warning was printed. */
@@ -1561,9 +1562,10 @@ function containerExecIdentityMatches(containerId: string, identity: ContainerUs
 }
 
 /** Preparation pins the image before any shared mutation guard is acquired. */
-export function prepareProjectContainerStartup(restriction?: { existingContainerId: string }) {
+export function prepareProjectContainerStartup(restriction?: { existingContainerId: string } | { omitProfiles: true }) {
     const invocation = getRuntimeInvocation();
-    const existingContainerId = restriction?.existingContainerId;
+    const existingContainerId = restriction && "existingContainerId" in restriction ? restriction.existingContainerId : undefined;
+    const omitProfiles = Boolean(restriction && "omitProfiles" in restriction);
     return runWithNativeRuntimeInvocation(invocation, () => {
         let imageId: string;
         let identity: ContainerUserIdentity;
@@ -1592,7 +1594,7 @@ export function prepareProjectContainerStartup(restriction?: { existingContainer
             start: (...args: Parameters<typeof startProjectContainer>) => runWithNativeRuntimeInvocation(invocation, () => {
                 const startHeld = (guard: RuntimeBindGuard) => {
                     helpers.clear();
-                    return startProjectContainerLocked({ identity, imageId, helpers, existingContainerId }, guard, ...args);
+                    return startProjectContainerLocked({ identity, imageId, helpers, existingContainerId, omitProfiles }, guard, ...args);
                 };
                 return args[10] ? startHeld(args[10])
                     : withRuntimeBindGuard(cccHome(), startHeld, { waitMs: 0 });
@@ -1666,7 +1668,7 @@ type ProjectContainerStartup = (
 ) => string;
 
 function startProjectContainerLocked(
-    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>>; existingContainerId?: string },
+    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>>; existingContainerId?: string; omitProfiles: boolean },
     bindGuard: RuntimeBindGuard,
     ...args: Parameters<ProjectContainerStartup>
 ): string {
@@ -1739,7 +1741,10 @@ function startProjectContainerLocked(
     }
 
     const debug = !!process.env.DEBUG;
-    const credentialMounts = getAllCredentialMounts().map((mount) => {
+    const managerSocket = process.env.CCC_DOCKER_SOCKET === "1";
+    const profileTargets = new Set(["/home/ccc/.claude", "/home/ccc/.codex", "/home/ccc/.gemini", "/home/ccc/.claude.json"]);
+    const credentialMounts = getAllCredentialMounts().filter(mount =>
+        !prepared.omitProfiles || !profileTargets.has(mount.containerDir)).map((mount) => {
         const hostPath = ensureCredentialHostDir(mount, profile);
         return { hostPath, containerPath: mount.containerDir };
     });
@@ -1761,7 +1766,7 @@ function startProjectContainerLocked(
     });
     const requiredMounts: RequiredContainerMount[] = [
         filesystemBind(fullPath, projectMountPath, false, "core", projectMountSourceIdentity),
-        filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false),
+        ...(prepared.omitProfiles ? [] : [filesystemBind(getClaudeJsonFile(profile), "/home/ccc/.claude.json", false)]),
         ...credentialMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, false)),
         ...gitIdentityMounts.map((mount) => filesystemBind(mount.hostPath, mount.containerPath, true)),
         ...preparedExtraMounts.map((mount) => (
@@ -1807,7 +1812,7 @@ function startProjectContainerLocked(
             type: "volume",
             presence: "additive",
         },
-        {
+        ...(managerSocket ? [{
             hostPath: resolveHostSocketPath(),
             containerPath: "/var/run/docker.sock",
             readonly: false,
@@ -1820,7 +1825,7 @@ function startProjectContainerLocked(
                     ? ["/var/run/docker.sock.raw", "/run/host-services/docker.proxy.sock"]
                     : [],
             },
-        },
+        } as RequiredContainerMount] : []),
         ...(hostSshDir ? [filesystemBind(hostSshDir, "/home/ccc/.ssh", true)] : []),
         ...(sshAgentSocket
             ? [{
@@ -1891,6 +1896,12 @@ function startProjectContainerLocked(
     verificationMounts = [...requiredMounts];
     const previousDestinations = new Set(Array.isArray(previousContainer?.Mounts)
         ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
+    if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
+        throw new Error("Existing container has host Docker access. Preserve files and recreate it without the socket, or explicitly set CCC_DOCKER_SOCKET=1 for trusted work.");
+    }
+    if (prepared.omitProfiles && [...profileTargets].some(target => previousDestinations.has(target))) {
+        throw new Error("Refusing Mac login in a container with mounted CCC profiles.");
+    }
     if (previousDestinations.has(CLIPBOARD_FILES_CONTAINER_DIR)) {
         verificationMounts.push(filesystemBind(clipboardFilesDir(), CLIPBOARD_FILES_CONTAINER_DIR, false, "core"));
     }
@@ -1913,7 +1924,7 @@ function startProjectContainerLocked(
             throw new Error("Previous container state provenance is unavailable; refusing unproven Codex state migration.");
         }
         beforeMutation();
-        if (previousContainer) {
+        if (previousContainer && !prepared.omitProfiles) {
             const codexRoot = getCodexDir(profile);
             const codexSource = captureBindMountSourceIdentity(codexRoot);
             prepareCodexStateOwnership(previousContainer, imageId, identity, profile,
@@ -1961,6 +1972,9 @@ function startProjectContainerLocked(
         assertFilesystemSources: () => { assertRequiredFilesystemMountSources(); },
         inspectContract: (id, reportReason) => {
             assertRetainedTarget();
+            if (!managerSocket && previousContainer?.Id !== id) {
+                throw new Error("Container changed before socket verification. Retry without modifying the existing container.");
+            }
             let reason = "container contract changed";
             const verified = containerMatchesRunContract(
                 id, verificationMounts, labRunner, fullPath, imageId, identity,
@@ -2076,14 +2090,14 @@ function startProjectContainerLocked(
                 profile,
                 credentialMounts,
                 gitIdentityMounts,
-                claudeJsonFile: getClaudeJsonFile(profile),
+                claudeJsonFile: prepared.omitProfiles ? null : getClaudeJsonFile(profile),
                 miseVolumeName,
                 codexPackagesVolumeName,
                 identity,
                 pidsLimit: CONTAINER_PID_LIMIT,
                 imageName: imageId,
                 hostSshDir,
-                sshAgentSocket,
+                managerSocket, sshAgentSocket,
                 extraMounts: preparedExtraMounts,
                 projectMountIdentity,
                 labRunner,

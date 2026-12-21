@@ -1644,6 +1644,11 @@ function portRecordMatches(record: ClipboardPortRecord, path: string): boolean {
 /** A paused caller cannot bind one record and later use a different daemon token. */
 export async function validateClipboardSelection(selected: ClipboardSelection | null, guard: RuntimeBindGuard): Promise<ClipboardSelection | null> {
     if (!selected) return null;
+    const session = privateBridges.get(selected);
+    if (session) {
+        const health = await checkServerHealth(selected.port, selected.token, "127.0.0.1");
+        return session.connected && health.alive && health.version === SERVER_VERSION ? selected : null;
+    }
     try {
         const snapshot = readRuntimeBindAuthority(guard);
         const suffix = relative(resolve(guard.root), selected.portFile);
@@ -2068,7 +2073,7 @@ function launchClipboardDaemon(serverScript: string, publish: (record: Clipboard
     });
 }
 
-function createNativeClipboardLifecycle(publicationPath = currentClipboardPortFile()) {
+function createNativeClipboardLifecycle(publicationPath = currentClipboardPortFile(), privateFallback?: () => void) {
     let homePreparation: RuntimeBindHomePreparation | undefined;
     const generation = /^[a-f0-9]{12}$/.test(SERVER_VERSION) && publicationPath === currentClipboardPortFile() ? SERVER_VERSION : undefined;
     return createClipboardServerLifecycle({
@@ -2096,6 +2101,10 @@ function createNativeClipboardLifecycle(publicationPath = currentClipboardPortFi
         preparePublication: preparePortPublication,
         markRetired: markPortRetired,
         warnUpgradeDeferred: ({ reason, existingBridgeAvailable }) => {
+            if (privateFallback && !existingBridgeAvailable && reason === "coverage-incomplete") {
+                privateFallback();
+                return;
+            }
             const reasons: Record<ClipboardUpgradeDeferralReason, string> = {
                 "session-active": "another CCC session is still running",
                 "session-unknown": "another session's process state could not be verified",
@@ -2121,6 +2130,45 @@ function createNativeClipboardLifecycle(publicationPath = currentClipboardPortFi
         launchDaemon: (script, publish) => launchClipboardDaemon(script, publish, publicationPath),
         unrefDaemon: (child) => { child.unref(); return undefined; },
     }, SERVER_VERSION);
+}
+
+// Old installations cannot safely replace a possibly mounted port record.
+// Keep the endpoint on a private parent/child channel for this exec only.
+const privateBridges = new WeakMap<ClipboardSelection, ChildProcess>();
+
+export async function ensureExecClipboard(requester?: SessionOwnershipReceipt): Promise<ClipboardSelection | null> {
+    let privateOnly = false;
+    const shared = await createNativeClipboardLifecycle(currentClipboardPortFile(), () => { privateOnly = true; })
+        .ensureClipboardSelection(requester);
+    if (shared || !privateOnly) return shared;
+    return new Promise(resolve => {
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--session-clipboard"], {
+            stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
+        });
+        let done = false;
+        const finish = (selection: ClipboardSelection | null) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            if (selection) {
+                privateBridges.set(selection, child);
+                child.unref();
+                child.channel?.unref();
+            } else {
+                child.kill();
+                console.warn("[ccc] Session clipboard failed to start.");
+            }
+            resolve(selection);
+        };
+        const timer = setTimeout(() => finish(null), DAEMON_START_TIMEOUT_MS);
+        child.once("exit", () => finish(null));
+        child.once("error", () => finish(null));
+        child.once("message", message => {
+            const { port, token } = message as ClipboardPortRecord;
+            finish(Number.isInteger(port) && port > 0 && port <= 65535 && /^[a-f0-9]{32}$/.test(token)
+                ? { port, token, generation: SERVER_VERSION, portFile: "" } : null);
+        });
+    });
 }
 
 export function ensureClipboardSelection(requester?: SessionOwnershipReceipt): Promise<ClipboardSelection | null> {
@@ -2171,7 +2219,14 @@ export function hasAnyActiveSessionsExcept(currentLockFile: string | SessionOwne
 const isMainModule = process.argv[1] &&
     (process.argv[1].endsWith("clipboard-server.js") || process.argv[1].endsWith("clipboard-server.ts"));
 
-if (isMainModule && process.argv.includes("--serve")) {
+if (isMainModule && process.argv.includes("--session-clipboard") && process.send) {
+    const token = randomBytes(16).toString("hex");
+    const platform = detectPlatform();
+    if (platform === "darwin") compileDarwinHelperAsync();
+    const bridge = createClipboardServer(token, platform);
+    process.once("disconnect", bridge.shutdown);
+    void bridge.start("127.0.0.1").then(port => process.send?.({ port, token })).catch(bridge.shutdown);
+} else if (isMainModule && process.argv.includes("--serve")) {
     if (!process.argv.includes("--parent-publisher")) {
         // A direct entrance owns the ordinary startup/global admission itself.
         // It never races the parent-owned child publisher by reacquiring its guard.

@@ -695,7 +695,7 @@ describe("container exec semantic workflow", () => {
         await f.exec("/repo", tool.updateCommand, {tool, interactive: false});
         expect(f.ports.startClipboardBridge).toHaveBeenCalledExactlyOnceWith("final-id", {}, {required: true});
     });
-    it.each(["codex", "claude", "gemini", "opencode"])("requires first sync for known %s commands even without a terminal", async tool => {
+    it.each(["codex", "claude", "agy", "opencode"])("requires first sync for known %s commands even without a terminal", async tool => {
         const f = fixture({running: true});
         await f.exec("/repo", [tool, "--help"], {interactive: false});
         expect(f.ports.startClipboardBridge).toHaveBeenCalledExactlyOnceWith("final-id", {}, {required: true});
@@ -1460,4 +1460,18 @@ describe("native clipboard session handoff", () => {
         expect(calls[1][1]).toEqual(["exec", "-e", `CCC_CLIPBOARD_URL=${connection.url}`,
             "-e", `CCC_CLIPBOARD_TOKEN=${connection.token}`, "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--wait-ready"]);
     });
+});
+
+it("pins Mac credentials to the final container and bypasses host profile preparation", async () => {
+    const f = fixture({replace: true});
+    f.ports.prepareContainer = vi.fn(f.ports.prepareContainer);
+    const macLogin = {tool: "codex" as const, identity: "fixture"};
+    await expect(f.exec("/repo", ["codex"], {routed: true, macLogin}, "mac-codex-fixture")).resolves.toBe(0);
+    expect(f.ports.prepareContainer).toHaveBeenCalledWith({omitProfiles: true});
+    expect(f.ports.ensureDirectories).not.toHaveBeenCalled();
+    expect(f.ports.prepareCommand).toHaveBeenCalledWith(expect.objectContaining({target: "final-id", macLogin}));
+    expect(f.ports.restoreConfig).not.toHaveBeenCalled();
+    expect(f.ports.buildMcpConfig).not.toHaveBeenCalled();
+    expect(f.ports.prepareCodexConfig).not.toHaveBeenCalled();
+    expect(f.ports.disposeCommand).toHaveBeenCalledOnce();
 });
