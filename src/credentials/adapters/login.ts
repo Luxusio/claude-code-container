@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { userInfo } from "node:os";
-import { join } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { join, resolve } from "node:path";
 import { withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { profileCodexDir, runDir } from "../../home-layout.js";
 import { readProfileJson } from "./private-file.js";
@@ -20,9 +20,11 @@ export type LoginResult = {state: "ready"; login: Login} | {state: "changed" | "
 export interface LoginHost { platform: string; home: string; username: string; security: string; binaries: string[] }
 
 export function nativeLoginHost(): LoginHost {
-    const { homedir: home, username } = userInfo();
-    return {platform:process.platform,home,username,security:"/usr/bin/security",
-        binaries:[join(home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]};
+    const { homedir: account, username } = userInfo(), home = homedir();
+    // The Keychain belongs to the OS account. With another HOME it would mix two sets of logins.
+    const own = resolve(home) === resolve(account);
+    return {platform:own ? process.platform : "redirected-home",home,username,security:"/usr/bin/security",
+        binaries:[join(home, ".local/bin"), ...(own ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] : [])]};
 }
 
 function required(value: unknown): string {

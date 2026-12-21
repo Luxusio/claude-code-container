@@ -10,7 +10,7 @@ import { windowsFrom } from "./quota-response.js";
 const services = {claude:"https://api.anthropic.com/api/oauth/usage",codex:"https://chatgpt.com/backend-api/wham/usage"};
 
 /** Asks the provider for the remaining quota of one login. Never starts a model. */
-export async function quota(provider: Provider, profile: string, host: LoginHost = nativeLoginHost(), urls = services): Promise<Quota> {
+export async function quota(provider: Provider, profile: string, host: LoginHost = nativeLoginHost(), urls = services, expected?: string): Promise<Quota> {
     const row: Quota = { provider, profile, windows: [], state: "failed" };
     try {
         let data: unknown;
@@ -18,7 +18,7 @@ export async function quota(provider: Provider, profile: string, host: LoginHost
         let payload;
         if (profile === "mac") {
             // An expired token is not a missing login. Renew it like a session would.
-            const mac = await readLogin(provider, undefined, ["mac"], host);
+            const mac = await readLogin(provider, expected, ["mac"], host);
             if (mac.state !== "ready") return { ...row, state: mac.state === "expired" ? "failed" : "login" };
             payload = JSON.parse(mac.login.payload);
         }

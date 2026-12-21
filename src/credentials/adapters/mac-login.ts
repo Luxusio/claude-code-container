@@ -49,7 +49,9 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, script: string, 
         child.stdout!.once("data", () => {
             clearTimeout(timer);
             child.unref();
-            resolve(() => { child.stdin!.end(); });
+            let released = false;
+            child.once("close", () => { if (!released) console.error("[ccc] The login folder of this session was closed. Start the session again if the CLI asks for a login."); });
+            resolve(() => { released = true; child.stdin!.end(); });
         });
     });
 }

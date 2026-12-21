@@ -15,6 +15,7 @@ import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
 import type { FeatureContext } from "../presentation/feature.js";
+import type { AccountAssignment } from "../presentation/services.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { agentCommand, createSessions, type HostedProject } from "./sessions.js";
@@ -49,15 +50,19 @@ async function become(entry: string, folder: string) {
         const jobs = delegatedJobs(owner,project,client);
         const saved = readCoordinator(project);
         let port = 0;
-        const agents = coordinator((agentKey,provider,task,finish,session,parent) => jobs.launch(session,provider,finish,async () => {
-            // A child works where its parent works. Without a parent it uses the project defaults.
-            const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
-            const from = refs && "cwdRef" in refs ? refs : undefined;
-            const {checkout} = projects.resolve(project,from?.cwdRef);
-            const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
-                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,entry})};
-        }),undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
+        const agents = coordinator((agentKey,provider,task,finish,session,parent) => {
+            let account: AccountAssignment | undefined;
+            return jobs.launch(session,provider,finish,async () => {
+                // A child works where its parent works. Without a parent it uses the project defaults.
+                const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
+                const from = refs && "cwdRef" in refs ? refs : undefined;
+                const {checkout} = projects.resolve(project,from?.cwdRef);
+                const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
+                if (environment === "docker") account = await context.services.accounts?.assign({session,profile,runtime:provider});
+                return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
+                    command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,entry,account})};
+            },pid => pid === undefined ? account?.failed() : account?.started(pid));
+        },undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
             resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
@@ -108,7 +113,7 @@ async function become(entry: string, folder: string) {
             if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
         }).catch(report);
     }
-    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),started(session) {
+    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),accounts:() => context.services.accounts,started(session) {
         const {runtime} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime}});
         observe(session.project,session.id,runtime);
