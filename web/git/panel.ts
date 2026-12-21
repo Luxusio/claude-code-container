@@ -47,7 +47,7 @@ class GitPanel implements Panel {
     private readonly stopEvents: () => void;
 
     private readonly select = el("select",{"aria-label":"저장소",onchange:() => this.openCheckout(this.select.value)});
-    private readonly branch = button("",e => this.branchMenu(e.currentTarget as HTMLElement),{class:"g-branch",title:"브랜치"});
+    private readonly branch = button("",e => this.branchMenu(e.currentTarget as HTMLElement),{class:"git-branch",title:"브랜치"});
     private readonly remoteState = el("span",{class:"note"});
     private readonly fetchButton = button("Fetch",() => this.chooseFetch());
     /** Has a place of its own, because any other result replaces the notice. */
@@ -55,35 +55,35 @@ class GitPanel implements Panel {
     private readonly pullButton = button("Pull",() => void this.pull());
     private readonly pushButton = button("Push",() => this.push());
     private readonly pointButton = button("시점 기록",() => this.recordPoint(),{title:"이 대화의 현재 Git 상태를 기록합니다"});
-    private readonly operation = el("div",{class:"g-op g-line",hidden:true});
-    private readonly notice = el("div",{class:"g-notice",hidden:true,role:"status"});
-    private readonly main = el("div",{class:"g-main nofile","data-tab":"work"});
-    private readonly tabs = el("div",{class:"g-tabs",role:"tablist"});
+    private readonly operation = el("div",{class:"git-op git-line",hidden:true});
+    private readonly notice = el("div",{class:"git-notice",hidden:true,role:"status"});
+    private readonly main = el("div",{class:"git-main nofile","data-tab":"work"});
+    private readonly tabs = el("div",{class:"git-tabs",role:"tablist"});
     private readonly filter = el("input",{type:"search",placeholder:"브랜치 찾기","aria-label":"브랜치 찾기",oninput:() => this.drawReferences()});
     private readonly refBody = el("div",{tabIndex:0,role:"listbox","aria-label":"브랜치와 작업 사본"});
     private readonly refList = new VirtualList(this.refBody,26,i => this.drawReference(i));
     private readonly search = el("input",{type:"search",placeholder:"커밋 찾기: 메시지, 작성자, ID","aria-label":"커밋 찾기"});
-    private readonly historyModes = el("div",{class:"g-line"});
-    private readonly historyBody = el("div",{class:"g-body"});
-    private readonly historyOther = el("div",{class:"g-pad",hidden:true});
-    private readonly lostBox = el("div",{class:"g-pad"});
+    private readonly historyModes = el("div",{class:"git-line"});
+    private readonly historyBody = el("div",{class:"git-body"});
+    private readonly historyOther = el("div",{class:"git-pad",hidden:true});
+    private readonly lostBox = el("div",{class:"git-pad"});
     private mode: "graph" | "recovery" | "points" = "graph";
     private readonly graph: GraphView;
     private readonly workTitle = el("strong",{});
-    private readonly workHead = el("div",{class:"g-head g-line"},this.workTitle);
-    private readonly detailBox = el("div",{class:"g-detail",hidden:true});
+    private readonly workHead = el("div",{class:"git-head git-line"},this.workTitle);
+    private readonly detailBox = el("div",{class:"git-detail",hidden:true});
     private readonly workBody = el("div",{tabIndex:0,role:"listbox","aria-label":"변경된 파일","aria-multiselectable":"true"});
     private readonly workList = new VirtualList(this.workBody,26,i => this.detail ? this.drawFile(i) : this.drawItem(i));
     private readonly message = el("textarea",{placeholder:"커밋 메시지","aria-label":"커밋 메시지",oninput:() => { if (this.checkout) this.drafts.set(this.checkout,this.message.value); this.drawCommit(); }});
     private readonly amend = el("input",{type:"checkbox",onchange:() => void this.fillAmend()});
     private readonly commitButton = button("커밋…",() => this.commit(),{class:"primary"});
-    private readonly commitBox = el("div",{class:"g-commit"},this.message,el("div",{class:"g-line"},el("label",{class:"g-line"},this.amend,"마지막 커밋 고치기"),this.commitButton,button("Stash…",() => this.stash())));
+    private readonly commitBox = el("div",{class:"git-commit"},this.message,el("div",{class:"git-line"},el("label",{class:"git-line"},this.amend,"마지막 커밋 고치기"),this.commitButton,button("Stash…",() => this.stash())));
     private readonly diffTitle = el("strong",{});
     private readonly diffNote = el("span",{class:"note"});
-    private readonly diffTools = el("span",{class:"g-line"});
-    private readonly diffHead = el("div",{class:"g-head g-line"});
-    private readonly diffBody = el("div",{class:"g-body"});
-    private readonly conflictBody = el("div",{class:"g-conflict",hidden:true});
+    private readonly diffTools = el("span",{class:"git-line"});
+    private readonly diffHead = el("div",{class:"git-head git-line"});
+    private readonly diffBody = el("div",{class:"git-body"});
+    private readonly conflictBody = el("div",{class:"git-conflict",hidden:true});
     private readonly diff = new DiffView(this.diffBody,false);
     private readonly conflict = new ConflictView(this.conflictBody,(c,how) => void this.resolve(c,how));
 
@@ -99,15 +99,15 @@ class GitPanel implements Panel {
         this.historyBody.append(this.graph.body,this.historyOther);
         const split = button("나란히",() => { this.diff.setSplit(!this.diff.split); split.setAttribute("aria-pressed",String(this.diff.split)); },{"aria-pressed":"false"});
         const blank = button("공백 무시",() => { this.whitespace = !this.whitespace; blank.setAttribute("aria-pressed",String(!this.whitespace)); void this.showDiff(); },{"aria-pressed":"false"});
-        this.diffHead.append(this.diffTitle,this.diffNote,el("span",{class:"g-space"}),this.diff.bar,this.diffTools,button("닫기",() => this.closeDiff()));
+        this.diffHead.append(this.diffTitle,this.diffNote,el("span",{class:"git-space"}),this.diff.bar,this.diffTools,button("닫기",() => this.closeDiff()));
         this.diffTools.append(split,blank);
         this.diffBody.append(this.conflictBody);
         this.main.append(
-            el("section",{class:"g-refs"},el("div",{class:"g-head g-line"},this.filter),this.refBody),
-            el("section",{class:"g-history"},el("div",{class:"g-head g-line"},this.historyModes,scopeButton,this.search),this.historyBody),
-            el("section",{class:"g-work"},this.workHead,this.detailBox,this.workBody,this.commitBox),
-            el("section",{class:"g-diff","aria-label":"파일 비교"},this.diffHead,this.diffBody));
-        root.append(el("style",{},css),el("div",{class:"g-bar g-line"},this.select,this.branch,this.remoteState,el("span",{class:"g-space"}),this.fetchButton,this.cancelButton,this.pullButton,this.pushButton,this.pointButton),
+            el("section",{class:"git-refs"},el("div",{class:"git-head git-line"},this.filter),this.refBody),
+            el("section",{class:"git-history"},el("div",{class:"git-head git-line"},this.historyModes,scopeButton,this.search),this.historyBody),
+            el("section",{class:"git-work"},this.workHead,this.detailBox,this.workBody,this.commitBox),
+            el("section",{class:"git-diff","aria-label":"파일 비교"},this.diffHead,this.diffBody));
+        root.append(el("style",{},css),el("div",{class:"git-bar git-line"},this.select,this.branch,this.remoteState,el("span",{class:"git-space"}),this.fetchButton,this.cancelButton,this.pullButton,this.pushButton,this.pointButton),
             this.operation,this.notice,this.tabs,this.main);
         this.workBody.addEventListener("keydown",e => this.workKey(e));
         this.refBody.addEventListener("keydown",e => this.refKey(e));
@@ -152,7 +152,7 @@ class GitPanel implements Panel {
         {...options,done:outcome => { this.report(outcome); options.done?.(outcome); }});
     }
     private say(text: string, kind: "info" | "error" = "info", output = "", act?: [string, () => void]) {
-        this.notice.className = "g-notice g-line" + (kind === "error" ? " error" : "");
+        this.notice.className = "git-notice git-line" + (kind === "error" ? " error" : "");
         this.notice.hidden = false;
         this.notice.replaceChildren(el("span",{},text),...(act ? [button(act[0],act[1])] : []),button("닫기",() => { this.notice.hidden = true; }),...(output ? [el("pre",{tabIndex:0},output)] : []));
     }
@@ -189,7 +189,7 @@ class GitPanel implements Panel {
         this.generation++;
         this.reads.abort(); this.reads = new AbortController();
         clearTimeout(this.timer); clearTimeout(this.choice);
-        this.root.querySelector(".g-sheet")?.remove();
+        this.root.querySelector(".git-sheet")?.remove();
         this.closeDiff();
         this.checkout = checkout; this.status = undefined; this.refs = undefined; this.detail = undefined; this.shown = undefined;
         this.picked.clear(); this.workAt = this.refAt = 0; this.amend.checked = false; this.notice.hidden = true;
@@ -337,7 +337,7 @@ class GitPanel implements Panel {
     }
     private drawItem(i: number) {
         const item = this.items[i];
-        if ("group" in item) return el("div",{class:"g-group" + (i === this.workAt ? " current" : "")},el("span",{class:"name"},`${item.group} ${item.count}`),...(item.act ? [button(item.act[0],item.act[1])] : []));
+        if ("group" in item) return el("div",{class:"git-group" + (i === this.workAt ? " current" : "")},el("span",{class:"name"},`${item.group} ${item.count}`),...(item.act ? [button(item.act[0],item.act[1])] : []));
         const {row} = item, open = this.shown?.kind === "row" && this.shown.row.id === row.id;
         const cut = row.path.lastIndexOf("/") + 1;
         const node = el("div",{role:"option","aria-selected":String(this.picked.has(row.id) || open),class:i === this.workAt ? "current" : "",title:(row.from ? row.from + " → " : "") + row.path},el("b",{"data-code":row.code},row.code),
@@ -433,8 +433,8 @@ class GitPanel implements Panel {
         const parents = el("select",{"aria-label":"비교할 부모",onchange:() => void this.selectCommit(d.to,undefined,parents.value)},...(c?.parents ?? []).map((p,i) => el("option",{value:p},`부모 ${i + 1} · ${short(p)}`)));
         if (d.from) parents.value = d.from;
         this.detailBox.replaceChildren(...(c ? [el("strong",{},c.subject),...(c.body ? [el("pre",{},c.body)] : []),el("p",{class:"note"},`${c.author} <${c.email}> · ${time(c.at)}`),
-            ...(c.committer !== c.author ? [el("p",{class:"note"},"커밋한 사람 " + c.committer)] : []),el("code",{},c.sha),el("div",{class:"g-line"},button("여기서 새 브랜치",() => this.createBranch(c.sha)),
-                ...(c.parents.length > 1 && /^(WIP on|On) /.test(c.subject) ? [button("Stash로 적용",() => this.applyStash(c.sha))] : [])),...(c.parents.length > 1 ? [el("label",{class:"g-line"},"비교 기준",parents)] : [])] : [el("p",{class:"note"},"Ctrl 또는 ⌘를 누르고 선택한 두 커밋을 비교합니다.")]));
+            ...(c.committer !== c.author ? [el("p",{class:"note"},"커밋한 사람 " + c.committer)] : []),el("code",{},c.sha),el("div",{class:"git-line"},button("여기서 새 브랜치",() => this.createBranch(c.sha)),
+                ...(c.parents.length > 1 && /^(WIP on|On) /.test(c.subject) ? [button("Stash로 적용",() => this.applyStash(c.sha))] : [])),...(c.parents.length > 1 ? [el("label",{class:"git-line"},"비교 기준",parents)] : [])] : [el("p",{class:"note"},"Ctrl 또는 ⌘를 누르고 선택한 두 커밋을 비교합니다.")]));
         this.workList.reset(d.files.length);
         this.tab("work");
     }
@@ -485,7 +485,7 @@ class GitPanel implements Panel {
         const file = shown.kind === "row" ? shown.row : shown.file, conflict = shown.kind === "row" && shown.row.layer === "conflict";
         this.diffTitle.textContent = this.diffTitle.title = (file.from ? file.from + " → " : "") + file.path;
         this.diffNote.textContent = "읽는 중…";
-        this.conflictBody.hidden = !conflict; this.diffTools.hidden = conflict; this.diff.root.querySelector<HTMLElement>(".g-code")!.hidden = conflict;
+        this.conflictBody.hidden = !conflict; this.diffTools.hidden = conflict; this.diff.root.querySelector<HTMLElement>(".git-code")!.hidden = conflict;
         try {
             if (conflict) {
                 const data = await this.read<Conflict>("gitConflict",{id:shown.row.id});
@@ -541,7 +541,7 @@ class GitPanel implements Panel {
     private drawReference(i: number) {
         const item = this.references[i], row = el("div",{role:"option",class:i === this.refAt ? "current" : ""});
         if ("group" in item) {
-            row.classList.add("g-group"); row.append(el("span",{class:"name"},`${this.closed.has(item.key) ? "▸" : "▾"} ${item.group} ${item.count}`));
+            row.classList.add("git-group"); row.append(el("span",{class:"name"},`${this.closed.has(item.key) ? "▸" : "▾"} ${item.group} ${item.count}`));
             row.onclick = () => { this.refAt = i; this.toggleGroup(item.key); };
             return row;
         }
@@ -684,9 +684,9 @@ class GitPanel implements Panel {
             const {entries} = await this.read<{entries: ReflogEntry[]}>("gitReflog");
             if (mine !== this.generation || this.mode !== "recovery") return;
             this.historyOther.replaceChildren(el("p",{class:"note"},"HEAD가 지나온 커밋입니다. 커밋한 내용만 되살릴 수 있고, 커밋하지 않은 파일은 복구할 수 없습니다. 오래된 기록은 Git이 정리합니다."),
-                ...(this.refs?.stashes.length ? [el("strong",{},"Stash"),...this.refs.stashes.map(s => { const more = button("⋯",() => openMenu(this.root,more,this.stashItems(s)),{"aria-label":"Stash 메뉴"}); return el("div",{class:"g-line"},el("span",{class:"note"},time(s.at)),el("span",{},s.message),more); })] : []),
-                el("strong",{},"삭제한 브랜치와 stash"),this.lostBox,el("strong",{},"이동 기록"),...entries.map(e => el("div",{class:"g-card"},el("div",{class:"g-line"},el("code",{},short(e.sha)),el("span",{},e.action),el("span",{class:"note"},time(e.at)),...(e.lost ? [el("span",{class:"warn"},"어느 브랜치에도 없음")] : [])),
-                    el("div",{class:"g-line"},el("span",{},e.subject),button("새 브랜치로 되살리기",() => this.createBranch(e.sha)),button("내용 보기",() => void this.locate(e.sha))))));
+                ...(this.refs?.stashes.length ? [el("strong",{},"Stash"),...this.refs.stashes.map(s => { const more = button("⋯",() => openMenu(this.root,more,this.stashItems(s)),{"aria-label":"Stash 메뉴"}); return el("div",{class:"git-line"},el("span",{class:"note"},time(s.at)),el("span",{},s.message),more); })] : []),
+                el("strong",{},"삭제한 브랜치와 stash"),this.lostBox,el("strong",{},"이동 기록"),...entries.map(e => el("div",{class:"git-card"},el("div",{class:"git-line"},el("code",{},short(e.sha)),el("span",{},e.action),el("span",{class:"note"},time(e.at)),...(e.lost ? [el("span",{class:"warn"},"어느 브랜치에도 없음")] : [])),
+                    el("div",{class:"git-line"},el("span",{},e.subject),button("새 브랜치로 되살리기",() => this.createBranch(e.sha)),button("내용 보기",() => void this.locate(e.sha))))));
         } catch (error) { if (mine === this.generation) this.fail(error); }
     }
     /** Deleted branches and removed working copies leave no trace in the list of moves. */
@@ -697,18 +697,18 @@ class GitPanel implements Panel {
             const {entries,truncated} = await this.read<{entries: LostCommit[]; truncated: boolean}>("gitLost");
             if (mine !== this.generation) return;
             this.lostBox.replaceChildren(el("p",{class:"note"},entries.length ? "아무 데서도 이어지지 않는 마지막 커밋입니다." + (truncated ? " 최근 200개만 표시합니다." : "") : "찾은 커밋이 없습니다."),
-                ...entries.map(e => el("div",{class:"g-card"},el("div",{class:"g-line"},el("code",{},short(e.sha)),el("span",{},e.subject),el("span",{class:"note"},`${e.author} · ${time(e.at)}`)),
-                    el("div",{class:"g-line"},e.stash ? button("Stash로 적용",() => this.applyStash(e.sha)) : button("새 브랜치로 되살리기",() => this.createBranch(e.sha)),button("내용 보기",() => void this.locate(e.sha))))),this.lostButton());
+                ...entries.map(e => el("div",{class:"git-card"},el("div",{class:"git-line"},el("code",{},short(e.sha)),el("span",{},e.subject),el("span",{class:"note"},`${e.author} · ${time(e.at)}`)),
+                    el("div",{class:"git-line"},e.stash ? button("Stash로 적용",() => this.applyStash(e.sha)) : button("새 브랜치로 되살리기",() => this.createBranch(e.sha)),button("내용 보기",() => void this.locate(e.sha))))),this.lostButton());
         } catch (error) { if (mine === this.generation) { this.lostBox.replaceChildren(this.lostButton()); this.fail(error); } }
     }
-    private lostButton() { return el("div",{class:"g-line"},button("찾기",() => void this.findLost())); }
+    private lostButton() { return el("div",{class:"git-line"},button("찾기",() => void this.findLost())); }
     private recordPoint() {
         const {session} = this.scope;
         if (!session) return;
         const note = el("input",{placeholder:"메모 (선택)","aria-label":"메모"}), id = crypto.randomUUID();
-        const close = () => box.remove(), box = el("div",{class:"g-sheet",role:"dialog","aria-label":"시점 기록"},el("form",{},el("h3",{},"이 대화의 Git 상태 기록"),
+        const close = () => box.remove(), box = el("div",{class:"git-sheet",role:"dialog","aria-label":"시점 기록"},el("form",{},el("h3",{},"이 대화의 Git 상태 기록"),
             el("p",{},"이 세션이 쓰는 폴더의 현재 커밋, 브랜치, 변경 여부와 서브모듈 커밋을 적어 둡니다."),el("p",{class:"warn"},"파일 내용은 저장하지 않습니다. 커밋하지 않은 변경은 이 기록으로 되돌릴 수 없습니다."),el("label",{},"메모",note),
-            el("div",{class:"g-line end"},button("닫기",close),el("button",{type:"submit",class:"primary"},"기록"))));
+            el("div",{class:"git-line end"},button("닫기",close),el("button",{type:"submit",class:"primary"},"기록"))));
         box.firstElementChild!.addEventListener("submit",e => {
             e.preventDefault(); close();
             void this.app.request("gitPointAdd",{project:this.scope.project,session,requestId:id,note:note.value.trim()}).then(() => { this.say("Git 상태를 기록했습니다."); this.tab("graph"); this.setMode("points"); },error => this.fail(error));
@@ -723,8 +723,8 @@ class GitPanel implements Panel {
             if (mine !== this.generation || this.mode !== "points") return;
             const names = {same:"",different:"부모 기록과 다름",missing:"초기화 안 됨",unreadable:"읽을 수 없음",skipped:"확인하지 않음"};
             this.historyOther.replaceChildren(el("p",{class:"note"},"기록한 시점의 커밋만 다시 볼 수 있습니다. 당시 커밋하지 않은 파일은 되돌릴 수 없습니다."),...(points.length ? [] : [el("p",{},"기록한 시점이 없습니다.")]),
-                ...points.map(p => el("div",{class:"g-card"},el("div",{class:"g-line"},el("strong",{},time(p.at / 1000)),el("span",{},p.note),el("span",{class:"g-space"}),button("기록 삭제",() => void this.app.request("gitPointRemove",{project:this.scope.project,id:p.id}).then(() => this.showPoints(),e => this.fail(e)))),
-                    ...p.states.map(s => el("div",{class:"g-line"},el("b",{},s.name),...(s.problem ? [el("span",{class:"bad"},"읽지 못함")] : [el("code",{},s.branch || "분리된 HEAD",": ",short(s.head) || "커밋 없음"),el("span",{class:"note"},s.changes ? `커밋하지 않은 파일 ${s.changes}${s.more ? "+" : ""}개 (복원 불가)` : "변경 없음"),
+                ...points.map(p => el("div",{class:"git-card"},el("div",{class:"git-line"},el("strong",{},time(p.at / 1000)),el("span",{},p.note),el("span",{class:"git-space"}),button("기록 삭제",() => void this.app.request("gitPointRemove",{project:this.scope.project,id:p.id}).then(() => this.showPoints(),e => this.fail(e)))),
+                    ...p.states.map(s => el("div",{class:"git-line"},el("b",{},s.name),...(s.problem ? [el("span",{class:"bad"},"읽지 못함")] : [el("code",{},s.branch || "분리된 HEAD",": ",short(s.head) || "커밋 없음"),el("span",{class:"note"},s.changes ? `커밋하지 않은 파일 ${s.changes}${s.more ? "+" : ""}개 (복원 불가)` : "변경 없음"),
                         ...(s.head && s.checkout === this.checkout ? [button("이 커밋을 새 작업 사본에서 보기",() => this.addWorktree(s.head!))] : []),...s.submodules.slice(0,20).map(m => el("span",{class:"note"},`${m.path} ${short(m.actual ?? m.recorded)} ${names[m.state]}`))]))))));
         } catch (error) { if (mine === this.generation) this.fail(error); }
     }
