@@ -96,12 +96,17 @@ await sandbox(async t => {
     await l("#status").getByText("다른 사람에게 주기 전에 확인하세요.").waitFor();
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button",{name:"파일 가져오기"}).click();
-    await (await chooser).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:25},usage:{warningPercent:20}}))});
+    await (await chooser).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:3},usage:{warningPercent:20}}))});
+    await l("dialog").getByText("프로젝트·세션 목록 갱신 주기(초): 10 → 3",{exact:true}).waitFor();
     await shot("import");
+    const asked = page.calls.length, since = name => page.calls.slice(asked).filter(c => c === name).length;
     await l("dialog").getByRole("button",{name:"적용"}).click();
     await page.getByText("설정을 적용했습니다.").waitFor();
+    // The lists of the open page follow the new interval without a reload. With the former 10 s this takes longer.
+    await t.until(() => since("projectList") >= 2,"two readings of the lists at 3 s",8000);
+    assert.equal(since("pageOptions"),1);
     await l('[data-section="general"]').click();
-    await t.until(async () => await seconds.inputValue() === "25","the imported value in the basic settings");
+    await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // Entered but not applied: it stays. Everything else follows the file, so applying the entry does not undo the import.
     const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].map(e => e.type === "checkbox" ? e.checked : e.value));
     const diff = () => l(".general .diff .setting").allTextContents(), values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
@@ -116,16 +121,31 @@ await sandbox(async t => {
     await t.until(async () => (await form())[0] === "codex","the imported tool");
     assert.deepEqual(await form(),["codex",true,"30","44"]);
     const review = async () => { await l(".general").getByRole("button",{name:"변경 검토"}).click(); await l(".general .diff .setting").first().waitFor(); return await diff(); };
-    assert.deepEqual(await review(),["갱신 주기26초 → 30초"]);
+    assert.deepEqual(await review(),["목록 갱신 주기26초 → 30초"]);
     // Another window changes them while this review is open. Applying is refused, and the next review again lists only the entry.
     await server.api("pageSettingsApply",{candidate:values("claude",true,26,50),expected:values("codex",true,26,44)});
     await l(".general").getByRole("button",{name:"적용"}).click();
     await l(".general").getByText("그 사이 설정이 바뀌었습니다.").waitFor();
     await l(".general").getByRole("button",{name:"변경 검토"}).click();
     await t.until(async () => (await form())[0] === "claude" && await l(".general .diff").isVisible(),"the new review");
-    assert.deepEqual(await diff(),["갱신 주기26초 → 30초"]);
+    assert.deepEqual(await diff(),["목록 갱신 주기26초 → 30초"]);
     await l(".general").getByRole("button",{name:"적용"}).click();
     await l(".general").getByText("설정을 적용했습니다.").waitFor();
     assert.deepEqual(await server.api("pageSettings"),values("claude",true,30,50));
+    // OpenCode is offered only while it is the stored tool, also if that changes somewhere else.
+    const offered = () => l(".general select option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
+    const elsewhere = async (from, to) => { await l('[data-section="settings-file"]').click(); await server.api("pageSettingsApply",{candidate:to,expected:from}); await l('[data-section="general"]').click(); };
+    assert.deepEqual(await offered(),usual);
+    await elsewhere(values("claude",true,30,50),values("opencode",true,30,50));
+    await t.until(async () => (await form())[0] === "opencode","the stored OpenCode");
+    await l(".general select").selectOption("codex");
+    assert.deepEqual(await review(),["기본 도구opencode → codex"]);
+    assert.deepEqual(await offered(),[...usual,"opencode"]);
+    await l(".general").getByRole("button",{name:"취소"}).click();
+    assert.equal((await form())[0],"opencode");
+    await seconds.fill("40");
+    await elsewhere(values("opencode",true,30,50),values("agy",true,30,50));
+    await t.until(async () => (await form())[0] === "agy","the tool chosen elsewhere");
+    assert.deepEqual([await offered(),await form()],[usual,["agy",true,"40","50"]]);
     console.log("PASS one place for settings files");
 });

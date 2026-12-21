@@ -1,5 +1,6 @@
 import { duplicate, maximumFile, panelsOf, parseCode, type Change, type DashboardDocument, type Kind, type LayoutDocument, type Problem } from "../../src/dashboard/domain/index.js";
 import type { App, Panel } from "../app/contract";
+import { page } from "../app/page";
 import { area, button, dialog, h, message, save } from "./dom";
 import { createGrid } from "./grid";
 import { createScheme, panelTitles } from "./scheme";
@@ -14,7 +15,7 @@ export const problemList = (problems: Problem[]) => problems.length > 0 && h("ul
 
 interface General { defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
 interface Review { general: {current: General; incoming: Partial<General>}; documents: {kind: Kind; doc: LayoutDocument | DashboardDocument; id: string; exists: boolean; revision: number; changes: Change[]; problems: Problem[]}[] }
-const labels: [string, (g: Partial<General>) => unknown][] = [["기본 도구",g => g.defaultTool],["Inbox에서 확인한 알림 표시",g => g.inbox?.showRead],["알림 갱신 주기(초)",g => g.inbox?.refreshSeconds],["잔여량 경고 기준(%)",g => g.usage?.warningPercent]];
+const labels: [string, (g: Partial<General>) => unknown][] = [["기본 도구",g => g.defaultTool],["Inbox에서 확인한 알림 표시",g => g.inbox?.showRead],["프로젝트·세션 목록 갱신 주기(초)",g => g.inbox?.refreshSeconds],["잔여량 경고 기준(%)",g => g.usage?.warningPercent]];
 
 /** What a document that does not exist here would bring, in words. */
 function contents({kind,doc}: Review["documents"][number], catalog: Catalog): string[] {
@@ -87,6 +88,8 @@ export async function importFile(root: HTMLElement, app: App, taken: (kind: Kind
             !general.length && !items.length && h("p",{},"저장된 설정과 다른 내용이 없습니다."),problem,h("div",{class:"dash-actions"},button("취소",() => close()),apply)];
     });
     if (applied) app.say("설정을 적용했습니다.");
+    // The open page works with these settings too.
+    if (applied && useGeneral.checked && general.length) void page().store.loadOptions().catch(() => undefined);
     return applied === true;
 }
 
