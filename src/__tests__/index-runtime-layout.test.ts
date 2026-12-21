@@ -18,6 +18,7 @@ vi.mock("@ccc/device-lab/device-lab-process-identity.js", async original => ({
         if (pid !== process.pid) throw new Error("Unexpected foreign process identity in runtime layout fixture");
         return { pid: process.pid, startToken: "runtime-layout-fixture", commandHash: "a".repeat(64) };
     },
+    withOwnFacts: (identity: unknown) => identity,
 }));
 vi.mock("../runtime/adapters/container-runtime-invocation.js", async original => {
     const actual = await original<typeof import("../runtime/adapters/container-runtime-invocation.js")>();

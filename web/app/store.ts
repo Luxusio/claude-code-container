@@ -72,7 +72,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         loaded = true;
         changed();
     });
-    events.on(["session.*","project.*"],(list,gap) => {
+    events.on(["session.*","project.*","message.*","delegate.*"],(list,gap) => {
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
     });

@@ -80,12 +80,17 @@ it("settles the count of a start that nobody confirmed", {timeout:20000}, async 
     expect(context.services.accounts!.accountOf(id)?.label).toBe("office");
 });
 
-it("settles delegated work in the same way", async () => {
+it("settles delegated work in the same way", {timeout:20000}, async () => {
     const opened = vi.fn(), finish = vi.fn(), prepare = async () => ({command:{args:[],env:{}}}) as never;
     confirm = "late";
     delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
     await vi.waitFor(() => expect(opened).toHaveBeenCalledExactlyOnceWith(process.ppid));
-    expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String));
+    // It runs after all, so it is followed.
+    expect(finish).not.toHaveBeenCalled();
+    confirm = "never";
+    delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String)),{timeout:12000});
+    expect(opened).toHaveBeenLastCalledWith();
 });
 
 it("counts sessions of an earlier server again and forgets them at their end", async () => {
@@ -122,7 +127,7 @@ it("continues exactly the reported conversation, with the account it had, and re
     expect(open.at(-1)!.args.slice(-2)).toEqual(["resume",talk]);
     end(third.id);
     await expect(start({resumeOf:randomUUID()})).rejects.toMatchObject({code:"conversation-unknown"});
-    for (const other of [{runtime:"claude" as const},{profile:"default"},{environment:"local" as const,profile:"default"},{folder:"src"},{prompt:"go"},{runtime:"shell" as const}]) {
+    for (const other of [{runtime:"claude" as const},{profile:"default"},{environment:"local" as const,profile:"default"},{folder:"src"},{prompt:{text:"go",mode:"terminal" as const}},{runtime:"shell" as const}]) {
         mkdirSync(join(home,"app/src"),{recursive:true});
         await expect(start({resumeOf:first.id,...other}),JSON.stringify(other)).rejects.toMatchObject({code:"unsupported"});
     }

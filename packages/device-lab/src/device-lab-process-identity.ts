@@ -174,12 +174,13 @@ function stableProcessFacts(pid: number, remainingMs?: () => number): string | u
 
 // Read again until it succeeds: a record without it cannot be recognised from another locale.
 let ownFacts: string | undefined;
-function withOwnFacts(identity: DeviceRuntimeProcessIdentity | null, remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
+/** Adds `stable` to the identity of this process. Others stay as they are. */
+export function withOwnFacts(identity: DeviceRuntimeProcessIdentity | null, remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
     if (!identity || identity.pid !== process.pid) return identity;
     ownFacts ??= stableProcessFacts(process.pid, remainingMs);
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
-async function withOwnFactsAsync(identity: DeviceRuntimeProcessIdentity | null, remainingMs?: () => number): Promise<DeviceRuntimeProcessIdentity | null> {
+export async function withOwnFactsAsync(identity: DeviceRuntimeProcessIdentity | null, remainingMs?: () => number): Promise<DeviceRuntimeProcessIdentity | null> {
     if (!identity || identity.pid !== process.pid || process.platform !== "darwin") return identity;
     ownFacts ??= factsHash(await execFileText("/bin/ps", stablePsArgs(process.pid), remainingMs, stablePsEnvironment));
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
@@ -250,7 +251,7 @@ function readNativeDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessId
 }
 
 export function readDeviceRuntimeProcessIdentity(pid: unknown, options: ProcessIdentityOptions = {}): DeviceRuntimeProcessIdentity | null {
-    const current = withOwnFacts(readNativeDeviceRuntimeProcessIdentity(pid, options), options.remainingMs);
+    const current = readNativeDeviceRuntimeProcessIdentity(pid, options);
     return current && processIdentityProbeTimeoutMs(options.remainingMs) ? current : null;
 }
 
@@ -264,8 +265,13 @@ async function readNativeDeviceRuntimeProcessIdentityAsync(pid: number, options:
 export async function readDeviceRuntimeProcessIdentityAsync(pid: unknown, options: ProcessIdentityAsyncOptions = {}): Promise<DeviceRuntimeProcessIdentity | null> {
     if (!validPid(pid) || !processIdentityProbeTimeoutMs(options.remainingMs)) return null;
     const current = await (options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentityAsync(value, options)))(pid);
-    const complete = await withOwnFactsAsync(current, options.remainingMs);
-    return complete && processIdentityProbeTimeoutMs(options.remainingMs) ? complete : null;
+    return current && processIdentityProbeTimeoutMs(options.remainingMs) ? current : null;
+}
+
+/** What this process stores about itself for others to recognise it by, see `stable`. */
+export function ownProcessRecord(remainingMs?: () => number): DeviceRuntimeProcessIdentity | null {
+    const current = withOwnFacts(readDeviceRuntimeProcessIdentity(process.pid, { remainingMs }), remainingMs);
+    return current && processIdentityProbeTimeoutMs(remainingMs) ? current : null;
 }
 
 export function deviceRuntimeProcessIdentityMatches(expected: unknown, current: unknown): boolean {

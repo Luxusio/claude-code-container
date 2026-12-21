@@ -61,7 +61,7 @@ it("queues Korean text, signals the terminal and consumes once via the real prom
 });
 
 it("passes on the conversation that the prompt hook of either CLI reads from its standard input, and nothing else", async () => {
-    const heard: unknown[] = [], host = coordinator(() => () => {},20000,undefined,(...report) => heard.push(report));
+    const heard: unknown[] = [], host = coordinator(() => () => {},20000,undefined,{conversation:(...report) => heard.push(report)});
     host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
     const address = "http://127.0.0.1:" + (host.server.address() as {port: number}).port, id = "019a0b6e-3c1f-7d20-9a55-0242ac120002";
     const agent = host.open("claude");

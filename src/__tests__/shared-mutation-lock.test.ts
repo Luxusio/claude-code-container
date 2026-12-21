@@ -17,8 +17,8 @@ import {
     withSharedMutationLockAsync as withHostSharedMutationLockAsync,
     writeFileAtomically as writeHostFileAtomically,
 } from "@ccc/device-lab/device-lab-shared-state.js";
-import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
-import { readProcessIdentity } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { readDeviceRuntimeProcessIdentity, withOwnFacts } from "@ccc/device-lab/device-lab-process-identity.js";
+import { readProcessIdentity, withOwnFacts as withNestedOwnFacts } from "@ccc/device-lab/providers/state/process-identity.mjs";
 import { readLockPublicationTimes } from "@ccc/device-lab/providers/adapters/lock-publication-times.mjs";
 import type { LockProcessIdentity } from "../../packages/device-lab/providers/ports/shared-mutation-lock.mjs";
 
@@ -984,8 +984,8 @@ describe("device-lab shared mutation lock", () => {
 
     it("removes its token-fenced lock after the operation", async () => {
         for (const [acquire, acquireAsync, readIdentity] of [
-            [withHostSharedMutationLock, withHostSharedMutationLockAsync, readDeviceRuntimeProcessIdentity],
-            [withNestedSharedMutationLock, withSharedMutationLockAsync, readProcessIdentity],
+            [withHostSharedMutationLock, withHostSharedMutationLockAsync, (pid: number) => withOwnFacts(readDeviceRuntimeProcessIdentity(pid))],
+            [withNestedSharedMutationLock, withSharedMutationLockAsync, (pid: number) => withNestedOwnFacts(readProcessIdentity(pid))],
         ] as const) {
             const file = lockPath();
             const captured = await acquireAsync(file, () => JSON.parse(readFileSync(file, "utf8")), { waitMs: 15_000 });
@@ -1067,7 +1067,7 @@ describe("device-lab shared mutation lock", () => {
                 host: hostname(),
                 // A process that had this PID earlier differs in every recorded fact.
                 processIdentity: { ...processIdentity, startToken: `${processIdentity.startToken}-previous`,
-                    ...("stable" in processIdentity ? { stable: "0".repeat(64) } : {}) },
+                    ...(process.platform === "darwin" ? { stable: "0".repeat(64) } : {}) },
             };
             writeFileSync(reused, JSON.stringify(reusedRecord));
             utimesSync(reused, old, old);

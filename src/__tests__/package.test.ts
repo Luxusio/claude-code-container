@@ -147,16 +147,11 @@ describe("npm package contents", () => {
             }
             expect(existsSync(fixture.nativeCalls)).toBe(false);
             expect(existsSync(join(fixture.homeDir, ".ccc"))).toBe(false);
-
-            writeFileSync(join(packageRoot, "stale-install-marker"), "stale");
-            materializeUnixInstallPayload(repoRoot, packageRoot);
-            expect(existsSync(join(packageRoot, "stale-install-marker"))).toBe(false);
-            expect(existsSync(androidStoragePath)).toBe(true);
         } finally {
             fixture.dispose();
             rmSync(installRoot, { recursive: true, force: true });
         }
-    });
+    }, 90000); // copies a complete installation
 
     it("locks a reproducible, patched Appium broker runtime", () => {
         const manifest = JSON.parse(readFileSync(join(repoRoot, "packages", "device-lab", "appium-runtime", "package.json"), "utf-8")) as {

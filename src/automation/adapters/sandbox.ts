@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import * as nodeModule from "node:module";
 import { AutomationError, type Json } from "../domain/json.js";
 import type { CodeRequest, CodeRunner } from "../ports/engine.js";
@@ -71,6 +72,8 @@ export function sandbox(limits: Partial<SandboxLimits> = {}): CodeRunner {
         check(source) { try { compile(source); return undefined; } catch (error) { return (error as Error).message; } },
         run({source,input,event,now,signal,call}: CodeRequest): Promise<Json> {
             const code = compile(source);
+            // Nothing of the installed files is used, only Node.js itself. Its update may remove the running one.
+            if (!existsSync(process.execPath)) throw new AutomationError("restart-needed","Node.js가 새로 설치되어 코드를 실행할 수 없습니다. 설정의 서버에서 서버를 다시 시작한 뒤 시도하세요.");
             const args = ["--permission","--max-old-space-size=" + memory,"--experimental-vm-modules","--disallow-code-generation-from-strings","--no-warnings","--input-type=module","-e",boot];
             // Without its parent an endless loop could not be stopped by the time limit below. The system ends it.
             const [file,all] = process.platform === "win32" ? [process.execPath,args]
