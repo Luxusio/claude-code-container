@@ -1,0 +1,130 @@
+// What cannot be done while an update waits for the restart, and happens after it: issues of a watch and a return to an earlier extension.
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/system-waiting.mjs
+// Runs a copy of the built dist in a temporary HOME. Server, owner, page and extension are real. Jira and claude are stand-ins.
+import { strict as assert } from "node:assert";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { jira } from "./integration-standins.mjs";
+
+const root = realpathSync(mkdtempSync("/tmp/ccc-v-")), at = name => join(root,name);
+const home = at("h"), app = at("app"), project = at("project"), bin = at("bin"), extension = at("extension"), temporary = at("t");
+for (const folder of [home,app,project,bin,extension,temporary]) mkdirSync(folder);
+symlinkSync(process.execPath,join(bin,"node"));
+writeFileSync(join(bin,"claude"),"#!/bin/sh\nexec /bin/cat\n",{mode:0o755});
+cpSync("dist",join(app,"dist"),{recursive:true});
+cpSync("package.json",join(app,"package.json"));
+symlinkSync(join(process.cwd(),"node_modules"),join(app,"node_modules"));
+// CCC_PROFILE keeps the usage display away from the login of this Mac.
+const env = {HOME:home,TMPDIR:temporary,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",CCC_PROFILE:"default",DOCKER_HOST:"unix:///nonexistent",
+    GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",GIT_AUTHOR_NAME:"T",GIT_AUTHOR_EMAIL:"t@example.invalid",GIT_COMMITTER_NAME:"T",GIT_COMMITTER_EMAIL:"t@example.invalid"};
+execFileSync("git",["init","-q","-b","main"],{cwd:project,env});
+execFileSync("git",["commit","-q","--allow-empty","-m","main"],{cwd:project,env});
+
+const json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } catch { return undefined; } };
+const server = () => json(join(home,".ccc/server/state/server.json")), owner = () => json(join(home,".ccc/server/pty/owner.json"))?.identity.pid;
+const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
+const step = text => console.log("ok  " + text);
+async function until(check, what, timeout = 20000) {
+    for (const end = Date.now() + timeout; Date.now() < end; await delay(100)) { const value = await check(); if (value) return value; }
+    throw new Error("Timed out: " + what);
+}
+async function ask(action, params = {}) {
+    const {url} = server();
+    const r = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
+    return {status:r.status,value:await r.json()};
+}
+async function need(action, params) { const {status,value} = await ask(action,params); assert.equal(status,200,action + ": " + JSON.stringify(value)); return value; }
+async function restart() {
+    const before = server().id;
+    await need("systemRestart",{requestId:randomUUID()});
+    await until(() => server() && server().id !== before,"next server");
+}
+
+const token = "t-" + randomUUID(), tracker = await jira(token,[]);
+let child, browser;
+try {
+    child = spawn(process.execPath,[join(app,"dist/index.js"),"agent","serve"],{cwd:project,env,detached:true,stdio:["ignore","ignore","inherit"]});
+    await until(server,"server");
+    browser = await createRequire(import.meta.url)(process.env.PW).chromium.launch({executablePath:process.env.BIN,headless:true});
+    const page = await browser.newPage({viewport:{width:1200,height:860}}), errors = [];
+    page.setDefaultTimeout(8000);
+    page.on("pageerror",error => errors.push(error.message));
+    const shot = async name => { if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"system-waiting-" + name + ".png")}); };
+    const settings = async section => {
+        await page.goto(server().url);
+        await page.locator("#settings").click();
+        await page.locator("[data-section=" + section + "]").click();
+    };
+
+    // Two versions of an extension in a folder that CCC follows.
+    const write = version => {
+        writeFileSync(join(extension,"main.mjs"),`export function activate(context) { context.register("queries",{id:"version",run:async () => "${version}"}); }`);
+        writeFileSync(join(extension,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.one",name:"One",version,sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}));
+    };
+    const one = async () => (await need("extensionList")).extensions.find(e => e.id === "test.one"), answer = async () => (await ask("extensionQuery",{extension:"test.one",query:"version"})).value.value;
+    write("1.0.0");
+    await need("extensionConnect",{path:extension});
+    await need("extensionApprove",{extension:"test.one",revision:(await one()).waiting.revision,permissions:[]});
+    write("2.0.0");
+    await until(async () => await answer() === "2.0.0","second version");
+    const helpers = join(app,"dist/system/domain/helpers.js"), text = readFileSync(helpers,"utf8");
+    assert(text.includes("extension: 1"));
+    writeFileSync(helpers + ".new",text.replace("extension: 1","extension: 2"));
+    renameSync(helpers + ".new",helpers);
+    await settings("extensions");
+    const card = page.locator(".ext article").filter({hasText:"One"});
+    await card.locator("summary").filter({hasText:"버전"}).click();
+    await card.getByRole("button",{name:"되돌리기"}).click();
+    await card.getByText("고른 버전을 불러오지 못해 지금 버전을 계속 사용합니다").waitFor();
+    assert.equal(await card.getByText("되돌린 버전을 사용 중입니다").count(),0);
+    assert.equal(await answer(),"2.0.0");
+    await shot("return-refused");
+
+    // The server and new shells do not need the temporary folder that the server was started with. Neither does the restart.
+    rmSync(temporary,{recursive:true});
+    await restart();
+    mkdirSync(temporary,{recursive:true});
+    step("a restart works although the temporary folder of the server is gone");
+    await until(async () => await answer() === "1.0.0","return to the first version");
+    await delay(5000);
+    assert.equal(await answer(),"1.0.0");
+    await settings("extensions");
+    await card.getByText("되돌린 버전을 사용 중입니다").waitFor();
+    assert.equal(await card.locator(".ext-problem").count(),0);
+    step("a return that waited for the restart is carried out after it and stays");
+
+    const {id:connection} = await need("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});
+    await need("integrationTokenSet",{id:connection,token,baseUrl:tracker.url});
+    const [{id}] = (await need("projectList")).projects, {repositories:[{id:repository}]} = await need("integrationRepositories",{project:id});
+    await need("integrationMappingSave",{revision:0,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"{{issue.key}}",
+        solutions:[{id:randomUUID(),name:"P",match:["P"],project:id,repositories:[{repository,mode:"shared",bases:[{branch:"main"}]}]}]}});
+    const records = async () => (await need("integrationState")).records.map(r => [r.key,r.state,r.reason]).sort();
+    if (owner()) process.kill(owner(),"SIGTERM");
+    await until(() => !owner(),"no terminal owner");
+    tracker.issues = ["AB-1","AB-2"].map(key => ({key,title:key,versions:["P"]}));
+    renameSync(join(app,"dist"),at("aside"));
+    await need("integrationWatchSave",{connection,query:"assignee = currentUser()",everySeconds:30,enabled:true,autoStart:true});
+    const seen = await until(async () => { const r = await records(); return r.length === 2 && r.every(([,state]) => state !== "starting") && r; },"first round",40000);
+    assert.deepEqual(seen,[["AB-1","waiting","environment"],["AB-2","waiting","environment"]]);
+    await settings("integrations");
+    await page.getByText("설정의 서버에서 서버를 다시 시작하세요").filter({visible:true}).first().waitFor();
+    await shot("issues");
+    renameSync(at("aside"),join(app,"dist"));
+    await restart();
+    await until(async () => (await records()).every(([,state]) => state === "started"),"start after the restart",100000);
+    assert.equal((await need("sessionList",{project:id})).sessions.length,2,"the refused starts left no session");
+    step("issues of a watch wait while the installed files are missing and start after the restart");
+    assert.deepEqual(errors,[]);
+    console.log("PASS system-waiting");
+} finally {
+    await browser?.close();
+    tracker.close();
+    const {pid} = server()?.identity ?? {};
+    for (const process_ of [pid,child?.pid,owner()]) if (process_ && alive(process_)) process.kill(process_,"SIGTERM");
+    await until(() => !owner() || !alive(owner()),"owner end",8000).catch(() => process.kill(owner(),"SIGKILL"));
+    rmSync(root,{recursive:true,force:true,maxRetries:5});
+}
