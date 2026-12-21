@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, mkdirSync, statSync, writeFileSync }
 import { delimiter, isAbsolute, join, posix, relative, sep } from "node:path";
 import { getRuntimeInvocation } from "../../container-runtime.js";
 import { getContainerName, getManagedProjectContainerIdentity } from "../../docker.js";
-import { engineProblem } from "../../environment/adapters/container.js";
+import { dockerProblem, engineProblem } from "../../environment/adapters/container.js";
 import { worker } from "../../environment/adapters/worker.js";
 import type { EngineProblem } from "../../environment/domain/environment.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
@@ -28,7 +28,7 @@ export function preparedContainer(root: string, cwd: string, profile?: string): 
     const invocation = dockerEngine();
     let identity: ReturnType<typeof getManagedProjectContainerIdentity>;
     try { identity = getManagedProjectContainerIdentity(getContainerName(root,profile),root); }
-    catch (error) { throw error instanceof ContainerEngineUnavailableError ? refusal("engine-unavailable") : error; }
+    catch (error) { throw error instanceof ContainerEngineUnavailableError ? refusal(dockerProblem()) : error; }
     if (!identity?.running) throw new ServerError("environment-not-ready","This project's container is not running. Prepare it under execution environments first.");
     const path = relative(root,cwd).split(sep).join("/");
     return {invocation,containerId:identity.containerId,cwd:posix.join("/project",getProjectId(root),path)};

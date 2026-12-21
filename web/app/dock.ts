@@ -94,6 +94,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             initialWidth:target?.direction === "right" ? Math.min(460,Math.round(root.clientWidth * .4)) : undefined,
             initialHeight:target?.direction === "below" ? Math.round(root.clientHeight * .4) : undefined}));
     }
+    /** Dockview forgets the shares of a column that it rebuilds for a new or closed neighbour. The size that a group has already makes it note them. */
+    function keepShares() { for (const {api,width,height} of dock.groups) api.setSize({width,height}); }
     /** Closes the arrangement, not the panels: unsaved input stays until its panel is opened again. */
     function reset() {
         rearrange(() => { dock.clear(); open(sessionPanel.id); });
@@ -159,6 +161,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const now = narrow ? shown : shape(fromDock(wide()));
         if (now === shown) return;
         shown = now;
+        if (!narrow) keepShares();
         arrangement.changed();
     });
     return {

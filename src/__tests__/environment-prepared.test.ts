@@ -111,6 +111,10 @@ echo 'Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker 
     program("podman");
     expect(codes()).toEqual(["engine-unsupported","engine-unsupported"]);
     vi.stubEnv("CCC_RUNTIME","docker");
+    expect(codes()).toEqual(["engine-unavailable","engine-unavailable"]);
+    // The choice of the user does not mean that the program is there.
+    rmSync(join(bin,"docker"));
+    expect(codes()).toEqual(["engine-missing","engine-missing"]);
     program("docker",'case "$*" in *info*) echo {}; exit;; *" ps "*) exit;; *) echo "Error: No such object" >&2; exit 1;; esac');
     expect(codes()).toEqual(["environment-not-ready",undefined]);
     _resetRuntimeCacheForTest();

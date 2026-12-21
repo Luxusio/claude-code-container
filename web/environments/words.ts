@@ -2,7 +2,7 @@
 export const engines: Record<string,string> = {
     "engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 확인하세요.",
     "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 확인하세요.",
-    "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. CCC_RUNTIME=docker로 CCC 서버를 다시 시작하세요.",
+    "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하세요.",
 };
 export const phases: Record<string,string> = {waiting:"시작하는 중",checking:"컨테이너 확인 중",image:"이미지 준비 중. 처음에는 몇 분 걸릴 수 있습니다",starting:"컨테이너 시작 중",setup:"컨테이너 설정 중",stopping:"중지하는 중",removing:"기존 컨테이너 제거 중"};
 export const problems: Record<string,string> = {

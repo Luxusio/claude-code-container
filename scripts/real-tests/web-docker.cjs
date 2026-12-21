@@ -10,6 +10,15 @@ const { sandbox, center } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), two = t.folder("two");
+    // Whoever chose Docker by name without having it is told the same.
+    {
+        const server = await t.serve(one,{CCC_RUNTIME:"docker"}), {browser} = await t.browser();
+        const page = await t.page(await browser.newContext(),server.url);
+        await page.getByLabel("one에 새 세션").first().click();
+        await page.locator("dialog .container-state").getByText("Docker가 설치되어 있지 않습니다.").waitFor();
+        await server.end("SIGTERM");
+        await browser.close();
+    }
     // A computer without Docker, and then with Docker switched off.
     {
         const server = await t.serve(one), {browser} = await t.browser();

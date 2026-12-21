@@ -40,4 +40,23 @@ sandbox(async t => {
     await at("c.txt").click();
     await page.locator('[data-panel="editor"]').getByText("c.txt").first().waitFor();
     console.log("PASS the file list follows changes of other programs and keeps open folders and the focus");
+
+    // A long list stays where the user scrolled to while the focus is on a row in it.
+    for (let n = 10; n < 100; n++) write(`long-${n}`);
+    await t.until(async () => (await shown()).includes("long-99"),"the long list");
+    const top = path => at(path).evaluate(b => b.getBoundingClientRect().top);
+    await list.hover();
+    await page.mouse.wheel(0,900);
+    await t.until(() => list.evaluate(l => l.scrollTop > 800),"the scrolled list");
+    const row = await list.evaluate(l => { const {top,height} = l.getBoundingClientRect(); return document.elementFromPoint(l.getBoundingClientRect().left + 40,top + height / 2).closest("[data-path]").dataset.path; });
+    await at(row).focus();
+    const place = await top(row);
+    write("zz-made-later"); write("aa-made-later");
+    await t.until(async () => (await shown()).includes("aa-made-later"),"the created files");
+    assert(Math.abs(await top(row) - place) < 2,"the focused row stays where it was");
+    rmSync(join(one,"long-10"));
+    await t.until(async () => !(await shown()).includes("long-10"),"the removed file");
+    assert(Math.abs(await top(row) - place) < 2,"the focused row stays where it was");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.path),row);
+    console.log("PASS the file list keeps its place while files appear and disappear");
 });

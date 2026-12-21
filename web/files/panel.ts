@@ -44,9 +44,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
         if (before?.state === state) return;
         const rows = new Map(entries.map(entry => { const key = entry.kind + "/" + entry.name; return [key,before?.rows.get(key) ?? row(folder ? folder + "/" + entry.name : entry.name,entry)]; }));
-        const focused = document.activeElement;
-        target.replaceChildren(...rows.values(),truncated ? h("p",{class:"quiet"},"처음 1,000개만 표시합니다.") : "");
-        if (focused instanceof HTMLElement && target.contains(focused)) focused.focus({preventScroll:true});
+        const all = new Set([...rows.values(),...(truncated ? [h("p",{class:"quiet"},"처음 1,000개만 표시합니다.")] : [])]);
+        // A row that leaves the document, even for a moment, loses the focus and the scroll position with it.
+        for (const old of [...target.children]) if (!all.has(old as HTMLElement)) old.remove();
+        let next = target.firstChild;
+        for (const element of all) if (element === next) next = next.nextSibling; else target.insertBefore(element,next);
         shown.set(target,{state,rows});
     }
     const count = () => { info.textContent = tree.childElementCount ? "" : "빈 폴더입니다."; };
