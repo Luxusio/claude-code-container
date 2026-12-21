@@ -175,15 +175,14 @@ export function createSessions(ports: SessionPorts) {
             return session;
         }
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
-        // `ccc` would pull an image, create a container or replace a stopped one. That needs its own decision of the user.
-        // It uses the container of the folder it is started in.
-        if (environment === "docker") (ports.container ?? preparedContainer)(cwd,cwd,profile === "default" ? undefined : profile);
+        // Asked before anything is registered. `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
+        const prepared = environment === "docker" ? agentContainer({provider:runtime,cwd,profile},ports.container) : undefined;
         const host = await ports.host(project.id);
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;
         try {
             if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account,resumeOf,signIn});
-            const container = environment === "docker" ? agentContainer({provider:runtime,cwd,profile,account},ports.container) : undefined;
+            const container = prepared === "routed" && account ? agentContainer({provider:runtime,cwd,profile,account},ports.container) : prepared;
             const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,container,folders:others.map(o => o.cwd),resume:resumeOf !== undefined,...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             account?.started(session.pid);
             host.watch(id);
