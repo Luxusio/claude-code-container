@@ -30,6 +30,15 @@ async function body(req: IncomingMessage) {
     }
     return JSON.parse(text) as unknown;
 }
+async function raw(req: IncomingMessage, limit: number) {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+        if ((size += chunk.length) > limit) return undefined;
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+}
 function reply(res: ServerResponse, status: number, value: unknown) {
     res.setHeader("Cache-Control","no-store");
     res.setHeader("X-Content-Type-Options","nosniff");
@@ -139,11 +148,22 @@ async function become(entry: string, folder: string) {
             return reply(res,status,value);
         } catch { return reply(res,409,{code:"invalid",message:"Invalid request."}); }
     }
+    const hooks = new Map(features.flatMap(f => Object.entries(f.hooks ?? {})));
+    async function hook(req: IncomingMessage, res: ServerResponse) {
+        const [,name,path] = /^\/hooks\/([a-z-]{1,40})\/([A-Za-z0-9-]{1,100})$/.exec(req.url ?? "") ?? [];
+        const handle = hooks.get(name);
+        if (!handle || req.method !== "POST" || req.headers.host !== page.host || req.headers.origin) return res.writeHead(403).end();
+        const content = Number(req.headers["content-length"] ?? 0) > 262144 ? undefined : await raw(req,262144);
+        if (!content) { res.setHeader("Connection","close"); return reply(res,413,{code:"too-large"}); }
+        const {status,body:value} = await handle({path,headers:req.headers,body:content});
+        return reply(res,status,value);
+    }
     const server: Server = dashboard.server;
     const existing = server.listeners("request") as ((req: IncomingMessage, res: ServerResponse) => void)[];
     server.removeAllListeners("request");
     server.on("request",(req: IncomingMessage,res: ServerResponse) => {
-        if (req.url === "/control" || req.url === page.pathname + "/api") void extra(req,res).catch(() => res.destroy());
+        if (req.url?.startsWith("/hooks/")) void hook(req,res).catch(error => { report(error); res.destroy(); });
+        else if (req.url === "/control" || req.url === page.pathname + "/api") void extra(req,res).catch(() => res.destroy());
         else for (const listener of existing) listener.call(server,req,res);
     });
 

@@ -9,6 +9,8 @@ export interface StepContext {
     project?: string;
     settings: Readonly<Record<string, unknown>>;
     signal: AbortSignal;
+    /** Set when the step runs again because the user answered its `answer` or `approval` wait. */
+    answer?: {choice?: string; text?: string};
     /** Only operations that the extension's permissions allow. */
     call(operation: string, input: unknown): Promise<unknown>;
 }
