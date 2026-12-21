@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
-import { blocked, branchName, must, plan, refused, type Context, type Of, type Plan } from "./plan.js";
+import { blocked, branchName, plan, refused, type Context, type Of, type Plan } from "./plan.js";
 import { digest, isAncestor, type Repository } from "./repository.js";
 import { maybe, read, redact, text, write } from "./run.js";
 
@@ -24,10 +24,13 @@ async function remoteCommit(repo: Repository, address: string, target: string) {
     return out.toString("utf8").split("\n").map(l => l.split("\t")).find(([,ref]) => ref === "refs/heads/" + target)?.[0] ?? "";
 }
 
-export async function fetch({repo}: Context, {remote}: Of<"fetch">): Promise<Plan> {
+const silence = 120000;
+export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Promise<Plan> {
     await known(repo,remote);
     return plan({},{target:remote},async () => {
-        await must(repo,["fetch","--",remote],"fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.");
+        const written = await write(repo.cwd,["fetch","--progress","--",remote],{idle:silence,signal});
+        if (written.cancelled) throw new ServerError("cancelled","가져오기를 취소했습니다.");
+        if (written.code !== 0) throw refused("fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.",written);
         return {state:"done"};
     });
 }

@@ -41,6 +41,10 @@ export interface Status {
     conflicts: number;
     truncated: boolean;
     operation?: Operation;
+    /** Git still changes this folder, maybe since before a restart of the server. */
+    running?: boolean;
+    /** Commands in the configuration of the repository that the user has not allowed. Nothing is written until then. */
+    untrusted?: {id: string; commands: string[]};
     /** Changes with any branch, tag or stash. */
     refs: string;
     /** Changes with anything above. Pass it back to ask for news cheaply. */
@@ -59,7 +63,9 @@ export interface DiffResult {
     oldMode?: string;
     newMode?: string;
 }
-export interface FileChange { path: string; from?: string; code: string; added?: number; deleted?: number }
+export interface FileChange { path: string; from?: string; code: string; added?: number; deleted?: number;
+    /** Of a present change: the row, and what identifies its content. */
+    id?: string; seen?: string }
 export interface CommitInfo { sha: string; subject: string; author: string; at: number }
 export interface CommitDetail extends CommitInfo { email: string; committer: string; committedAt: number; body: string; parents: string[]; files: FileChange[]; truncated: boolean }
 
@@ -89,6 +95,8 @@ export interface Worktree {
     missing: boolean;
     /** Registered inside a container. Only that container knows whether the folder exists. */
     container: boolean;
+    /** Branches that an unfinished rebase or bisect in this copy will still move. */
+    holds?: string[];
     project?: string;
     checkout?: string;
     sessions: {id: string; title: string; project: string}[];
@@ -96,6 +104,8 @@ export interface Worktree {
     changes?: number;
 }
 export interface References { branches: Branch[]; remotes: Branch[]; tags: Tag[]; stashes: Stash[]; worktrees: Worktree[]; remoteNames: string[]; truncated: boolean }
+/** A commit that nothing leads to any more, such as the tip of a deleted branch or a deleted stash. */
+export interface LostCommit extends CommitInfo { stash: boolean }
 export interface ReflogEntry { sha: string; name: string; action: string; at: number; subject: string; lost: boolean }
 
 export interface ConflictSide { label: string; exists: boolean; text?: string; binary?: boolean; tooLarge?: boolean }
@@ -108,16 +118,16 @@ export type Request =
     | {kind: "commit"; message: string; amend?: boolean; rewrite?: boolean}
     | {kind: "fetch"; remote: string}
     | {kind: "push"; remote: string; target: string; upstream?: boolean; rewrite?: boolean}
-    | {kind: "branch-create"; name: string; from: string; track?: string; switch?: boolean}
+    | {kind: "branch-create"; name: string; from: string; track?: string; switch?: boolean; loose?: boolean}
     | {kind: "branch-rename"; branch: string; name: string}
     | {kind: "branch-delete"; branch: string; unmerged?: boolean}
-    | {kind: "switch"; branch: string}
+    | {kind: "switch"; branch: string; loose?: boolean}
     | {kind: "merge"; source: string; mode: "ff" | "no-ff" | "ff-only"}
     | {kind: "rebase"; onto: string; published?: boolean}
     | {kind: "continue" | "skip" | "abort"}
     | {kind: "resolve"; file: string; choice: "ours" | "theirs" | "file" | "content" | "delete"; content?: string; markers?: boolean}
     | {kind: "worktree-add"; from: string; branch?: string; detach?: boolean}
-    | {kind: "worktree-remove"; worktree: string; ignored?: boolean}
+    | {kind: "worktree-remove"; worktree: string; ignored?: boolean; missing?: boolean}
     | {kind: "worktree-lock"; worktree: string; locked: boolean}
     | {kind: "worktree-connect"; worktree: string}
     | {kind: "stash"; message: string; untracked: boolean; files?: string[]}
@@ -145,9 +155,14 @@ export interface Preview {
         /** Commits that disappear from the target. */
         lost?: CommitInfo[];
         files?: FileChange[];
+        /** All of them, if `files` is only a part. */
+        fileCount?: number;
+        /** Hooks of this repository that will run. */
+        hooks?: string[];
         conflicts?: string[];
         path?: string;
         remoteUrl?: string;
+        /** Files that are lost with a working copy: ignored ones, and edits that Git was told to hide. */
         ignored?: string[];
     };
 }
