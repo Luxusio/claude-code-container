@@ -10,7 +10,7 @@ import { hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-    deviceRuntimeProcessIdentityMatches, sameProcessInAnyLocale,
+    compareDeviceRuntimeProcess,
     inspectDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentityAsync,
@@ -309,7 +309,7 @@ const lockPorts: SharedMutationLockPorts<DirectoryIdentity[]> = {
     identitySync: (pid, remainingMs) => readDeviceRuntimeProcessIdentity(pid, { remainingMs }),
     identityAsync: readDeviceRuntimeProcessIdentityAsync,
     observe: (identity, pid, remainingMs) => inspectDeviceRuntimeProcessIdentity(identity, pid, { remainingMs }).status,
-    matches: (expected, current) => deviceRuntimeProcessIdentityMatches(expected, current) || sameProcessInAnyLocale(expected, (current as { pid?: number } | null)?.pid),
+    compare: compareDeviceRuntimeProcess,
     moveQualified: (file, token, suffix, fence) => moveIfTokenMatches(file, token, suffix, () => assertStateDirectoriesUnchanged(fence)),
     moveMalformed: (file, token, fence) => moveMalformedLock(file, token, () => assertStateDirectoriesUnchanged(fence)),
     archives: (file, fence) => lockArchives(file, () => assertStateDirectoriesUnchanged(fence)),

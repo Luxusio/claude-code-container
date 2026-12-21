@@ -24,7 +24,7 @@ source: user request (one web address for all projects; closing the browser or u
 | --- | --- | --- |
 | Page closed or network lost | Run | Continues from its output cursor |
 | Server stopped, crashed or replaced | Run | Same session ID, PID, folder, command, size and output |
-| User stops a session | Hangup, then kill after 1 s, with its foreground job and container processes | Gone. If the end is not confirmed it stays as `unknown`. |
+| User stops a session | Hangup, then kill after 1 s, with its foreground job and container processes | Gone. It stays listed with `ending` until then. If the end is not confirmed it stays as `unknown`, and the user can try again or forget it. |
 | Terminal owner dies | The system hangs them up | `lost`, or `unknown` if the process survived. Never started again. |
 | Program ends | - | `exited`, output readable until the owner ends |
 
@@ -39,6 +39,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 - Every request names a project. A session of another project answers `not-found`.
 - Limits: 8 running and 16 listed sessions per project and kind, 64 running in total.
 - Stored: IDs, folders, sizes, PIDs, relations and hashes of agent keys. Not stored: environment, commands, input, output, messages, tasks, results, usable agent keys. Messages still queued when the server ends are lost and counted as `lost`.
+- Deleting or damaging `~/.ccc/run` or `~/.ccc/server/{pty,state}` is repaired by the living process within seconds. New clients wait for that. A sign of life in the other folder prevents a second owner or server.
 - A second `ccc agent serve` adds its folder to the running server, prints the same address and ends. A silent but living server or owner is never replaced.
 - An earlier CCC version that still serves a folder keeps its agents. Shells work there, agent sessions answer `older-server`.
 - A Docker session needs the project's container to run already. CCC claims it so that other commands do not stop it. No socket is added.

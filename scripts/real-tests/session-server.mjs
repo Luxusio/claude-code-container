@@ -89,9 +89,15 @@ const replacement = () => sandbox("two same-named projects, three shells, server
     assert.equal(new Set(projects.map(p => p.id)).size,2);
     assert.equal(owner(),undefined,"no owner before the first shell");
     // run/ holds disposable files. Deleting it must not allow a second server.
-    rmSync(join(home,".ccc/run"),{recursive:true,force:true});
-    const joined = await serve(roots[1],{TZ:"America/New_York"});
-    assert.deepEqual([joined.stays,joined.url],[false,server.url]);
+    for (const [n,damage] of [
+        () => rmSync(join(home,".ccc/run"),{recursive:true,force:true}),
+        () => rmSync(join(home,".ccc/server/state"),{recursive:true,force:true}),
+        () => writeFileSync(join(home,".ccc/server/state/server.json"),"{",{mode:0o600}),
+    ].entries()) {
+        damage();
+        const joined = await serve(roots[1],{TZ:"America/New_York"});
+        assert.deepEqual([joined.stays,joined.url],[false,server.url],"damage " + n);
+    }
     const project = root => projects.find(p => p.checkouts[0].path === root).id;
 
     const client = randomUUID();

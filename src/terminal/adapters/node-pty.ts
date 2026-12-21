@@ -63,7 +63,9 @@ async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
 }
 
 async function clean(command: Pick<Command,"cleanup">) {
-    return !command.cleanup || await run(command.cleanup.file,command.cleanup.args) !== undefined;
+    const {cleanup} = command;
+    if (!cleanup || await run(cleanup.file,cleanup.args) !== undefined) return true;
+    return cleanup.remains !== undefined && await run(cleanup.file,cleanup.remains) === "";
 }
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {

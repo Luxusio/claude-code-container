@@ -6,7 +6,7 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
         /** Project of an exact, already canonical folder. Registers nothing. */
-        find: (path: string) => locate(store.read(),path),
+        find: (path: string) => locate(store.read(),path,folders.observe),
         open(path: string) {
             const folder = folders.canonical(path);
             return store.update(registry => open(registry,folder,folders.observe,clock.id,clock.now()));
@@ -17,7 +17,7 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         },
         relink(project: string, checkout: string, path: string) {
             const folder = folders.canonical(path);
-            return store.update(registry => { relink(registry,project,checkout,folder); return describe(projectOf(registry,project)); });
+            return store.update(registry => { relink(registry,project,checkout,folder,folders.observe); return describe(projectOf(registry,project)); });
         },
         disconnect: (project: string, checkout: string) =>
             store.update(registry => { disconnect(registry,project,checkout); return describe(projectOf(registry,project)); }),

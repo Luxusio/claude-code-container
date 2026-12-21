@@ -3,6 +3,8 @@ export interface ProcessIdentity {
     pid: number;
     startToken: string;
     commandHash: string;
+    /** The same facts in a fixed locale and time zone. Only in what a process records about itself. */
+    stable?: string;
 }
 
 export interface RuntimeProcessRecord {
@@ -152,4 +154,4 @@ export function inspectProcessIdentity(expected: unknown, pid: unknown, options?
 export function signalOwnedRuntimeProcess(runtime: unknown, signal?: ProcessSignal, options?: ProcessSignalOptions): ProcessSignalResult;
 export function terminateOwnedRuntimeProcess(runtime: unknown, label: string, options?: ProcessTerminationOptions): Promise<ProcessTerminationResult>;
 export function terminateOwnedRuntimeProcessTree(runtime: unknown, label: string, options?: ProcessTreeTerminationOptions): Promise<ProcessTreeTerminationResult>;
-export function sameProcessInAnyLocale(expected: unknown, pid: unknown, timeout?: number): boolean;
+export function compareProcess(expected: unknown, current: unknown, remainingMs?: () => number): Promise<"match" | "mismatch" | "unavailable">;

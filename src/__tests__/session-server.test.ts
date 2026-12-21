@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { claimContainer } from "../server/adapters/environments.js";
+import { sessionLockLiveness } from "../session-lock-liveness.js";
 import { coordinator, parseCoordinator, type Coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
 import type { Finish } from "../agent/ports/host.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
@@ -11,6 +13,9 @@ import { nativeProjects } from "../project/composition/native.js";
 import { createRegistry } from "../agent/application/registry.js";
 import { createEvents } from "../server/application/events.js";
 import { agentCommand, createSessions, type HostedProject } from "../server/composition/sessions.js";
+import { ServerError } from "../server/adapters/errors.js";
+import { createOperations, type OperationRecord } from "../server/application/operations.js";
+import { nativeOperations } from "../server/composition/operations.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { terminalEnvironment } from "../terminal/adapters/shell.js";
@@ -99,6 +104,56 @@ it("makes room for new agent sessions and does not call finished work lost", () 
     expect(next.result(undefined,saved.id)).toMatchObject({phase:"completed",result:"The result text is no longer available."});
 });
 
+it("carries out an operation once, and never while another living process may be doing it", async () => {
+    const records: OperationRecord[] = [];
+    const errors = {conflict:() => Error("conflict"),unconfirmed:() => Error("unconfirmed"),repeat:(_code: string | undefined,message: string) => Error(message),
+        describe:(error: unknown) => ({code:"failed",message:(error as Error).message})};
+    const alive = new Set([1,2,3]);
+    const make = (pid: number) => createOperations({update:change => change(records)},() => 1,errors,{pid},e => alive.has(e.pid));
+    let finish = (_value: string) => {};
+    const write = vi.fn(() => new Promise<string>(done => { finish = done; }));
+    const first = make(1).run("a","push",write);
+    const reconcile = vi.fn(async () => "not-done" as const);
+    await expect(make(2).run("a","push",write,reconcile)).rejects.toThrow("unconfirmed");
+    expect(reconcile).not.toHaveBeenCalled();
+    await expect(make(2).run("a","other",write)).rejects.toThrow("conflict");
+    finish("done");
+    expect(await first).toBe("done");
+    expect(await make(2).run("a","push",write)).toBe("done");
+    expect(write).toHaveBeenCalledTimes(1);
+
+    // The process ended without a result. Exactly one successor may look and go on.
+    void make(1).run("b","push",write);
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    alive.delete(1);
+    await expect(make(2).run("b","push",write,async () => undefined)).rejects.toThrow("unconfirmed");
+    await expect(make(3).run("b","push",write,reconcile)).rejects.toThrow("unconfirmed");
+    const retry = make(2).run("b","push",async () => "again",reconcile);
+    expect(await retry).toBe("again");
+});
+
+it("stores and repeats no text of an unexpected failure", async () => {
+    const operations = nativeOperations();
+    const id = randomUUID();
+    const push = async () => { throw Object.assign(new Error("Command failed: git push https://user:SECRET@host"),{code:128}); };
+    await expect(operations.run(id,"push",push)).rejects.toThrow("SECRET");
+    await expect(operations.run(id,"push",push)).rejects.toMatchObject({code:"failed",message:expect.not.stringContaining("SECRET")});
+    expect(readFileSync(join(home,".ccc/server/operations/records.json"),"utf8")).not.toContain("SECRET");
+});
+
+it("recognises the claim of a web shell from every locale and time zone", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("LC_ALL","ko_KR.UTF-8");
+    vi.stubEnv("TZ","Asia/Seoul");
+    const session = randomUUID();
+    await claimContainer(home,undefined,process.pid,session);
+    const claim = readFileSync(join(home,".ccc/run/locks",readdirSync(join(home,".ccc/run/locks")).find(f => f.includes(session))!),"utf8");
+    vi.stubEnv("LC_ALL","C");
+    vi.stubEnv("TZ","America/New_York");
+    expect(sessionLockLiveness(claim)).toBe("active");
+    expect(sessionLockLiveness(claim.replace(/"utc:[^"]*"/,'"utc:Mon Jan 1 00:00:00 2001"').replace(/"linux:[^"]*"/,'"linux:1"'))).toBe("stale");
+});
+
 it("builds commands from existing adapters and refuses unclear accounts and containers", () => {
     mkdirSync(join(home,"bin"));
     writeFileSync(join(home,"bin/codex"),"",{mode:0o755});
@@ -130,7 +185,7 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     for (const name of ["a","b"]) mkdirSync(join(home,name));
     const a = projects.open(join(home,"a")).project, b = projects.open(join(home,"b")).project;
     const container = vi.fn(() => { throw Error("not prepared"); });
-    const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:(): HostedProject | undefined => undefined,container});
+    const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:(): HostedProject | undefined => undefined,async host(): Promise<HostedProject> { throw new ServerError("older-server",""); },container});
     const handle = sessionApi({projects,owner,sessions,events:createEvents(Date.now,vi.fn()),changed:async () => undefined});
     const call = async (action: string, params: object) => { const {status,body} = await handle({action,...params}); return {status,...body as Record<string,unknown> & {id: string; code?: string; sessions: {id: string}[]}}; };
     const client = randomUUID();
@@ -157,6 +212,12 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect(wide).toMatchObject({cwd:join(home,"a"),refs:{checkouts:[a.checkouts[0].id,lib]}});
     expect(await call("sessionStart",{...base,project:a.id,checkouts:[b.checkouts[0].id],requestId:randomUUID()})).toMatchObject({code:"unknown-checkout"});
     expect((await call("sessionStop",{project:a.id,id:wide.id,client})).status).toBe(200);
+
+    // The label of a shell and the account that `ccc` uses inside it must agree.
+    const work = await call("sessionStart",{...base,project:a.id,profile:"work",requestId:randomUUID()});
+    await call("sessionInput",{project:a.id,id:work.id,client,data:"echo \"P=[$CCC_PROFILE]\"\r"});
+    await vi.waitFor(async () => expect((await handle({action:"sessionRead",project:a.id,id:work.id,client,after:0})).body).toMatchObject({data:expect.stringContaining("P=[work]")}),{timeout:5000});
+    await call("sessionStop",{project:a.id,id:work.id,client});
 
     const at = (id: string) => ({project:a.id,id,client});
     expect(await call("sessionComplete",{project:a.id,id:child.id,completed:true})).toMatchObject({completed:true,state:"running"});

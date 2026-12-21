@@ -1,0 +1,122 @@
+import { bounded, place, readingOrder, removeWidget, type DashboardDocument, type Rect, type WidgetEntry } from "../../src/dashboard/domain/index.js";
+import type { App, Scope } from "../app/contract";
+import { button, h } from "./dom";
+import { mountWidget, type Catalog, type Content } from "./widgets";
+
+export interface GridOptions {
+    /** `edit` shows examples and moves widgets. `sample` only shows examples. */
+    mode: "live" | "edit" | "sample";
+    change?(next: DashboardDocument): void;
+    settings?(id: string): void;
+}
+const rowHeight = 64, gap = 10;
+const named = (entry: WidgetEntry, catalog: Catalog) => typeof entry.title === "string" && entry.title || catalog.widgets.find(w => w.id === entry.type)?.title || entry.type;
+
+/** One dashboard on the screen. Unchanged widgets keep their elements while others move. */
+export function createGrid(app: App, options: GridOptions) {
+    const root = h("div",{class:"g-grid" + (options.mode === "edit" ? " g-edit" : ""),attrs:{role:"list"}}), live = h("div",{class:"g-hidden",attrs:{"aria-live":"polite"}});
+    const parts = new Map<string,{element: HTMLElement; content: Content; key: string}>();
+    let doc: DashboardDocument | undefined, catalog: Catalog, visible = false, scope: Scope = {}, drag: AbortController | undefined;
+
+    const position = (element: HTMLElement, [x,y,w,height]: Rect) => { element.style.gridArea = `${y + 1} / ${x + 1} / span ${height} / span ${w}`; };
+    const minimum = (id: string) => catalog.widgets.find(w => w.id === doc?.widgets.find(e => e.id === id)?.type)?.minimum;
+    function show(next: DashboardDocument) {
+        root.style.setProperty("--columns",String(next.columns));
+        for (const w of next.widgets) { const part = parts.get(w.id); if (part) position(part.element,w.rect); }
+    }
+    function commit(id: string, rect: Rect) {
+        if (!doc) return;
+        const next = place(doc,id,bounded(rect,doc.columns,minimum(id)));
+        if (next === doc || JSON.stringify(next) === JSON.stringify(doc)) return show(doc);
+        options.change?.(next);
+        const [x,y,w,height] = next.widgets.find(e => e.id === id)!.rect;
+        live.textContent = `${x + 1}열 ${y + 1}행, 너비 ${w}, 높이 ${height}`;
+    }
+    function follow(event: PointerEvent, id: string, resize: boolean) {
+        const entry = doc?.widgets.find(w => w.id === id), element = parts.get(id)?.element;
+        if (event.button || !entry || !element || !doc || root.closest(".g-narrow")) return;
+        event.preventDefault();
+        drag?.abort();
+        const current = drag = new AbortController(), {signal} = current, start = doc, [x,y,w,height] = entry.rect;
+        const cell = (root.clientWidth + gap) / doc.columns, scroller = root.parentElement!, top = scroller.scrollTop;
+        let rect = entry.rect;
+        const handle = event.currentTarget as HTMLElement;
+        handle.setPointerCapture(event.pointerId);
+        element.classList.add("g-moving");
+        const end = () => { current.abort(); element.classList.remove("g-moving"); };
+        handle.addEventListener("pointermove",e => {
+            const dx = (e.clientX - event.clientX) / cell, dy = (e.clientY - event.clientY + scroller.scrollTop - top) / (rowHeight + gap);
+            rect = bounded(resize ? [x,y,w + dx,height + dy] : [x + dx,y + dy,w,height],start.columns,minimum(id));
+            show(place(start,id,rect));
+            element.scrollIntoView({block:"nearest"});
+        },{signal});
+        handle.addEventListener("pointerup",() => { end(); commit(id,rect); },{signal});
+        for (const name of ["pointercancel","lostpointercapture"] as const) handle.addEventListener(name,() => { end(); show(start); },{signal});
+        window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); end(); show(start); } },{signal});
+    }
+    function keys(event: KeyboardEvent, id: string) {
+        const entry = doc?.widgets.find(w => w.id === id);
+        if (!entry || event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+        const step = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key], [x,y,w,height] = entry.rect;
+        if (step) { event.preventDefault(); commit(id,event.shiftKey ? [x,y,w + step[0],height + step[1]] : [x + step[0],y + step[1],w,height]); }
+        else if (event.key === "Enter") { event.preventDefault(); options.settings?.(id); }
+        else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); remove(id); }
+    }
+    function remove(id: string) {
+        if (!doc) return;
+        const order = readingOrder(doc.widgets), index = order.findIndex(w => w.id === id), neighbour = order[index + 1] ?? order[index - 1];
+        options.change?.(removeWidget(doc,id));
+        live.textContent = "위젯을 뺐습니다.";
+        if (neighbour) parts.get(neighbour.id)?.element.focus();
+    }
+    function build(entry: WidgetEntry) {
+        const editing = options.mode === "edit", body = h("div",{class:"g-body"}), title = named(entry,catalog);
+        // Nothing inside an example can be pressed.
+        body.inert = options.mode !== "live";
+        // One row has no room for a title above a button.
+        const bare = !editing && entry.type === "ccc.action" && !entry.title;
+        const header = h("header",{hidden:bare},h("span",{class:"g-clip"},title));
+        const element = h("section",{class:"g-widget",data:{id:entry.id},ariaLabel:title,attrs:{role:"listitem"}},header,body);
+        if (editing) {
+            element.tabIndex = 0;
+            element.setAttribute("aria-description","화살표로 이동, Shift와 화살표로 크기 변경, Enter로 설정, Delete로 빼기");
+            element.addEventListener("keydown",event => keys(event,entry.id));
+            const tools = [button("설정",() => options.settings?.(entry.id),"g-button g-tool"),button("빼기",() => remove(entry.id),"g-button g-tool")];
+            for (const tool of tools) tool.addEventListener("pointerdown",event => event.stopPropagation());
+            tools[0].style.marginLeft = "auto";
+            header.append(...tools);
+            header.addEventListener("pointerdown",event => follow(event,entry.id,false));
+            const handle = h("div",{class:"g-handle",title:"끌어서 크기 변경",attrs:{"aria-hidden":"true"}});
+            handle.addEventListener("pointerdown",event => follow(event,entry.id,true));
+            element.append(handle);
+        }
+        const content = mountWidget(body,app,entry,catalog,scope,options.mode !== "live");
+        content.setVisible(visible);
+        return {element,content};
+    }
+    return {
+        element:root, status:live,
+        draw(next: DashboardDocument, about: Catalog) {
+            doc = next;
+            catalog = about;
+            const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
+            for (const w of next.widgets) {
+                const {rect:_rect,...rest} = w, key = JSON.stringify([rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0]), old = parts.get(w.id);
+                if (old?.key === key) continue;
+                old?.content.dispose();
+                const made = build(w);
+                if (old) old.element.replaceWith(made.element);
+                parts.set(w.id,{...made,key});
+            }
+            for (const [id,part] of parts) if (!next.widgets.some(w => w.id === id)) { part.content.dispose(); part.element.remove(); parts.delete(id); }
+            // Also the order on one column and for the keyboard. Elements already in place are not touched.
+            for (const [i,w] of readingOrder(next.widgets).entries()) { const e = parts.get(w.id)!.element; if (root.children[i] !== e) root.insertBefore(e,root.children[i] ?? null); }
+            if (focused?.isConnected && document.activeElement !== focused) focused.focus();
+            show(next);
+        },
+        setVisible(next: boolean) { visible = next; for (const {content} of parts.values()) content.setVisible(next); },
+        setScope(next: Scope) { scope = next; for (const {content} of parts.values()) content.setScope(next); },
+        dispose() { drag?.abort(); for (const {content} of parts.values()) content.dispose(); parts.clear(); root.remove(); live.remove(); },
+    };
+}
+export type Grid = ReturnType<typeof createGrid>;
