@@ -82,6 +82,32 @@ it("applies every setting of the profile, and none of its logins or caches", asy
     first.dispose(); second.dispose();
 });
 
+it("never links what belongs to a running process of the profile, such as the Codex daemon of another account", async () => {
+    logins.codex("mac","A",Date.now() + hour); logins.codex("work","B",Date.now() + hour);
+    const profile = box.path("/home/ccc/.codex"), listeners = [["app-server-control","app-server-control.sock"],["future-daemon/run","control"]].map(([folder,name]) => {
+        mkdirSync(join(profile,folder),{recursive:true});
+        // The path of a socket is short, so it is created relative to its folder.
+        const child = spawn("/usr/bin/python3",["-c","import socket,time,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); print('ready',flush=True); time.sleep(30)",name],{cwd:join(profile,folder),stdio:["ignore","pipe","inherit"]});
+        return once(child.stdout!,"data").then(() => child);
+    });
+    const running = await Promise.all(listeners);
+    try {
+        for (const folder of ["app-server-daemon","shell_snapshots","prompts-extra"]) mkdirSync(join(profile,folder));
+        for (const name of ["codex.pid","control.socket"]) writeFileSync(join(profile,name),"1");
+        const first = await stageLogin({...codex("A"),shared:true},"container",box.runner,logins.host);
+        const second = await stageLogin({...codex("B"),sources:["work"],shared:true},"container",box.runner,logins.host);
+        for (const session of [first,second].map(folder)) {
+            const names = readdirSync(session);
+            expect(names).toContain("prompts-extra");
+            expect(names.filter(name => /app-server|daemon|pid|socket|snapshots/.test(name))).toEqual([]);
+        }
+        // Each session that starts a daemon has its own control folder.
+        mkdirSync(join(folder(first),"app-server-control"));
+        expect(existsSync(join(folder(second),"app-server-control"))).toBe(false);
+        first.dispose(); second.dispose();
+    } finally { for (const child of running) child.kill("SIGKILL"); }
+});
+
 it("gives Antigravity the settings of the profile and its own login", async () => {
     const security = join(home,"bin/agy-login");
     writeFileSync(security,"#!/bin/sh\necho '" + JSON.stringify({token:{access_token:"access-agy",refresh_token:"refresh-agy",token_type:"Bearer",expiry:new Date(Date.now() + hour).toISOString()},id_token_email:"a@example.invalid"}) + "'",{mode:0o700});

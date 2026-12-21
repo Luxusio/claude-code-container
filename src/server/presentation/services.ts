@@ -35,8 +35,12 @@ export interface AccountService {
     /** Undefined unless the account of this session is really known. Never a guess. */
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
     /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
-     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. */
+     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. `resumeOf` keeps the account of the conversation. */
     assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
+    /** A CLI reported the conversation it shows now. `place`: set for a profile in Docker, whose own login may be in use. */
+    conversation?(session: string, id: string, place?: {profile: string; runtime: string}): void;
+    /** The conversation each session showed last. Sessions whose CLI never reported one are missing. */
+    conversationsOf?(sessions: string[]): Map<string, string>;
     /** Room for one more session, or why work has to wait. Never calls a model. `login` with `retryAt`: only the renewal failed, which may pass. */
     capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
     /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */

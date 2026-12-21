@@ -4,7 +4,7 @@ type Runtime = "claude" | "codex" | "antigravity";
 interface Usage { state: "ready" | "unsupported" | "failed" | "login" | "limited"; checkedAt: number; measuredAt?: number; windows: {label: string; remaining: number; reset?: number}[] }
 interface Account { id: string; runtime: Runtime; alias: string; sources: string[]; renewal?: "host" | "cli"; state: "ready" | "changed" | "login"; expired?: boolean; renewalFailedAt?: number; sessions: number; limit?: {until?: number}; usage?: Usage }
 interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[]; routed: Runtime[] }
-interface Login { runtime: Runtime; source: string; stable: boolean; renewal: "host" | "cli"; account?: string; connected: boolean; usage?: Usage }
+interface Login { runtime: Runtime; source: string; stable: boolean; renewal: "host" | "cli"; expired?: boolean; renewalFailedAt?: number; account?: string; connected: boolean; usage?: Usage }
 interface Resume { kept: "profile" | "container"; survivesContainer: boolean; otherAccount: boolean; readsRenewedLogin: boolean }
 interface List { accounts: Account[]; logins: Login[]; profiles: Profile[]; resume: Record<Runtime, Resume> }
 interface Preview { stamp: string; effects: {fact: string; values?: string[]}[] }
@@ -22,7 +22,10 @@ const facts: Record<string, (value: string) => string> = {
     "chooses-connected":v => "이제 이 Profile의 새 " + v + " 세션은 연결한 계정 중에서만 고릅니다. Profile 자체 로그인도 쓰려면 따로 연결하세요.",
     "renewal-host":() => "로그인은 이 컴퓨터에서 갱신하고 세션에는 단기 인증만 전달합니다.",
     "renewal-cli":() => "로그인은 컨테이너 안의 CLI가 직접 갱신합니다. 여러 세션이 동시에 만료되면 한 세션이 실패할 수 있습니다.",
-    "login-moves":v => "Profile " + v + "의 Codex 로그인을 컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다. 그 Profile의 세션도 이제 이 컴퓨터가 갱신한 단기 인증을 받습니다. 지금 이 로그인으로 실행 중인 Codex가 있으면 먼저 끝내세요. 끝내지 않으면 다시 로그인해야 할 수 있습니다.",
+    "login-moves":v => "Profile " + v + "의 Codex 로그인 파일(auth.json)을 컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다. 지금 이 로그인으로 실행 중인 Codex가 있으면 먼저 끝내세요. 끝내지 않으면 다시 로그인해야 할 수 있습니다.",
+    "login-copy":() => "그 Profile에는 스스로 갱신할 수 없는 단기 인증만 남깁니다. Claude 세션, Shell, 스크립트에서 부른 Codex는 이 인증을 쓰며, CCC로 세션을 새로 열 때 만료된 인증을 갱신합니다.",
+    "login-back":() => "연결을 해제하면 로그인 파일을 원래 자리로 돌려놓습니다. 이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요. 그대로 돌아가면 단기 인증이 끝난 뒤 다시 로그인해야 합니다.",
+    "login-returns":v => "옮겨 보관하던 Codex 로그인 파일을 Profile " + v + "에 돌려놓습니다. 이후에는 컨테이너 안의 Codex가 갱신합니다. 실행 중인 Codex 세션은 지금 받은 인증이 끝나면 새로 시작해야 할 수 있습니다.",
     "login-stays":() => "저장된 로그인은 지우거나 바꾸지 않습니다.",
     "running-stay":() => "실행 중인 세션의 계정은 바뀌지 않습니다.",
     "own-login-again":v => "새 " + v + " 세션은 다시 이 Profile 자체 로그인을 씁니다.",
@@ -38,6 +41,7 @@ const facts: Record<string, (value: string) => string> = {
 const codes: Record<string, string> = {
     changed:"미리 본 뒤 상태가 바뀌었습니다. 내용을 다시 확인하세요.",
     unconfirmed:"적용 여부를 확인하지 못했습니다. 아래 목록에서 현재 상태를 확인하세요.",
+    "account-renewal":"CCC가 지금 이 로그인을 갱신하고 있습니다. 잠시 뒤 다시 시도하세요.",
     "account-login":"여기에 로그인이 없습니다. 먼저 로그인하세요.",
     "account-unidentified":"어느 계정인지 아직 알 수 없습니다. 그 Profile에서 CLI를 한 번 실행한 뒤 다시 시도하세요.",
     unsupported:"이 로그인은 컨테이너만 갱신할 수 있어 자기 Profile에서만 쓸 수 있습니다.",
@@ -46,13 +50,14 @@ const codes: Record<string, string> = {
     invalid:"소문자, 숫자, 점, 하이픈, 밑줄로 64자까지 쓸 수 있습니다.",
     "state-unreadable":"저장된 계정 설정이 손상되어 그대로 두었습니다.",
 };
-const style = `.accounts{padding:16px;overflow:auto;height:100%;box-sizing:border-box;line-height:1.5}
-.accounts :is(h3,h4,p){margin:0}.accounts section{border:1px solid var(--border,#414144);border-radius:8px;padding:14px;margin:12px 0}
-.accounts .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.accounts .grow{flex:1 1 170px;min-width:0;overflow-wrap:anywhere}
-.accounts small{color:var(--muted,#a5a5aa)}.accounts .account{border-top:1px solid var(--border,#414144);padding:10px 0;margin-top:10px}
-.accounts .bad{color:#ffb4a8}.accounts .window{display:grid;grid-template-columns:minmax(80px,auto) minmax(60px,180px) auto;gap:10px;align-items:center;justify-content:start}
-.accounts meter{width:100%}.accounts .preview{border-color:#8db7fb}.accounts ul{margin:8px 0;padding-left:20px}
-.accounts :is(button,input,select){font:inherit;padding:4px 10px}.accounts table{border-collapse:collapse;margin-top:8px}.accounts :is(td,th){text-align:left;padding:4px 14px 4px 0;font-weight:400}`;
+// Styles are global in the page, so every name here starts with "acct".
+const style = `.acct{padding:16px;overflow:auto;height:100%;box-sizing:border-box;line-height:1.5}
+.acct :is(h3,h4,p){margin:0}.acct section{border:1px solid var(--border,#414144);border-radius:8px;padding:14px;margin:12px 0}
+.acct-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.acct-grow{flex:1 1 170px;min-width:0;overflow-wrap:anywhere}
+.acct section>*+.acct-row{margin-top:10px}.acct small{color:var(--muted,#a5a5aa)}.acct-item{border-top:1px solid var(--border,#414144);padding:10px 0;margin-top:10px}
+.acct-bad{color:#ffb4a8}.acct-window{display:grid;grid-template-columns:minmax(80px,auto) minmax(60px,180px) auto;gap:10px;align-items:center;justify-content:start}
+.acct meter{width:100%}.acct details{margin-top:14px}.acct section.acct-preview{border-color:#8db7fb}.acct ul{margin:8px 0;padding-left:20px}
+.acct :is(button,input,select){font:inherit;padding:4px 10px;border:1px solid var(--border,#5a5a5e);border-radius:6px}.acct table{border-collapse:collapse;margin-top:8px;display:block;overflow-x:auto}.acct :is(td,th){text-align:left;padding:4px 14px 4px 0;font-weight:400}`;
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") {
     const node = document.createElement(tag);
@@ -60,11 +65,11 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", class
     if (className) node.className = className;
     return node;
 }
-function row(...nodes: Node[]) { const node = element("div","","row"); node.append(...nodes); return node; }
+function row(...nodes: Node[]) { const node = element("div","","acct-row"); node.append(...nodes); return node; }
 const time = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 
 export const mount: PanelModule["mount"] = (root, app, first) => {
-    const css = element("style",style), page = element("div","","accounts");
+    const css = element("style",style), page = element("div","","acct");
     root.append(css,page);
     let scope = first ?? {};
     let visible = false, disposed = false, stale = true, busy = false, list: List | undefined, problem = "", controller: AbortController | undefined;
@@ -95,7 +100,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         catch (error) { pending = undefined; problem = explain(error); }
         finally { busy = false; }
         draw();
-        page.querySelector<HTMLElement>(".preview button")?.focus();
+        page.querySelector<HTMLElement>(".acct-preview button")?.focus();
     }
     async function apply() {
         if (!pending || busy) return;
@@ -131,7 +136,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         const node = element("div");
         if (!value) { node.append(element("small","사용량을 아직 확인하지 않음")); return node; }
         for (const {label,remaining,reset} of value.windows) {
-            const line = element("div","","window"), meter = element("meter");
+            const line = element("div","","acct-window"), meter = element("meter");
             meter.max = 100;
             meter.value = remaining;
             meter.setAttribute("aria-label",label + " 잔여량");
@@ -148,16 +153,21 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
             const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean}[]}>("projectList");
             const open = projects.filter(p => !p.archived), project = open.find(p => p.id === scope.project) ?? open[0];
             if (!project) return app.say("먼저 프로젝트를 추가하세요.","error");
-            if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:"프로젝트 " + project.name + "의 Docker 컨테이너에서 Profile " + profile + "의 " + names[runtime] + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요."})) return;
+            if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:"프로젝트 " + project.name + "의 Docker 컨테이너에서 Profile " + profile + "의 " + names[runtime] + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요." + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요."))})) return;
             const {id} = await app.request<{id: string}>("sessionStart",{project:project.id,environment:"docker",runtime,profile,signIn:true,client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30});
             app.select({project:project.id,session:id});
         } catch (error) { app.say(explain(error),"error"); }
     }
+    /** What is known about a stored login, without asking anyone. */
+    function health({expired,renewalFailedAt}: Pick<Account,"expired" | "renewalFailedAt">) {
+        const failed = renewalFailedAt === undefined ? "" : "갱신 실패 (" + time(renewalFailedAt) + ")";
+        return {failed,text:(expired ? "로그인 만료됨" + (failed ? "" : " · 다음에 쓸 때 갱신") : states.ready) + (failed && " · " + failed)};
+    }
     function accountRow(data: List, profile: Profile, account: Account, index: number) {
-        const node = element("div","","account");
-        const failed = account.renewalFailedAt === undefined ? "" : "갱신 실패 (" + time(account.renewalFailedAt) + ")";
-        const status = element("span",account.state !== "ready" ? states[account.state] : (account.expired ? "로그인 만료됨" + (failed ? "" : " · 다음에 쓸 때 갱신") : states.ready) + (failed && " · " + failed),account.state === "ready" && !failed ? "" : "bad");
-        const title = element("div","","grow");
+        const node = element("div","","acct-item");
+        const {failed,text} = health(account);
+        const status = element("span",account.state !== "ready" ? states[account.state] : text,account.state === "ready" && !failed ? "" : "acct-bad");
+        const title = element("div","","acct-grow");
         title.append(element("b",account.alias),document.createTextNode(" " + names[account.runtime] + " · "),status,document.createTextNode(" · 실행 중 " + account.sessions + "개"));
         const actions = [];
         // The place where a sign-in helps, and a sign-in that already happened there.
@@ -175,13 +185,13 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
                 button("취소",() => { typed.delete(key); draw(); }));
         } else actions.push(button("이름 변경",() => { typed.set(key,account.alias); draw(); }));
         actions.push(button("연결 해제",() => void ask({kind:"disconnect",profile:profile.name,account:account.id},account.alias + " 연결 해제")));
-        if (account.limit) title.append(element("div","한도에 도달해 자동 선택에서 제외" + (account.limit.until ? " · " + time(account.limit.until) + "까지" : ""),"bad"));
+        if (account.limit) title.append(element("div","한도에 도달해 자동 선택에서 제외" + (account.limit.until ? " · " + time(account.limit.until) + "까지" : ""),"acct-bad"));
         node.append(row(title,...actions),element("small",(account.sources.map(place).join(", ") || "로그인 위치 없음") + (account.renewal ? " · " + renewals[account.renewal] : "")),usage(account.usage));
         if (!signInAt && (account.state !== "ready" || failed)) node.append(element("small","이 Mac에서 " + names[account.runtime] + " CLI로 다시 로그인하세요."));
         return node;
     }
     function profileCard(data: List, profile: Profile) {
-        const node = element("section"), heading = element("h3",profile.name === "default" ? "default (기본)" : profile.name,"grow");
+        const node = element("section"), heading = element("h3",profile.name === "default" ? "default (기본)" : profile.name,"acct-grow");
         node.append(row(heading,element("small",profile.separate ? "별도 설정" : "홈 폴더와 설정 공유"),
             button(profile.separate ? "홈 폴더 설정 공유" : "설정 분리",() => void ask({kind:"separate",profile:profile.name,separate:!profile.separate},profile.name + (profile.separate ? " 설정을 홈 폴더와 공유" : " 설정 분리")))));
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
@@ -196,7 +206,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
             if (typed.has(key + ":login")) select.value = typed.get(key + ":login")!;
             select.onchange = () => { typed.set(key + ":login",select.value); };
             const alias = field(key,"계정 별칭");
-            node.append(element("p"),row(select,alias,button("계정 연결",() => {
+            node.append(row(select,alias,button("계정 연결",() => {
                 const login = choices.find(l => l.runtime + ":" + l.source === select.value);
                 if (!alias.value.trim()) { alias.focus(); return app.say("구분할 별칭을 입력하세요.","error"); }
                 if (login) void ask({kind:"connect",profile:profile.name,runtime:login.runtime,source:login.source,alias:alias.value.trim()},alias.value.trim() + " 계정을 " + profile.name + "에 연결");
@@ -207,7 +217,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         return node;
     }
     function previewCard() {
-        const node = element("section","","preview"), effects = element("ul");
+        const node = element("section","","acct-preview"), effects = element("ul");
         node.append(element("h3",pending!.title),element("small","아직 적용하지 않았습니다."));
         for (const {fact,values} of pending!.preview.effects) effects.append(element("li",facts[fact]?.(values?.join(", ") ?? "") ?? fact));
         node.append(effects,row(button("적용",() => void apply()),button("취소",() => { pending = undefined; draw(); })));
@@ -222,16 +232,16 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
             const r = data.resume[runtime];
             line("td",names[runtime],r.kept === "profile" ? "Profile" : "계정별 컨테이너 폴더",r.survivesContainer ? "파일이 남음" : "파일이 사라짐",r.otherAccount ? "가능" : "확인되지 않음",r.readsRenewedLogin ? "읽음" : "대화 재개 필요");
         }
-        node.append(table,element("p","이전 세션을 이어갈 때 CCC는 그 세션의 계정만 허용합니다. 터미널에서 CLI의 재개 명령을 직접 쓰면 계정을 확인하거나 막지 않습니다."));
+        node.append(table,element("p","끝난 세션의 '대화 이어가기'는 CLI가 알려 준 대화 하나를 그 대화를 시작한 계정으로 엽니다. Antigravity는 대화를 알려 주지 않아 그 계정의 마지막 대화를 엽니다. CLI 안의 목록에는 이 Profile의 다른 계정 대화도 나오며, 거기서 직접 고르면 CCC는 계정을 확인하거나 막지 않습니다."));
         return node;
     }
     function draw() {
         if (disposed || !visible) return;
         const scroll = page.scrollTop, open = page.querySelector("details")?.open;
-        const head = row(element("small","Profile과 계정 선택은 Docker 세션에 적용됩니다. 이 컴퓨터에서 직접 실행하는 Agent는 컴퓨터에 로그인된 계정을 씁니다.","grow"),
+        const head = row(element("small","Profile과 계정 선택은 Docker 세션에 적용됩니다. 이 컴퓨터에서 직접 실행하는 Agent는 컴퓨터에 로그인된 계정을 씁니다.","acct-grow"),
             button("사용량 확인",() => void load("accountUsage")));
         const nodes: Node[] = [head];
-        if (problem) { const alert = element("p",problem,"bad"); alert.setAttribute("role","alert"); nodes.push(alert); }
+        if (problem) { const alert = element("p",problem,"acct-bad"); alert.setAttribute("role","alert"); nodes.push(alert); }
         if (pending) nodes.push(previewCard());
         if (!list) nodes.push(problem ? button("다시 시도",() => void reload()) : element("p","불러오는 중…"));
         else {
@@ -244,8 +254,11 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
                 const section = element("section");
                 section.append(element("h4","연결하지 않은 로그인"));
                 for (const login of free) {
-                    const item = element("div","","account");
-                    item.append(element("div",names[login.runtime] + " · " + place(login.source)));
+                    const item = element("div","","acct-item");
+                    const {failed,text} = health(login), title = element("div",names[login.runtime] + " · " + place(login.source) + " · ","acct-grow");
+                    title.append(element("span",text,failed ? "acct-bad" : ""));
+                    item.append(row(title,...(login.source !== "mac" && (login.expired || login.usage?.state === "login") ? [button("로그인",() => void signIn(login.source,login.runtime))] : [])));
+                    if (login.source === "mac" && failed) item.append(element("small","이 Mac에서 " + names[login.runtime] + " CLI로 다시 로그인하세요."));
                     if (!login.stable) item.append(element("small","어느 계정인지 아직 알 수 없습니다. 그 Profile에서 CLI를 한 번 실행하세요."));
                     item.append(usage(login.usage));
                     section.append(item);

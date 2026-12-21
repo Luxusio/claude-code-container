@@ -60,6 +60,26 @@ it("queues Korean text, signals the terminal and consumes once via the real prom
     expect(await (await post("list",{})).json()).toMatchObject([{retrieved:1,queued:0}]);
 });
 
+it("passes on the conversation that the prompt hook of either CLI reads from its standard input, and nothing else", async () => {
+    const heard: unknown[] = [], host = coordinator(() => () => {},20000,undefined,(...report) => heard.push(report));
+    host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
+    const address = "http://127.0.0.1:" + (host.server.address() as {port: number}).port, id = "019a0b6e-3c1f-7d20-9a55-0242ac120002";
+    const agent = host.open("claude");
+    const run = (command: string, input: object) => new Promise<string>((done,fail) => {
+        const child = execFile("/bin/sh",["-c",command],{env:{PATH:process.env.PATH,CCC_AGENT_URL:address,CCC_AGENT_KEY:agent.key}},(error,out) => error ? fail(error) : done(out));
+        child.stdin!.end(JSON.stringify(input));
+    });
+    const claude = nativeArguments("claude",address), codex = nativeArguments("codex",address);
+    const command = JSON.parse(claude[claude.indexOf("--settings") + 1]).hooks.UserPromptSubmit[1].hooks[0].command as string;
+    expect(codex.find(a => a.startsWith("hooks.UserPromptSubmit="))).toContain(JSON.stringify(command));
+    // The fields that both CLIs document for this event.
+    expect(await run(command,{session_id:id,transcript_path:"/x.jsonl",cwd:"/",hook_event_name:"UserPromptSubmit",prompt:"SECRET"})).toBe("");
+    expect(heard).toEqual([[agent.id,id]]);
+    for (const session_id of ["--dangerous","$(id)",7]) expect(await run(command,{session_id})).toBe("");
+    expect(heard).toHaveLength(1);
+    host.shutdown();
+});
+
 it("accepts a caller-bound MCP spawn, feedback and result, with no sibling or admin access", async () => {
     const a = await open(), b = await open();
     const child = await tool(a.key,"spawn_agent",{provider:"codex",task:"review"});
@@ -118,7 +138,7 @@ it("limits two-way messaging to operator-linked terminals and revokes on unlink 
 it("pins trust to the constant Codex submission hook without a global override", () => {
     const args = nativeArguments("codex","http://localhost:9876");
     expect(args.join(" ")).not.toContain("bypass-hook-trust");
-    expect(args.find(a => a.startsWith("hooks.state="))).toMatch(/^hooks.state=\{"\/<session-flags>\/config.toml:user_prompt_submit:0:0"=\{trusted_hash="sha256:[a-f0-9]{64}"\}\}$/);
+    expect(args.find(a => a.startsWith("hooks.state="))).toMatch(/^hooks.state=\{"\/<session-flags>\/config.toml:user_prompt_submit:0:0"=\{trusted_hash="sha256:[a-f0-9]{64}"\},"\/<session-flags>\/config.toml:user_prompt_submit:1:0"=\{trusted_hash="sha256:[a-f0-9]{64}"\}\}$/);
 });
 
 it("keeps operator requests separate and sends a single reply to the requesting session", async () => {

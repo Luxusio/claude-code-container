@@ -12,8 +12,11 @@ export interface FoundLogin { identity: string; stable: boolean; renewal: Renewa
 export interface Usage { state: Quota["state"]; windows: Quota["windows"]; checkedAt: number; measuredAt?: number }
 /** Which account a session started with. Kept after its end, so it can be resumed with the same one. */
 export interface Binding { session: string; account: string; label: string; identity: string; runtime: Runtime; profile: string; usable: "host" | "cli" }
+/** The conversation that a CLI reported last. `identity`: the account that had it first, if CCC knew it. */
+export interface Conversation { session: string; conversation: string; identity?: string }
 
 export interface AccountPorts {
+    conversations: {read(): Conversation[]; update<T>(change: (conversations: Conversation[]) => T): T};
     connections: {read(): Connections; update<T>(change: (state: Connections) => T): T};
     bindings: {read(): Binding[]; update<T>(change: (bindings: Binding[]) => T): T};
     profiles: {list(): string[]; create(name: string): void; valid(name: string): boolean;
@@ -32,13 +35,18 @@ export interface AccountPorts {
         usable(account: Account, profile: string): Promise<Pick<Candidate, "usable" | "notRenewed">>;
         /** Moves the login of a profile to a folder that no container mounts. From then on only the host renews it. */
         hold(runtime: Runtime, source: string, identity: string): void;
+        /** Puts such a login back into the profile. */
+        giveBack(runtime: Runtime, source: string): void;
+        /** Account of the login in the profile folder itself. Undefined if CCC cannot tell. */
+        own(runtime: Runtime, profile: string): string | undefined;
         /** Sessions of the pool variables decide for themselves. */
         routedElsewhere(runtime: Runtime, profile: string): boolean;
     };
     /** Never starts a model. `within` limits the wait; undefined means not known yet. */
     usage: {
         known(runtime: Runtime, identity: string): Usage | undefined;
-        read(runtime: Runtime, source: string, identity: string, within?: number): Promise<Usage | undefined>;
+        /** `sources`: every place with this login. Any that works will do. */
+        read(runtime: Runtime, sources: string[], identity: string, within?: number): Promise<Usage | undefined>;
     };
     sessions: {
         active(runtime: Runtime): string[];

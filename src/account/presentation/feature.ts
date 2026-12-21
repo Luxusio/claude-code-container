@@ -29,6 +29,8 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
             if (!found || (found.usable === "cli" && !stillSignedIn(found.runtime,found.profile,found.identity))) return undefined;
             return {account:found.account,label:found.label,runtime:found.runtime};
         },
+        conversation(session,id,place) { accounts.conversation(session,id,place && isRuntime(place.runtime) ? {profile:place.profile,runtime:place.runtime} : undefined); },
+        conversationsOf:sessions => accounts.conversationsOf(sessions),
         async capacity(name,kind) {
             // A shell needs no account.
             return isRuntime(kind) ? accounts.capacity(name,kind) : {available:true};
@@ -48,6 +50,7 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
             const open = await context.owner.call("list",{project:id}).catch(() => undefined);
             if (open) accounts.recount(open.sessions.filter(s => s.state === "running"));
         }
+        accounts.settle();
     },stop() { stop?.(); },actions:{
         accountList:action(z.strictObject({}),() => accounts.list()),
         accountUsage:action(z.strictObject({}),() => accounts.refresh()),

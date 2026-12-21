@@ -2,9 +2,8 @@
 
 import { createHash } from "node:crypto";
 import { reserveAccount } from "./credentials/adapters/account-routing.js";
-import { readLogin } from "./credentials/adapters/login.js";
+import { plainLogin, readLogin } from "./credentials/adapters/login.js";
 import { forgetProfile } from "./account/adapters/forget.js";
-import { hostLoginOf } from "./credentials/adapters/kept-login.js";
 import { ownLogin, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
@@ -401,10 +400,10 @@ async function exec(projectPath: string, cmd: string[], options: ContainerExecOp
             options.routed = true;
             console.error(`[ccc] ${selection.tool} account: ${lease.name}`);
         }
-        // The host renews the login of this profile, so its container does not have one.
-        const held = given === undefined && !options.macLogin && cmd !== options.tool?.updateCommand
-            ? hostLoginOf(profile ?? DEFAULT_PROFILE_NAME, options.tool?.name, cmd.slice(1)) : undefined;
-        if (held) {
+        // The host renews the login of this profile, so its container has a copy that nobody there can renew.
+        const held = given !== ownLogin && cmd !== options.tool?.updateCommand
+            ? await plainLogin(profile ?? DEFAULT_PROFILE_NAME, options.tool?.name, cmd.slice(1)) : undefined;
+        if (held && given === undefined && !options.macLogin) {
             options.macLogin = { ...held, shared: true, profile };
             options.routed = true;
         }

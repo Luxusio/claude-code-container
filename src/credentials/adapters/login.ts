@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
-import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
+import { withSharedMutationLock, withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { runDir } from "../../home-layout.js";
-import { codexLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, required, type Login } from "./kept-login.js";
+import { needsLogin } from "../domain/session-account.js";
+import { codexLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, required, returnLogin, shareAccess, type Login } from "./kept-login.js";
 import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "./renewal.js";
 
 export { loginIdentity, type Login } from "./kept-login.js";
@@ -105,31 +106,64 @@ const retryAfter = 30_000;
 /** Nobody waits longer. The CLI goes on, because stopping it could lose a used refresh token. */
 const patience = 20_000;
 
-const renewalFile = (tool: Tool, identity: string) => join(runDir(), "logins", tool + "-" + identity + ".renewal");
-/** When the last renewal of exactly this login ended without a new one. */
-export function failedRenewal(tool: Tool, { identity, expiresAt }: Pick<Login, "identity" | "expiresAt">): number | undefined {
-    const last = readRenewal(renewalFile(tool, identity));
-    return last?.expiresAt === expiresAt ? last.endedAt : undefined;
+const renewals = () => join(runDir(), "logins");
+const lockFile = (tool: Tool, identity: string) => join(renewals(), tool + "-" + identity + ".lock");
+/** Each stored copy of a login has its own refresh token, so each has its own result. */
+const renewalFile = (tool: Tool, identity: string, source: string) => join(renewals(), tool + "-" + identity + "-" + source + ".renewal");
+/** A run on any copy of this login, whoever started it. */
+function runningRenewal(tool: Tool, identity: string): Renewal | undefined {
+    return readdirSync(renewals()).filter(name => name.startsWith(tool + "-" + identity) && name.endsWith(".renewal"))
+        .map(name => readRenewal(join(renewals(), name))).find(run => run && isRunning(run));
 }
-/** Moves the login of a profile to the host, unless its earlier copy is being renewed right now. */
-export function takeLogin(source: string, identity: string) {
-    const last = readRenewal(renewalFile("codex", identity));
-    if (last && isRunning(last)) throw new Error("This login is being renewed.");
-    keepLogin(source, identity);
+const marginOf = (tool: Tool) => tool === "agy" ? agyExpiryMargin : 0;
+/** A CLI may leave a login alone that still works. That is no failure. */
+const beganExpired = (tool: Tool, run: Renewal) => run.startedAt >= run.expiresAt - marginOf(tool);
+/** When the last renewal of exactly this expired copy ended without a new login. */
+export function failedRenewal(tool: Tool, source: string, { identity, expiresAt }: Pick<Login, "identity" | "expiresAt">): number | undefined {
+    const last = readRenewal(renewalFile(tool, identity, source));
+    return last?.expiresAt === expiresAt && beganExpired(tool, last) ? last.endedAt : undefined;
+}
+function whileNotRenewed(identity: string, move: () => void) {
+    mkdirSync(renewals(), { recursive: true, mode: 0o700 });
+    withSharedMutationLock(lockFile("codex", identity), () => {
+        if (runningRenewal("codex", identity)) throw new Error("This login is being renewed. Try again in a moment.");
+        move();
+    }, { waitMs: 5000, staleMs: 120000 });
+}
+/** Moves the login of a profile to the host, unless a copy of it is being renewed right now. */
+export const takeLogin = (source: string, identity: string) => whileNotRenewed(identity, () => keepLogin(source, identity));
+/** The opposite. Nothing happens if CCC holds no login of this profile. */
+export function giveLogin(source: string) {
+    const kept = keptLogin(source);
+    if (kept) whileNotRenewed(kept.identity, () => returnLogin(source));
+}
+
+/** What a plain session of this profile gets from the host. Undefined: its programs use the login in the profile folder. */
+export async function plainLogin(profile: string, tool: string | undefined, args: readonly string[], host = nativeLoginHost()) {
+    const kept = keptLogin(profile);
+    if (!kept) return;
+    if (tool === "codex") {
+        // Signing out ends the login itself, so the CLI needs the complete one.
+        if (args.includes("logout")) giveLogin(profile);
+        else if (needsLogin(args) && !mountedCodexFile(profile)) return { tool: "codex" as const, identity: kept.identity, sources: [profile] };
+    // Codex may be called inside. Renews and updates the copy if necessary.
+    } else await readLogin("codex", kept.identity, [profile], host);
+    return undefined;
 }
 
 /**
  * Current access of one real login, renewed at most once for all processes of this user.
- * `sources` are places that may hold the same login: "mac" or a profile name.
+ * `sources` are places that may hold the same login: "mac" or a profile name. If one copy cannot be renewed, the next one is tried.
  */
 export async function readLogin(tool: Tool, expected?: string, sources: readonly string[] = ["mac"], host = nativeLoginHost()): Promise<LoginResult> {
-    const margin = tool === "agy" ? agyExpiryMargin : 0;
+    const margin = marginOf(tool);
     const renewalWindow = tool === "agy" ? margin + 90_000 : 4 * 60_000;
     // The user's own login first. A copy that once lay in a container must not replace it while it works.
     const places = [...sources].sort((a, b) => Number(b === "mac") - Number(a === "mac"));
     let pinned = expected;
     const due = (login: Login) => login.expiresAt <= Date.now() + renewalWindow;
-    async function current(): Promise<{login: Login; found: string[]} | "changed" | "unavailable"> {
+    const works = (login: Login) => login.expiresAt > Date.now() + margin;
+    async function current(): Promise<{login: Login; found: {login: Login; source: string}[]} | "changed" | "unavailable"> {
         const found: {login: Login; source: string}[] = [];
         let other = false;
         for (const source of places) {
@@ -142,31 +176,38 @@ export async function readLogin(tool: Tool, expected?: string, sources: readonly
         }
         if (!found.length) return other ? "changed" : "unavailable";
         const best = found.find(f => !due(f.login)) ?? found.reduce((a, b) => b.login.expiresAt > a.login.expiresAt ? b : a);
-        return {login:best.login,found:found.map(f => f.source)};
+        return {login:best.login,found};
     }
     let now = await current(), renewal = false;
-    if (typeof now !== "string" && due(now.login)) {
-        const file = renewalFile(tool, pinned!);
+    const end = Date.now() + patience;
+    // Another copy is worth a try only if the login does not work any more.
+    for (let tries = 0; typeof now !== "string" && (tries ? !works(now.login) : due(now.login)) && tries <= places.length && Date.now() < end; tries++) {
+        let running: Renewal | undefined;
         try {
-            mkdirSync(join(runDir(), "logins"), { recursive: true, mode: 0o700 });
+            mkdirSync(renewals(), { recursive: true, mode: 0o700 });
             // The lock covers the decision only. The run itself keeps others from starting a second one, also after this process ended.
-            const running = await withSharedMutationLockAsync(file + ".lock", async () => {
+            running = await withSharedMutationLockAsync(lockFile(tool, pinned!), async () => {
                 // Another process may have renewed it, or the user signed in to another account.
                 const latest = await current();
                 if (typeof latest === "string" || !due(latest.login)) return;
-                const last = readRenewal(file);
-                if (last && isRunning(last)) return last;
-                if (last?.endedAt !== undefined && last.expiresAt === latest.login.expiresAt && Math.abs(Date.now() - last.endedAt) < retryAfter) return void (renewal = true);
-                const source = latest.found.find(s => renewsOnHost(tool, s, host));
-                if (!source) return;
-                if (source !== "mac" && !keptLogin(source)) keepLogin(source, pinned!);
-                renewal = true;
-                return renew(host, tool, source, file, latest.login.expiresAt);
-            }, { waitMs: patience, staleMs: 120000 });
-            if (running) { renewal = true; await renewalEnd(running, patience); }
+                const other = runningRenewal(tool, pinned!);
+                if (other) return other;
+                for (const { source, login } of latest.found) {
+                    // Only a login that no container can write to.
+                    if (!renewsOnHost(tool, source, host) || (source !== "mac" && keptLogin(source)?.identity !== pinned)) continue;
+                    const file = renewalFile(tool, pinned!, source), last = readRenewal(file);
+                    const recent = last?.endedAt !== undefined && last.expiresAt === login.expiresAt && Math.abs(Date.now() - last.endedAt) < retryAfter;
+                    if (recent && (beganExpired(tool, last) || works(login))) { renewal = true; continue; }
+                    renewal = true;
+                    return renew(host, tool, source, file, login.expiresAt);
+                }
+            }, { waitMs: Math.max(1, end - Date.now()), staleMs: 120000 });
+            if (running) { renewal = true; await renewalEnd(running, end - Date.now()); }
         } catch { renewal = true; }
         now = await current();
+        if (!running) break;
     }
+    if (tool === "codex") for (const source of places) if (source !== "mac") try { shareAccess(source); } catch { /* Only programs inside other sessions miss it. */ }
     if (typeof now === "string") return {state:now};
-    return now.login.expiresAt > Date.now() + margin ? {state:"ready",login:now.login} : {state:"expired",renewal};
+    return works(now.login) ? {state:"ready",login:now.login} : {state:"expired",renewal};
 }

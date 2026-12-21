@@ -14,6 +14,8 @@ export interface Session {
     state: "running" | "exited" | "lost" | "unknown";
     exitCode?: number;
     completed?: boolean;
+    /** Ended, and CCC can continue its conversation in a new session. */
+    resumable?: boolean;
     createdAt?: number;
     parent?: string;
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string};

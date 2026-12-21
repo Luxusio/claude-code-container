@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
 import { keptLogin, mountedLogin } from "../../credentials/adapters/kept-login.js";
-import { failedRenewal, nativeLoginHost, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
+import { failedRenewal, giveLogin, nativeLoginHost, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
 import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Quota } from "../../credentials/domain/index.js";
@@ -9,23 +9,23 @@ import { createProfile, listProfiles, validateProfileName } from "../../profile.
 import { ServerError } from "../../server/adapters/errors.js";
 import { forgetProfile } from "../adapters/forget.js";
 import { dropHomeMcpServers, homeMcpServers, mcpServersOf } from "../adapters/profile-settings.js";
-import { bindingStore, connectionStore } from "../adapters/store.js";
+import { bindingStore, connectionStore, conversationStore } from "../adapters/store.js";
 import type { Runtime } from "../domain/index.js";
 import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
 const tools: Record<Runtime, Tool> = {claude:"claude",codex:"codex",antigravity:"agy"};
 const fresh = 60_000;
-type AskQuota = (tool: Tool, source: string, identity: string) => Promise<Quota>;
+type AskQuota = (tool: Tool, source: string, identity: string, sources: string[]) => Promise<Quota>;
 
 export function nativeAccountPorts(changed: () => void, host: LoginHost = nativeLoginHost(),
-    ask: AskQuota = (tool,source,identity) => quota(tool,source,host,undefined,identity)): AccountPorts {
+    ask: AskQuota = (tool,source,identity,sources) => quota(tool,source,host,undefined,identity,sources)): AccountPorts {
     const answers = new Map<string,Usage>(), asking = new Map<string,Promise<Usage>>();
     const key = (runtime: Runtime, identity: string) => runtime + ":" + identity;
     /** Aliases of one account share its limits, so they share the answer too. */
-    function read(runtime: Runtime, source: string, identity: string): Promise<Usage> {
+    function read(runtime: Runtime, sources: string[], identity: string): Promise<Usage> {
         const name = key(runtime,identity), known = answers.get(name);
         if (known && Date.now() - known.checkedAt < fresh) return Promise.resolve(known);
-        const running = asking.get(name) ?? ask(tools[runtime],source,identity).then(({state,windows}) => {
+        const running = asking.get(name) ?? ask(tools[runtime],sources[0],identity,sources).then(({state,windows}) => {
             const at = Date.now(), last = answers.get(name);
             // A failed lookup says nothing about the limit. What was measured before stays valid until its reset.
             const usage: Usage = state === "ready" || !last?.measuredAt ? {state,windows,checkedAt:at,...(state === "ready" ? {measuredAt:at} : {})}
@@ -40,7 +40,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         const tool = tools[runtime];
         const renewal = renewsOnHost(tool,source,host) ? "host" as const : "cli" as const;
         const described = (login: {identity: string; expiresAt: number}): FoundLogin => {
-            const failedAt = failedRenewal(tool,login);
+            const failedAt = failedRenewal(tool,source,login);
             return {identity:login.identity,expiresAt:login.expiresAt,stable:true,renewal,...(failedAt === undefined ? {} : {failedAt})};
         };
         if (source === "mac") {
@@ -58,7 +58,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
     /** Containers never see these. */
     const onHost = (tool: Tool, source: string) => renewsOnHost(tool,source,host) || (tool === "codex" && source !== "mac" && keptLogin(source) !== undefined);
     return {
-        connections:connectionStore,bindings:bindingStore,
+        connections:connectionStore,bindings:bindingStore,conversations:conversationStore,
         profiles:{list:listProfiles,valid:validateProfileName,create:name => { forgetProfile(name); createProfile(name); },homeServers:homeMcpServers,servers:mcpServersOf,dropHomeServers:dropHomeMcpServers},
         logins:{
             sources:runtime => [...(host.platform === "darwin" ? ["mac"] : []),...(runtime === "antigravity" ? [] : listProfiles().filter(name => name !== "mac"))],
@@ -66,6 +66,9 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             async usable(account,profile) {
                 const tool = tools[account.runtime];
                 const shared = account.sources.filter(source => onHost(tool,source));
+                // Connected before Codex was installed here, or after `codex logout` and a new sign-in.
+                for (const source of shared) if (source !== "mac" && !keptLogin(source) && mountedLogin(source)?.identity === account.identity)
+                    try { takeLogin(source,account.identity); } catch { /* It is used as it is. */ }
                 const login = shared.length ? await readLogin(tool,account.identity,shared,host) : undefined;
                 if (login?.state === "ready") return {usable:"host"};
                 // Its own container renews this one. Another profile must not mount it.
@@ -78,12 +81,18 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 try { takeLogin(source,identity); }
                 catch { throw new ServerError("account-login","CCC could not take over this login. Sign in again in that profile, then try once more."); }
             },
+            giveBack(runtime,source) {
+                if (runtime !== "codex" || source === "mac") return;
+                try { giveLogin(source); }
+                catch { throw new ServerError("account-renewal","CCC is renewing this login now. Try again in a moment."); }
+            },
+            own:(runtime,profile) => { const login = profileLogin(tools[runtime],profile); return login?.stable ? login.identity : undefined; },
             routedElsewhere:(runtime,profile) => profile === "default" && sessionPool(tools[runtime],[],{...process.env,CCC_PROFILE:undefined}) !== undefined,
         },
         usage:{
             known:(runtime,identity) => answers.get(key(runtime,identity)),
-            read(runtime,source,identity,within) {
-                const answer = read(runtime,source,identity);
+            read(runtime,sources,identity,within) {
+                const answer = read(runtime,sources,identity);
                 if (within === undefined) return answer;
                 return new Promise((done,failed) => {
                     const timer = setTimeout(() => done(answers.get(key(runtime,identity))),within);

@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, profileCodexDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
-import { needsLogin } from "../domain/session-account.js";
 import { ownedDirectory, readProfileJson } from "./private-file.js";
 
 // Containers can write to the profile folders they mount. A host program that ran there would obey their files.
 // So the Codex login of a connected profile moves to a folder that no container sees, and only the host renews it.
+// The profile keeps a copy without the refresh token, for Codex inside Claude sessions, shells and scripts.
 
 export interface Login {
     /** Hash of the provider's account and tenant. The same login has the same value on every source. */
@@ -63,11 +63,13 @@ function decoded(file: CodexFile | undefined): Login | undefined {
 export const keptLogin = (profile: string) => decoded(read(keptFile(profile)));
 export const keptCodexFile = (profile: string) => read(keptFile(profile));
 
-/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. */
+/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. Never CCC's own copy. */
 export function mountedCodexFile(profile: string): CodexFile | undefined {
     const own = read(mountedFile(profile)), kept = own && read(keptFile(profile));
-    if (kept?.tokens?.refresh_token && kept.tokens.refresh_token === own?.tokens?.refresh_token) {
-        // CCC ended between the two steps of the move.
+    if (!kept?.tokens?.refresh_token) return own;
+    if (own?.tokens && !own.tokens.refresh_token) return undefined;
+    if (kept.tokens.refresh_token === own?.tokens?.refresh_token) {
+        // CCC ended between the two steps of a move.
         rmSync(mountedFile(profile),{force:true});
         return undefined;
     }
@@ -75,11 +77,13 @@ export function mountedCodexFile(profile: string): CodexFile | undefined {
 }
 export const mountedLogin = (profile: string) => decoded(mountedCodexFile(profile));
 
-/** What a plain session of this profile gets from the host. Undefined: its CLI uses the login in the profile folder. */
-export function hostLoginOf(profile: string, tool: string | undefined, args: readonly string[]) {
-    if (tool !== "codex" || !needsLogin(args) || mountedCodexFile(profile)) return;
+/** Brings the copy in the profile up to date. A new sign-in there stays. An expired copy goes, so Codex asks for a sign-in. */
+export function shareAccess(profile: string) {
     const kept = keptLogin(profile);
-    return kept && {tool:"codex" as const,identity:kept.identity,sources:[profile]};
+    if (!kept || mountedCodexFile(profile)) return;
+    const file = mountedFile(profile);
+    if (kept.expiresAt <= Date.now()) rmSync(file,{force:true});
+    else if (JSON.stringify(read(file)) !== kept.payload) writeJsonFileAtomically(file,JSON.parse(kept.payload));
 }
 
 /** An access token lives for days. A container can write any date, and one far away would never be renewed. */
@@ -98,5 +102,12 @@ export function keepLogin(profile: string, identity: string) {
     writeFileSync(join(keptDirectory(profile),"config.toml"),"cli_auth_credentials_store = \"file\"\n",{mode:0o600});
     writeJsonFileAtomically(keptFile(profile),{auth_mode:"chatgpt",tokens:{account_id,id_token,access_token,refresh_token},last_refresh:refreshed.toISOString()});
     mountedCodexFile(profile);
+    shareAccess(profile);
+}
+/** Puts the complete login back into the profile, as before it was connected. A later sign-in there is newer and stays. */
+export function returnLogin(profile: string) {
+    const kept = read(keptFile(profile));
+    if (kept && !mountedCodexFile(profile)) writeJsonFileAtomically(mountedFile(profile),kept);
+    forgetLogin(profile);
 }
 export function forgetLogin(profile: string) { rmSync(keptDirectory(profile),{recursive:true,force:true}); }
