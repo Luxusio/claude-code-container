@@ -41,10 +41,12 @@ type Values = Readonly<Record<string,unknown>>;
 /** What a service gets: the values of the connection, then those saved for the whole extension, then the defaults. */
 const given = (settings: Setting[], own: Values, shared: Values) =>
     Object.fromEntries(settings.flatMap(s => { const value = [own[s.key],shared[s.key],s.default].find(v => fits(s,v)); return value === undefined ? [] : [[s.key,value]]; }));
-/** Everything that may decide where the service of this connection is, also what only the extension itself reads. A secret says nothing about that. */
+/** Everything that may decide where the service of this connection is, also what only the extension itself reads.
+ *  A secret, a number and a switch say nothing about that. */
+const names = (s: {type: string}) => !["secret","number","boolean"].includes(s.type);
 export function placeValues({settings: own = {}}: Connection, kind: AddedKind, extensions: Pick<ExtensionService,"list" | "settings">): Values {
-    const saved = extensions.settings(kind.extension), shared = Object.fromEntries(extensions.list("settings").filter(s => s.extension.id === kind.extension && s.type !== "secret").map(s => [s.key,saved[s.key]]));
-    return {...shared,...given(kind.settings.filter(s => s.type !== "secret"),own,shared)};
+    const saved = extensions.settings(kind.extension), shared = Object.fromEntries(extensions.list("settings").filter(s => s.extension.id === kind.extension && names(s)).map(s => [s.key,saved[s.key]]));
+    return {...shared,...given(kind.settings.filter(names),own,shared)};
 }
 
 /** Only a web address, without a login. It is shown as a link and may become part of a start command. */

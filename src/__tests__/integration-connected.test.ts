@@ -745,6 +745,20 @@ it.each(["during the creation","after the question"])("takes an older merge requ
     expect((await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output.requests).toMatchObject([{id:"2",state:"open"}]);
     expect([sent(),JSON.parse(readFileSync(corrected,"utf8")).merges.length]).toEqual([1,2]);
 });
+it("finds the merged request of a run although a setting that names no place was changed meanwhile", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await map(w);
+    faults({lost:true});
+    const runs = await activated(w);
+    await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
+    await w.call("extensionSettings",{extension:"test.forge",values:{size:3},secrets:{}});
+    faults({});
+    appears({},"merged");
+    expect([await answering(w,runs)("recheck"),sent()]).toEqual(["done",1]);
+});
 it("ends the question about a merge request after the address of its connection was corrected", {timeout:60000}, async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);

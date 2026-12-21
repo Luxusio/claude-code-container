@@ -393,6 +393,7 @@ try {
             await page.keyboard.press("Escape");
             await page.getByLabel("에 새 세션").first().click();
             await page.locator("dialog select[name=runtime]").selectOption("shell");
+            await page.locator("dialog select[name=environment]").selectOption("local");
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").getByText("서버를 다시 시작해야 합니다").waitFor({timeout:8000});
             await page.keyboard.press("Escape");
