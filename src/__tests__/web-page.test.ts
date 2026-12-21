@@ -35,7 +35,12 @@ it("serves one private address: known files, own origin, strict policy", async (
     try {
         expect((await post(path + "/api")).status).toBe(404); // not ready yet
         page.serve({api,image,outside} satisfies PageRoutes);
-        expect((await fetch(page.origin)).status).toBe(404);
+        // Without a path nobody learns the link, only how the user gets it.
+        const root = await fetch(page.origin), hint = await root.text();
+        expect(root.status).toBe(404);
+        expect(hint).toMatch(/[가-힣].*ccc agent serve/s);
+        for (const secret of [path,page.address.key]) expect(hint + JSON.stringify([...root.headers])).not.toContain(secret);
+        expect((await fetch(page.origin,{headers:{Origin:"https://example.com"}})).status).toBe(404);
         const html = await fetch(page.url), policy = html.headers.get("content-security-policy")!;
         for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","frame-src data:;","'strict-dynamic'"]) expect(policy).toContain(rule);
         expect(policy).not.toMatch(/script-src[^;]*unsafe/);
@@ -116,7 +121,7 @@ it("gives every server a new private path, and only a page with the key learns i
     expect(next.url).not.toBe(first.url);
     const old = await fetch(next.origin + known.path);
     expect(old.status).toBe(404);
-    expect(await old.text()).toMatch(/지난 링크/);
+    expect(await old.text()).toMatch(/이전 링크로는.*ccc agent serve/s);
     expect((await fetch(next.origin + known.path + "/api",{method:"POST",headers:{Origin:next.origin,"Content-Type":"application/json"},body:"{}"})).status).toBe(404);
     const found = unseal((await (await ask(next.origin)).json()).sealed,challenge + " " + host);
     expect(next.origin + found.path).toBe(next.url);

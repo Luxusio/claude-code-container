@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { builtAssets, type Assets } from "../adapters/assets.js";
 import type { PageAddress } from "../adapters/address.js";
 import { maxImageBytes } from "../adapters/images.js";
-import { assetPath, expiredHtml, pageHtml } from "./page.js";
+import { assetPath, linkHtml, pageHtml } from "./page.js";
 
 export interface PageRoutes {
     /** Requests of the page. Refusals are answers too, so this does not throw. */
@@ -58,7 +58,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
             if (req.headers.origin && req.headers.origin !== origin) return void res.writeHead(404).end();
             const html = {"Content-Type":"text/html; charset=utf-8"};
             if (url === path && !req.headers.origin) return void res.writeHead(200,html).end(pageHtml(key,nonce,assets.build,assets.integrity));
-            if (/^\/[a-f0-9]{48}$/.test(url)) return void res.writeHead(404,html).end(expiredHtml);
+            if (url === "/" || /^\/[a-f0-9]{48}$/.test(url)) return void res.writeHead(404,html).end(linkHtml);
             const name = url.startsWith(assetPath) ? url.slice(assetPath.length) : "";
             if (!assets.has(name)) return void res.writeHead(404).end();
             const gzip = req.headers["accept-encoding"]?.split(",").some(e => e.trim() === "gzip") ?? false;
