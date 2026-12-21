@@ -55,7 +55,8 @@ export const unmerged = async (repo: Repository) => (await text(repo.cwd,["ls-fi
 export async function settle(repo: Repository, written: Written): Promise<Outcome> {
     const [active,open,head] = await Promise.all([operation(repo,""),unmerged(repo),headOf(repo)]);
     if (open) return {state:"conflict",head};
-    if (active) throw new ServerError("stopped","Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
+    // An older series may still be open after another operation has ended.
+    if (active && !(active.waiting && written.code === 0)) throw new ServerError("stopped","Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
     if (written.code !== 0) throw refused("git-refused","Git이 실행하지 못했습니다.",written);
     return {state:"done",head};
 }

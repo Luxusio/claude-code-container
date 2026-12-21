@@ -25,8 +25,8 @@ it("never starts the issue of a cancelled or paused run, and lets other issues p
     const events = createEvents(() => clock,report);
     const context = {projects,owner:{},events,operations:nativeOperations(),report,origin:() => "",services:{extensions:localRegistry()},sessions:{
         list:async () => ({sessions}),
-        async start({requestId,prompt}: {requestId: string; prompt?: string}) {
-            const s = {id:randomUUID(),project,state:"running",completed:false,requestId,prompt,refs:{runtime:"claude",cwdRef:checkout,checkouts:[checkout]}};
+        async start({requestId,prompt}: {requestId: string; prompt?: {text: string}}) {
+            const s = {id:randomUUID(),project,state:"running",completed:false,requestId,prompt:prompt?.text,refs:{runtime:"claude",cwdRef:checkout,checkouts:[checkout]}};
             sessions.push(s);
             return s;
         }}} as unknown as FeatureContext;

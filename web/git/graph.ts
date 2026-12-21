@@ -29,7 +29,7 @@ export interface GraphHost {
 }
 /** The history as one long list. Pages are loaded when they come into view and dropped again later. */
 export class GraphView {
-    readonly body = el("div",{class:"g-graph",tabIndex:0,role:"listbox","aria-label":"커밋 그래프"});
+    readonly body = el("div",{class:"git-graph",tabIndex:0,role:"listbox","aria-label":"커밋 그래프"});
     private readonly list = new VirtualList(this.body,26,i => this.draw(i),(from,to) => this.need(from,to));
     private readonly pages = new Map<number,GraphRow[]>();
     private readonly loading = new Set<number>();

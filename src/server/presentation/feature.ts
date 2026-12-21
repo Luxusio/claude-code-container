@@ -25,7 +25,7 @@ export interface ServerControl {
     end(): void;
 }
 /** What the agents of one hosted project report, and how an answer of the user reaches them. */
-export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result" | "watch" | "exchanges"> }
+export interface AgentReports { project: string; registry: Pick<Registry, "list" | "notifications" | "restore" | "respond" | "result" | "watch" | "exchanges" | "delivery"> }
 
 /** Everything a feature may use. No keys, no database, no process handles. */
 export interface FeatureContext {

@@ -142,7 +142,7 @@ await sandbox(async t => {
         await t.start(gitPage,"one");
         await gitPage.locator('[data-tool="git"]').first().click();
         await gitPage.locator('[data-panel="git"]').getByRole("tab",{name:"브랜치"}).click();
-        const tree = gitPage.locator(".g-refs [role=option]",{hasText:"● one"}).first();
+        const tree = gitPage.locator(".git-refs [role=option]",{hasText:"● one"}).first();
         await tree.click({button:"right"});
         await gitPage.getByRole("menuitem",{name:"표시 남기기"}).click();
         await gitPage.getByRole("button",{name:"실행",exact:true}).click();

@@ -8,7 +8,7 @@ const manifest = z.object({id:text,name:text,description:z.string(),version:text
     permissions:z.array(z.enum(permissions)),queries:z.array(z.string())});
 const source = z.discriminatedUnion("type",[z.object({type:z.literal("folder"),path:text}),z.object({type:z.literal("git"),url:text,ref:text.optional(),commit:text}),z.object({type:z.literal("file"),name:text})]);
 export const stateStore = () => jsonStore<State>({file:"extensions/state.json",version:1,initial:() => ({extensions:[],holds:[],settings:{}}),schema:z.object({
-    extensions:z.array(z.object({id:text,source,enabled:z.boolean(),follow:z.boolean(),active:text.optional(),waiting:text.optional(),declined:text.optional(),
+    extensions:z.array(z.object({id:text,source,enabled:z.boolean(),follow:z.boolean(),active:text.optional(),waiting:text.optional(),wanted:text.optional(),declined:text.optional(),
         versions:z.array(z.object({revision:z.string().regex(/^[a-f0-9]{64}$/),manifest,at:z.number(),approved:z.boolean(),ran:z.boolean(),contributions:storedContributions,source:source.optional()})),
         problem:z.object({code:text,message:z.string(),at:z.number(),revision:text.optional()}).optional()})),
     holds:z.array(z.object({holder:text,extension:text,revision:text})),

@@ -88,10 +88,10 @@ it("the next coordinator continues keys, relations and jobs without storing any 
     expect((await post(port,"inbox",a.key)).status).toBe(403);
 });
 
-it("makes room for new agent sessions and does not call finished work lost", () => {
+it("makes room for new agent sessions and does not call finished work lost", async () => {
     const registry = createRegistry({id:randomUUID,now:() => 1,notify:vi.fn(),launch:() => vi.fn()});
     const parent = registry.open("claude");
-    const child = registry.spawn(parent,"codex","work");
+    const child = await registry.adopt(parent,{provider:"codex",task:"work"});
     registry.close(parent);
     for (let i=0;i<300;i++) registry.close(registry.open("claude"));
     // The finished parent of running work is kept, so the tree stays whole.
@@ -167,7 +167,7 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work"}});
     expect(box.args).toEqual(expect.arrayContaining(["/ccc/index.js","codex","exec","--json"]));
 
-    const several = agentCommand({...base,environment:"local",folders:["/a b","/c"],prompt:"시작"});
+    const several = agentCommand({...base,environment:"local",folders:["/a b","/c"],prompt:{text:"시작",mode:"terminal"}});
     expect(several.args.slice(0,2)).toEqual(["--add-dir=/a b","--add-dir=/c"]);
     expect(several.args.at(-1)).toBe("시작");
     expect(() => agentCommand({...base,environment:"docker",folders:["/c"]})).toThrow(expect.objectContaining({code:"unsupported"}));

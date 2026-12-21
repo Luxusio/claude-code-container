@@ -27,6 +27,23 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 - Before a write that depends on what the user saw, compare the current state. Answer `changed` with the difference in `details`.
 - Never log or store keys, tokens, prompts, terminal output or environment values.
 
+## Work of an agent
+
+`context.services.delegation` runs one task of Claude, Codex or Antigravity without a terminal and returns its final answer. No session needs to ask for it. Use `context.sessions.start` instead if the user should take part.
+
+```ts
+const {session} = await delegation.start({requestId,project,checkout,environment:"local",runtime:"claude",prompt});
+const {state,answer,reason} = await delegation.wait(project,session,signal);
+```
+
+- `requestId` is a UUID that you stored before. Repeating it never starts a second job, also after a server change. It returns the same session. The same ID with other content is refused as `conflict`. The protection ends when 256 later sessions of the project have pushed the job out.
+- If `start` throws, nothing was started and nothing was recorded, so the same request may try again. Codes are those of a session, such as `runtime-missing`, `environment-not-ready`, `account-login` and `account-limit`, and `limit` if eight such jobs run in the project.
+- `profile` and `account` need `environment:"docker"`, whose container must run already. Without `profile`, local work uses the login of this computer, and Docker the profile that the server was started with. `checkouts` needs `local`. `prompt` reaches the CLI as one argument and is not stored. It must not begin with `-`.
+- `wait` works for a job of an earlier server too. `unknown` means that nobody can tell how it ended: ask the user, do not repeat it. A later server can still find the answer, and `outcome` then says `completed`. `completed` without `answer` means that the text is gone. It is kept by the terminal owner for the last 16 jobs of a project, so store what you need when you read it. The answer is text of a model, so treat it as untrusted.
+- A server's end does not settle `wait`. Pass a signal, and call it again in `start()` of your feature. `find(project, requestId)` returns the session after a crash. `outcome` looks without waiting.
+- `cancel` asks for the end. `wait` then says `cancelled`, or `unknown` if the end was not confirmed. For `unknown` work it ends a process that still runs, or throws if it cannot. The state stays `unknown`.
+- The job appears in the session list. `session.started` carries `requestId`, `checkouts` and `parent`, also for children that agents create, so a rule can recognise what it caused. `session.ended` can come shortly before the answer is read. `wait` covers that.
+
 ## State and events
 
 - Lasting state uses `jsonStore` under `~/.ccc/server/<area>/`. `~/.ccc/run` may be deleted at any time.

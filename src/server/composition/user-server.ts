@@ -1,9 +1,8 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { coordinator } from "../../agent/adapters/server.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
@@ -13,22 +12,22 @@ import { survivor } from "../../terminal/adapters/node-pty.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, coordinatorIsSaved, publishCoordinator, publishServer, republishServer, readCoordinator, runningServer, saveCoordinator,
+import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, coordinatorIsSaved, publishCoordinator, publishServer, republishServer, readCoordinator, runningServer,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
+import { ServerError } from "../adapters/errors.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
-import { ServerError } from "../adapters/errors.js";
 import { sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
-import type { AccountAssignment } from "../presentation/services.js";
 import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
 import { createPageFeature } from "../../web/presentation/feature.js";
 import { pastedImage } from "../../web/presentation/images.js";
 import { received, reply, startPage } from "../../web/presentation/server.js";
+import { delegation } from "./delegation.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
-import { agentCommand, agentContainer, createSessions, type HostedProject } from "./sessions.js";
+import { createSessions, placeOf, type HostedProject } from "./sessions.js";
 
 interface Host extends HostedProject { root: string; project: string }
 
@@ -46,27 +45,17 @@ async function become(entry: string, folder?: string) {
         if (await folderIsServed(root)) return;
         const jobs = delegatedJobs(owner,project,client);
         const saved = readCoordinator(project);
+        // An earlier version did not store where its agents run. What they may start depends on it.
+        if (saved?.sessions.some(s => !s.environment || !s.place)) {
+            const {sessions:listed} = await sessions.list(project).catch(error => { if (saved.sessions.every(s => s.environment)) return {sessions:[]}; throw error; });
+            for (const s of saved.sessions) {
+                const refs = listed.find(l => l.id === s.id)?.refs, external = s.id in saved.external;
+                if (refs && "cwdRef" in refs) { s.environment ??= refs.environment; s.place ??= placeOf(refs); }
+                else if (external) { s.environment ??= "docker"; s.place ??= {}; }
+            }
+        }
         let port = 0;
-        const agents = coordinator((agentKey,provider,task,finish,session,parent) => {
-            let account: AccountAssignment | undefined;
-            return jobs.launch(session,provider,finish,async () => {
-                // A child works where its parent works. Without a parent it uses the project defaults.
-                const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
-                const from = refs && "cwdRef" in refs ? refs : undefined;
-                const {checkout} = projects.resolve(project,from?.cwdRef);
-                const others = (from?.checkouts ?? []).filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
-                const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-                if (environment === "docker") account = await context.services.accounts?.assign({session,profile,runtime:provider});
-                // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
-                const container = environment === "docker" && from ? agentContainer({provider,cwd:checkout.path,profile,account}) : undefined;
-                return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
-                    command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,folders:others.map(o => o.cwd),entry,account,container})};
-            },pid => pid === undefined ? account?.failed() : account?.started(pid));
-        },undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
-            resume:(session,provider,finish) => jobs.resume(session,provider,finish)},(session,id) => void sessions.list(project).then(({sessions:open}) => {
-            const refs = open.find(s => s.id === session && s.source === "ccc")?.refs;
-            if (refs && "environment" in refs) services.accounts?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
-        }).catch(report));
+        const agents = work.coordinate(project,jobs,saved,() => port);
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
         if (saved) await listen(saved.port).catch(async () => {
@@ -75,14 +64,17 @@ async function become(entry: string, folder?: string) {
         });
         else await listen(0);
         port = (agents.server.address() as {port: number}).port;
-        const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session); });
+        const watch = (session: string) => void jobs.ended(session).then(end => { if (end && !closing) agents.close(session,end.known ? "closed" : "unknown"); });
         hosts.set(project,{coordinator:agents,port,root,watch,project});
         agents.save();
         // Terminals that ended while no server ran are closed now.
         const external = new Map(agents.external());
-        for (const s of agents.registry.list()) if (s.phase === "open") {
+        const present = await sessions.list(project).then(list => new Set(list.sessions.filter(s => s.source === "ccc").map(s => s.id)),() => undefined);
+        for (const s of agents.registry.saved()) if (s.phase === "open") {
             const terminal = external.get(s.id);
-            if (!external.has(s.id)) watch(s.id);
+            // The server ended before this one opened. Whoever asked repeats the request. Delegated ones stay, because an agent would otherwise start them twice.
+            if (!external.has(s.id) && !s.request && present && !present.has(s.id)) agents.close(s.id,"never");
+            else if (!external.has(s.id)) watch(s.id);
             else if (terminal && survivor(terminal) === "gone") agents.close(s.id);
         }
         publishCoordinator(root,{port,admin:agents.admin});
@@ -117,18 +109,22 @@ async function become(entry: string, folder?: string) {
         }).catch(report);
     }
     const services: FeatureContext["services"] = {};
-    const sessions = createSessions({projects,owner,entry,hosted:project => hosts.get(project),async host(project) {
+    const hosted = (project: string) => hosts.get(project);
+    async function hosting(project: string) {
         if (!hosts.has(project)) await refresh();
         const found = hosts.get(project);
         if (found) return found;
         const root = projects.resolve(project).checkout.path;
         if (await folderIsServed(root)) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
         throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
-    },accounts:() => services.accounts,extended:request => extendedCommand(services.extensions,request),started(session) {
+    }
+    const sessions = createSessions({projects,owner,entry,hosted,host:hosting,accounts:() => services.accounts,extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime,checkouts,parent} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime,checkouts,...(session.requestId ? {requestId:session.requestId} : {}),...(parent ? {parent} : {})}});
         observe(session.project,session.id,runtime);
     }});
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts:() => services.accounts,observe,report});
+    services.delegation = work.service(hosted,hosting);
 
     const page = await startPage({address:savedAddress()});
     let replace!: () => void;
@@ -225,6 +221,8 @@ const homeNote = "The home folder itself is not added. Run ccc agent serve in a 
 /** `ccc agent serve`: adds this folder to the user's server, or becomes that server. The login item names no folder.
  *  `parent`: the process that starts the next server when this one is replaced. */
 export async function serveUser(entry: string, folder?: string, parent?: number) {
+    // The shell that started an earlier server may have had a temporary folder of its own, which is gone by now.
+    for (const name of ["TMPDIR","TMP","TEMP"]) if (process.env[name] && !existsSync(process.env[name])) delete process.env[name];
     // New terminals open in the home folder. Asking for the address there must not make all of it a project.
     const project = folder === realpathSync(homedir()) ? undefined : folder;
     preparePrivateDirectory(agentsDirectory());

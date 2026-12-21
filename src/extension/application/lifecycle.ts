@@ -147,6 +147,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                     Object.assign(saved,{contributions:items,ran:true});
                     Object.assign(e,{active:revision,enabled:true});
                     if (e.waiting === revision) delete e.waiting;
+                    if (previous !== revision) delete e.wanted;
                     delete e.problem;
                 });
             } catch (error) {
@@ -161,11 +162,19 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             if (previous === revision) registry.remove(id);
             if (host) await drop(id,revision);
             problem(id,error,revision);
-            throw messageOf(error);
+            const known = messageOf(error);
+            if (previous !== revision) safely(() => change(id,e => { if (known.code === "restart-needed") e.wanted = revision; else if (e.wanted === revision) delete e.wanted; }));
+            throw known;
         }
         if (previous && previous !== revision) hosts.get(id)?.get(previous)?.resident(false);
         await retire(id);
         await prune(id);
+    }
+    /** Runs what the user confirmed: the active version, and after it one that had to wait for a restart. */
+    async function resume(id: string) {
+        const extension = need(id), {active,wanted} = extension, first = active ?? (wanted ? undefined : confirmed(extension)?.revision);
+        if (first) await load(id,first).catch(error => { if (!wanted) throw error; });
+        if (wanted && wanted !== active) await load(id,wanted);
     }
     /** The source can be read again. Problems of a certain version stay. */
     const readable = (extension: Installed) => { if (extension.problem && !extension.problem.revision) delete extension.problem; };
@@ -193,7 +202,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             });
             const extension = need(id), version = needVersion(extension,revision);
             if (extension.active === revision && extension.enabled && registry.has(id)) {
-                change(id,e => { delete e.waiting; delete e.problem; });
+                change(id,e => { delete e.waiting; delete e.wanted; delete e.problem; });
             } else if (!extension.enabled || (!version.approved && needsReview(extension,manifest))) {
                 change(id,e => { e.waiting = revision; readable(e); });
             } else {
@@ -248,11 +257,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                         const {source,files} = content;
                         if (automatic) {
                             const revision = automatic.revision(files), known = seen.get(id);
-                            const {active,declined,waiting,problem} = current!;
+                            const {active,declined,waiting,wanted,problem} = current!;
                             seen.set(id,revision);
                             // Running already, or not wanted. Whatever else was found in between is gone.
                             if (revision === declined || (revision === active && (known === undefined || known === revision))) {
-                                if (waiting || (problem && !problem.revision)) change(id,e => { delete e.waiting; readable(e); });
+                                if (waiting || wanted || (problem && !problem.revision)) change(id,e => { delete e.waiting; if (revision === active) delete e.wanted; readable(e); });
                                 return;
                             }
                             if (known === revision) return;
@@ -287,7 +296,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             change(id,e => { delete e.waiting; e.declined = revision; });
         }),
         enable:(id: string, enabled: boolean) => serial(id,async () => {
-            const extension = need(id);
+            need(id);
             if (!enabled) {
                 change(id,(e,state) => {
                     e.enabled = false;
@@ -297,10 +306,9 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 await quiet(id);
                 return ports.changed(id);
             }
-            const revision = extension.active ?? confirmed(extension)?.revision;
             change(id,e => { e.enabled = true; });
             follow(id);
-            if (revision) await load(id,revision);
+            await resume(id);
         }),
         /** Stays on this version until the user reads the source again. */
         restore:(id: string, revision: string) => serial(id,async () => {
@@ -310,9 +318,10 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 throw new ExtensionError("permission-review","이 버전의 권한을 먼저 확인하세요.");
             }
             cancelRead(id);
-            await load(id,revision);
-            change(id,e => { e.follow = false; });
-            follow(id);
+            const stay = () => { change(id,e => { e.follow = false; }); follow(id); };
+            // The next server carries out a return that has to wait for it. The folder must not undo it.
+            await load(id,revision).catch(error => { if (messageOf(error).code === "restart-needed") stay(); throw error; });
+            stay();
         }),
         remove:(id: string) => serial(id,async () => {
             need(id);
@@ -367,8 +376,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                     catch (error) { problem(extension.id,error,version.revision); }
                 follow(extension.id);
             }
-            await Promise.all(enabled.filter(e => e.active).map(e => serial(e.id,async () => {
-                if (find(e.id)?.enabled) await load(e.id,find(e.id)!.active!);
+            await Promise.all(enabled.filter(e => e.active || e.wanted).map(e => serial(e.id,async () => {
+                if (find(e.id)?.enabled) await resume(e.id);
             }).catch(() => undefined /* recorded as its problem */)));
         },
         /** Asks no store, which may be unreadable: nothing may keep the server or an extension running. */

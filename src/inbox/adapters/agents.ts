@@ -19,7 +19,7 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
     const seen = new Set<string>();
     /** Projects whose open questions were given back, with the way to stop listening to them. */
     const restored = new Map<string,() => void>();
-    const waiting = new Map<string,{project: string; session: string; fail(error: Error): void}>();
+    const waiting = new Map<string,{project: string; session: string; id: string; fail(error: Error): void}>();
     const at = (project?: string) => agents().find(a => a.project === project)?.registry;
     const working = (project: string, session?: string) => at(project)?.list().some(s => s.id === session && (s.phase === "open" || s.phase === "running"));
     const mine = () => inbox.list().filter(n => n.source.feature === feature);
@@ -60,9 +60,13 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
             // The session ended while no server ran, so nobody closed its question.
             for (const n of stored.values()) if (n.project === host.project && asks(kindOf(n.kind)) && !reported.some(r => r.id === n.source.id)) inbox.close(n.key);
         }
-        for (const [id,{project,session,fail}] of waiting) if (at(project) && !working(project,session)) {
-            waiting.delete(id);
-            fail(new ServerError("gone","The session ended before it read the answer."));
+        for (const [notice,{project,session,id,fail}] of waiting) {
+            const registry = at(project), ended = !working(project,session), state = registry?.delivery(id);
+            if (!registry || !ended && state !== "undeliverable" && state !== "unconfirmed") continue;
+            waiting.delete(notice);
+            // Its CLI fetched the answer, but nobody knows whether it was read. Without that, and with the session open, it is sent again.
+            fail(state === "unconfirmed" ? new ServerError("unconfirmed","It is not known whether the session read the answer.")
+                : ended ? new ServerError("gone","The session ended before it read the answer.") : new Error("An answer waited too long and is sent again."));
         }
     }
     inbox.onAnswer(feature,(answer,confirm) => new Promise<void>((done,fail) => {
@@ -76,10 +80,13 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
             // Known again after a restart. An open question is left as it is.
             registry.restore([{id:answer.id,session,kind:kindOf(notice.kind),text:"",at:notice.at}]);
             registry.respond(answer.id,answer.text ?? "",() => { confirm(); waiting.delete(answer.notice); done(); });
-            waiting.set(answer.notice,{project,session,fail});
+            waiting.set(answer.notice,{project,session,id:answer.id,fail});
         } catch (error) { fail(error as Error); }
-    // The queue of a coordinator is lost with its server, and a pickup is stored before it happens.
-    }),() => "not-done");
+    // A pickup is stored before it counts. The coordinator recognises an answer that it still holds.
+    }),answer => {
+        const state = at(inbox.list().find(n => n.id === answer.notice)?.project)?.delivery(answer.id);
+        return state === "unconfirmed" ? undefined : state === "received" || state === "processed" || state === "failed" ? "done" : "not-done";
+    });
     return {
         /** Questions and ends of jobs are stored at once. This finds what was missed: other views, ended sessions, new projects. */
         poll,

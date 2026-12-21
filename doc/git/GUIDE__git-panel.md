@@ -30,10 +30,24 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   by a mark in the reflog. A stash or reset inside a hook leaves the same mark without moving HEAD, and does not count.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
   file whose content changed is named with its present diff before the button works again.
-- Switch, merge, rebase, abort, skip, stash and stash apply are refused, with the names, when they would write over a file
-  that Git has no copy of. Git itself protects new files, but replaces ignored ones such as `.env` without a word. When it
-  resets everything (stash of the whole folder, abort and skip of a rebase), it also deletes what took the place of a
-  tracked file. The folder of a submodule stays through all of this, except for a file of the same name.
+- Switch, merge, rebase, continue, abort, skip, stash and stash apply are refused, with the names, when they would write
+  over a file that Git has no copy of. Git itself protects new files, but replaces ignored ones such as `.env` without a
+  word. It also deletes what took the place of a tracked file: any of them in a stash of the whole folder and in abort
+  and skip of a rebase, those of the operation itself in abort and skip of a merge, cherry-pick or revert. The folder of
+  a submodule stays through all of this, except for a file of the same name.
+- With several commits in a cherry-pick or revert, abort is checked against the commit before the first one, and continue
+  and skip against the commits that are still to come. A list that an older series left behind says nothing about a merge.
+- Between two of these commits Git only has its list in `.git/sequencer`: after a commit by hand, or when the next commit
+  could not begin because of a local edit. The panel then shows the series with `waiting` and its next commit, and the
+  sheets name what follows. A plain `git cherry-pick --continue` would leave out the commit that could not begin, so
+  the panel applies that one first. It does not do so if the series was started with options, such as `-x`. After a
+  commit by hand Git takes the stopped commit as done, and abort only drops the rest of the list.
+- While there are conflicts, the status is read without the search for renames. Git would take a deleted file for the
+  source of a similar file with a conflict, and list the deletion nowhere.
+- Switch, continue, abort and skip never enter a submodule, also if the user has set `submodule.recurse`. Git would reset
+  uncommitted files in there, which the panel does not show. The submodule then stays at its commit and is listed as changed.
+- One side of a conflict in a submodule sets only the recorded commit. Its folder stays as it is.
+- One side of a conflict is not written where a folder took the place of the file, or a file the place of its folder.
 - Edits hidden with assume-unchanged are lost when Git refuses a merge, stashes the whole folder, or aborts or skips in a
   rebase. The merge and stash are refused with the names, abort and skip need an extra confirmation.
 - A stash is applied completely or not at all: any file in the place of one of its new files stops it, also a committed one.
@@ -77,4 +91,5 @@ PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder
 
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
 page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
-All styles are inside of `.git-panel2`, and the names starting with `g-` belong to this panel.
+All styles are inside of `.git-panel2`, and the names starting with `git-` belong to this panel. (`g-` is
+taken by the dashboard, whose styles apply to the whole page.)

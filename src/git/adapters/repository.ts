@@ -87,6 +87,17 @@ export async function indexHash(repo: Repository, env?: NodeJS.ProcessEnv) {
 }
 
 const line = async (path: string) => { try { return (await readFile(path,"utf8")).trim(); } catch { return undefined; } };
+/**
+ * A cherry-pick or revert of several commits. `todo` starts with the commit of the last stop, and Git goes on after it.
+ * `moved`: somebody committed since that stop. Git then takes the first one as done, and an abort leaves HEAD where it is.
+ */
+export async function series(repo: Repository) {
+    const [todo,head,safe,options] = await Promise.all(["todo","head","abort-safety","opts"].map(name => line(join(repo.gitDir,"sequencer",name))));
+    const steps = todo?.split("\n").flatMap(text => { const found = /^(pick|revert) ([0-9a-f]+)/.exec(text); return found ? [found] : []; });
+    if (!steps?.length) return undefined;
+    return {kind:steps[0][1] === "pick" ? "cherry-pick" as const : "revert" as const,todo:steps.map(step => step[2]),
+        began:head && await commitOf(repo,head),moved:safe !== await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"]),options:Boolean(options)};
+}
 /** What Git itself has recorded as unfinished. Nothing about it is kept in this server. */
 export async function operation(repo: Repository, branch: string): Promise<Operation | undefined> {
     const at = (name: string) => join(repo.gitDir,name);
@@ -110,6 +121,9 @@ export async function operation(repo: Repository, branch: string): Promise<Opera
         const sha = (await line(at(name)))?.split("\n")[0];
         if (sha) return {kind,branch,other:sha,current:await commit(sha)};
     }
+    // Between two commits only the list of the series is left, after a commit by hand or when the next one could not begin.
+    const left = await series(repo), name = left?.todo[left.moved ? 1 : 0], next = name && await commitOf(repo,name);
+    if (left) return {kind:left.kind,branch,waiting:true,...(next ? {other:next,current:await commit(next)} : {})};
 }
 
 /** Adds what identifies the present content of each row. */
@@ -126,13 +140,16 @@ export async function staged(repo: Repository, head: string): Promise<FileChange
 }
 
 export async function snapshot(repo: Repository): Promise<Snapshot> {
-    const [raw,refs,config,index] = await Promise.all([
-        read(repo.cwd,["status","--porcelain=v2","-z","--branch","--find-renames","--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024}),
+    const look = (renames: string) => read(repo.cwd,["status","--porcelain=v2","-z","--branch",renames,"--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024});
+    const [first,refs,config,index] = await Promise.all([
+        look("--find-renames"),
         read(repo.cwd,["for-each-ref","--format=%(refname) %(objectname)"],{limit:32 * 1024 * 1024}),
         fileState(repo.commonDir,"config"), // a new remote has no refs yet
         indexHash(repo),
     ]);
-    const status = parseStatus2(raw.out.toString("utf8"),raw.truncated);
+    // Git takes a deleted file for the source of a similar one with a conflict, and then does not list it at all.
+    const parse = ({out,truncated}: typeof first) => parseStatus2(out.toString("utf8"),truncated), found = parse(first);
+    const again = found.entries.some(entry => conflicted(entry.code)) ? await look("--no-renames") : undefined, raw = again ?? first, status = again ? parse(again) : found;
     const all: Unseen[] = [], rows: Unseen[] = [], listed: Partial<Record<Layer,number>> = {};
     let conflicts = 0, truncated = status.truncated;
     for (const entry of status.entries) {

@@ -118,11 +118,13 @@ for(const name of ['spawn','spawnSync','exec','execSync','execFile','execFileSyn
 // Only these exact self-only production observations can reach the original builtin.
 // Forward captured arguments, never caller arguments; cache each read for this process birth.
 cp.spawnSync=(executable,args,options)=>{
- const probe=ownIdentityProbe;
+ const probe=ownIdentityProbe,{env,...plain}=options||{};
+ // A lock also records its own process in a fixed locale and time zone. Only that environment is admitted, and only for that question.
+ const fixed=env!==undefined;if(fixed)options=JSON.stringify(env)==='{"LC_ALL":"C","TZ":"UTC"}'?plain:undefined;
  const exactOptions=options&&Object.getPrototypeOf(options)===Object.prototype&&Object.getOwnPropertySymbols(options).length===0&&Object.getOwnPropertyNames(options).sort().join(',')==='encoding,killSignal,timeout,windowsHide'&&Object.entries(ownIdentityOptions).every(([key,value])=>options[key]===value);
- const query=probe&&executable===probe.executable&&Array.isArray(args)&&exactOptions?probe.queries.find(query=>args.length===query.args.length&&query.args.every((value,index)=>args[index]===value)):null;
+ const query=probe&&executable===probe.executable&&Array.isArray(args)&&exactOptions?probe.queries.find(query=>!!query.fixed===fixed&&args.length===query.args.length&&query.args.every((value,index)=>args[index]===value)):null;
  if(!query)return deny('child_process.spawnSync',[executable,args,options]);
- if(!query.result){ownIdentityObservations++;query.result=rawSpawnSync(probe.executable,[...query.args],{...ownIdentityOptions});}
+ if(!query.result){ownIdentityObservations++;query.result=rawSpawnSync(probe.executable,[...query.args],{...ownIdentityOptions,...(fixed?{env:{LC_ALL:'C',TZ:'UTC'}}:{})});}
  return{...query.result};
 };
 process.kill=(...args)=>deny('process.kill',args);
@@ -186,9 +188,9 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
  }else if(process.platform==='darwin'){
   const executable='/bin/ps',metadata=raw.lstatSync(executable);
   if(!metadata.isFile()||metadata.isSymbolicLink()||raw.realpathSync.native(executable)!==executable)throw Error('unadmitted self-identity executable');
-  ownIdentityProbe={executable,queries:['command=','lstart='].map(field=>({
+  ownIdentityProbe={executable,queries:[...['command=','lstart='].map(field=>({
    args:Object.freeze(['-p',String(process.pid),'-o',field]),result:null,
-  }))};
+  })),{fixed:true,args:Object.freeze(['-p',String(process.pid),'-o','lstart=','-o','command=','-ww']),result:null}]};
  }
  const broker=await import(pathToFileURL(path.join(directory,'device-lab-broker.'+(settings.lens==='source'?'ts':'js'))).href);
  const ownership=await import(pathToFileURL(path.join(directory,'device-lab-owner.'+(settings.lens==='source'?'ts':'js'))).href);
@@ -287,7 +289,7 @@ function executeCurrent(lens: "source" | "emitted", scenario: Scenario, expected
         expect(observed.denied, "all denials count before potentially caught native errors").toHaveLength(expectedDenials);
         if (process.platform === "win32" || process.platform === "darwin") {
             expect(observed.ownIdentityObservations).toBeGreaterThanOrEqual(1);
-            expect(observed.ownIdentityObservations).toBeLessThanOrEqual(2);
+            expect(observed.ownIdentityObservations).toBeLessThanOrEqual(process.platform === "darwin" ? 3 : 2);
         } else expect(observed.ownIdentityObservations).toBe(0);
         return observed;
     } finally { rmSync(root, {recursive: true, force: true}); }
