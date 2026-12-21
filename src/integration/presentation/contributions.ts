@@ -89,8 +89,11 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         },
         /** Without this the queue would start the issue later, although the user stopped the run. */
         async cancel(input) {
-            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);
-            await integration.starter.withdraw(c.id,issueKey(c.kind,key));
+            const {issue:key,connection:name} = stepInput.parse(input);
+            let asked: Connection[];
+            // The connection may be gone, together with its queue, or have another name now. A run that still wants the same issue asks for it again.
+            try { asked = [choose(name)]; } catch { asked = integration.config().connections.filter(c => { try { return issueKey(c.kind,key); } catch { return false; } }); }
+            for (const c of asked) await integration.starter.withdraw(c.id,issueKey(c.kind,key));
         },
         async reconcile(input) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);

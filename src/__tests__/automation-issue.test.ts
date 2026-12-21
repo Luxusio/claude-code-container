@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { jira } from "../../scripts/real-tests/integration-standins.mjs";
@@ -19,6 +19,8 @@ const token = "tok-1", report = vi.fn();
 let home: string, clock: number, project: string, checkout: string, tracker: Awaited<ReturnType<typeof jira>>, context: FeatureContext;
 let sessions: {id: string; project: string; state: string; requestId: string; prompt?: string; refs: object}[];
 let capacity: () => Promise<{available: true}>, prepare: () => Promise<void>, asking: () => Promise<void>;
+/** The terminal owner: `silent` gives no answer, `lost` opens the session and then gives none. */
+let owner: "well" | "silent" | "lost";
 let integration: ReturnType<typeof createIntegrationFeature>, s: ReturnType<typeof createAutomations>;
 const call = async (name: string, input: object) => { const {input:schema,run} = integration.actions!["integration" + name]; return await run(schema.parse(input) as never) as {id: string; state: string}; };
 let revision = 0;
@@ -35,16 +37,19 @@ beforeEach(async () => {
     ({project:{id:project},checkout:{id:checkout}} = projects.open(join(home,"app")));
     tracker = await jira(token,[1,2,3,4,5,6].map(n => ({key:"AB-" + n,versions:[n === 4 || n === 5 ? "Other" : "TMF 1"],cycle:"정기"})));
     clock = Date.now(); sessions = []; revision = 0;
-    capacity = async () => ({available:true}); prepare = asking = async () => undefined;
+    capacity = async () => ({available:true}); prepare = asking = async () => undefined; owner = "well";
+    const silence = () => Object.assign(new Error("no answer"),{code:"owner-unresponsive"});
     const events = createEvents(() => clock,report);
     context = {projects,owner:{},events,operations:nativeOperations(),report,origin:() => "",services:{extensions:localRegistry(),accounts:{capacity:() => capacity()},
         repositories:{list:() => [{id:checkout,name:"app",checkouts:[checkout]}],prepare:async () => { await prepare(); return {checkouts:[{repository:checkout,checkout,path:"",branch:"",base:""}]}; }}},sessions:{
-        list:async () => ({sessions}),
+        async list() { if (owner !== "well") throw silence(); return {sessions}; },
         async start({requestId,prompt}: {requestId: string; prompt?: string}) {
+            if (owner === "silent") throw silence();
             const known = sessions.find(x => x.requestId === requestId);
             if (known) return known;
             const made = {id:randomUUID(),project,state:"running",completed:false,requestId,prompt,refs:{runtime:"claude",cwdRef:checkout,checkouts:[checkout]}};
             sessions.push(made);
+            if (owner === "lost") throw silence();
             return made;
         }}} as unknown as FeatureContext;
     await serve();
@@ -201,4 +206,71 @@ it("takes note at once of a session that the user started for an issue whose run
     for (const key of ["AB-4","AB-5"]) expect(await call("IssueStart",{connection,key})).toMatchObject({state:"started"});
     await vi.waitFor(() => expect([waiting,queued].map(r => shown(r)[0])).toEqual(["event","event"]));
     expect(opened()).toEqual(["AB-1","AB-2","AB-4","AB-5"]);
+},60000);
+
+it("opens no session for a run that was cancelled while the terminal owner gave no answer",async () => {
+    await call("LimitSave",{limit:5});
+    const rule = make(3), unclear = {state:"starting",reason:"unconfirmed"};
+    owner = "silent";
+    const one = await begin(rule,"AB-1"), two = await begin(rule,"AB-2");
+    owner = "lost";
+    const three = await begin(rule,"AB-3");
+    for (const key of ["AB-1","AB-2","AB-3"]) expect(await record(key)).toMatchObject(unclear);
+    for (const run of [one,three]) s.engine.cancel(run);
+    // The wish is stored although nobody can look now, so nothing is left to repeat.
+    await vi.waitFor(() => expect([one,three].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
+    expect(await record("AB-1")).toMatchObject({...unclear,withdrawn:true});
+    owner = "well";
+    await call("LimitSave",{limit:4}); // the queue looks at everything again
+    await vi.waitFor(async () => expect([await record("AB-1"),await record("AB-2"),await record("AB-3")]).toMatchObject([{state:"dismissed"},{state:"started"},{state:"started",session:sessions[0].id}]));
+    expect(opened()).toEqual(["AB-3","AB-2"]);
+
+    // The same with a new server after the cancel.
+    owner = "silent";
+    const last = await begin(rule,"AB-6");
+    s.engine.cancel(last);
+    await vi.waitFor(() => expect(s.run(last).activities.start.withdrawn).toBe(true));
+    await end();
+    owner = "well";
+    await serve();
+    await vi.waitFor(async () => expect(await record("AB-6")).toMatchObject({state:"dismissed"}));
+    await looks();
+    expect([opened(),shown(last)[0]]).toEqual([["AB-3","AB-2"],"cancelled"]);
+},60000);
+
+it("goes on by itself when the server ends during the preparation of an issue that waited for a mapping and a place",async () => {
+    await call("LimitSave",{limit:1});
+    const rule = make(3,wait), four = await begin(rule,"AB-4"), one = await begin(rule,"AB-1");
+    expect([shown(four),shown(one)]).toEqual([["time","setup"],["event",undefined]]);
+    await map("TMF *","Other");
+    await vi.waitFor(() => expect(shown(four)).toEqual(["limit","places"]));
+    let reached = false;
+    prepare = () => { reached = true; return new Promise(() => { /* never */ }); };
+    await over(0);
+    await vi.waitFor(() => { clock += 60000; void s.engine.tick(); expect([reached,s.run(four).activities.start.state]).toEqual([true,"started"]); });
+    await end();
+    // The process of that server is gone.
+    const file = join(home,".ccc/server/automation-runs",four + ".json"), saved = JSON.parse(readFileSync(file,"utf8"));
+    saved.content.driver.startToken += "0";
+    writeFileSync(file,JSON.stringify(saved),{mode:0o600});
+    prepare = async () => undefined;
+    await serve();
+    await vi.waitFor(async () => { await later(5000); expect(shown(four)[0]).toBe("event"); });
+    expect(opened()).toEqual(["AB-1","AB-4"]);
+    expect(s.run(four).activities.start.output).toMatchObject({session:sessions[1].id});
+},60000);
+
+it("takes a waiting issue back when its connection has another name now, and has nothing to do when it is gone",async () => {
+    await call("LimitSave",{limit:1});
+    const rule = make(3,wait), named = s.rules.create(randomUUID(),{name:"이름",draft:{trigger:{type:"manual",settings:{}},limit:3,steps:[{id:"start",type:"issue.start",input:{issue:"{{key}}",connection:"Jira"}}]}});
+    s.rules.activate(named.id,1);
+    await begin(rule,"AB-1");
+    const two = await begin(named.id,"AB-2"), four = await begin(rule,"AB-4");
+    const [{id}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections;
+    await call("ConnectionSave",{id,kind:"jira-server",name:"회사",baseUrl:tracker.url});
+    s.engine.cancel(two);
+    await vi.waitFor(async () => expect(await record("AB-2")).toMatchObject({state:"dismissed"}));
+    await call("ConnectionRemove",{id});
+    s.engine.cancel(four);
+    await vi.waitFor(() => expect([two,four].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
 },60000);

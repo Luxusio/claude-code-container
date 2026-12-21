@@ -68,7 +68,7 @@ export interface Activity {
     state: "started" | "ready" | "waiting" | "done" | "failed" | "skipped";
     startedAt: number;
     attempts: Attempt[];
-    /** Attempts since this request ID was issued. */
+    /** Attempts in a row that did not say what they led to. */
     tries: number;
     waits: number;
     wait?: Wait;
@@ -151,7 +151,7 @@ function apply(run: Run, fact: Fact) {
         case "finished": a.state = "done"; a.output = fact.output; a.how = fact.how; a.note = fact.note; a.wait = undefined; a.limited = undefined; close("finished"); return;
         case "targets": a.targets = fact.targets; return;
         case "withdrawn": a.withdrawn = true; return;
-        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.waits++; a.raised = false; a.withdrawn = false; a.answer = undefined;
+        case "waiting": a.state = "waiting"; a.wait = fact.wait; a.waits++; a.raised = false; a.withdrawn = false; a.answer = undefined; a.tries = 0;
             a.limited = fact.wait.reason === "limit" ? fact.wait.question ?? "" : undefined; close("waiting"); return;
         case "answered":
             if (a.wait?.id !== fact.wait) return;

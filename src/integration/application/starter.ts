@@ -273,16 +273,16 @@ export function createStarter(ports: StartPorts) {
         },
         find: (connection: string, key: string) => one(issueId(trackers.connection(connection),key)),
         /** Takes back what only an automation wants. It may ask for it again, a watch does not. */
-        withdraw: (connection: string, key: string) => serial(async () => {
-            const id = issueId(trackers.connection(connection),key), record = one(id);
-            const unclear = record?.state === "starting" && record.reason === "unconfirmed" && !flights.has(id);
-            const sessions = unclear ? await mainSessions([record.plan!.project]) : undefined, now = one(id);
-            if (!now || now.origin !== "auto" || now.watch) return;
-            // Its start reads this before it opens a session, also after a restart.
-            if (now.state === "starting" && (flights.has(id) || !sessions)) return void save({...now,withdrawn:true});
-            const begun = now.state === "starting" ? sessions!.begun(now) : undefined;
-            if (begun) save(begun); else if (now.state === "waiting" || now.state === "starting") release(now);
-        }),
+        async withdraw(connection: string, key: string) {
+            const id = issueId(trackers.connection(connection),key), own = () => { const r = one(id); return r?.origin === "auto" && !r.watch ? r : undefined; };
+            // Stored before anything can fail or take long. The start reads it before it opens a session, also much later or after a restart.
+            const mark = () => { const r = own(); if (r?.state === "starting" && !r.withdrawn) save({...r,withdrawn:true}); };
+            mark();
+            await serial(async () => { const r = own(); if (r?.state === "waiting") release(r); else mark(); });
+            const left = own();
+            // It only looks for a session that was opened after all. The queue looks again while nobody can tell.
+            if (left?.withdrawn && left.state === "starting" && left.reason === "unconfirmed") await launch(left);
+        },
         /** Takes an issue out of the queue. A watch does not add it again. */
         dismiss: (id: string) => serial(async () => {
             const record = one(id);
