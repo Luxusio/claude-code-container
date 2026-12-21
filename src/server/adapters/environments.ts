@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, mkdirSync, statSync, writeFileSync }
 import { delimiter, isAbsolute, join, posix, relative, sep } from "node:path";
 import { getRuntimeInvocation } from "../../container-runtime.js";
 import { getContainerName, getManagedProjectContainerIdentity } from "../../docker.js";
+import { worker } from "../../environment/adapters/worker.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { locksDir } from "../../home-layout.js";
 import { withContainerLifecycleLockAsync } from "../../session.js";
@@ -21,16 +22,24 @@ export function preparedContainer(root: string, cwd: string, profile?: string): 
 }
 
 /** Another ccc command stops the container once no session claims it. The claim
- *  names the docker client, so it goes stale by itself when that process ends. */
+ *  names the docker client, so it goes stale by itself when that process ends.
+ *  Returns the start of that process with a new claim, and undefined if the session already has one. */
 export async function claimContainer(root: string, profile: string | undefined, pid: number, session: string) {
     const prefix = sessionClaimPrefix(getProjectId(root),profile);
-    await withContainerLifecycleLockAsync(prefix,() => {
+    return withContainerLifecycleLockAsync(prefix,() => {
         mkdirSync(locksDir(),{recursive:true,mode:0o700});
         const claim = join(locksDir(),sessionClaimName(prefix,session));
         if (existsSync(claim)) return;
         // Read back by src/session-lock-liveness.ts in any locale and time zone.
-        writeFileSync(claim,encodeSessionClaim(pid,readStableProcessStart(pid)),{mode:0o600,flag:"wx"});
+        const started = readStableProcessStart(pid);
+        writeFileSync(claim,encodeSessionClaim(pid,started),{mode:0o600,flag:"wx"});
+        return {started};
     },5000);
+}
+/** Protects the container while a shell of the page runs, and stops it afterwards like any last CCC session. */
+export async function protectShell(root: string, profile: string | undefined, pid: number, session: string) {
+    const claim = await claimContainer(root,profile,pid,session);
+    if (claim) worker().shell(root,profile ?? "default",pid,claim.started,error => console.error("A container may keep running after its shell: " + error.message));
 }
 
 /** Finds a program the way a shell would, so a missing CLI is reported before a session exists. */

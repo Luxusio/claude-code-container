@@ -7,7 +7,7 @@ import { TerminalError } from "../../terminal/domain/session.js";
 import { ServerError } from "../adapters/errors.js";
 import type { Events } from "../application/events.js";
 import type { Sessions } from "../composition/sessions.js";
-import type { Feature } from "./feature.js";
+import { askBeforeDisconnect, type Feature } from "./feature.js";
 
 const project = {project:z.uuid()};
 const checkout = {...project,checkout:z.uuid()};
@@ -74,7 +74,7 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
             const {sessions:open} = await sessions.list(project);
             if (open.some(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs && s.refs.checkouts.includes(checkout)))
                 throw new ProjectError("in-use","End the sessions in this folder first.");
-            for (const feature of features) await feature.beforeDisconnect?.(project,checkout);
+            await askBeforeDisconnect(features,project,checkout);
             return published(projects.disconnect(project,checkout));
         },
         sessionList:({project}) => sessions.list(project),

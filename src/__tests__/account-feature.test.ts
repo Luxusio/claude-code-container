@@ -386,6 +386,38 @@ it("a disconnect never loses the held login while the profile has another sign-i
     expect([profileFile("work"),heldFile("work")]).toEqual([held,undefined]);
 });
 
+it("connects the held login again next to an API key and does not announce its loss", async () => {
+    const {personal,company} = await two();
+    await apply({kind:"disconnect",profile:"work",account:personal});
+    const held = heldFile("work")!, file = join(home,".ccc/profiles/work/codex/auth.json"), key = JSON.stringify({auth_mode:"apikey",OPENAI_API_KEY:"stand-in",tokens:null});
+    writeFileSync(file,key);
+    expect(await apply({kind:"disconnect",profile:"work",account:company})).toContain("login-waits");
+    expect(await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"})).toEqual(["chooses-connected","renewal-host","login-stays","running-stay"]);
+    expect([readFileSync(file,"utf8"),heldFile("work")]).toEqual([key,held]);
+    expect((await assign())!.label).toBe("company");
+});
+
+it("says that the held login is being renewed when another sign-in should take its place, and takes it afterwards", {timeout:20000}, async () => {
+    createProfile("work");
+    logins.codex("work","A",Date.now() + 60_000);
+    await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"});
+    logins.slow(1500);
+    const renewing = assign();
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:10000,interval:10});
+    logins.codex("work","B",Date.now() + hour);
+    const change = {kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"next"};
+    const {body:{stamp}} = await request("accountPreview",{change});
+    expect(await request("accountApply",{change,stamp,requestId:randomUUID()})).toMatchObject({status:409,body:{code:"account-renewal"}});
+    expect((await list()).accounts).toMatchObject([{alias:"company"}]);
+    await renewing;
+    await apply(change);
+    expect(heldFile("work")).toMatchObject({account_id:"B"});
+    // A login that cannot be moved at all is another reason.
+    logins.codex("work","C",Date.now() + 400 * 24 * hour);
+    const last = {...change,alias:"last"}, preview = await request("accountPreview",{change:last});
+    expect(await request("accountApply",{change:last,stamp:preview.body.stamp,requestId:randomUUID()})).toMatchObject({status:409,body:{code:"account-login"}});
+});
+
 it("removing the last profile of an account leaves its login where another sign-in took its place", async () => {
     createProfile("work"); createProfile("other");
     logins.codex("work","B",Date.now() + hour);

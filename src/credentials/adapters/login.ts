@@ -138,10 +138,12 @@ export function failedRenewal(tool: Tool, source: string, { identity, expiresAt 
 function whileNotRenewed(identity: string, move: () => void) {
     mkdirSync(renewals(), { recursive: true, mode: 0o700 });
     withSharedMutationLock(lockFile("codex", identity), () => {
-        if (runningRenewal("codex", identity)) throw new Error("This login is being renewed. Try again in a moment.");
+        if (runningRenewal("codex", identity)) throw Object.assign(new Error("This login is being renewed. Try again in a moment."), { code: "login-renewing" });
         move();
     }, { waitMs: 5000, staleMs: 120000 });
 }
+/** Another process works on the login. The same call can succeed in a moment. */
+export const isLoginBusy = (error: unknown) => ["login-renewing", "shared-mutation-lock-timeout"].includes((error as { code?: string } | undefined)?.code ?? "");
 /** Moves the login of a profile to the host, unless a copy of it is being renewed right now. */
 export function takeLogin(source: string, identity: string) {
     const move = () => whileNotRenewed(identity, () => keepLogin(source, identity)), before = keptLogin(source)?.identity;
@@ -168,8 +170,10 @@ export async function plainLogin(profile: string, tool: string | undefined, args
     const kept = keptLogin(profile);
     if (!kept) return;
     if (tool === "codex") {
-        // Signing out ends the login itself, so the CLI needs the complete one. Another sign-in in the profile is what the CLI ends then.
-        if (args.includes("logout")) { if (!mountedCodexFile(profile)) giveLogin(profile); }
+        // Signing out ends the login itself, so the CLI needs the complete one, and an older login of the same account must not stay in use.
+        // If the profile has a sign-in to another account, the CLI ends only that.
+        // `codex mcp logout <server>` concerns only that server.
+        if (args.includes("logout") && !args.includes("mcp")) giveLogin(profile);
         else if (needsLogin(args) && !mountedCodexFile(profile)) return { tool: "codex" as const, identity: kept.identity, sources: [profile] };
     } else {
         // Codex may be called inside. Renews and updates the copy if necessary. A slow renewal goes on without this start.

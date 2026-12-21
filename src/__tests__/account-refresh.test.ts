@@ -180,6 +180,9 @@ it("gives the complete login back, also for a sign-out, but not during its renew
     logins.codex("work","B",Date.now() + 3600_000);
     const before = inProfile("work"), identity = loginIdentity("B","B");
     takeLogin("work",identity);
+    // Ending the login of an MCP server leaves the account alone.
+    await plainLogin("work","codex",["mcp","logout","jira"],logins.host);
+    expect([existsSync(keptDirectory("work")),inProfile("work")?.refresh_token || ""]).toEqual([true,""]);
     expect(await plainLogin("work","codex",["logout"],logins.host)).toBeUndefined();
     expect(inProfile("work")).toEqual(before);
     expect(existsSync(keptDirectory("work"))).toBe(false);
@@ -205,6 +208,21 @@ it("a sign-out of another sign-in in the profile leaves the connected login alon
     rmSync(join(home,".ccc/profiles/work/codex/auth.json"));
     expect(await plainLogin("work","codex",[],logins.host)).toMatchObject({identity});
     expect(await readLogin("codex",identity,["work"],logins.host)).toMatchObject({state:"ready"});
+});
+
+it("a sign-out of a newer sign-in to the same account leaves no older login in use", async () => {
+    const identity = loginIdentity("A","A");
+    logins.codex("work","A",Date.now() + 3600_000);
+    takeLogin("work",identity);
+    logins.codex("work","A",Date.now() + 3600_000);
+    const newer = inProfile("work");
+    expect(await plainLogin("work","codex",["logout"],logins.host)).toBeUndefined();
+    // The CLI signs this one out.
+    expect(inProfile("work")).toEqual(newer);
+    rmSync(join(home,".ccc/profiles/work/codex/auth.json"));
+    expect(existsSync(keptDirectory("work"))).toBe(false);
+    expect(await plainLogin("work","codex",[],logins.host)).toBeUndefined();
+    expect(await readLogin("codex",identity,["work"],logins.host)).toEqual({state:"unavailable"});
 });
 
 it("a hanging renewal holds up no start of another program, and still ends in the copy", {timeout:40000}, async () => {
