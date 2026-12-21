@@ -128,13 +128,14 @@ async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: s
         maybe(repo.cwd,["log","-g","--no-show-signature","--max-count=500","--format=%H %gs","HEAD","--"])]);
     if (raw === undefined) return "unknown";
     const made = raw.split("\0").filter(Boolean).map(entry => { const [id,name,email,at,subject,...body] = entry.split("\n"); return {id,author:[name,email,at].join("\n"),subject,body:body.join("\n")}; });
-    const own = new Set(moves?.split("\n").filter(entry => entry.includes(" " + sha + "]")).map(entry => entry.split(" ")[0]));
+    // Commits of the panel, with the commit whose conflict they settled.
+    const marked = new Map(moves?.split("\n").flatMap(entry => { const found = /^(\w+) .* \[ccc \w+ (\w+)\]/.exec(entry); return found ? [[found[1],found[2]] as const] : []; }));
     const named = kind === "revert" ? "This reverts commit " + sha : "(cherry picked from commit " + sha + ")";
-    if (made.some(commit => own.has(commit.id) || commit.body.includes(named))) return "yes";
+    if (made.some(commit => marked.get(commit.id) === sha || commit.body.includes(named))) return "yes";
     // A cherry-pick keeps the author and the time, also if its conflict was committed by hand.
     const [wanted,...earlier] = kind === "revert" ? [] : (await text(repo.cwd,["log","-z","--no-show-signature","--max-count=100","--format=%an%n%ae%n%at%n%s",sha,"--"])).split("\0");
     const [author,subject] = wanted ? [wanted.slice(0,wanted.lastIndexOf("\n")),wanted.slice(wanted.lastIndexOf("\n") + 1)] : [];
-    const like = made.filter(commit => commit.author === author);
+    const like = made.filter(commit => commit.author === author && !marked.has(commit.id));
     const same = like.filter(commit => commit.subject === subject).map(commit => commit.id);
     // Commits of a script share their second, so a copy may also be that of one before it in the source.
     const twins = earlier.filter(entry => entry.startsWith(author + "\n")), alone = !twins.includes(author + "\n" + subject);

@@ -1,7 +1,7 @@
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Outcome, Preview, Request, Worktree } from "../domain/model.js";
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
-import { maybe, text, write, type WriteOptions, type Written } from "./run.js";
+import { maybe, read, text, write, type WriteOptions, type Written } from "./run.js";
 
 /** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`. */
 export interface Plan {
@@ -57,7 +57,11 @@ export async function settle(repo: Repository, written: Written, before?: string
     const [active,open,head] = await Promise.all([operation(repo,""),unmerged(repo),headOf(repo)]);
     if (open) return {state:"conflict",head};
     // An older series may still be open after another operation has ended.
-    if (active && !(active.waiting && written.code === 0)) throw new ServerError("stopped","Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
+    if (active && !(active.waiting && written.code === 0)) {
+        // An empty revert leaves no commit in progress. Only without any edit is that surely the reason.
+        const empty = ["cherry-pick","revert"].includes(active.kind) && (await read(repo.cwd,["diff",...(active.waiting ? [] : ["--cached"]),"--quiet","--ignore-submodules=dirty","--no-ext-diff","HEAD","--"],{codes:[0,1]})).code === 0;
+        throw new ServerError("stopped",empty ? "지금 커밋의 내용은 이미 들어 있어 새로 커밋할 것이 없습니다. '건너뛰기'를 누르면 다음으로 넘어갑니다." : "Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
+    }
     // Git makes the last commit of a cherry-pick and may then complain about the index, for example after `git add -N`.
     if (written.code !== 0 && before !== undefined && !active && head !== before) return {state:"done",head,note:"마지막 커밋까지 만들었습니다. 그 뒤 Git이 마무리하다 오류를 알렸습니다. 변경 목록을 확인하세요."};
     if (written.code !== 0) throw refused("git-refused","Git이 실행하지 못했습니다.",written);
