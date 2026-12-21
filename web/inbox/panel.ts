@@ -3,7 +3,7 @@ import { area, button, h, message, when } from "../dashboard/dom";
 
 interface Notice {
     id: string; kind: "question" | "approval" | "conflict" | "limit" | "completed" | "failed"; project?: string; session?: string; title: string; text?: string;
-    choices?: {id: string; label: string}[]; reply?: boolean; feature: string; at: number; revision: number; read: boolean;
+    choices?: {id: string; label: string}[]; reply?: boolean; feature: string; checkout?: string; at: number; revision: number; read: boolean;
     state: "open" | "answered" | "delivering" | "delivered" | "unconfirmed" | "undelivered" | "closed"; choice?: string; answerable: boolean; attention: boolean;
 }
 export const kinds: Record<Notice["kind"],string> = {question:"질문",approval:"승인",conflict:"충돌",limit:"한도",completed:"완료",failed:"실패"};
@@ -17,10 +17,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
     /** Written but not sent. Kept while the list is redrawn. */
     const drafts = new Map<string,string>(), requests = new Map<string,{meaning: string; id: string}>(), sending = new Set<string>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
-    const show = h("select",{ariaLabel:"표시할 알림",onchange:draw},h("option",{value:"attention"},"확인 필요"),h("option",{value:"all"},"전체"),...Object.entries(kinds).map(([id,label]) => h("option",{value:id},label)));
+    let touched = false;
+    const show = h("select",{ariaLabel:"표시할 알림",onchange:() => { touched = true; draw(); }},h("option",{value:"attention"},"확인 필요"),h("option",{value:"all"},"전체"),...Object.entries(kinds).map(([id,label]) => h("option",{value:id},label)));
     const project = h("select",{ariaLabel:"프로젝트",onchange:draw},h("option",{value:""},"모든 프로젝트"));
     const list = h("div",{class:"g-main"}), empty = h("p",{class:"g-empty"},"불러오는 중…"), count = h("span",{class:"g-quiet",attrs:{role:"status"}});
-    const all = button("모두 확인",() => void act("",() => app.request("inboxRead",{ids:shown().filter(n => !n.read && !n.answerable).map(n => n.id)})));
+    const all = button("모두 확인",() => void act("",async () => {
+        const ids = shown().filter(n => !n.read && !n.answerable).map(n => n.id);
+        for (let i = 0; i < ids.length; i += 1000) await app.request("inboxRead",{ids:ids.slice(i,i + 1000)});
+    }));
     root.replaceChildren(h("div",{class:"g-bar"},show,project,count,h("span",{class:"g-space"}),all),list);
     list.append(empty);
 
@@ -58,6 +62,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
                 n.answerable && send,
                 n.state === "unconfirmed" && button("다시 보내기",() => void app.confirm({title:"답변을 다시 보낼까요?",text:"이미 전달됐다면 같은 답변을 두 번 받게 됩니다.",action:"다시 보내기"}).then(yes => { if (yes) void act(n.id,() => app.request("inboxRedeliver",{id:n.id})); })),
                 n.project && n.session && button("세션 열기",() => app.select({project:n.project,session:n.session})),
+                n.checkout && n.state === "open" && button("Git 열기",() => app.open("git",{project:n.project,checkout:n.checkout})),
                 n.feature === "integration" && n.state === "open" && button("연동 설정 열기",() => app.open("integrations")),
                 n.feature === "automation" && button("자동화 열기",() => app.open("automation")),
                 n.feature === "agent" && (n.kind === "completed" || n.kind === "failed") && button("결과 보기",() => void app.request<{result: string}>("inboxResult",{id:n.id}).then(r => { result.textContent = r.result || "남긴 내용이 없습니다."; result.hidden = false; },error => app.say(message(error),"error"))),
@@ -107,6 +112,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         }
     }
     const unwatch = app.onEvents(["inbox.changed"],() => void read());
+    // The saved preference decides only how the list starts.
+    app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});
     return {
         setVisible(next) { if (next === visible) return; visible = next; if (visible) void read(); else abort?.abort(); },
         dirty: () => drafts.size > 0,

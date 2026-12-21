@@ -1,15 +1,18 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
 import { nativeArguments } from "../agent/adapters/native.js";
+import { createInbox, type InboxPorts } from "../inbox/application/index.js";
+import { prune, type Notice } from "../inbox/domain/index.js";
 import { createInboxFeature } from "../inbox/presentation/feature.js";
 import { createEvents } from "../server/application/events.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { InboxService } from "../server/presentation/services.js";
+import { gitSandbox } from "./helpers/git-repository.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 let home: string;
@@ -24,9 +27,10 @@ afterEach(async () => {
 const project = randomUUID();
 type Row = {id: string; revision: number; state: string; text?: string; title: string; kind: string; read: boolean; attention: boolean; answerable: boolean};
 /** One server lifetime: the inbox feature and optionally a real coordinator. */
-async function server(setup?: (inbox: InboxService) => void, agents?: Coordinator) {
+async function server(setup?: (inbox: InboxService) => void, agents?: Coordinator, more: object = {}) {
     const reported: unknown[] = [], events = createEvents(Date.now,e => reported.push(e)), services: {inbox?: InboxService} = {};
-    const context = {events,services,report:(e: unknown) => reported.push(e),agents:() => agents ? [{project,registry:agents.registry}] : []} as unknown as FeatureContext;
+    const context = {events,services,report:(e: unknown) => reported.push(e),agents:() => agents ? [{project,registry:agents.registry}] : [],
+        projects:{list:() => []},sessions:{list:async () => { throw new Error("unknown project"); }},...more} as unknown as FeatureContext;
     const feature = createInboxFeature(context);
     setup?.(services.inbox!);
     await feature.start!();
@@ -209,4 +213,141 @@ it.runIf(process.platform !== "win32")("the helper hook of Claude reports only w
     await run("SubagentStop",{agent_id:"a1",agent_type:"Explore",last_assistant_message:"SECRET"});
     expect(await run("SubagentStop",{unexpected:true})).toBe("");
     expect(host.registry.list()[0].subagents).toEqual([{id:"a1",type:"Explore",state:"ended"}]);
+});
+
+it("a question and the end of a job are stored before anyone hears about them", async () => {
+    let done: ((ok: boolean, text: string) => void) | undefined;
+    const saves: string[] = [], host = coordinator((_k,_p,_t,finish) => { done = finish; return () => {}; },20000,{save:v => { saves.push(v.sessions.map(s => s.phase).join() + ":" + stored()); },resume:() => () => {}});
+    const stored = () => { try { return (file().match(/"kind"/g) ?? []).length; } catch { return 0; } };
+    const s = await server(undefined,host);
+    host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
+    const agent = host.registry.open("claude");
+    host.registry.attention(agent,"input","Which branch?");
+    expect(stored()).toBe(1); // no time passed: the server may end right here
+    host.registry.spawn(undefined,"codex","task");
+    done!(true,"ok");
+    expect(stored()).toBe(2);
+    expect(saves.filter(x => x.includes("completed"))[0]).toBe("open,completed:2");
+    await s.feature.stop!(); host.detach();
+    const next = await server();
+    expect((await next.list()).map(r => r.kind).sort()).toEqual(["completed","question"]);
+});
+
+it("an agent hears that its question could not be stored, and may ask again", async () => {
+    const host = coordinator(() => () => {}), s = await server(undefined,host), agent = host.registry.open("claude"), path = join(home,".ccc/server/inbox/notices.json");
+    s.inbox.raise(question());
+    const before = file();
+    writeFileSync(path,"{");
+    expect(() => host.registry.attention(agent,"input","Now?")).toThrow();
+    expect(host.registry.notifications()).toEqual([]);
+    writeFileSync(path,before);
+    host.registry.attention(agent,"input","Now?");
+    expect((await s.list()).map(r => r.text)).toContain("Now?");
+});
+
+/** The real rules over a list in memory, so that thousands of notices take no time. */
+function memory(more: Partial<InboxPorts> = {}) {
+    let notices: Notice[] = [], writes = 0, id = 0;
+    const later: (() => void)[] = [], marked: number[] = [];
+    const update = <T>(change: (list: Notice[]) => T): T => { const next = structuredClone(notices), result = change(next); if (JSON.stringify(next) !== JSON.stringify(notices)) writes++; notices = next; return result; };
+    const inbox = createInbox({store:{read:() => structuredClone(notices),update},now:() => 1,id:() => "n" + ++id,changed() {},marked:(_p,count) => { marked.push(count); },
+        later:(_ms,task) => { later.push(task); },refuse:(code,message) => Object.assign(new Error(message),{code}),report() {},...more});
+    return {inbox,later,marked,update,writes:() => writes};
+}
+
+it("marking a thousand notices is one write and one event for each project", () => {
+    const {inbox,marked,update,writes} = memory();
+    update(list => { for (let i = 0; i < 1000; i++) list.push({id:"x" + i,key:"k" + i,kind:"question",reply:true,title:"t",source:{feature:"f",id:""},at:0,revision:1,read:false,state:"open",project:"p" + i % 2}); });
+    const before = writes();
+    inbox.markRead(inbox.list().map(n => n.id));
+    expect(writes() - before).toBe(1);
+    expect(marked).toEqual([500,500]);
+    expect(inbox.list().every(n => n.read)).toBe(true);
+});
+
+it("notices that nobody touched stay bounded, and one session cannot push out what others say", () => {
+    const {inbox} = memory(), raise = (key: string, kind: Notice["kind"], origin?: string) => inbox.raise({key,kind,title:"x",source:{feature:"agent",id:key},...(origin ? {origin} : {})});
+    raise("early","failed"); inbox.raise({key:"asked",kind:"question",reply:true,title:"?",source:{feature:"agent",id:"q"}});
+    for (let i = 0; i < 1200; i++) raise("c" + i,"completed");
+    expect(inbox.list().filter(n => n.kind === "completed")).toHaveLength(300);
+    for (let i = 0; i < 900; i++) raise("f" + i,"failed","flood");
+    const failed = inbox.list().filter(n => n.kind === "failed").map(n => n.key);
+    expect(failed).toHaveLength(21);
+    expect([failed[0],failed.at(-1)]).toEqual(["early","f899"]);
+    const list = Array.from({length:3000},(_,i) => ({id:"" + i,key:"" + i,kind:"failed",title:"",source:{feature:"",id:""},at:i,revision:1,read:false,state:"open"}) as Notice);
+    prune(list);
+    expect(list).toHaveLength(700);
+    expect(inbox.list().some(n => n.key === "asked")).toBe(true);
+});
+
+it("an answer that was taken is not handed over again when only its record failed", async () => {
+    let fail = true;
+    const base = memory(), handle = vi.fn();
+    const {inbox} = base, broken = memory({store:{read:() => inbox.list(),update<T>(change: (list: Notice[]) => T) {
+        return base.update(list => { const result = change(list); if (fail && list.some(n => n.state === "delivered")) { fail = false; throw Object.assign(new Error("full"),{code:"ENOSPC"}); } return result; });
+    }}});
+    broken.inbox.onAnswer("automation",handle); broken.inbox.start();
+    const id = broken.inbox.raise(question());
+    broken.inbox.answer({id,request:"r",revision:1,choice:"a"});
+    await vi.waitFor(() => expect(broken.later).toHaveLength(1));
+    expect(inbox.list()[0].state).toBe("delivering");
+    broken.later[0]();
+    await vi.waitFor(() => expect(inbox.list()[0].state).toBe("delivered"));
+    expect(handle).toHaveBeenCalledTimes(1);
+});
+
+it("a session that broke down or got lost is told once, also after a restart, and one the user ended is not", async () => {
+    type S = {id: string; source: "ccc"; title: string; state: string; mode: string; completed: boolean; exitCode?: number; refs: {runtime: string}};
+    const make = (title: string, more: Partial<S> = {}): S => ({id:randomUUID(),source:"ccc",title,state:"running",mode:"pty",completed:false,refs:{runtime:"claude"},...more});
+    const crashed = make("Claude 1"), stopped = make("Claude 2"), shell = make("Shell 3",{refs:{runtime:"shell"}}), job = make("Task 4",{mode:"pipe"}), left = make("Codex 5"), quit = make("Claude 6");
+    const listed = [crashed,stopped,shell,job,left,quit], more = {projects:{list:() => [{id:project,checkouts:[]}]},sessions:{list:async () => ({sessions:structuredClone(listed)})}};
+    const first = await server(undefined,undefined,more), end = (s: S, exitCode: number, known = true) => { Object.assign(s,{state:"exited",exitCode}); first.events.publish({type:"session.ended",project,session:s.id,data:{known,exitCode}}); };
+    listed.splice(listed.indexOf(stopped),1); end(stopped,143);
+    end(crashed,3); end(shell,1); end(job,1); end(quit,130);
+    const removed = randomUUID(); first.events.publish({type:"session.ended",project,session:removed,data:{known:false}});
+    await vi.waitFor(async () => expect((await first.list()).map(r => r.title)).toEqual(["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)"]));
+    const late = make("Claude 7"); listed.push(late);
+    first.events.publish({type:"session.started",project,session:late.id});
+    await first.feature.stop!();
+    // The computer was restarted: no server saw this.
+    Object.assign(left,{state:"lost"}); Object.assign(late,{state:"exited",exitCode:9});
+    const second = await server(undefined,undefined,more), titles = async () => (await second.list()).map(r => r.title).sort();
+    const all = ["Claude 1 세션이 오류로 끝났습니다 (종료 코드 3)","Claude 7 세션이 오류로 끝났습니다 (종료 코드 9)","세션의 종료 상태를 확인하지 못했습니다"];
+    expect(await titles()).toEqual(all);
+    await second.feature.stop!();
+    const third = await server(undefined,undefined,more);
+    expect((await third.list()).map(r => r.title).sort()).toEqual(all);
+});
+
+it("a merge that stops at a conflict is one notice until the merge is over, whoever runs it", async () => {
+    const box = gitSandbox();
+    try {
+        const f = box.feature(), commit = (text: string) => { box.put("f",text); box.git("add","-A"); box.git("commit","-qm",text.trim()); };
+        commit("base\n"); box.git("switch","-qc","side"); commit("side\n"); box.git("switch","-q","main"); commit("main\n");
+        const s = await server(undefined,undefined,{projects:f.projects,services:f.services,sessions:{list:async () => ({sessions:[]})}});
+        const inbox = f.services.inbox!, list = s.list, look = () => s.events.publish({type:"git.changed"});
+        expect(inbox).toBeDefined();
+        await new Promise(next => setTimeout(next,100)); expect(await list()).toEqual([]);
+        expect(() => box.git("merge","side")).toThrow(); // another program
+        look();
+        await vi.waitFor(async () => expect(await list()).toMatchObject([{kind:"conflict",state:"open",title:"app: 병합 중 충돌이 생겼습니다",checkout:f.base.checkout,attention:true,answerable:false}]),{timeout:5000});
+        look(); await new Promise(next => setTimeout(next,300)); expect(await list()).toHaveLength(1);
+        box.git("merge","--abort"); look();
+        await vi.waitFor(async () => expect((await list())[0].state).toBe("closed"),{timeout:5000});
+        await s.feature.stop!();
+    } finally { box.close(); }
+});
+
+it("reports of helpers are bounded, and only messages of agents count as an exchange", () => {
+    const {registry} = coordinator(() => () => {}), agent = registry.open("claude"), other = registry.open("codex");
+    for (let i = 0; i < 5000; i++) registry.subagent(agent,"h" + i,"Explore","running");
+    const helpers = registry.list().find(s => s.id === agent)!.subagents!;
+    expect(helpers).toHaveLength(64);
+    expect(helpers.at(-1)!.id).toBe("h4999");
+    registry.link(agent,other,true);
+    registry.send(undefined,agent,"from the user");
+    expect(registry.exchanges()).toEqual([]);
+    registry.send(agent,other,"hello"); registry.send(other,agent,"hi");
+    const [from,to] = [agent,other].sort();
+    expect(registry.exchanges()).toEqual([{from,to}]);
 });

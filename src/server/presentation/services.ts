@@ -61,6 +61,8 @@ export interface RepositoryService {
 export interface GitService {
     /** Read-only facts for graphs, notices and automation history. */
     summary(project: string, checkout: string): Promise<{head: string; branch?: string; dirty: boolean; operation?: "merge" | "rebase" | "cherry-pick" | "revert"}>;
+    /** The unfinished operation of a checkout and whether files still conflict. Cheap enough to ask regularly. Undefined: nothing is unfinished. */
+    unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean} | undefined>;
 }
 
 export interface NewNotice {
@@ -95,7 +97,7 @@ export interface AutomationService {
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */
     start(rule: string, requestId: string, input?: unknown): Promise<{run: string}>;
-    /** Rules the user may start by hand. */
+    /** Rules with a version that can start by hand, also those that are switched off. */
     rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
     /** Newest first. */
     runs?(limit: number, project?: string): {id: string; rule: string; title: string; state: string; at: number; project?: string}[];

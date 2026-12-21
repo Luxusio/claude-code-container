@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, type Connection, type Mapping } from "../integration/domain/index.js";
+import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
 
 const mapping: Mapping = {...emptyMapping(),prompt:"/talos:develop {{issue.key}}",solutions:[
     {id:"tmf",name:"TMF",match:["TMF *","TMF-LTS"],project:"p1",repositories:[
@@ -12,7 +12,7 @@ it("chooses solution, repositories and base branches, and explains each choice",
     const regular = decide(mapping,issue(["TMF 5.1"],["정기"]));
     expect(regular).toMatchObject({state:"ready",prompt:"/talos:develop AB-1",plan:{solution:"tmf",project:"p1",runtime:"claude",profile:"default",environment:"local",
         repositories:[{repository:"web",mode:"fork",base:"develop"},{repository:"api",mode:"shared",base:"main"}]}});
-    expect(regular.explanation).toEqual(["fixVersions \"TMF 5.1\" → TMF","Release Cycle \"정기\" → 기준 브랜치 develop","Release Cycle \"정기\" → 기준 브랜치 main"]);
+    expect(regular.explanation).toEqual(["fixVersions \"TMF 5.1\" → TMF","Release Cycle \"정기\" → 기준 브랜치 develop","Release Cycle \"정기\" → 병합 대상 main, 연결된 폴더의 현재 브랜치에서 작업"]);
     expect(decide(mapping,issue(["tmf-lts"],["비정기 "]))).toMatchObject({plan:{repositories:[{base:"hotfix"},{base:"release"}]}});
     const plain = decide(mapping,issue(["QMS 1"]));
     expect(plain).toMatchObject({state:"ready",plan:{runtime:"codex",repositories:[{repository:"qms",mode:"shared"}]}});
@@ -56,4 +56,22 @@ it("recognizes git remotes of a configured service only", () => {
         expect(repositoryAt(lab,remote),remote).toBe("group/sub/app");
     for (const remote of ["https://git.example/scm/group/app","https://git.example:8443/other/group/app","git@other.example:group/app","/local/group/app","git@git.example:../app"]) expect(repositoryAt(lab,remote),remote).toBeUndefined();
     expect(repositoryAt({...lab,kind:"github",baseUrl:"https://github.com"},"git@github.com:team/app.git")).toBe("team/app");
+});
+it("takes long hostile text in linear time", () => {
+    const lab: Connection = {id:"1",kind:"gitlab",name:"x",baseUrl:"https://h"}, from = performance.now();
+    expect(repositoryAt(lab,"https://h/a" + "/".repeat(500000) + "b")).toBeUndefined();
+    expect(repositoryAt(lab,"https://h/a/b///")).toBe("a/b");
+    for (let i = 0; i < 200; i++) checkMapping({...mapping,prompt:"{{" + " ".repeat(1998)});
+    expect(performance.now() - from).toBeLessThan(500);
+});
+it("names the branch of the service that a base stands for, and nothing for a commit or tag", () => {
+    const sha = "4f982034258229eb8571f68471e7c8a020f0cb49";
+    for (const [base,refs,target] of [["develop",["refs/heads/develop"],"develop"],["origin/develop",["refs/remotes/origin/develop"],"develop"],["origin/develop",["refs/heads/origin/develop"],"origin/develop"],
+        ["release/1",["refs/remotes/origin/release/1"],"release/1"],["refs/heads/a/b",[],"a/b"],["refs/remotes/up/a/b",[],"a/b"],["later",[],"later"],["v1",["refs/tags/v1"],undefined],["refs/tags/v1",[],undefined],[sha,[],undefined]] as const)
+        expect(targetBranch(base,[...refs]),base).toBe(target);
+});
+it("says before anything starts that a place cannot carry the plan", () => {
+    expect(decide({...mapping,environment:"docker"},issue(["TMF 5.1"],["정기"]))).toMatchObject({state:"waiting",problem:"unsupported",about:"environment"});
+    expect(decide({...mapping,profile:"work"},issue(["TMF 5.1"],["정기"]))).toMatchObject({state:"waiting",problem:"unsupported"});
+    expect(decide({...mapping,environment:"docker",profile:"work"},issue(["QMS 1"]))).toMatchObject({state:"ready"});
 });

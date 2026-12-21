@@ -78,7 +78,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function details() {
         const session = graph.sessions.find(s => s.id === selected), checkout = graph.checkouts.find(c => c.id === selected);
         side.hidden = !session && !checkout;
-        const pick = (kind: EdgeKind, from: "from" | "to") => graph.edges.filter(e => e.kind === kind && e[from] === selected).map(e => e[from === "from" ? "to" : "from"]);
+        const pick = (kind: EdgeKind, from: "from" | "to", silent = false) => graph.edges.filter(e => e.kind === kind && Boolean(e.silent) === silent && e[from] === selected).map(e => e[from === "from" ? "to" : "from"]);
         if (checkout) side.replaceChildren(h("h3",{},checkout.name),h("p",{class:"g-quiet"},checkout.path || "프로젝트에서 연결을 끊었습니다."),
             h("dl",{},h("dt",{},"저장소"),h("dd",{},checkout.repository ?? "확인되지 않음")),related("이 폴더를 쓰는 세션",pick("uses","to")) || "");
         if (!session) return;
@@ -87,7 +87,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("dt",{},"프로젝트"),h("dd",{},projects.get(session.project) ?? "")),
             session.external ? h("p",{class:"g-quiet"},"다른 터미널에서 연 세션입니다. 화면은 그 터미널에만 있습니다.") : button("세션 열기",() => app.select(target),"g-button main"),
             related("만든 세션",pick("created","to")) || "",related("여기서 만든 세션",pick("created","from")) || "",
-            related("메시지를 주고받는 세션",[...pick("talks","from"),...pick("talks","to")]) || "",related("작업 사본",pick("uses","from")) || "",
+            related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]) || "",related("메시지 연결됨 (주고받은 기록 없음)",[...pick("talks","from",true),...pick("talks","to",true)]) || "",related("작업 사본",pick("uses","from")) || "",
             session.subagents?.length ? h("div",{},h("h3",{class:"g-quiet"},"CLI가 알린 보조 에이전트"),...session.subagents.map(a => h("div",{class:"g-row"},h("i",{class:"g-dot " + a.state}),h("span",{class:"g-clip"},a.type || "보조 에이전트"),h("span",{class:"g-quiet"},a.state === "running" ? "실행 중" : "끝남")))) : "");
     }
     canvas.onclick = event => select((event.target as Element).closest<SVGGElement>(".node")?.dataset.id ?? "");

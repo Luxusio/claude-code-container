@@ -5,10 +5,20 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
     const sessions: Session[] = saved.map(s => ({...s,inbox:[],peers:s.peers.slice()}));
     // Operator notifications are independent of the consumable peer inbox.
     const notices: Notice[] = [];
+    let told: ((notice: Notice) => void) | undefined;
+    /** Pairs of sessions that sent each other something. IDs only. */
+    const exchanged = new Map<string, {from: string; to: string}>();
     function record(s: Session, kind: Notice["kind"], text: string) {
         const item: Notice = { id: host.id(), session: s.id, provider: s.provider,
             kind, text, at: host.now(), status: "new" };
         notices.unshift(item);
+        try { told?.({...item}); }
+        catch (error) {
+            // Whoever asks must hear that the question was not kept. The end of a job is found again in `notifications`.
+            if (kind !== "input" && kind !== "conflict" && kind !== "limit") return item.id;
+            notices.splice(notices.indexOf(item), 1);
+            throw error;
+        }
         return item.id;
     }
     /** Called before an answer of the user leaves the queue, so its delivery can be recorded first. */
@@ -76,6 +86,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
             if (pending.length >= 8 || notices.length >= 2048) throw new Error("Operator inbox full");
             return record(s, kind, text);
         },
+        /** `listener` stores a notice before the agent gets its reply and before the end of a job is saved. Returns the removal. */
+        watch(listener: (notice: Notice) => void) {
+            told = listener;
+            return () => { if (told === listener) told = undefined; };
+        },
+        exchanges: () => [...exchanged.values()],
         notifications() {
             return notices.map(n => ({ ...n }));
         },
@@ -148,11 +164,19 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
             const s = lookup(caller, caller), list = s.subagents ??= [];
             const known = list.find(helper => helper.id === id);
             if (known) known.state = state; else list.push({id, type, state});
-            const ended = list.filter(helper => helper.state === "ended");
-            const surplus = new Set(ended.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
+            const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
+            const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
             s.subagents = list.filter(helper => !surplus.has(helper));
         },
-        send: (caller: string | undefined, id: string, text: string) => send(caller, id, text),
+        send(caller: string | undefined, id: string, text: string) {
+            const message = send(caller, id, text);
+            if (caller) {
+                const [from, to] = [caller, id].sort();
+                exchanged.set(from + to, {from, to});
+                if (exchanged.size > 2048) exchanged.delete(exchanged.keys().next().value!);
+            }
+            return message;
+        },
         preview(id: string) {
             return lookup(undefined, id).inbox.slice();
         },

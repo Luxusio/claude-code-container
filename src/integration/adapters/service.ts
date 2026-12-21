@@ -15,8 +15,12 @@ export interface Service {
     repositories?(query: string, signal?: AbortSignal): Promise<RemoteRepository[]>;
     mergeRequests?(signal?: AbortSignal): MergeRequests;
 }
-export function service(connection: Connection, token: () => string, options?: HttpOptions): Service {
-    if (connection.kind === "github") return github(connection,token,options);
-    if (connection.kind === "gitlab") return gitlab(connection,token,options);
-    return jira(connection,token,options);
+const kinds = {"jira-cloud":jira,"jira-server":jira,github,gitlab};
+/** `signal` of the options ends every call of this service. */
+export function service(connection: Connection, token: () => string, options: HttpOptions = {}): Service {
+    const made = kinds[connection.kind](connection,token,options);
+    return {...made,search(query,fields,max,signal) {
+        const deadline = AbortSignal.timeout(options.searchMs ?? 60000);
+        return made.search(query,fields,max,signal ? AbortSignal.any([signal,deadline]) : deadline);
+    }};
 }
