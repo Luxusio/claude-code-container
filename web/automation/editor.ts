@@ -144,7 +144,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
     }
 
     function card(step: StepDefinition, i: number) {
-        const box = add(root,"section","auto-card"), head = add(box,"header"), info = catalog.operations.find(o => o.id === step.type), from = sources(d,i,catalog);
+        const box = add(root,"section","auto-card"), head = add(box,"div","auto-head"), info = catalog.operations.find(o => o.id === step.type), from = sources(d,i,catalog);
         add(head,"strong","",`${i + 1}. ${step.type === "code" ? "TypeScript 코드" : info?.title ?? step.type}`);
         add(head,"span","auto-muted",step.id);
         const move = (to: number) => { d.steps.splice(to,0,...d.steps.splice(i,1)); redraw(); };
@@ -164,7 +164,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         root.replaceChildren();
         for (const p of ports.problems.filter(p => !p.step)) add(root,"p","auto-problem",p.text);
         const start = add(root,"section","auto-card");
-        add(add(start,"header"),"strong","","이벤트");
+        add(add(start,"div","auto-head"),"strong","","이벤트");
         trigger(start);
         const when = add(start,"details"); add(when,"summary","","이벤트 조건"); when.open = !!d.when;
         tests(when,d,sources(d,0,catalog));

@@ -82,8 +82,10 @@ export function decide(mapping: Mapping, issue: Pick<Issue,"key" | "url" | "fiel
         explanation.push(solutionField + " \"" + value + "\" → " + (rules.map(r => r.name).join(", ") || "맞는 솔루션 없음"));
         for (const rule of rules) found.add(rule);
     }
-    if (!found.size) return waiting("missing","solution","이 값에 연결된 솔루션이 없습니다.");
-    if (found.size > 1) return waiting("ambiguous","solution","솔루션이 여러 개라 하나로 정할 수 없습니다.");
+    // Written by whoever writes issues, so not all of a long text.
+    const named = solutionField + " " + values.slice(0,5).map(v => "\"" + v.slice(0,100) + "\"").join(", ");
+    if (!found.size) return waiting("missing","solution","이 값에 연결된 솔루션이 없습니다: " + named + ".");
+    if (found.size > 1) return waiting("ambiguous","solution","솔루션이 여러 개라 하나로 정할 수 없습니다: " + named + " → " + [...found].map(s => s.name).join(", ") + ".");
     const [solution] = found;
     if (!solution.repositories.length) return waiting("missing","base","\"" + solution.name + "\"에 저장소가 없습니다.");
 

@@ -63,7 +63,7 @@ async function text(response: Response) {
     let size = 0;
     for await (const chunk of response.body ?? []) {
         size += (chunk as Uint8Array).length;
-        if (size > maxBytes) throw new IntegrationError("refused","응답이 너무 큽니다.");
+        if (size > maxBytes) throw new IntegrationError("failed","응답이 너무 큽니다.");
         chunks.push(chunk as Uint8Array);
     }
     return Buffer.concat(chunks).toString("utf8");
@@ -123,10 +123,11 @@ export function httpClient(connection: Connection, api: string, headers: () => R
         // The token works, but not for this issue or repository.
         if (status === 403) throw new IntegrationError("refused",connection.name + "에서 볼 권한이 없습니다. 토큰의 권한을 확인하세요.");
         if (status === 404 || status === 410) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
-        if (status >= 500) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError(status > 501 && status < 505 ? "unreachable" : "refused",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
+        // Such an error of one address is no clear answer, but the others may work.
+        if (status >= 500 || status === 408) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError(status > 501 && status < 505 ? "unreachable" : "failed",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
         if (!response.ok) throw new IntegrationError(status === 409 || status === 422 ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
         try { return {value:JSON.parse(content) as unknown,headers:response.headers}; }
-        catch { throw write ? new IntegrationError("unconfirmed","응답을 읽지 못해 결과를 알 수 없습니다.") : new IntegrationError("refused",connection.name + "의 응답을 읽을 수 없습니다. 주소를 확인하세요."); }
+        catch { throw write ? new IntegrationError("unconfirmed","응답을 읽지 못해 결과를 알 수 없습니다.") : new IntegrationError("failed",connection.name + "의 응답을 읽을 수 없습니다. 주소를 확인하세요."); }
     }
     const limited = (until: number) => new IntegrationError("limited",connection.name + "의 요청 한도에 도달했습니다. " + new Date(until).toLocaleTimeString("ko-KR",{hour12:false}) + " 이후 다시 시도하세요.",until);
     return async (call: Call) => {

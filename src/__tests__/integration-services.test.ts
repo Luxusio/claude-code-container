@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { ensureMergeRequest, findCreated } from "../integration/application/index.js";
 import { serviceAddress } from "../integration/adapters/http.js";
+import { addedService } from "../integration/adapters/extension.js";
 import { service } from "../integration/adapters/service.js";
 import { IntegrationError, issueKey, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
 
@@ -68,12 +69,12 @@ it("handles refusal, limits, slowness and redirects without showing the token", 
     s.faults.push({match:"/myself",status:302,headers:{Location:"http://127.0.0.1:1/steal"}});
     await expect(d.me()).rejects.toMatchObject({code:"redirected"});
     s.faults.push({match:"/myself",status:200,body:"<html>"});
-    await expect(d.me()).rejects.toMatchObject({code:"refused"});
+    await expect(d.me()).rejects.toMatchObject({code:"failed"});
 });
 it("tells a refusal of one issue from a failure of the whole connection", async () => {
     const s = await jira(token,[{key:"AB-1"}]);
     open.push(s);
-    for (const [status,code] of [[401,"login"],[403,"refused"],[410,"not-found"],[301,"redirected"],[500,"refused"],[503,"unreachable"]] as const) {
+    for (const [status,code] of [[401,"login"],[403,"refused"],[410,"not-found"],[301,"redirected"],[500,"failed"],[501,"failed"],[408,"failed"],[503,"unreachable"]] as const) {
         s.faults.push({match:"/issue/AB-1",status});
         await expect(connect("jira-server",s.url).get("AB-1",["fixVersions"]),String(status)).rejects.toMatchObject({code});
     }
@@ -113,7 +114,7 @@ it("does not take a merge request to another target for its own", async () => {
     const other = {id:"5",url:"",state:"open" as const,source:"feature/AB-1",target:"hotfix"}, request = {repository:"r",source:"feature/AB-1",target:"develop",title:"t",body:""};
     const create = vi.fn(async () => { throw new IntegrationError("unconfirmed","?"); }), forge = {list:async () => [other],create};
     // Nobody can tell whether ours exists behind it.
-    expect(await findCreated(forge,request)).toBeUndefined();
+    expect(await findCreated(forge,request,true)).toBeUndefined();
     await expect(ensureMergeRequest(forge,request,async () => undefined)).rejects.toMatchObject({code:"unconfirmed"});
     expect(create).toHaveBeenCalledTimes(1);
 });
@@ -129,14 +130,15 @@ it.each(["github","gitlab"] as const)("creates one merge request on %s, also aft
     const forge = connect(kind,s.url).mergeRequests!();
     const request = {repository:"team/app",source:"feature/AB-1",target:"main",title:"$(x)",body:""};
     const creations = () => s.requests.filter(r => r.method === "POST").length;
-    expect(await findCreated(forge,request)).toBe("not-done");
+    expect(await findCreated(forge,request,true)).toBe("not-done");
+    expect(await findCreated(forge,request,false)).toBeUndefined();
     s.faults.push({match:"POST",lose:true});
     const made = await ensureMergeRequest(forge,request,wait);
     expect(made).toMatchObject({id:"1",state:"open",source:"feature/AB-1",target:"main"});
     expect(made.url.startsWith(s.url + "/team/app/")).toBe(true);
     expect(await ensureMergeRequest(forge,request,wait)).toEqual(made);
     expect(creations()).toBe(1);
-    expect(await findCreated(forge,request)).toEqual({result:made});
+    expect(await findCreated(forge,request,false)).toEqual({result:made});
     // Refused as a duplicate because someone else was faster.
     const racing = {...forge,list:vi.fn(forge.list).mockResolvedValueOnce([])};
     expect(await ensureMergeRequest(racing,request,wait)).toEqual(made);
@@ -177,4 +179,36 @@ it("reads issues of managed Enterprise users and leaves out only an entry it can
     open.push(hub);
     hub.issues.push({number:1,title:"a",repository:"team/app"},{number:2,title:"b",repository:"mona_acme/notes"},{number:3,title:"c",repository:"-odd/x y"});
     expect((await connect("github",hub.url).search("x",[],200)).issues.map(i => i.key)).toEqual(["team/app#1","mona_acme/notes#2"]);
+});
+it("tells where a moved GitLab issue went when only its ID is known, and lists no closed remains", async () => {
+    const lab = await gitlab(token), gl = connect("gitlab",lab.url), raw = (id: number, full: string, more = {}) => ({id,iid:Number(full.split("#")[1]),title:"제목 " + id,state:"opened",references:{full},...more});
+    open.push(lab);
+    // The title was changed after the move, so the search finds nothing.
+    lab.issues.push(raw(100,"group/app#1",{state:"closed",moved_to_id:101}),raw(101,"group/other#5"));
+    expect(await gl.get("group/app#1",[])).toMatchObject({key:"group/app#1",movedTo:"101"});
+    expect(await gl.get("group/other#5",[])).toMatchObject({key:"group/other#5",uid:"101"});
+    expect((await gl.search("state=all",[],10)).issues.map(i => i.key)).toEqual(["group/other#5"]);
+    // A refused search does not hide that it was moved.
+    for (const status of [400,403,404]) {
+        lab.faults.push({match:"GET /api/v4/issues",status});
+        expect(await gl.get("group/app#1",[]),String(status)).toMatchObject({key:"group/app#1",movedTo:"101"});
+    }
+    // A search that fails tells nothing.
+    lab.faults.push({match:"GET /api/v4/issues",status:500});
+    await expect(gl.get("group/app#1",[])).rejects.toMatchObject({code:"failed"});
+});
+it("looks for a merge request when an extension fails without a clear answer, and never sends it twice", async () => {
+    const request = {repository:"a/b",source:"s",target:"t",title:"",body:""}, tried = async (error: object, made: boolean) => {
+        const merges: object[] = [];
+        let sent = 0;
+        const provider = {id:"x/y",title:"",settings:[],extension:{id:"x",version:"1",revision:"r"},search:async () => [],findMergeRequest:async () => merges[0] as never,
+            async createMergeRequest() { sent++; if (made) merges.push({id:"1",url:"",state:"open",source:"s",target:"t"}); throw error; }};
+        const added = addedService({id:"1",kind:"x/y",name:"X",baseUrl:""},{kind:() => ({kind:"x/y",extension:"x",title:"",settings:[],provider}),shared:() => ({}),secrets:() => ({})});
+        const result = await ensureMergeRequest(added.mergeRequests!(),request,async () => undefined).catch((e: {code?: string}) => e.code);
+        return [typeof result === "string" ? result : result?.id,sent];
+    };
+    const plain = new TypeError("fetch failed"), coded = (code: string) => Object.assign(new Error(code),{code});
+    expect(await tried(plain,true)).toEqual(["1",1]);
+    for (const error of [plain,coded("timeout"),coded("crashed"),coded("unconfirmed")]) expect(await tried(error,false),String(error)).toEqual(["unconfirmed",1]);
+    expect(await tried(coded("refused"),false)).toEqual(["refused",1]);
 });

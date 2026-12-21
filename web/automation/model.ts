@@ -14,8 +14,8 @@ export interface Catalog {
 export type Choice = {id: string; label: string};
 export type Choices = Record<"checkouts" | "repositories" | "profiles",Choice[]>;
 export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; next?: number; open: number; failed: number }
-export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: {step: string; hash: string}[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean} }
-export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
+export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: {step: string; hash: string}[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean; /** Address that the sender was told, when the server had to change it. */ before?: string} }
+export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> { event: RunEvent; retried: boolean; steps: {id: string; type: string; title?: string; activity?: Activity}[] }
 
 export const states: Record<Status,string> = {queued:"동시 실행 한도로 대기",running:"실행 중",resumed:"실패 후 다시 실행 중",paused:"일시정지",failed:"실패",done:"완료",stopped:"조건에 따라 종료",cancelled:"취소됨",

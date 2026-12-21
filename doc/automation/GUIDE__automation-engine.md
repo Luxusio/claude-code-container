@@ -17,13 +17,14 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | Who prevents a second run? | The run ID is a hash of rule and event ID. Creating the file fails if it exists, in every process. |
 | Who drives a run? | One process, named in the run file by PID and start time. Another one takes over after that process is gone. |
 | What is stored? | A list of facts in `~/.ccc/server/automation-runs/<run>.json`: intent before a step, result after it. State is computed from it. |
-| Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. |
+| Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. An error with the code `unconfirmed` does the same, and its text is added to the question. So does a step that was interrupted three times in a row. An attempt that ended with a wait is not counted. |
 | Failed step? | The run stops there. Retrying creates a new request ID, after `reconcile` looked for a late result of the old one. |
 | Extension updated meanwhile? | A run notes the copy of each extension it uses and holds it until it ends. |
-| Limit of open runs? | The limit of the active version, counted under a lock per rule, oldest first. Waiting and paused runs keep their place. Failed ones give it up, and so do runs that changed nothing yet and wait for a setting of their own (`cause: "setup"`), such as an issue without a mapping. |
+| Limit of open runs? | The limit of the active version, counted under a lock per rule, oldest first. Waiting and paused runs keep their place. Failed ones give it up, and so do runs that changed nothing yet and wait for a setting of their own (`cause: "setup"`), such as an issue without a mapping. Such an issue is started by its run, when the run has a place again, and not by the issue queue. If the user starts it by hand, its run takes note at once and may exceed the limit. |
 | Too many events? | 500 runs of a rule may wait for a place. After that the Inbox names the rule that missed an event. Other rules get it. An issue trigger looks again when half of the queue is empty. |
-| How long is it kept? | The newest 500 ended runs, and the newest one of each rule. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
+| How long is it kept? | The 500 runs that ended last, each one for at least an hour, and the newest one per rule and kind of start. A removed run leaves its ID in `automation-ended/`, so its event still starts nothing. Of runs that failed and were never continued, 100 per rule stay open. |
 | Cancel or pause while a step waits? | The step's `cancel` takes back what it queued elsewhere. After a pause the step runs again. |
+| Cancel or pause while a step works? | After a cancel, `cancel` is called at once and again when the step has ended. An issue that is still being prepared then opens no session, also after a restart or when nobody can tell yet whether its session was opened. Prepared folders stay for a later start. After a pause the step at work finishes, and the next one waits. |
 | Result too large (256 KB)? | A `write` step keeps values up to 4 KB each and a note. A `read` or `code` step fails. |
 | Event during a step? | A step that starts to wait looks once more if its event came while it was still working. Waits for an event or a limit are looked at again every 15 minutes in any case. |
 
@@ -36,9 +37,11 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | `git.changed` | the Git feature for its own actions. Other changes of commit, branch, clean or dirty state and unfinished merges are read every 30 seconds, in folders of projects with such a rule |
 | `repository.changed` | the repository feature |
 
-Changes in Git while no server runs start nothing.
+Changes in Git while no server runs start nothing. `integration.issue` (`{id, issue, state}`) says that the start of an issue succeeded, failed or was given up, that the issue has another key now (`moved`, sent for the old ID), or that it waits for something else than before (`waiting`). It wakes runs that wait for that issue.
 
-A rule never reacts to a session that it, or a rule before it in the same chain, started. This covers its start, its end, its completion, its children, and outside changes in the folders it works in, also those of the user while it runs there. An event without a session does not start the rules whose step is running at that moment in the same project. `automation.*` and `inbox.*` start nothing.
+A wait ends early when an event comes whose type is its `key`, optionally followed by `:` and the session, the project or the `id` in the data of the event.
+
+A rule never reacts to a session that it, or a rule before it in the same chain, started. This covers its start, its end, its completion, its children, and outside changes in the folders it works in, also those of the user while it runs there. The same goes for changes in Git that appear in the project while a write step of the rule works, so a rule that commits does not start itself. The folders are read right before and right after the step, and a look that began before the end of the step does not count, so only a change of the user during the step is not told apart. A session is named after its rule, and after the issue if the event is about one. Starting a session and creating merge requests do not count as such steps, because they change no folder. Another event without a session does not start the rules whose step is running at that moment in the same project. `automation.*` and `inbox.*` start nothing.
 
 ## Inbox
 
@@ -62,8 +65,8 @@ This is not a virtual machine:
 
 ## Webhook
 
-`POST <server>/hooks/automation/<rule>` on the loopback address, at most 256 KB. Send a delivery ID in `X-CCC-Delivery` and either `Authorization: Bearer <secret>` or `X-CCC-Signature: sha256=<HMAC of "<delivery>.<body>">`. The headers of GitHub and GitLab work too. GitHub signs only the body, not the delivery ID. The secret is shown once and kept in `~/.ccc/server/automation/webhooks.json` (0600), because a signature cannot be checked against a hash. The port changes when the server starts again.
+`POST <server>/hooks/automation/<rule>` on the loopback address, at most 256 KB. Send a delivery ID in `X-CCC-Delivery` and either `Authorization: Bearer <secret>` or `X-CCC-Signature: sha256=<HMAC of "<delivery>.<body>">`. The headers of GitHub and GitLab work too. GitHub signs only the body, not the delivery ID. The secret is shown once and kept in `~/.ccc/server/automation/webhooks.json` (0600), because a signature cannot be checked against a hash. The server keeps its port in `~/.ccc/server/state/page.json`, so the address stays the same after a restart. If another program has the port then, the address changes: the panel shows the old and the new one, and the Inbox says so once, until the user confirms the new address or makes a new secret.
 
 ## Tests
 
-`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` and `scripts/real-tests/automation-panel.cjs`. The part `services` of the first one uses the real extension host, repositories and integrations.
+`npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) and `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took). The part `services` of the first one uses the real extension host, repositories and integrations.

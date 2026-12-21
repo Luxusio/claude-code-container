@@ -31,7 +31,8 @@ const remote = z.object({id:z.string().max(500),name:z.string().max(500),cloneUr
 export const createRepositoryFeature: FeatureFactory = context => {
     const repositories = nativeRepositories(context);
     context.services.repositories = {prepare:request => answer(() => repositories.prepare(request)),list:repositories.list};
-    const providers = () => context.services.extensions?.list("repositoryProviders") ?? [];
+    /** An extension that is connected has one entry per connection, `<its ID>:<connection>`. Its own entry does not know their addresses and tokens. */
+    const providers = () => (context.services.extensions?.list("repositoryProviders") ?? []).filter((p,_i,all) => !p.extension.revision || !all.some(other => other.id.startsWith(p.id + ":")));
     return {actions:{
         repositoryList:action(z.strictObject(project),({project}) => answer(() => repositories.overview(project))),
         repositoryAdd:action(z.strictObject({...project,...requestId,url:z.string().min(1).max(2048)}),input => answer(() => repositories.add(input))),

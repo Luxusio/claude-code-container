@@ -4,12 +4,19 @@ export type ExtensionKind = `${string}/${string}`;
 export type ConnectionKind = BuiltinKind | ExtensionKind;
 export const isExtension = (kind: ConnectionKind): kind is ExtensionKind => kind.includes("/");
 /** Never holds the token. `settings` and the addresses in `baseUrl` of an extension come from what the extension asks for, without its secrets. */
-export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, string | number | boolean> }
+export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, string | number | boolean>;
+    /** Whether its extension offered repositories when it was on. Absent when nobody knows. */
+    repositories?: boolean }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
-export interface Issue { key: string; title: string; url: string; status: string; fields: Record<string, string[]> }
+export interface Issue { key: string; title: string; url: string; status: string; fields: Record<string, string[]>;
+    /** What the service itself calls this issue, wherever it is moved. */
+    uid?: string;
+    /** `uid` of the issue that took its place, when the service does not tell the new key. */
+    movedTo?: string }
 export interface Watch { id: string; connection: string; query: string; everySeconds: number; enabled: boolean; autoStart: boolean }
 
-export type IntegrationCode = "not-configured" | "login" | "limited" | "not-found" | "refused" | "unreachable" | "redirected"
+/** `refused`: the service said no. `failed`: it gave no usable answer, so nobody knows anything. */
+export type IntegrationCode = "not-configured" | "login" | "limited" | "not-found" | "refused" | "failed" | "unreachable" | "redirected"
     | "exists" | "unconfirmed" | "invalid" | "changed" | "unsupported" | "in-use";
 export class IntegrationError extends Error {
     constructor(readonly code: IntegrationCode, message: string, readonly retryAt?: number) {
@@ -72,16 +79,18 @@ export interface IssueRecord {
     id: string;
     connection: string;
     key: string;
+    /** From the service. Names its session. */
+    title?: string;
     /** Other keys of the same issue, because it was moved to another project. Others may still use them. */
     earlier?: string[];
-    /** Who put it into the queue. Looking again does not change that. */
+    /** Who wants it. What the user asked for is his, unless a watch put it into the queue. */
     origin: "manual" | "auto";
     watch?: string;
     /** `left`: it left the queue by itself, but folders were made for it. A watch may take it up again. */
     state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left";
     /** Address of an issue of an extension. Others are built from the connection. */
     url?: string;
-    /** Place in the queue. */
+    /** Place in the queue. An issue that was withdrawn gets it back. */
     at: number;
     reason?: WaitReason;
     text?: string;
@@ -105,7 +114,8 @@ export interface IssueRecord {
     /** One mapped name that stands for several commits, and the exact names to choose from. */
     bases?: {base: string; choices: string[]};
     session?: string;
-    /** The automation that queued it was cancelled or paused. It is `dismissed` until an automation asks again. While it is `starting`, no session is opened any more. */
+    /** The automation that wanted it was cancelled or paused, or first needs a place of its own. It is `dismissed` until an automation asks again.
+     *  With `starting`: the start that is under way ends without a session, unless somebody asks again before. */
     withdrawn?: boolean;
 }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";

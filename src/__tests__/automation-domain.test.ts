@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { invalid, stableUuid, zoned } from "../automation/adapters/platform.js";
 import { controls } from "../automation/domain/control.js";
 import { check, scope, type Catalog, type Definition, type OperationInfo } from "../automation/domain/rule.js";
+import { subject } from "../automation/domain/run.js";
 import { dueNow, nextDue, schedule } from "../automation/domain/schedule.js";
 import { holds, resolve } from "../automation/domain/template.js";
 import { z } from "zod";
@@ -69,4 +70,10 @@ it("gives stable IDs and validates with the full schema of a step", () => {
     expect(z.uuid().safeParse(stableUuid("a")).success).toBe(true);
     expect(invalid({type:"object",properties:{a:{type:"string","x-ccc-fixed-start":true}},required:["a"],additionalProperties:false},{a:"x"})).toBeUndefined();
     expect(invalid({type:"object",properties:{a:{type:"string"}},required:["a"]},{a:1})).toMatch(/^a: /);
+});
+it("tells which issue an event is about", () => {
+    const of = (data: unknown) => subject({data:data as never});
+    expect(of({issue:{key:"AB-1",title:"제목"}})).toEqual({key:"AB-1",title:"제목"});
+    expect(of({issue:{key:"AB-9"}})).toEqual({key:"AB-9"});
+    for (const other of [null,1,[],{},{issue:null},{issue:"AB-1"},{issue:{key:5}},{issue:{key:" "}}]) expect(of(other)).toBeUndefined();
 });

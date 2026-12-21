@@ -5,7 +5,7 @@ import { definition, name } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
 import { activeVersion, type Rule } from "../domain/rule.js";
-import { status, type Run } from "../domain/run.js";
+import { status, subject, type Run } from "../domain/run.js";
 
 const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
 const content = {name,project:z.uuid().optional(),draft:definition};
@@ -27,7 +27,9 @@ export const createAutomationFeature: FeatureFactory = context => {
         return {...r,definition:d,problems:d ? rules.check(d,r.project) : [],needsProject:!r.project && !!d && rules.needsProject(d),unread:d ? rules.unread(r,d) : [],next:automations.nextDue(r),
             ...(d?.trigger.type === "webhook" ? {webhook:automations.webhook.address(r.id)} : {})};
     };
-    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{id:r.event.id,type:r.event.type},...status(r),
+    /** Latest first. A run that waited for days is recent when it ends. */
+    const recent = (wanted: (run: Run) => boolean, limit: number) => runs.list().filter(wanted).reverse().sort((a,b) => (b.ended?.at ?? b.createdAt) - (a.ended?.at ?? a.createdAt)).slice(0,limit);
+    const brief = (r: Run) => ({id:r.id,rule:r.rule,name:r.name,version:r.version,project:r.project,createdAt:r.createdAt,event:{id:r.event.id,type:r.event.type},subject:subject(r.event),...status(r),
         ...(r.ended ? {endedAt:r.ended.at,message:r.ended.message} : {})});
     const full = (r: Run) => ({...brief(r),event:r.event,retried:r.retried,
         steps:r.definition.steps.flatMap(s => [{id:s.id,type:s.type,title:s.title,activity:r.activities[s.id]},
@@ -37,7 +39,7 @@ export const createAutomationFeature: FeatureFactory = context => {
         receive:guarded(({id,type,project,data}) => automations.receive({id,type,data:(data ?? {}) as Json,...(project ? {project} : {})})),
         start:(id,requestId,input) => guarded(() => automations.start(id,requestId,(input ?? {}) as Json))(undefined),
         rules:() => rules.list().filter(activeVersion).map(r => ({id:r.id,title:r.name,enabled:r.enabled,...(r.project ? {project:r.project} : {})})),
-        runs:(limit,project) => runs.list().filter(r => !project || r.project === project).reverse().slice(0,limit)
+        runs:(limit,project) => recent(r => !project || r.project === project,limit)
             .map(r => ({id:r.id,rule:r.rule,title:r.name,state:status(r).status,at:r.createdAt,...(r.project ? {project:r.project} : {})})),
     };
     return {
@@ -71,8 +73,9 @@ export const createAutomationFeature: FeatureFactory = context => {
                 if (rules.definitionOf(rules.read(input.rule))?.trigger.type !== "webhook") throw new AutomationError("invalid","Webhook으로 시작하는 자동화가 아닙니다.");
                 return automations.webhook.renew(input.rule);
             })),
+            automationWebhookMoved:action(z.strictObject(rule),guarded(input => { const found = rules.read(input.rule); automations.webhook.moved(found.id); return detail(found); })),
             automationRuns:action(z.strictObject({rule:z.uuid().optional(),limit:z.int().min(1).max(200).optional()}),guarded(input =>
-                ({runs:runs.list().filter(r => !input.rule || r.rule === input.rule).reverse().slice(0,input.limit ?? 50).map(brief)}))),
+                ({runs:recent(r => !input.rule || r.rule === input.rule,input.limit ?? 50).map(brief)}))),
             automationRun:action(z.strictObject(run),guarded(input => full(automations.run(input.run)))),
             automationPause:action(z.strictObject(run),guarded(input => full(engine.pause(input.run)))),
             automationResume:action(z.strictObject(run),guarded(input => full(engine.resume(input.run)))),

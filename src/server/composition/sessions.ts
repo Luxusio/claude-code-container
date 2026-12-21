@@ -43,6 +43,8 @@ export interface StartSession {
     requestId: string;
     /** First input of an agent, as one argument of its process. Set by features of this server, never by the page. Neither stored nor logged. */
     prompt?: Prompt;
+    /** What the session is about, shown before the name of its runtime. Set by features of this server, never by the page. May be text of an outside service. */
+    title?: string;
 }
 /** What a coordinator keeps of the place of a session. The terminal owner forgets the session some time after its end. */
 export const placeOf = ({cwdRef,checkouts,folder,profile}: OwnerReplies["start"]["refs"]) => ({checkout:cwdRef,checkouts,...(folder ? {folder} : {}),profile});
@@ -66,6 +68,11 @@ export interface SessionPorts {
     started?(session: OwnerReplies["start"]): void;
 }
 const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+/** One short line, as the terminal owner accepts it. The owner adds a number. */
+function named(title: string | undefined, runtime: string) {
+    const about = [...(title ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim()];
+    return about.length ? (about.length > 50 ? about.slice(0,49).join("").trimEnd() + "…" : about.join("")) + " · " + runtime : runtime;
+}
 
 export function profileId(value = process.env.CCC_PROFILE || "default") {
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(value)) throw new ServerError("invalid","Select an existing profile.");
@@ -198,7 +205,7 @@ export function createSessions(ports: SessionPorts) {
         if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),environment,profile,runtime,...(parent ? {parent} : {})};
         const start = (id: string, command: Command, title?: string) => owner.call("start",{project:project.id,client,id,requestId,
-            size:{cols:request.cols,rows:request.rows},label:title ?? labels[runtime as keyof typeof labels] ?? "Extension",refs,command},true);
+            size:{cols:request.cols,rows:request.rows},label:named(request.title,title ?? labels[runtime as keyof typeof labels] ?? "Extension"),refs,command},true);
 
         if (runtime.includes("/") || environment.includes("/")) {
             // Agents exchange messages over a link that only the built-in environments provide.
@@ -256,7 +263,7 @@ export function createSessions(ports: SessionPorts) {
         list,
         /** Safe to repeat with the same request ID, also after a server change. */
         async start(request: StartSession) {
-            const {client:_client,cols:_cols,rows:_rows,...choice} = request;
+            const {client:_client,cols:_cols,rows:_rows,title:_title,...choice} = request;
             const same = pending.get(JSON.stringify(choice));
             if (same) return same;
             const task = (async () => {

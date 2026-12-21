@@ -5,18 +5,18 @@ import { hash, invalid, knownZone, stableUuid, zoned } from "../adapters/platfor
 import { fileRuns, type Kept } from "../adapters/run-store.js";
 import { sandbox } from "../adapters/sandbox.js";
 import { ruleStore, sessionStore, type OpenSession } from "../adapters/state.js";
-import { builtin, builtinSteps, inProject, localRegistry } from "../adapters/steps.js";
-import { dropSecret, hasSecret, renewSecret, verifiedDelivery } from "../adapters/webhook.js";
+import { builtin, builtinSteps, inProject, localRegistry, outsideFolders } from "../adapters/steps.js";
+import { dropSecret, hasSecret, renewSecret, tellOrigin, toldOrigin, verifiedDelivery } from "../adapters/webhook.js";
 import { createEngine } from "../application/engine.js";
 import { preview } from "../application/preview.js";
 import { createRules, type Incoming } from "../application/rules.js";
 import { controls, isControl } from "../domain/control.js";
 import { AutomationError, type Json, type JsonObject } from "../domain/json.js";
 import { activeVersion, type Catalog, type Definition, type Rule, type TriggerInfo } from "../domain/rule.js";
-import { status, type Run, type Target } from "../domain/run.js";
+import { status, subject, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
-import type { Operation } from "../ports/engine.js";
+import type { Operation, StepCall } from "../ports/engine.js";
 
 const session: Schema = {type:"object",properties:{session:{type:"string"},runtime:{type:"string"},known:{type:"boolean"},exitCode:{type:"integer"}}};
 const uuid: Schema = {type:"string",format:"uuid"};
@@ -25,7 +25,7 @@ const eventTypes: {type: string; title: string; output: Schema; note?: string; f
     {type:"session.ended",title:"세션이 끝남",output:session},
     {type:"session.completed",title:"작업을 완료로 표시함",output:session,note:"세션 화면에서 작업을 완료로 표시하면 시작합니다. 세션은 계속 열려 있을 수 있습니다."},
     {type:"session.started",title:"세션이 시작됨",output:{type:"object",properties:{session:uuid,runtime:{type:"string"},checkouts:{type:"array",title:"작업 폴더",items:uuid}}}},
-    {type:"git.changed",title:"Git 상태가 바뀜",from:"git",note:"커밋, 브랜치, 변경 유무, 병합 같은 진행 상태가 바뀌면 시작합니다. 터미널이나 다른 프로그램이 한 변경은 30초마다 확인합니다. 이 자동화가 시작한 세션이 일하는 폴더의 변경은 세지 않습니다.",
+    {type:"git.changed",title:"Git 상태가 바뀜",from:"git",note:"커밋, 브랜치, 변경 유무, 병합 같은 진행 상태가 바뀌면 시작합니다. 터미널이나 다른 프로그램이 한 변경은 30초마다 확인합니다. 이 자동화가 시작한 세션이 일하는 폴더의 변경과 이 자동화의 쓰기 단계가 일하는 동안 생긴 변경은 세지 않습니다.",
         output:{type:"object",properties:{checkout:{...uuid,title:"작업 폴더"},outside:{type:"boolean",title:"CCC 밖에서 바꿈"},action:{type:"string",title:"CCC에서 한 작업"},head:{type:"string",title:"커밋"},branch:{type:"string",title:"브랜치"},dirty:{type:"boolean",title:"커밋하지 않은 변경 있음"},operation:{type:"string",title:"진행 중인 작업"}}}},
     {type:"repository.changed",title:"프로젝트의 저장소 구성이 바뀜",output:{type:"object",properties:{}},from:"repositories"},
 ];
@@ -43,7 +43,7 @@ const triggers: TriggerInfo[] = [
 export function createAutomations(context: FeatureContext, now: () => number = Date.now, {maxQueued = 500,kept}: {maxQueued?: number; kept?: Kept} = {}) {
     const {services,events,report} = context;
     const registry = services.extensions ?? localRegistry();
-    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context)});
+    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context,id => { const run = runs.read(id); return run && [run.name,subject(run.event)?.key].filter(Boolean).join(" "); })});
 
     const extensionOf = (id: string) => registry.get("steps",id)?.extension.id;
     const settings = (operation: string) => { const extension = extensionOf(operation); return extension ? registry.settings(extension) : {}; };
@@ -55,7 +55,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const s = found as AutomationStep, {revision} = found.extension;
         const names = Object.hasOwn((s.input as Schema).properties ?? {},"checkout");
         return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.extension.version,...(revision ? {source:{extension:found.extension.id,revision}} : {}),
-            ...(s.preview ? {preview:s.preview.bind(s)} : {}),execute:s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
+            ...(s.preview ? {preview:s.preview.bind(s)} : {}),
+            execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call)) : s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
             ...(s.cancel ? {cancel:s.cancel.bind(s)} : {}),...(inProject.has(id) ? {project:true} : {}),
             async target(input,{project}) {
                 const {checkout} = input as {checkout?: unknown};
@@ -232,40 +233,65 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         open.update(content => { content.splice(0,content.length,...running); });
     }
 
-    /** Last known state of each folder that a rule follows. `turn`: a slower, older look does not count. */
-    const states = new Map<string,{state?: string; turn: number}>();
+    /** Last known state of each folder that a rule follows. `turn`: a slower, older look does not count. `causes`: rules whose step has worked since then. */
+    const states = new Map<string,{state?: string; turn: number; causes: string[]}>();
+    /** Steps that may be changing folders right now. */
+    const atWork = new Set<{project?: string; chain: string[]}>();
+    const workers = (project: string) => [...atWork].filter(w => !w.project || w.project === project).flatMap(w => w.chain);
+    const folder = (checkout: string) => { const known = states.get(checkout) ?? {turn:0,causes:[]}; states.set(checkout,known); return known; };
     let looking = false, lookedAt = 0;
     const follows = (project: string) => rules.list().some(r => r.enabled && activeVersion(r)?.definition.trigger.settings.event === "git.changed" && (!r.project || r.project === project));
     /** `told`: CCC itself made this change. Otherwise only a difference to the last look counts. */
     async function look(project: string, checkout: string, told?: {id: string; data: JsonObject}) {
-        const known = states.get(checkout) ?? {turn:0}, turn = ++known.turn;
-        states.set(checkout,known);
-        const before = known.state;
+        const known = folder(checkout), turn = ++known.turn, before = known.state, working = workers(project);
         if (told) known.state = undefined;
         const git = await services.git?.summary(project,checkout).catch(() => undefined);
         if (stopped) return;
         const data = git ? {head:git.head,dirty:git.dirty,...(git.branch ? {branch:git.branch} : {}),...(git.operation ? {operation:git.operation} : {})} : {}, state = JSON.stringify(data);
-        const latest = known.turn === turn;
-        if (git && latest) known.state = state;
-        if (told) begin({id:told.id,type:"git.changed",project,data:{...told.data,...data,checkout,outside:false}},() => busy(project));
+        const latest = known.turn === turn, {causes} = known;
+        if (git && latest) Object.assign(known,{state,causes:[]});
+        if (told) begin({id:told.id,type:"git.changed",project,data:{...told.data,...data,checkout,outside:false}},() => unique([...working,...causes,...workers(project)]));
         else if (git && latest && before !== undefined && before !== state) begin({id:["git.changed",checkout,now(),state].join(":").slice(0,500),type:"git.changed",project,data:{...data,checkout,outside:true}},
-            // A session that a rule started works here. Its commits must not start the rule again.
-            () => unique([...busy(project),...open.read().filter(s => s.checkouts?.includes(checkout)).flatMap(s => origin(s.id)),...left.filter(l => l.checkouts.includes(checkout)).flatMap(l => l.chain)]));
+            // A step or a session of a rule works here. Its commits must not start the rule again.
+            () => unique([...causes,...workers(project),...open.read().filter(s => s.checkouts?.includes(checkout)).flatMap(s => origin(s.id)),...left.filter(l => l.checkouts.includes(checkout)).flatMap(l => l.chain)]));
+    }
+    /** Folders that a rule follows, in one project or in all. */
+    const followed = (project?: string) => context.projects.list().filter(p => (!project || p.id === project) && follows(p.id)).flatMap(p => p.checkouts.map(c => ({project:p.id,checkout:c.id,ready:c.state === "ready"})));
+    async function lookAt(places: ReturnType<typeof followed>) {
+        for (const {project,checkout,ready} of places) if (ready && !stopped) try { await look(project,checkout); } catch (error) { report(error); }
+    }
+    /** Looks right before and right after a step that may change folders. Only what changed in between counts as the work of its rules. */
+    async function watched<T>({run,project,signal}: StepCall, work: () => Promise<T>): Promise<T> {
+        // A problem with the rules must not change what is known about the step.
+        const places = () => { try { return followed(project); } catch (error) { report(error); return []; } };
+        await lookAt(places());
+        signal.throwIfAborted();
+        const entry = {project,chain:runs.read(run)?.chain ?? []};
+        atWork.add(entry);
+        try { return await work(); }
+        finally {
+            atWork.delete(entry);
+            const touched = places();
+            // Kept until a look succeeds that began after the step. One that is under way may have read the folder before its commit.
+            for (const {checkout} of touched) { const known = folder(checkout); known.turn++; known.causes = unique([...known.causes,...entry.chain]); }
+            void lookAt(touched);
+        }
     }
     async function repositories() {
         left = left.filter(l => now() - l.at < 3 * gitEvery);
         if (looking || !services.git) return;
-        const followed = context.projects.list().filter(p => follows(p.id));
-        if (!followed.length) { states.clear(); return; }
-        if (now() - lookedAt < gitEvery) return;
+        const places = followed();
+        // Nobody noted what happened while no rule followed a folder.
+        for (const id of states.keys()) if (!places.some(f => f.checkout === id)) states.delete(id);
+        if (!places.length || now() - lookedAt < gitEvery) return;
         looking = true;
-        try { for (const p of followed) for (const c of p.checkouts) if (c.state === "ready" && !stopped) await look(p.id,c.id); }
-        catch (error) { report(error); }
-        finally { looking = false; lookedAt = now(); }
+        await lookAt(places);
+        looking = false; lookedAt = now();
     }
     function happened(e: ServerEvent) {
         if (e.type.startsWith("automation.")) return;
-        engine.event(w => w.reason === "limit" ? e.type.startsWith("account.") : [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session].includes(w.key));
+        const keys = [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session,...(typeof e.data?.id === "string" ? [(e.type + ":" + e.data.id).slice(0,200)] : [])];
+        engine.event(w => keys.includes(w.key) || w.reason === "limit" && e.type.startsWith("account."),e.type === "integration.issue" && e.data?.state === "started");
         if (internal.test(e.type)) return;
         const {project,session:id} = e, text = (name: string) => typeof e.data?.[name] === "string" ? e.data[name] : undefined;
         const once = [e.type,project,id,e.at,e.sequence].join(":");
@@ -283,6 +309,17 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         } else begin({id:once,type:e.type,...(project ? {project} : {}),data:{...e.data,...(id ? {session:id} : {})}},() => busy(project));
     }
 
+    const hookAddress = (rule: string, origin = context.origin()) => origin + "/hooks/automation/" + rule, movedKey = (rule: string) => "automation:webhook:" + rule;
+    /** The server keeps its port. When another program took it, senders would fail without a word. */
+    function addresses() {
+        for (const rule of rules.list()) if (hasSecret(rule.id)) try {
+            const told = toldOrigin(rule.id);
+            if (!told) tellOrigin(rule.id,context.origin());
+            else if (told === context.origin()) services.inbox?.close(movedKey(rule.id));
+            else if (rule.enabled && activeVersion(rule)?.definition.trigger.type === "webhook") services.inbox?.raise({key:movedKey(rule.id),kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),
+                source:{feature:"automation",id:rule.id + "|address"},text:"이전 포트를 쓸 수 없어 Webhook 주소가 바뀌었습니다. 보내는 쪽의 주소를 바꾸세요: " + hookAddress(rule.id)});
+        } catch (error) { report(error); }
+    }
     let timer: NodeJS.Timeout | undefined, unsubscribe: (() => void)[] = [], failure = "";
     function publishRules() {
         watch();
@@ -338,8 +375,13 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             return begin(event);
         },
         webhook: {
-            address: (rule: string) => ({url:context.origin() + "/hooks/automation/" + rule,ready:hasSecret(rule)}),
-            renew: (rule: string) => ({url:context.origin() + "/hooks/automation/" + rule,secret:renewSecret(rule)}),
+            address(rule: string) {
+                const told = hasSecret(rule) ? toldOrigin(rule) : undefined;
+                return {url:hookAddress(rule),ready:hasSecret(rule),...(told && told !== context.origin() ? {before:hookAddress(rule,told)} : {})};
+            },
+            renew(rule: string) { const secret = renewSecret(rule,context.origin()); services.inbox?.close(movedKey(rule)); return {url:hookAddress(rule),secret}; },
+            /** The user gave the sender the new address. */
+            moved(rule: string) { if (hasSecret(rule)) tellOrigin(rule,context.origin()); services.inbox?.close(movedKey(rule)); },
             async receive({path,headers,body}: HookRequest) {
                 const sender = verifiedDelivery(path,headers,body);
                 if (!sender) return {status:401,body:{code:"unauthorized"}};
@@ -355,7 +397,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 }
             },
         },
-        remove(rule: string) { rules.remove(rule); dropSecret(rule); publishRules(); },
+        remove(rule: string) { rules.remove(rule); dropSecret(rule); services.inbox?.close(movedKey(rule)); publishRules(); },
         async open() {
             services.inbox?.onAnswer("automation",({id,choice,text}) => {
                 const at = id.indexOf("|"), run = id.slice(0,at), wait = id.slice(at + 1);
@@ -380,6 +422,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             // The server may have ended between a run and the note about its extensions.
             for (const run of runs.list()) if (run.ended) release(run); else hold(run);
             void engine.recover();
+            addresses();
             watch();
             schedules();
             void repositories();

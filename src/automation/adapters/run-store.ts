@@ -8,9 +8,9 @@ import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js
 import { fold, shortened, type Fact, type NewFact, type Run } from "../domain/run.js";
 import type { RunStore } from "../ports/engine.js";
 
-/** Ended runs that stay readable, how many are removed at once, and IDs of removed runs per file. There are 256 files. */
-export interface Kept { runs: number; atOnce: number; ids: number }
-const folder = "automation-runs", usual: Kept = {runs:500,atOnce:20,ids:1000};
+/** Ended runs that stay readable, how long each one stays at least, how many are removed at once, and IDs of removed runs per file. There are 256 files. */
+export interface Kept { runs: number; age: number; atOnce: number; ids: number }
+const folder = "automation-runs", usual: Kept = {runs:500,age:3600000,atOnce:20,ids:1000};
 const driver = z.object({instance:z.uuid(),pid:z.int().positive(),startToken:z.string(),commandHash:z.string()});
 const schema = z.object({facts:z.array(z.looseObject({at:z.number(),type:z.string()})),driver:driver.optional()});
 const store = (id: string) => jsonStore({file:folder + "/" + id + ".json",version:1,schema,initial:() => ({facts:[]})});
@@ -96,18 +96,18 @@ export function fileRuns(now: () => number, report: (error: unknown) => void, ke
         }),
         release:id => { store(id).update(content => { if (content.driver?.instance === me?.instance) delete content.driver; }); },
         admission:(rule,decide) => withSharedMutationLock(join(place(),"rule-" + rule + ".lock"),() => decide(open().filter(r => r.rule === rule)),{waitMs:15000,reclaimStale:true}),
-        /** Removes the oldest ended runs, a few at a time. `needed` keeps those that still explain something. */
+        /** Removes the runs that ended first, a few at a time. `needed` keeps those that still explain something. */
         trim(needed) {
             const ended = all(r => !!r.ended), surplus = ended.length - kept.runs;
             if (surplus <= 0) return;
-            // The due time of a schedule is found again after a restart, so the newest run of each rule stays.
-            const newest = new Set(new Map(ended.map(r => [r.rule,r.id])).values());
-            const old = ended.slice(0,surplus).filter(r => !newest.has(r.id) && !needed(r)).slice(0,kept.atOnce);
+            // The due time of a schedule is found again after a restart. A later start by hand does not replace its run.
+            const newest = new Set(new Map(ended.map(r => [r.rule + r.event.type,r.id])).values()), before = now() - kept.age;
+            const old = ended.sort((a,b) => a.ended!.at - b.ended!.at).slice(0,surplus).filter(r => r.ended!.at <= before && !newest.has(r.id) && !needed(r)).slice(0,kept.atOnce);
             const shards = new Map<string,Run[]>();
             // Earlier due times never come back. Their IDs would only push out those of issues and webhooks.
             for (const run of old) if (run.event.type !== "schedule") shards.set(run.id.slice(0,2),[...shards.get(run.id.slice(0,2)) ?? [],run]);
             for (const [first,runs] of shards) removed(first).update(ids => {
-                for (const run of runs) ids[run.id] = run.createdAt;
+                for (const run of runs) ids[run.id] = run.ended!.at;
                 for (const [id] of Object.entries(ids).sort((a,b) => a[1] - b[1]).slice(0,-kept.ids)) delete ids[id];
             });
             for (const {id} of old) { unlinkSync(join(place(),id + ".json")); cache.delete(id); }

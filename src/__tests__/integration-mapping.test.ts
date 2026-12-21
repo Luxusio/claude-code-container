@@ -75,3 +75,10 @@ it("says before anything starts that a place cannot carry the plan", () => {
     expect(decide({...mapping,profile:"work"},issue(["TMF 5.1"],["정기"]))).toMatchObject({state:"waiting",problem:"unsupported"});
     expect(decide({...mapping,environment:"docker",profile:"work"},issue(["QMS 1"]))).toMatchObject({state:"ready"});
 });
+it("names the field and the value that no solution or more than one fits", () => {
+    const solution = (name: string) => ({id:name,name,match:["TMF*"],project:"p",repositories:[]}), mapping = {...emptyMapping(),solutions:[solution("하나"),solution("둘")]};
+    const why = (...fixVersions: string[]) => decide(mapping,{key:"A-1",url:"",fields:{fixVersions}}).explanation.at(-1);
+    expect(why("QMS 2","X")).toBe("이 값에 연결된 솔루션이 없습니다: fixVersions \"QMS 2\", \"X\".");
+    expect(why("TMF 1")).toBe("솔루션이 여러 개라 하나로 정할 수 없습니다: fixVersions \"TMF 1\" → 하나, 둘.");
+    expect(why("y".repeat(5000))!.length).toBeLessThan(200);
+});
