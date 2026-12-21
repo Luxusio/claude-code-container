@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Outcome, Preview, Request, Row, Status } from "../../git/domain/model.js";
-import { createGitFeature } from "../../git/presentation/feature.js";
+import { gitFeature } from "../../git/presentation/feature.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { nativeOperations } from "../../server/composition/operations.js";
 import { createEvents, type ServerEvent } from "../../server/application/events.js";
@@ -22,12 +22,12 @@ export function gitSandbox() {
     const get = (name: string) => readFileSync(join(root,name),"utf8");
     git("init","-q");
     const running: {id: string; title: string; state: string; refs: object}[] = [];
-    const seen: ServerEvent[] = [];
+    const seen: ServerEvent[] = [], outside = new Set<string>();
     function feature() {
         const projects = nativeProjects(), events = createEvents(Date.now,error => { throw error; });
         events.subscribe(e => seen.push(e));
         const services: FeatureContext["services"] = {};
-        const made = createGitFeature({projects,events,operations:nativeOperations(),services,owner:{},origin:() => "",report() {},
+        const made = gitFeature(async path => outside.has(path) ? 1 : 0)({projects,events,operations:nativeOperations(),services,owner:{},origin:() => "",report() {},
             sessions:{list:async () => ({sessions:running}),start() { throw new Error(); }}} as unknown as FeatureContext);
         const {project,checkout} = projects.open(root), base = {project:project.id,checkout:checkout.id};
         async function api<T>(name: string, params: object = {}): Promise<T> {
@@ -44,7 +44,7 @@ export function gitSandbox() {
             async go(request: Request) { return run(request,(await preview(request)).ids); },
             async stage(list: Row[], kind: "stage" | "unstage" = "stage") { return run({kind,files:list.map(r => r.id)},Object.fromEntries(list.map(r => [r.id,r.seen]))); }};
     }
-    return {home,root,git,put,get,running,seen,feature,
+    return {home,root,git,put,get,running,outside,seen,feature,
         close() { for (const [k,v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(home,{recursive:true,force:true}); }};
 }
 export type GitSandbox = ReturnType<typeof gitSandbox>;

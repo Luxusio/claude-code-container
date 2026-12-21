@@ -31,6 +31,8 @@ export class ConflictView {
     private readonly saveButton = button("이 내용으로 해결",() => this.save(),{class:"primary"});
     constructor(readonly root: HTMLElement, private readonly resolve: (conflict: Conflict, how: Resolution) => void) {}
     get dirty() { return this.data !== undefined && this.data.result.editable && this.text.value !== this.original; }
+    get edit() { return {seen:this.data!.seen,text:this.text.value}; }
+    set edit({text}) { this.text.value = text; this.count(); }
     get id() { return this.data?.id; }
     show(data: Conflict | undefined) {
         this.data = data;
@@ -40,7 +42,7 @@ export class ConflictView {
         this.original = this.text.value = (data.result.text ?? "").replaceAll("\r\n","\n");
         this.original = this.text.value;
         const side = (title: string, value: ConflictSide, how?: "ours" | "theirs") => el("section",{class:"side"},el("h4",{title:value.label},title + " · " + value.label),
-            el("pre",{tabIndex:0},value.text ?? (value.binary ? "바이너리 파일" : value.tooLarge ? "너무 큰 파일" : value.exists ? "" : "이쪽에는 파일이 없습니다.")),
+            value.text !== undefined ? this.lines(value.text,how ? data.base.text : undefined) : el("pre",{tabIndex:0},(value.binary ? "바이너리 파일" : value.tooLarge ? "너무 큰 파일" : "이쪽에는 파일이 없습니다.")),
             ...(how ? [button(value.exists ? "이쪽 전체 사용" : "파일 삭제로 해결",() => this.resolve(data,{choice:how}))] : []));
         const rebase = data.ours.label.startsWith("새 기준");
         this.root.append(el("div",{class:"g-sides"},side("공통",data.base),side(rebase ? "기준 쪽" : "현재 쪽",data.ours,"ours"),side(rebase ? "내 커밋" : "가져온 쪽",data.theirs,"theirs")));
@@ -49,6 +51,22 @@ export class ConflictView {
         else this.root.append(actions,el("p",{},"이 파일은 여기서 편집할 수 없습니다. 위에서 한쪽을 고르거나, 편집기에서 고친 뒤 아래 버튼을 누르세요."));
         actions.append(button("편집기에서 고친 파일 그대로 사용",() => this.resolve(data,{choice:"file"})));
         this.count();
+    }
+    /** Lines that the common version does not have are marked, and the first of them is in view. */
+    private lines(text: string, base?: string) {
+        const node = el("pre",{tabIndex:0}), rows = text.split("\n");
+        if (rows.at(-1) === "") rows.pop();
+        const known = base === undefined ? undefined : new Set(base.split("\n"));
+        let first = -1, plain: string[] = [];
+        const flush = () => { if (plain.length) node.append(el("span",{},plain.join("\n") + "\n")); plain = []; };
+        rows.forEach((row,i) => {
+            if (!known || known.has(row)) { plain.push(row); return; }
+            if (first < 0) first = i;
+            flush(); node.append(el("mark",{},row + "\n"));
+        });
+        flush();
+        if (first > 2) requestAnimationFrame(() => { node.scrollTop = (first - 2) * 18; });
+        return node;
     }
     private save() {
         const {data} = this;

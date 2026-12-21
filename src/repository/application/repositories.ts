@@ -9,7 +9,7 @@ export function createRepositories(ports: Ports) {
     const {git,places,store,projects,exclusive,operations,clock} = ports;
     const copyOf = (id: string) => store.read().copies.find(c => c.id === id);
     const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });
-    const guarded = <T>(repository: Repository, work: () => Promise<T>) => exclusive("git-" + places.digest(repository.common),work);
+    const guarded = <T>(repository: Repository, work: () => Promise<T>) => ports.guard(repository.common,work);
 
     function projectOf(id: string) {
         const project = projects.list(true).find(p => p.id === id);

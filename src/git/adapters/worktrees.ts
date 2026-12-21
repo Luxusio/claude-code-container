@@ -74,13 +74,13 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         return {state:"done" as const,head:found.head};
     };
     if (reason || kept || found.missing) return plan(ids,facts,run,reason ?? (kept ? blocked("last-folder",kept) : {}));
-    const target = await openRepository(path), [state,extra,anchor] = await Promise.all([snapshot(target),ignored(path),
+    const target = await openRepository(path), [outside,state,extra,anchor] = await Promise.all([around.outside(path),snapshot(target),ignored(path),
         read(repo.cwd,["for-each-ref","--count=1","--format=x","--contains",found.head]).then(r => r.out.length > 0)]);
     Object.assign(ids,{stamp:digest(state.index,...state.changes.map(c => c.id + c.seen)),ignored:digest(...extra)});
     const files = state.changes.map(({path,from,code}) => ({path,from,code}));
     return plan(ids,{...facts,files,ignored:extra.slice(0,200)},run,{
         warnings:found.container ? ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."] : [],
-        ...(state.operation ? blocked("unfinished","끝나지 않은 " + state.operation.kind + " 작업이 있습니다.")
+        ...(outside ? blocked("in-use","실행 중인 컨테이너나 ccc 세션이 이 폴더를 사용합니다. 먼저 끝내세요.") : state.operation ? blocked("unfinished","끝나지 않은 " + state.operation.kind + " 작업이 있습니다.")
             : state.changes.length || state.truncated ? blocked("dirty",`커밋하지 않은 변경 ${files.length}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : !anchor ? blocked("lost-commits","어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요.") : {}),
         ...(extra.length ? {confirm:{field:"ignored",message:`Git이 무시하는 파일 ${extra.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`}} : {})});

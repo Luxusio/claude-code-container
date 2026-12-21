@@ -13,6 +13,8 @@ export interface Surroundings {
     worktrees(repo: Repository): Promise<Worktree[]>;
     /** Sessions that still run in the checkout of this request, or undefined if that cannot be told. */
     sessions(): Promise<{id: string; title: string}[] | undefined>;
+    /** Containers and sessions of the ccc command that use this folder, outside of this server. */
+    outside(path: string): Promise<number>;
     connect(path: string): {checkout?: string; note?: string};
     /** Reason why this working copy must stay connected, for example as the only folder of a project. */
     keep(path: string): string | undefined;

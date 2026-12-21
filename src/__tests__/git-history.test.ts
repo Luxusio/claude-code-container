@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { CommitDetail, Conflict, DiffResult, GraphPage, Point, References, ReflogEntry } from "../git/domain/model.js";
+import { guard } from "../repository/adapters/store.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -182,8 +183,9 @@ it("creates, protects and removes working copies", async () => {
     expect(await code(f.run(remove,ids))).toBe("changed"); expect(await code(f.go(remove))).toBe("dirty");
     expect(existsSync(join(path,"new"))).toBe(true);
     execFileSync("rm",[join(path,"new")]);
-    box.running.push({id:randomUUID(),title:"Shell",state:"running",refs:{checkouts:[made.checkout],cwdRef:made.checkout}});
+    box.running.push({id:randomUUID(),title:"Shell",state:"running",refs:{checkouts:[f.base.checkout,made.checkout],cwdRef:f.base.checkout}});
     expect(await code(f.go(remove))).toBe("sessions"); box.running.pop();
+    box.outside.add(path); expect(await code(f.go(remove))).toBe("in-use"); box.outside.clear();
     await f.go({kind:"worktree-lock",worktree:copy.id,locked:true}); expect(await code(f.go(remove))).toBe("locked");
     await f.go({kind:"worktree-lock",worktree:copy.id,locked:false});
     writeFileSync(join(path,".gitignore"),".env\n"); execFileSync("git",["add","."],{cwd:path}); execFileSync("git",["commit","-qm","i"],{cwd:path}); writeFileSync(join(path,".env"),"KEY");
@@ -194,6 +196,16 @@ it("creates, protects and removes working copies", async () => {
     await f.go({...remove,ignored:true});
     expect(existsSync(path)).toBe(false); expect(f.projects.list()[0].checkouts).toHaveLength(1);
     expect((await list())[0].main).toBe(true); expect(await code(f.go({kind:"worktree-remove",worktree:(await list())[0].id}))).toBe("main");
+});
+
+it("waits for forks and cleanups of the repositories area", async () => {
+    const head = save("a","1\n"); let release = () => {}; const order: string[] = [];
+    const held = guard(realpathSync(join(box.root,".git")),async () => { await new Promise<void>(r => { release = r; }); order.push("fork"); });
+    const {ids} = await f.preview({kind:"branch-create",name:"x",from:head});
+    const made = f.run({kind:"branch-create",name:"x",from:head},ids).then(() => order.push("branch"));
+    box.put("b","1"); await f.stage(await f.rows("b")); order.push("stage"); // the index is not affected
+    expect(box.git("branch","--format=%(refname:short)")).toBe("main");
+    release(); await Promise.all([held,made]); expect(order).toEqual(["stage","fork","branch"]);
 });
 
 it("puts changes aside and finds lost commits again", async () => {

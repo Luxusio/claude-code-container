@@ -10,7 +10,7 @@ export const css = `
 .git-panel2 :is(h3,h4,p,ul,pre){margin:0}
 .g-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.g-line.end{justify-content:flex-end}
 .g-bar{padding:7px 9px;border-bottom:1px solid #38383b}.g-bar select{flex:0 1 210px}.g-bar .g-branch{overflow:hidden;text-overflow:ellipsis;max-width:240px;color:#9fbaec}
-.g-bar .g-space{flex:1}
+.g-space{flex:1}.g-sides mark{background:#4a4120;color:inherit}
 .g-op{padding:7px 9px;background:#40351c;border-bottom:1px solid #6b592b}.g-op b{color:#f0cf83}.g-op span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
 .g-notice{padding:7px 9px;background:#202d42;border-bottom:1px solid #38507a;max-height:35%;overflow:auto}.g-notice.error{background:#432529;border-color:#7a3f46}.g-notice span{flex:1;overflow-wrap:anywhere}
 .g-notice pre,.g-message pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;background:#111113;padding:7px;margin-top:6px;font:12px/1.5 ui-monospace,monospace;flex-basis:100%}

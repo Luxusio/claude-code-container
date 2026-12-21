@@ -13,6 +13,7 @@ const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 �
 const short = (sha?: string) => sha?.slice(0,8) ?? "";
 type Item = {group: string; key: string; count: number; act?: [string, () => void]} | {row: Row};
 type Reference = {group: string; key: string; count: number} | {branch: Branch; remote: boolean} | {tag: References["tags"][number]} | {tree: Worktree} | {stash: Stash};
+interface Action { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; extension: {id: string} }
 type Shown = {kind: "row"; row: Row} | {kind: "commit"; from?: string; to: string; file: FileChange};
 
 class GitPanel implements Panel {
@@ -26,6 +27,8 @@ class GitPanel implements Panel {
     private repositories: RepositorySummary[] = [];
     private status: Status | undefined;
     private refs: References | undefined;
+    /** Commands that extensions add. */
+    private actions: Action[] = [];
     private items: Item[] = [];
     private references: Reference[] = [];
     private readonly closed = new Set<string>(["remote","tag"]);
@@ -38,6 +41,7 @@ class GitPanel implements Panel {
     private whitespace = true;
     private busy = 0;
     private readonly drafts = new Map<string,string>();
+    private readonly edits = new Map<string,{seen: string; text: string}>();
     private readonly stopEvents: () => void;
 
     private readonly select = el("select",{"aria-label":"저장소",onchange:() => this.openCheckout(this.select.value)});
@@ -71,6 +75,7 @@ class GitPanel implements Panel {
     private readonly commitBox = el("div",{class:"g-commit"},this.message,el("div",{class:"g-line"},el("label",{class:"g-line"},this.amend,"마지막 커밋 고치기"),this.commitButton,button("Stash…",() => this.stash())));
     private readonly diffTitle = el("strong",{});
     private readonly diffNote = el("span",{class:"note"});
+    private readonly diffTools = el("span",{class:"g-line"});
     private readonly diffHead = el("div",{class:"g-head g-line"});
     private readonly diffBody = el("div",{class:"g-body"});
     private readonly conflictBody = el("div",{class:"g-conflict",hidden:true});
@@ -89,7 +94,8 @@ class GitPanel implements Panel {
         this.historyBody.append(this.graph.body,this.historyOther);
         const split = button("나란히",() => { this.diff.setSplit(!this.diff.split); split.setAttribute("aria-pressed",String(this.diff.split)); },{"aria-pressed":"false"});
         const blank = button("공백 무시",() => { this.whitespace = !this.whitespace; blank.setAttribute("aria-pressed",String(!this.whitespace)); void this.showDiff(); },{"aria-pressed":"false"});
-        this.diffHead.append(this.diffTitle,this.diffNote,el("span",{class:"g-space"}),this.diff.bar,split,blank,button("닫기",() => this.closeDiff()));
+        this.diffHead.append(this.diffTitle,this.diffNote,el("span",{class:"g-space"}),this.diff.bar,this.diffTools,button("닫기",() => this.closeDiff()));
+        this.diffTools.append(split,blank);
         this.diffBody.append(this.conflictBody);
         this.main.append(
             el("section",{class:"g-refs"},el("div",{class:"g-head g-line"},this.filter),this.refBody),
@@ -100,7 +106,7 @@ class GitPanel implements Panel {
             this.operation,this.notice,this.tabs,this.main);
         this.workBody.addEventListener("keydown",e => this.workKey(e));
         this.refBody.addEventListener("keydown",e => this.refKey(e));
-        this.stopEvents = app.onEvents(["git.changed","project.changed","session.started","session.ended"],(events,gap) => {
+        this.stopEvents = app.onEvents(["git.changed","project.changed","repository.changed","extension.changed","session.started","session.ended"],(events,gap) => {
             if (!gap && !events.some(e => e.project === undefined || e.project === this.scope.project)) return;
             const listed = gap || events.some(e => e.type !== "git.changed"), touched = gap || events.some(e => e.type === "git.changed" && e.data?.repository === this.status?.common);
             this.stale ||= listed || touched;
@@ -172,11 +178,14 @@ class GitPanel implements Panel {
         this.reads.abort(); this.reads = new AbortController();
         clearTimeout(this.timer); clearTimeout(this.choice);
         this.root.querySelector(".g-sheet")?.remove();
+        this.closeDiff();
         this.checkout = checkout; this.status = undefined; this.refs = undefined; this.detail = undefined; this.shown = undefined;
         this.picked.clear(); this.workAt = this.refAt = 0; this.amend.checked = false; this.notice.hidden = true;
         this.message.value = checkout ? this.drafts.get(checkout) ?? "" : "";
-        this.graph.clear(); this.conflict.show(undefined); this.closeDiff(); this.draw(); this.drawReferences();
+        this.graph.clear(); this.draw(); this.drawReferences();
     }
+    /** An unfinished conflict edit waits here while another folder is shown. */
+    private keepEdit() { if (this.conflict.dirty && this.checkout) this.edits.set(this.checkout + this.conflict.id,this.conflict.edit); }
     private openCheckout(checkout: string) {
         if (checkout === this.checkout) return;
         this.reset(checkout);
@@ -215,7 +224,10 @@ class GitPanel implements Panel {
     private async apply(next: Status) {
         const before = this.status;
         this.status = next;
+        const own = this.repositories.find(r => r.checkout === this.checkout);
+        if (own) Object.assign(own,{problem:undefined,branch:next.branch,detached:next.detached,head:next.head,changes:new Set(next.changes.map(r => r.path)).size,truncated:next.truncated,operation:next.operation?.kind});
         const present = new Set(next.changes.map(r => r.id));
+        for (const key of this.edits.keys()) if (key.startsWith(this.checkout!) && !present.has(key.slice(this.checkout!.length))) this.edits.delete(key);
         for (const id of this.picked) if (!present.has(id)) this.picked.delete(id);
         this.draw();
         this.graph.setChanges(new Set(next.changes.map(r => r.path)).size);
@@ -237,7 +249,9 @@ class GitPanel implements Panel {
         if (!this.checkout) return;
         try {
             const refs = await this.read<References>("gitReferences");
-            if (mine === this.generation) { this.refs = refs; this.drawReferences(); this.drawBar(); }
+            // Without the extension area there are simply no extra commands.
+            const {contributions} = await this.app.request<{contributions: {gitActions?: Action[]}}>("extensionContributed",{kinds:["gitActions"]},this.reads.signal).catch(() => ({contributions:{gitActions:[]}}));
+            if (mine === this.generation) { this.actions = contributions.gitActions ?? []; this.refs = refs; this.drawReferences(); this.drawBar(); }
         } catch (error) { if (mine === this.generation) this.fail(error); }
     }
     private async reloadGraph(locate?: string) {
@@ -293,7 +307,7 @@ class GitPanel implements Panel {
         this.workTitle.textContent = !this.status ? "" : all.length ? "작업 중인 변경" : "변경된 파일이 없습니다";
         if (this.status?.truncated) this.workHead.append(el("span",{class:"warn",title:"1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시"));
         this.items = layers.flatMap(([layer,title]): Item[] => {
-            const rows = all.filter(r => r.layer === layer), chosen = rows.filter(r => this.picked.has(r.id)), some = chosen.length ? chosen : rows, verb = layer === "staged" ? "내리기" : "올리기";
+            const rows = all.filter(r => r.layer === layer), chosen = rows.filter(r => this.picked.has(r.id)), some = chosen.length ? chosen : rows, verb = layer === "staged" ? "해제" : "스테이징";
             return rows.length ? [{group:title,key:layer,count:rows.length,...(layer === "conflict" ? {} : {act:[(chosen.length ? `선택 ${chosen.length}개 ` : "모두 ") + verb,() => void this.stage(some)]})},...rows.map(row => ({row}))] : [];
         });
         this.workAt = Math.min(this.workAt,Math.max(0,this.items.length - 1));
@@ -426,18 +440,17 @@ class GitPanel implements Panel {
 
     // Diff and conflicts ------------------------------------------------------
     private openRow(row: Row) {
-        if (this.conflict.dirty && this.conflict.id !== row.id) {
-            void this.app.confirm({title:"편집한 내용 버리기",text:"충돌 결과를 편집했지만 아직 저장하지 않았습니다.",action:"버리고 열기",danger:true}).then(yes => { if (yes) { this.conflict.show(undefined); this.openRow(row); } });
-            return;
-        }
+        if (this.conflict.id !== row.id) this.keepEdit();
         this.shown = {kind:"row",row}; this.drawWork(); void this.showDiff();
     }
     private openFile(i: number) {
         const d = this.detail, file = d?.files[i];
         if (!d || !file) return;
+        this.keepEdit();
         this.shown = {kind:"commit",from:d.from,to:d.to,file}; this.workList.reset(d.files.length); void this.showDiff();
     }
     private closeDiff() {
+        this.keepEdit();
         this.shown = undefined; this.main.classList.add("nofile"); this.diff.show(undefined); this.conflict.show(undefined);
         if (this.detail) this.workList.reset(this.detail.files.length); else this.drawWork();
     }
@@ -449,22 +462,26 @@ class GitPanel implements Panel {
         const file = shown.kind === "row" ? shown.row : shown.file, conflict = shown.kind === "row" && shown.row.layer === "conflict";
         this.diffTitle.textContent = this.diffTitle.title = (file.from ? file.from + " → " : "") + file.path;
         this.diffNote.textContent = "읽는 중…";
-        this.conflictBody.hidden = !conflict; this.diff.root.querySelector<HTMLElement>(".g-code")!.hidden = conflict;
+        this.conflictBody.hidden = !conflict; this.diffTools.hidden = conflict; this.diff.root.querySelector<HTMLElement>(".g-code")!.hidden = conflict;
         try {
             if (conflict) {
                 const data = await this.read<Conflict>("gitConflict",{id:shown.row.id});
                 if (!current()) return;
                 // What is shown and what a decision refers to must be the same state.
                 shown.row = {...shown.row,seen:data.seen}; this.diffNote.textContent = [data.kind,note].filter(Boolean).join(" · "); this.conflict.show(data);
+                const key = this.checkout + data.id, kept = this.edits.get(key);
+                this.edits.delete(key);
+                if (kept?.seen === data.seen) this.conflict.edit = kept;
+                else if (kept) this.say("이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.","error",kept.text);
                 return;
             }
             const data = shown.kind === "row" ? await this.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.whitespace})
                 : await this.read<DiffResult>("gitCommitDiff",{...(shown.from ? {from:shown.from} : {}),to:shown.to,path:shown.file.path,...(shown.file.from ? {earlier:shown.file.from} : {}),whitespace:this.whitespace});
             if (!current()) return;
             const row = shown.kind === "row" ? shown.row : undefined;
-            this.diffNote.textContent = [row && layers.find(([id]) => id === row.layer)?.[1],data.binary ? "바이너리 파일" : "",data.oldMode ? `모드 ${data.oldMode} → ${data.newMode}` : "",data.truncated ? "너무 커서 일부만 표시합니다. 파일 전체로만 올릴 수 있습니다." : "",
+            this.diffNote.textContent = [row && layers.find(([id]) => id === row.layer)?.[1],data.binary ? "바이너리 파일" : "",data.oldMode ? `모드 ${data.oldMode} → ${data.newMode}` : "",data.truncated ? "너무 커서 일부만 표시합니다. 파일 전체로만 스테이징할 수 있습니다." : "",
                 !this.whitespace && row ? "공백을 무시하는 동안에는 줄을 고를 수 없습니다" : "",!data.lines.length && !data.binary && !data.oldMode ? "표시할 줄이 없습니다" : "",note].filter(Boolean).join(" · ");
-            this.diff.show(data,row ? {verb:row.layer === "staged" ? "내리기" : "올리기",apply:lines => void this.direct({kind:row.layer === "staged" ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch})} : {});
+            this.diff.show(data,row ? {verb:row.layer === "staged" ? "스테이징 해제" : "스테이징",apply:lines => void this.direct({kind:row.layer === "staged" ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch})} : {});
         } catch (error) { if (current()) { this.diffNote.textContent = ""; this.diff.show(undefined); this.fail(error); } }
     }
     private async resolve(conflict: Conflict, how: Resolution): Promise<void> {
@@ -542,6 +559,7 @@ class GitPanel implements Panel {
             if (!w.checkout && !w.missing) items.push({text:"프로젝트에 연결",run:() => void this.direct({kind:"worktree-connect",worktree:w.id},{worktree:w.path},"작업 사본을 연결했습니다.")});
             if (!w.main) items.push({text:w.locked === undefined ? "잠그기" : "잠금 풀기",run:() => void this.direct({kind:"worktree-lock",worktree:w.id,locked:w.locked === undefined},{worktree:w.path,locked:w.locked ?? "open"}).then(() => this.loadReferences())},
                 {text:w.missing ? "등록 정리" : "제거",danger:true,run:() => { this.sheet({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:w.id}),done:() => { void this.loadRepositories(); void this.loadReferences(); }}); }});
+            if (w.here) items.push(...this.extra("checkout",[]));
             items.push({text:"새 작업 사본",run:() => this.addWorktree(this.status!.head)});
         }
         openMenu(this.root,at,items);
@@ -550,10 +568,26 @@ class GitPanel implements Panel {
         const own = this.status!.branch || "현재 커밋";
         return [{text:`${own}에 병합`,run:() => this.merge(ref,name)},{text:`${own}을(를) 이 위로 rebase`,run:() => { this.sheet({title:"Rebase",action:"Rebase",request:() => ({kind:"rebase",onto:ref})}); }}];
     }
+    private extra(target: Action["target"], commits: string[]): MenuItem[] {
+        return this.actions.filter(a => a.target === target).map(a => ({text:a.title + (commits.length > 1 ? ` (커밋 ${commits.length}개)` : ""),run:() => void this.runExtra(a,commits)}));
+    }
+    private async runExtra(a: Action, commits: string[]) {
+        const {checkout} = this;
+        if (a.effect === "write" && !await this.app.confirm({title:a.title,text:`Extension ${a.extension.id}이(가) 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"})) return;
+        if (checkout !== this.checkout) return;
+        this.say(a.title + " 실행 중…");
+        try {
+            const {text} = await this.app.request<{text: string}>("extensionGitAction",{project:this.scope.project,checkout,name:a.id,commits,requestId:crypto.randomUUID()});
+            if (checkout === this.checkout) this.say(a.title,"info",text);
+        } catch (error) { this.fail(error); }
+        await this.poll();
+    }
     private commitMenu(row: GraphRow, at: HTMLElement) {
         if (!this.status) return;
+        // The menu of one of two compared commits is about both, in the order they were selected.
+        const chosen = this.graph.chosen, commits = chosen.includes(row.sha) ? chosen : [row.sha];
         openMenu(this.root,at,[{text:"여기서 새 브랜치",run:() => this.createBranch(row.sha)},{text:"새 작업 사본에서 열기",run:() => this.addWorktree(row.sha)},...(row.sha === this.status.head ? [] : this.integrate(row.sha,short(row.sha))),
-            {text:"커밋 ID 복사",run:() => void navigator.clipboard.writeText(row.sha).catch(() => this.say(row.sha))}]);
+            {text:"커밋 ID 복사",run:() => void navigator.clipboard.writeText(row.sha).catch(() => this.say(row.sha))},...this.extra("commit",commits)]);
     }
     private branchMenu(at: HTMLElement) {
         const branches = this.refs?.branches.filter(b => !b.current).slice(0,12) ?? [];
@@ -648,7 +682,7 @@ class GitPanel implements Panel {
         } catch (error) { if (mine === this.generation) this.fail(error); }
     }
 
-    dirty() { return this.conflict.dirty || [...this.drafts.values()].some(text => text.trim()); }
+    dirty() { return this.conflict.dirty || this.edits.size > 0 || [...this.drafts.values()].some(text => text.trim()); }
     dispose() {
         this.setVisible(false);
         this.generation++;

@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { z } from "zod";
 import { ProjectError } from "../../project/domain/registry.js";
+import { outsideUsers } from "../../repository/adapters/users.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, references, reflog, search } from "../adapters/history.js";
 import type { Context, Surroundings } from "../adapters/plan.js";
-import { locksFor, outcomeOf, planFor } from "../adapters/plans.js";
+import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { openRepository, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
 import { worktrees } from "../adapters/worktrees.js";
@@ -21,7 +22,7 @@ type In<K extends keyof typeof schemas> = z.infer<typeof schemas[K]>;
 interface Place { project: string; checkout?: string }
 const pointLimit = 1000;
 
-export const createGitFeature: FeatureFactory = context => {
+export const gitFeature = (outside = outsideUsers): FeatureFactory => context => {
     const {projects,sessions,events,operations} = context;
     const serial = createQueue();
     const reading = new Map<string,Promise<Snapshot>>();
@@ -61,6 +62,7 @@ export const createGitFeature: FeatureFactory = context => {
                 return list;
             },
             sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
+            outside,
             connect(path) {
                 try {
                     projects.connect(project,path);
@@ -125,7 +127,7 @@ export const createGitFeature: FeatureFactory = context => {
         const {project,requestId,request,seen} = input, {id,repo} = await locate(input);
         // Only a hash is stored: messages and file contents do not belong into the record of requests.
         const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
-        return operations.run(requestId,meaning,() => serial(locksFor(repo,request),async () => {
+        return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
             const {preview,run} = await planFor(await prepare(input,repo,id),request);
             const differs = differences(preview.ids,seen);
             if (differs.length) throw new ServerError("changed","확인한 뒤 저장소가 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.",{differs,now:preview});
@@ -190,3 +192,4 @@ export const createGitFeature: FeatureFactory = context => {
         },
     };
 };
+export const createGitFeature = gitFeature();

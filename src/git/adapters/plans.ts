@@ -1,7 +1,10 @@
+import { ServerError } from "../../server/adapters/errors.js";
+import type { Queue } from "../application/queue.js";
 import type { Outcome, Request } from "../domain/model.js";
 import { createBranch, deleteBranch, landed, merge, proceed, rebase, renameBranch, switchBranch } from "./branches.js";
 import { commit, committed, lines, resolve, stage, stash, stashApply, unstage } from "./changes.js";
 import { stashList } from "./history.js";
+import { withRepositoryLock } from "./lock.js";
 import type { Context, Plan } from "./plan.js";
 import { fetch, push, pushed } from "./remotes.js";
 import { snapshot, type Repository } from "./repository.js";
@@ -29,11 +32,15 @@ export async function planFor(context: Context, request: Request): Promise<Plan>
         case "stash-apply": case "stash-drop": return stashApply(context,request,await stashList(context.repo));
     }
 }
-/** Work on one index waits for its checkout, work on branches for the whole repository. Talking to a
- *  remote only moves remote branches, which Git locks itself, so it does not hold up commits. */
-export function locksFor(repo: Repository, {kind}: Request) {
-    if (["stage","unstage","stage-lines","unstage-lines","resolve"].includes(kind)) return [repo.gitDir];
-    return kind === "fetch" || kind === "push" ? [repo.commonDir + "\0remote"] : [repo.commonDir,repo.gitDir];
+/** Work on one index waits for its checkout. Work on branches, worktrees and fetched refs waits for the whole
+ *  repository, also in other CCC processes. A push changes the remote, so it only waits for other pushes. */
+export async function inTurn<T>(serial: Queue, repo: Repository, {kind}: Request, work: () => Promise<T>): Promise<T> {
+    const index = () => serial(repo.gitDir + "\0index",work); // in the main working copy both folders are the same
+    if (["stage","unstage","stage-lines","unstage-lines","resolve"].includes(kind)) return index();
+    if (kind === "push") return serial(repo.commonDir + "\0push",work);
+    // The index is only taken once the repository is free, so staging goes on during a long fetch or fork.
+    return serial(repo.commonDir,() => withRepositoryLock(repo.commonDir,kind === "fetch" ? work : index,
+        () => new ServerError("busy","다른 작업이 이 저장소를 바꾸는 중입니다. 끝난 뒤 다시 실행하세요."),120000));
 }
 /** Looks up what became of a request whose answer was lost. Undefined: nobody can tell. Never writes. */
 export async function outcomeOf(repo: Repository, request: Request, seen: Record<string,string>): Promise<{result: Outcome} | "not-done" | undefined> {

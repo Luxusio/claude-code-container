@@ -38,6 +38,7 @@ export class GraphView {
     private lanes = 1;
     selected: string | undefined;
     private other: string | undefined;
+    get chosen() { return [this.selected,this.other].filter(sha => sha !== undefined); }
     changes = 0;
     scope: "all" | "head" = "all";
     constructor(private readonly host: GraphHost) {

@@ -83,7 +83,7 @@ const steps = {
         await row("login.ts").first().click();
         await page.locator(".g-code .plus",{hasText:"추가 A"}).locator(".gutter").click();
         await shot("wide-diff");
-        await text("선택한 1줄 올리기").click();
+        await text("선택한 1줄 스테이징").click();
         await until(() => git("diff","--cached").includes("+추가 A"),"staged line");
         assert(!git("diff","--cached").includes("추가 B") && !git("diff","--cached").includes("메인 5"));
         await page.locator(".g-commit textarea").fill("한 줄만 커밋");
@@ -153,8 +153,23 @@ const steps = {
         writeFileSync(join(copy,"unsaved"),"keep");
         const tree = async () => { const r = page.locator(".g-refs .g-row",{hasText:"app--work-tree"}); await r.hover(); await r.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"제거"}).click(); };
         await tree(); await sheet().getByText("커밋하지 않은 변경 1개").waitFor(); assert(await sheet().getByRole("button",{name:"제거"}).isDisabled()); await shot("worktree-refused"); await sheet().getByRole("button",{name:"닫기"}).click();
+        // The repositories panel opens the Git panel for one folder.
+        const connected = (await api("projectList",{})).projects[0].checkouts, other = connected.find(c => c.path === copy).id, own = connected.find(c => c.path === root).id;
+        await page.evaluate(s => window.panel.setScope(s),{project,checkout:other}); await page.locator(".g-bar .g-branch",{hasText:"work/tree"}).waitFor(); await row("unsaved").waitFor();
+        assert.equal(await page.locator(".g-bar select").inputValue(),other); await page.evaluate(s => window.panel.setScope(s),{project,checkout:own}); await page.locator(".g-bar .g-branch",{hasText:"topic"}).waitFor();
+        await page.locator(".g-refs .g-row",{hasText:"app--work-tree"}).waitFor();
         rmSync(join(copy,"unsaved")); await tree(); await sheet().getByRole("button",{name:"제거"}).click(); await until(() => !existsSync(copy),"removed");
         console.log("  worktree created and connected, removal refused with a new file, then removed");
+
+        // A command of an extension, for two commits that were selected in the graph.
+        const tools = folder("tools"); writeFileSync(join(tools,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.git",name:"Git tools",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["gitActions"],permissions:[]}));
+        writeFileSync(join(tools,"main.mjs"),`export function activate(c) { c.register("gitActions",{id:"list",title:"커밋 검사",target:"commit",effect:"write",run:async t => ({text:"검사:" + t.commits.join(",") + ":" + t.path})}); }`);
+        await api("extensionConnect",{path:tools}); const offered = JSON.stringify(await api("extensionList",{})), revision = /"revision":"([^"]+)"/.exec(offered)?.[1]; assert(revision,offered);
+        await api("extensionApprove",{extension:"test.git",revision,permissions:[]}); await until(async () => (await api("extensionContributed",{kinds:["gitActions"]})).contributions.gitActions.length,"extension command");
+        const [upper,lower] = [page.locator(".g-graph .g-row",{hasText:"늦은 커밋"}),page.locator(".g-graph .g-row",{hasText:"나머지"})]; await delay(500); await upper.click(); await lower.click({modifiers:["ControlOrMeta"]});
+        await page.getByText(/^비교 /).waitFor(); await lower.click({button:"right"}); await page.getByRole("menuitem",{name:"커밋 검사 (커밋 2개)"}).click();
+        await page.locator(".g-notice pre",{hasText:"검사:" + git("rev-parse","HEAD") + "," + git("log","-1","--format=%H","--grep=나머지","main")}).waitFor();
+        console.log("  two commits compared and handed to a real extension command");
 
         // Keyboard only, in a narrow side panel.
         put("late.txt","y\n"); await open({project},380,760);

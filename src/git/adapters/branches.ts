@@ -21,11 +21,11 @@ async function switchTo(repo: Repository, ref: string): Promise<Outcome> {
     return {state:"done",head:await headOf(repo),branch:short(ref)};
 }
 export async function switchBranch({repo,now,around}: Context, {branch}: Of<"switch">): Promise<Plan> {
-    const [target,sessions,list] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo)]);
+    const [target,sessions,list,outside] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.outside(repo.cwd)]);
     const other = usedBy(list,branch);
     return plan({head:now.head,branch:now.branch,target:target ?? "gone",sessions:sessionIds(sessions)},{branch:now.branch,target:short(branch),targetSha:target,
         files:target && now.head ? (await compare(repo,now.head,target)).files : []},() => switchTo(repo,branch),
-    {warnings:[...sessionWarning(sessions),...carried(now)],...(unfinished(now) ?? (!branch.startsWith("refs/heads/") ? blocked("invalid","로컬 브랜치를 선택하세요.")
+    {warnings:[...sessionWarning(sessions),...(outside ? ["실행 중인 컨테이너나 ccc 세션이 이 폴더를 사용합니다."] : []),...carried(now)],...(unfinished(now) ?? (!branch.startsWith("refs/heads/") ? blocked("invalid","로컬 브랜치를 선택하세요.")
         : other && !other.here ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + other.path) : other ? blocked("same","이미 이 브랜치에서 작업 중입니다.") : {}))});
 }
 export async function createBranch({repo,now,around}: Context, request: Of<"branch-create">): Promise<Plan> {

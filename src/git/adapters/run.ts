@@ -78,8 +78,9 @@ export function write(cwd: string, args: string[], options: WriteOptions = {}): 
     const release = () => { closeSync(output); if (!unnamed) rmSync(file,{force:true}); };
     return new Promise((ok,fail) => {
         const stdio: StdioOptions = ["pipe",output,output];
+        // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
-        const child = spawn("git",["--no-pager",...config.flatMap(c => ["-c",c]),...args],{cwd,shell:false,windowsHide:true,detached:unnamed,stdio,env:environment(env)});
+        const child = spawn("git",["--no-pager","-c","gc.worktreePruneExpire=never",...config.flatMap(c => ["-c",c]),...args],{cwd,shell:false,windowsHide:true,detached:unnamed,stdio,env:environment(env)});
         let timedOut = false;
         const end = () => { timedOut = true; kill(child.pid,"SIGTERM"); setTimeout(() => kill(child.pid,"SIGKILL"),3000).unref(); };
         const timer = setTimeout(end,timeout), watch = setInterval(() => { if (fstatSync(output).size > diskLimit) end(); },2000);
