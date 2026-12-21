@@ -192,5 +192,9 @@ sandbox(async t => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.setViewportSize({width:1360,height:860});
     await t.until(async () => await l(".dv-groupview").count() === 3,"wide arrangement returns");
+    // Rules of the page frame stay in the frame: a drawing of a panel keeps its own size.
+    await page.evaluate(() => { location.hash = "#v/graph"; });
+    await l(".page[data-page=graph] svg").waitFor();
+    assert((await l(".page[data-page=graph] svg").boundingBox()).width > 100);
     console.log("PASS quota, settings, narrow and wide");
 });
