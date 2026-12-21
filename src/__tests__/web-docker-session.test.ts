@@ -77,7 +77,7 @@ it("leaves nothing in the lists when an agent finds no room, however often it is
         const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => host,host:async () => host,container:() => ({containerId:"a".repeat(64),cwd:"/project/app"}) as PreparedDocker,
             accounts:() => ({assign:async () => ({account:"a",label:"",env:{},started:vi.fn(),failed})}) as never});
         const start = () => sessions.start({project,environment:"docker",runtime:"codex",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
-        const job = agents.registry.spawn(undefined,"claude","work");
+        const job = await agents.registry.adopt(undefined,{provider:"claude",task:"work"});
         finish(true,"done");
         const before = await sessions.list(project);
         // More often than the registry has places. It would forget finished work to make room.
