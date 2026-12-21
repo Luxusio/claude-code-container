@@ -1,3 +1,4 @@
+import type { Registry } from "../../agent/application/registry.js";
 import type { Contributions, Contributed } from "@ccc/extension-sdk";
 
 /** What features offer each other. The named feature sets its own field while it is created. */
@@ -8,6 +9,13 @@ export interface Services {
     git?: GitService;
     inbox?: InboxService;
     automations?: AutomationService;
+    delegation?: DelegationService;
+}
+
+/** src/agent. Set by the server, which hosts the coordinators. */
+export interface DelegationService {
+    /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
+    registry(project: string): Registry | undefined;
 }
 
 /** src/extension */

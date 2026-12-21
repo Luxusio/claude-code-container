@@ -1,46 +1,62 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { z } from "zod";
-import type { Provider, SavedSession } from "../domain/session.js";
-import type { Finish } from "../ports/host.js";
+import { AgentError, type Provider, type SavedSession } from "../domain/session.js";
+import type { SavedMessage } from "../domain/message.js";
+import type { AgentFact, Finish, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { agentTools, send } from "./rpc.js";
 
 const secret = () => randomBytes(32).toString("hex");
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
-export type Launch = (key: string, provider: Provider, prompt: string, finish: Finish, id: string, parent?: string) => () => void;
+export type Launch = (key: string, provider: Provider, prompt: string, finish: Finish, id: string, parent?: string, environment?: string) => () => void;
 
+const provider = z.enum(["claude","codex","antigravity"]);
+const permission = z.object({enabled:z.boolean(),depth:z.int().min(0).max(3),children:z.int().min(0).max(8),runtimes:z.array(provider).max(3),environments:z.array(z.string().max(64)).max(16)});
+export const createPermission = permission.strict();
+const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),id:z.string().regex(/^[\w.-]{1,128}$/),type:z.string().max(200).transform(t => t.slice(0,60))});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
     port:z.int().min(1).max(65535),
     keys:z.array(z.object({hash:z.string().regex(/^[a-f0-9]{64}$/),id:z.uuid()})),
-    sessions:z.array(z.object({id:z.uuid(),parent:z.uuid().optional(),provider:z.enum(["claude","codex","antigravity"]),
+    sessions:z.array(z.object({id:z.uuid(),parent:z.uuid().optional(),provider,
         phase:z.enum(["open","running","completed","failed","cancelling","cancelled","unknown"]),retrieved:z.int(),peers:z.array(z.uuid()),
-        job:z.boolean().optional(),lost:z.int().optional()})).max(256),
+        job:z.boolean().optional(),lost:z.int().optional(),unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
+        request:z.object({id:z.string(),meaning:z.string()}).optional()})).max(256),
+    /** States without texts. Missing in the state of earlier versions. */
+    messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable"]),
+        reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),
     /** Terminals the user opened with `ccc agent open`. null: an older client that did not say. */
     external:z.record(z.uuid(),clientProcess.nullable()),
 });
-/** Key hashes and relations. Never a usable key, a message, a task or a result. */
+/** Key hashes, relations and message states. Never a usable key, a message text, a task or a result. */
 export type SavedCoordinator = z.infer<typeof savedState>;
 export const parseCoordinator = (value: unknown): SavedCoordinator => savedState.parse(value);
 export interface Continuity {
     saved?: SavedCoordinator;
     save(state: SavedCoordinator): void;
+    /** Texts of messages that still wait. `keep` replaces them all and throws if it could not. */
+    texts?: {read(): {id: string; text: string}[]; keep(texts: {id: string; text: string}[]): void};
     resume(id: string, provider: Provider, finish: Finish): () => void;
 }
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity) {
+/** What the server around a coordinator offers. */
+export interface Surroundings { terminal?(request: TerminalRequest): Promise<string>; fact?(fact: AgentFact): void }
+
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, around: Surroundings = {}) {
     const admin = secret();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
     let previous = "";
     let detached = false;
+    let ready = false;
     function save() {
+        if (!ready) return;
         const address = server.address();
         if (!continuity || detached || !address || typeof address === "string") return;
         const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
-            sessions:registry.saved() as SavedSession[], external:Object.fromEntries(external)};
+            sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external)};
         const text = JSON.stringify(state);
         if (text === previous) return;
         previous = text;
@@ -60,14 +76,21 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         id: randomUUID,
         now: Date.now,
         notify: id => signals.get(id)?.(),
-        launch(id, provider, task, finish, parent) {
+        changed: save,
+        keep: texts => { if (!detached) continuity?.texts?.keep(texts); },
+        ...around,
+        launch(id, provider, task, finish, parent, environment) {
             const key = grant(id);
             try {
-                return launch(key, provider, task, settle(id, finish), id, parent);
+                return launch(key, provider, task, settle(id, finish), id, parent, environment);
             } catch (error) { revoke(id); throw error; }
         },
         ...(continuity ? {resume: (id: string, provider: Provider, finish: Finish) => continuity.resume(id, provider, settle(id, finish))} : {}),
-    }, continuity?.saved?.sessions);
+    }, continuity?.saved?.sessions, {records:continuity?.saved?.messages ?? [], texts:continuity?.saved ? continuity.texts?.read() ?? [] : []});
+    ready = true;
+    // Texts do not outlive their time, even if nobody asks.
+    const housekeeping = setInterval(registry.expire, 600000);
+    housekeeping.unref();
     function close(id: string) {
         registry.close(id);
         revoke(id);
@@ -83,9 +106,10 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             return;
         }
         const reply = (data: unknown) => {
+            // Stored first: an answer must not claim what the next server would not know.
+            save();
             res.writeHead(200, {"Content-Type": "application/json", "Cache-Control": "no-store"});
             res.end(JSON.stringify(data));
-            save();
         };
         try {
             let body = "";
@@ -96,10 +120,19 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             const data = JSON.parse(body);
             if (caller && req.url === "/mcp") {
-                await agentTools(registry, caller, req, res, data);
+                await agentTools(registry, caller, req, res, data, save);
                 return save();
             }
-            if (caller && req.url === "/inbox") return reply(registry.inbox(caller));
+            if (caller && req.url === "/inbox") return reply(registry.inbox(caller, data?.confirm === true));
+            if (caller && req.url === "/received") {
+                registry.received(caller, z.array(z.string()).max(64).parse(data.ids));
+                return reply({});
+            }
+            if (caller && req.url === "/subagent") {
+                const {event, id, type} = subagentEvent.parse(data);
+                registry.subagent(caller, id, type, event === "SubagentStart" ? "running" : "ended");
+                return reply({});
+            }
             if (caller && req.url === "/notify") {
                 if (signals.has(caller)) throw new Error("Already subscribed");
                 res.writeHead(200, {"Content-Type": "text/event-stream"});
@@ -123,7 +156,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (!caller) {
                 switch (req.url) {
                     case "/open": {
-                        const id = registry.open(data.provider);
+                        const id = registry.open(data.provider, undefined, "docker");
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         return reply({id, key: grant(id)});
                     }
@@ -148,19 +181,20 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 }
             }
             res.writeHead(403).end();
-        } catch {
+        } catch (error) {
             if (!res.headersSent) res.writeHead(400);
-            res.end("Invalid or unavailable operation");
+            res.end(error instanceof AgentError ? error.message : "Invalid or unavailable operation");
         }
     });
     function end() {
+        clearInterval(housekeeping);
         server.close();
         server.closeAllConnections();
     }
     return {server, admin, registry, external: () => Array.from(external), close, save,
         /** Identity for a terminal that this server starts itself. */
-        open(provider: Provider, parent?: string) {
-            const id = registry.open(provider, parent);
+        open(provider: Provider, parent?: string, environment?: string, request?: string) {
+            const id = registry.open(provider, parent, environment, request);
             const key = grant(id);
             save();
             return {id, key};

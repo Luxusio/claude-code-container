@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
-import { nativeArguments } from "../../agent/adapters/native.js";
+import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
@@ -26,6 +26,8 @@ export interface StartSession {
     cols: number;
     rows: number;
     requestId: string;
+    /** First words for an agent. The process receives them as one argument. */
+    prompt?: Prompt;
 }
 export interface HostedProject { coordinator: Coordinator; port: number; watch(id: string): void }
 export interface SessionPorts {
@@ -47,19 +49,19 @@ export function profileId(value = process.env.CCC_PROFILE || "default") {
 }
 
 /** Turns the choice of environment and runtime into one command. Decides nothing about accounts. */
-export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; entry: string}): Command {
-    const {environment,provider,cwd,profile,port,key,task,entry} = request;
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: Prompt; entry: string}): Command {
+    const {environment,provider,cwd,profile,port,key,task,prompt,entry} = request;
     const env = terminalEnvironment(cwd);
-    const mode = task === undefined ? "pty" as const : "pipe" as const;
+    const mode = task === undefined && prompt?.mode !== "job" ? "pty" as const : "pipe" as const;
     if (environment === "local") {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
-        const [name,...args] = nativeArguments(provider,url,task);
+        const [name,...args] = nativeArguments(provider,url,task,prompt);
         return {file:executable(name,env),args,cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
     if (profile === "default") delete env.CCC_PROFILE; else env.CCC_PROFILE = profile;
-    const command = containerAgent(entry,provider,port,key,task);
+    const command = containerAgent(entry,provider,port,key,task,prompt);
     return {...command,cwd,mode,env:{...env,...command.env}};
 }
 
@@ -96,6 +98,11 @@ export function createSessions(ports: SessionPorts) {
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+        const {prompt} = request;
+        if (prompt && (!isProvider(request.runtime) || request.runtime === "antigravity" && prompt.mode === "terminal"))
+            throw new ServerError("unsupported","This runtime cannot be opened with a first message.");
+        if (prompt && (!prompt.text.trim() || prompt.text.startsWith("-") || prompt.text.length > 32768 || prompt.text.includes("\0")))
+            throw new ServerError("invalid","The first message is empty, too long or looks like an option.");
         const profile = profileId(request.profile);
         const {environment,runtime,parent,client,requestId} = request;
         if (parent && !(await list(project.id)).sessions.some(s => s.id === parent)) throw new ServerError("invalid","The parent session is not in this project.");
@@ -113,9 +120,9 @@ export function createSessions(ports: SessionPorts) {
         }
         const host = ports.hosted(project.id);
         if (!host) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
-        const {id,key} = host.coordinator.open(runtime,parent);
+        const {id,key} = host.coordinator.open(runtime,parent,environment,requestId);
         try {
-            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry}));
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,prompt,entry:ports.entry}));
             host.watch(id);
             return session;
         } catch (error) {

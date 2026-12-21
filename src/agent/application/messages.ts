@@ -1,0 +1,112 @@
+import type { AgentHost } from "../ports/host.js";
+import { AgentError } from "../domain/session.js";
+import { fingerprint, lifetime, maximumRecords, maximumStored, maximumText, maximumWaiting, validId, type Message, type MessageState, type SavedMessage, type Undeliverable } from "../domain/message.js";
+
+export interface SavedMessages { records: SavedMessage[]; texts: {id: string; text: string}[] }
+
+/** Every message of one project: what was sent, and how far it verifiably got. */
+export function createMessages(host: AgentHost, saved: SavedMessages, received: (to: string, count: number) => void, lost: (to: string) => void) {
+    const records: Message[] = saved.records.map(m => ({...m}));
+    /** Called before a message is first handed over, so its sender can record that. */
+    const picked = new Map<string, () => void>();
+    const waiting = (to?: string) => records.filter(m => m.state === "queued" && (!to || m.to === to));
+    const keep = () => host.keep?.(waiting().map(m => ({id:m.id,text:m.text!})));
+
+    function settle(list: Message[], state: MessageState, reason?: Undeliverable) {
+        if (!list.length) return;
+        const queued = list.some(m => m.state === "queued");
+        for (const m of list) {
+            m.state = state;
+            m.changed = host.now();
+            if (reason) m.reason = reason; else delete m.reason;
+            picked.delete(m.id);
+        }
+        // The new state is stored first. A text without a waiting message is dropped by the next server.
+        host.changed?.();
+        if (queued) try { keep(); } catch { /* Same as above: the state already says that it does not wait. */ }
+        for (const {id,from,to} of list) host.fact?.({kind:"message",id,from,to,state});
+    }
+    function expire() { settle(waiting().filter(m => host.now() - m.at > lifetime),"undeliverable","expired"); }
+    /** The message known under this ID. Refuses a different one. */
+    function known(id: string, from: string, to: string, text: string) {
+        const found = records.find(m => m.id === id);
+        if (found && (found.from !== from || found.to !== to || found.meaning !== fingerprint(id,text)))
+            throw new AgentError("conflict","This message ID was already used for a different message. Use a new ID.");
+        return found;
+    }
+
+    for (const {id,text} of saved.texts) {
+        const m = records.find(r => r.id === id && r.state === "queued");
+        if (m) m.text = text;
+    }
+    for (const m of waiting()) if (m.text === undefined) {
+        // It waited, but its text is gone. Say so instead of calling it delivered.
+        m.state = "undeliverable";
+        m.reason = "lost";
+        lost(m.to);
+    }
+    if (saved.texts.some(t => !waiting().some(m => m.id === t.id))) try { keep(); } catch { /* Tried again with the next change. */ }
+
+    return {
+        known,
+        post(id: string, from: string, to: string, text: string): Message {
+            if (!validId(id)) throw new AgentError("invalid","Use a message ID of up to 128 letters, digits or . _ : -");
+            if (!text.trim() || text.length > maximumText) throw new AgentError("invalid","Write 1 to " + maximumText + " characters.");
+            const earlier = known(id,from,to,text);
+            // Never handed over, and here is its text again: the same message gets another chance.
+            const again = earlier?.state === "undeliverable" && !earlier.handed && (earlier.reason === "lost" || earlier.reason === "expired");
+            if (earlier && !again) return earlier;
+            if (waiting(to).length >= maximumWaiting || waiting().reduce((sum,m) => sum + m.text!.length,text.length) > maximumStored)
+                throw new AgentError("inbox-full","Too many messages are waiting. Send again after the receiver has read some.");
+            const at = host.now();
+            const message: Message = {id,from,to,state:"queued",at,changed:at,meaning:fingerprint(id,text),text};
+            if (earlier) records.splice(records.indexOf(earlier),1);
+            records.push(message);
+            try { keep(); }
+            catch {
+                records.pop();
+                if (earlier) records.push(earlier);
+                throw new AgentError("unavailable","CCC could not store this message, so it was not sent.");
+            }
+            for (let i = 0; records.length > maximumRecords && i < records.length;) if (records[i].state === "queued") i++; else records.splice(i,1);
+            host.changed?.();
+            host.fact?.({kind:"message",id,from,to,state:"queued"});
+            return message;
+        },
+        onPicked(m: Message, notify: () => void) { if (m.state === "queued") picked.set(m.id,notify); else notify(); },
+        /** With `confirm` the messages stay queued until `received` names them. Without an answer they are handed over again, marked as repeated. */
+        take(to: string, confirm: boolean) {
+            expire();
+            const given = waiting(to).filter(m => {
+                try { picked.get(m.id)?.(); } catch { return false; }
+                picked.delete(m.id);
+                return true;
+            });
+            const messages = given.map(({id,from,text,handed}) => ({id,from,text:text!,...(handed ? {repeated:true} : {})}));
+            if (!confirm) { settle(given,"received"); if (given.length) received(to,given.length); }
+            else if (given.length) { for (const m of given) m.handed = true; host.changed?.(); }
+            return messages;
+        },
+        received(to: string, ids: string[]) {
+            const list = waiting(to).filter(m => m.handed && ids.includes(m.id));
+            if (list.length) received(to,list.length);
+            settle(list,"received");
+        },
+        /** What the receiver says about its own work. */
+        report(to: string, id: string, outcome: "processed" | "failed") {
+            const m = records.find(r => r.id === id && r.to === to);
+            if (!m) throw new AgentError("invalid","This session received no message with this ID.");
+            if (m.state === outcome) return m;
+            if (m.state !== "received" && !(m.state === "queued" && m.handed)) throw new AgentError("conflict","This message is already " + m.state + ".");
+            if (m.state === "queued") received(to,1);
+            settle([m],outcome);
+            return m;
+        },
+        give: (reason: Undeliverable, match: (m: Message) => boolean) => settle(waiting().filter(match),"undeliverable",reason),
+        expire,
+        waiting,
+        forget(session: string) { for (let i = records.length; i--;) if (records[i].to === session) records.splice(i,1); },
+        all: () => records.map(m => ({...m})),
+        saved: (): SavedMessage[] => records.map(({text: _text,...m}) => m),
+    };
+}

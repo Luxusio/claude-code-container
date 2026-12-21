@@ -2,7 +2,9 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { startInbox } from "../../agent/presentation/inbox.js";
+import { queueFile } from "../../agent/adapters/queue-file.js";
 import { coordinator } from "../../agent/adapters/server.js";
+import type { AgentFact, TerminalRequest } from "../../agent/ports/host.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
@@ -11,6 +13,7 @@ import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, publishCoordinator, publishServer, readCoordinator, runningServer, saveCoordinator,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
+import { ServerError } from "../adapters/errors.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
@@ -49,16 +52,35 @@ async function become(entry: string, folder: string) {
         const jobs = delegatedJobs(owner,project,client);
         const saved = readCoordinator(project);
         let port = 0;
-        const agents = coordinator((agentKey,provider,task,finish,session,parent) => jobs.launch(session,provider,finish,async () => {
-            // A child works where its parent works. Without a parent it uses the project defaults.
+        /** A child works where its parent works. Without a parent it uses the project defaults. */
+        async function place(parent?: string, wanted?: string) {
             const refs = parent && (await sessions.list(project)).sessions.find(s => s.id === parent)?.refs;
             const from = refs && "cwdRef" in refs ? refs : undefined;
-            const {checkout} = projects.resolve(project,from?.cwdRef);
-            const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
-                command:agentCommand({environment,provider,cwd:checkout.path,profile,port,key:agentKey,task,entry})};
+            const environment = wanted ?? from?.environment ?? "docker";
+            // An agent on this computer uses its own login, so a profile applies to containers only.
+            const profile = environment === "local" ? "default" : from?.environment === environment ? from.profile : process.env.CCC_PROFILE || "default";
+            return {...projects.resolve(project,from?.cwdRef,from?.folder),folder:from?.folder,environment,profile};
+        }
+        const agents = coordinator((agentKey,provider,task,finish,session,parent,wanted) => jobs.launch(session,provider,finish,async () => {
+            const {checkout,cwd,folder,environment,profile} = await place(parent,wanted);
+            return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id],cwdRef:checkout.id,...(folder ? {folder} : {}),environment,profile,runtime:provider,...(parent ? {parent} : {})},
+                command:agentCommand({environment,provider,cwd,profile,port,key:agentKey,task,entry})};
+        },pid => {
+            if (pid === undefined) return;
+            events.publish({type:"session.started",project,session,data:{runtime:provider}});
+            observe(project,session,provider);
         }),undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
-            resume:(session,provider,finish) => jobs.resume(session,provider,finish)});
+            resume:(session,provider,finish) => jobs.resume(session,provider,finish),texts:queueFile(project,report)},{
+            async terminal({parent,provider,environment:wanted,task,requestId}: TerminalRequest) {
+                const {checkout,folder,environment,profile} = await place(parent,wanted);
+                if (environment !== "local" && environment !== "docker") throw new ServerError("unsupported","Agents run on this computer or in Docker.");
+                return (await sessions.start({project,checkout:checkout.id,...(folder ? {folder} : {}),environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,
+                    prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
+            },
+            fact(fact: AgentFact) {
+                if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
+                else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
+            }});
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
         if (saved) await listen(saved.port).catch(async () => {
@@ -117,6 +139,7 @@ async function become(entry: string, folder: string) {
     const dashboard = await startInbox(undefined,undefined,first.checkout.path);
     const page = new URL(dashboard.url);
     const context: FeatureContext = {projects,owner,sessions,events,operations:nativeOperations(),services:{},origin:() => page.origin,report};
+    context.services.delegation = {registry:project => hosts.get(project)?.coordinator.registry};
     const features = factories.map(create => create(context));
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
     /** Requests this server adds. Everything else stays with the existing page handler. */
