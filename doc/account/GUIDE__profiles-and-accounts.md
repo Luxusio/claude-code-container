@@ -90,7 +90,10 @@ server if CCC ended in between. `ccc codex logout` also puts it back first, so C
 the real login. If the profile has a sign-in to another account at that time, CCC keeps the
 held login where it is, and `logout` ends only the other one. The held login is used again once
 that sign-in is gone. Connecting the other sign-in deletes it. The previews say all of this.
-A newer sign-in to the same account replaces the held file. To return to an earlier CCC version, disconnect first.
+A newer sign-in to the same account replaces the held file, also at `logout`: CCC drops the
+older login first, so the account is signed out. An API key in the profile replaces nothing.
+While CCC renews the held login, connecting, disconnecting and `logout` are refused for that
+moment. To return to an earlier CCC version, disconnect first.
 
 The CLI that renews runs in its own session. The end of a terminal, of CCC or of the
 server does not stop it, and nobody starts a second one meanwhile. Callers wait up to
