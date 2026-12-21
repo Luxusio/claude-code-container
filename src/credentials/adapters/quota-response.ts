@@ -3,18 +3,18 @@ import type { Provider, QuotaWindow } from "../domain/quota.js";
 // Project only known numeric fields. Never render upstream error text, identifiers or email.
 export function windowsFrom(provider: Provider, data: unknown): QuotaWindow[] {
     const result: QuotaWindow[] = [];
-    const add = (label: string, percent: unknown, reset: unknown, used = true) => {
+    const add = (label: string, percent: unknown, reset: unknown, used = true, models?: string) => {
         if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return;
         const ms = typeof reset === "string" ? Date.parse(reset) : typeof reset === "number" ? reset * 1000 : NaN;
         result.push({ label, remaining: Math.floor((used ? 100 - percent : percent) * 10) / 10,
-            reset: Number.isFinite(new Date(ms).valueOf()) ? ms : undefined });
+            reset: Number.isFinite(new Date(ms).valueOf()) ? ms : undefined, ...(models ? { models } : {}) });
     };
     if (!data || typeof data !== "object") return [];
     const raw = data as Record<string, unknown>;
     if (provider === "claude") {
-        for (const [field, label] of [["five_hour","5시간"],["seven_day","주간"],["seven_day_opus","Opus 주간"],["seven_day_sonnet","Sonnet 주간"]]) {
+        for (const [field, label, models] of [["five_hour","5시간"],["seven_day","주간"],["seven_day_opus","Opus 주간","Opus"],["seven_day_sonnet","Sonnet 주간","Sonnet"]]) {
             const value = raw[field] as Record<string, unknown> | undefined;
-            add(label, value?.utilization, value?.resets_at);
+            add(label, value?.utilization, value?.resets_at, true, models);
         }
     } else if (provider === "codex") {
         const limits = raw.rate_limit as Record<string, Record<string, unknown>> | undefined;
@@ -29,7 +29,10 @@ export function windowsFrom(provider: Provider, data: unknown): QuotaWindow[] {
             const [models, window, percent, reset] = line.split("\t");
             if (!["Gemini Models","Claude and GPT models"].includes(models) || !/^\d+(\.\d+)?%$/.test(percent)) continue;
             const period = window === "Weekly Limit Remaining" ? "주간" : window === "Five Hour Limit Remaining" ? "5시간" : undefined;
-            if (period) add((models === "Gemini Models" ? "Gemini " : "Claude · GPT ") + period, Number(percent.slice(0,-1)), reset, false);
+            if (period) {
+                const group = models === "Gemini Models" ? "Gemini" : "Claude · GPT";
+                add(group + " " + period, Number(percent.slice(0,-1)), reset, false, group);
+            }
         }
     }
     return result;

@@ -1,4 +1,4 @@
-import { stageMacLogin } from "../../credentials/adapters/mac-login.js";
+import { stageLogin } from "../../credentials/adapters/mac-login.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { terminalEnvironment } from "../../tooling/domain/terminal-environment.js";
@@ -234,10 +234,10 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
                 observedTimezone: hostTimezone ? undefined : Intl.DateTimeFormat().resolvedOptions().timeZone,
             };
         },
-        prepareCommand(intent) {
+        async prepareCommand(intent) {
             // The use case owns this artifact's lifetime, including nested cleanup.
             const runner = bindNativeRuntimeInvocation(getRuntimeInvocation());
-            const login = intent.macLogin && stageMacLogin(intent.macLogin.tool, intent.macLogin.identity, intent.target, runner);
+            const login = intent.macLogin && await stageLogin(intent.macLogin, intent.target, runner);
             try {
                 const environment = intent.routed ? accountEnvironment(intent.environment) : intent.environment;
                 if (login) environment.push(...login.environment);
