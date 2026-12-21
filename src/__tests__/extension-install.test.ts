@@ -62,9 +62,13 @@ it("installs from a Git server without running anything of the repository, updat
     vi.stubEnv("GIT_CONFIG_GLOBAL",join(home,"gitconfig"));
     await s.call("extensionReload",{extension:"test.one"});
     expect(await who(s)).toBe("git 2");
+    const commits = git("rev-list","HEAD").trim().split("\n");
+    expect(await s.find("test.one")).toMatchObject({source:{commit:commits[0]}});
     const old = (await s.find("test.one")).versions.find(v => v.version === "1.0.0")!;
     await s.call("extensionRestore",{extension:"test.one",revision:old.revision});
     expect(await who(s)).toBe("git 1");
+    // The commit that runs, not the one that was read last.
+    expect(await s.find("test.one")).toMatchObject({source:{url,ref:"v1",commit:commits[1]}});
 
     vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null");
     symlinkSync("/etc/hosts",join(work,"link"));

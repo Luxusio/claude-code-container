@@ -62,7 +62,7 @@ export interface RepositoryProvider {
     findMergeRequest?(settings: Readonly<Record<string, unknown>>, repository: string, source: string, signal: AbortSignal): Promise<MergeRequest | undefined>;
     createMergeRequest?(settings: Readonly<Record<string, unknown>>, request: {repository: string; source: string; target: string; title: string; body: string}, signal: AbortSignal): Promise<MergeRequest>;
 }
-export interface SessionListener { id: string; events: string[]; handle(event: {type: string; project?: string; session?: string; data?: object}): void | Promise<void> }
+export interface SessionListener { id: string; events: string[]; handle(event: {type: string; project?: string; session?: string; data?: object}, signal: AbortSignal): void | Promise<void> }
 
 /** Reads something for a page or widget of the same extension. Must not change anything. */
 export interface ExtensionQuery { id: string; title?: string; run(parameters: unknown, context: {project?: string; signal: AbortSignal}): Promise<unknown> }
@@ -78,12 +78,12 @@ export interface GitAction {
 /** What a session starts. Literal arguments, never a shell string. */
 export interface SessionCommand { argv: string[]; env?: Record<string, string> }
 export interface SessionPlace { project: string; checkout: string; path: string }
-export interface SessionRuntime { id: string; title: string; command(place: SessionPlace): Promise<SessionCommand> }
+export interface SessionRuntime { id: string; title: string; command(place: SessionPlace, signal: AbortSignal): Promise<SessionCommand> }
 /** Wraps a command, so that it runs elsewhere through a program of this computer such as `ssh -t` or `podman exec -it`. */
 export interface SessionEnvironment {
     id: string;
     title: string;
-    command(place: SessionPlace, inner: SessionCommand): Promise<SessionCommand & {/** Ends what the direct child leaves behind. */ cleanup?: string[]}>;
+    command(place: SessionPlace, inner: SessionCommand, signal: AbortSignal): Promise<SessionCommand & {/** Ends what the direct child leaves behind. */ cleanup?: string[]}>;
 }
 
 export interface Contributions {

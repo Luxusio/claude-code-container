@@ -2,6 +2,8 @@ import type { Socket } from "node:net";
 import { z } from "zod";
 import { kinds, type Described, type Kind } from "../domain/index.js";
 
+/** Limits of single values. The process of the extension checks them first, so that a mistake does not end it. */
+export const nameLimit = 100, eventIdLimit = 300;
 /** One JSON value per line over a private pipe. Both sides may be of different age, so unknown lines end the connection. */
 export const lineLimit = 1024 * 1024;
 export type ToExtension =
@@ -37,7 +39,7 @@ const data: Record<Kind,z.ZodType<Record<string,unknown>>> = {
 };
 const described = z.array(z.strictObject({kind:z.enum(kinds),id:name,data:z.record(z.string(),z.unknown()),methods:z.array(z.string().max(40)).max(10)})).max(200);
 const n = z.int().nonnegative();
-const failure = z.object({code:z.string().max(60).optional(),message:z.string()});
+const failure = z.object({code:z.string().max(60).transform(code => code || undefined).optional(),message:z.string()});
 export const fromExtension = z.discriminatedUnion("t",[
     z.strictObject({t:z.literal("ready"),contributions:z.unknown()}),
     z.strictObject({t:z.literal("contributions"),contributions:z.unknown()}),
@@ -45,8 +47,8 @@ export const fromExtension = z.discriminatedUnion("t",[
     z.strictObject({t:z.literal("fatal"),message:z.string()}),
     z.strictObject({t:z.literal("problem"),message:z.string()}),
     z.strictObject({t:z.literal("done"),n,ok:z.boolean(),value:z.unknown().optional(),error:failure.optional()}),
-    z.strictObject({t:z.literal("call"),n,operation:z.string().max(100),input:z.unknown().optional()}),
-    z.strictObject({t:z.literal("emit"),n,event:z.strictObject({id:z.string().min(1).max(300),data:z.unknown().optional()})}),
+    z.strictObject({t:z.literal("call"),n,operation:z.string().max(nameLimit),input:z.unknown().optional()}),
+    z.strictObject({t:z.literal("emit"),n,event:z.strictObject({id:z.string().min(1).max(eventIdLimit),data:z.unknown().optional()})}),
     z.strictObject({t:z.literal("pong")}),
 ]);
 export type FromExtension = z.infer<typeof fromExtension>;

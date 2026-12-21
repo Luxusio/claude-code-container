@@ -52,9 +52,14 @@ export async function readFolder(path: string): Promise<{path: string; files: So
 const root = () => join(featureDirectory("extensions"),"copies");
 const folder = (extension: string, revision = "") => join(root(),extension,revision);
 
+/** Working folder of the processes. Shared by all versions, so that a copy stays as it was installed. */
+const dataFolder = (extension: string) => join(featureDirectory("extensions"),"data",extension);
+
 /** Private copies. The name is the hash of the content, checked again before each start. */
-export const copies: Copies & {directory: typeof folder; verify(extension: string, revision: string): Promise<SourceFile[]>} = {
+export const copies: Copies & {directory: typeof folder; verify(extension: string, revision: string): Promise<SourceFile[]>; data: typeof dataFolder; prepareData(extension: string): Promise<void>} = {
     directory:folder,
+    data:dataFolder,
+    async prepareData(extension) { await mkdir(dataFolder(extension),{recursive:true,mode:0o700}); },
     async save(extension,files) {
         const revision = revisionOf(files), target = folder(extension,revision);
         try { await copies.verify(extension,revision); return revision; } catch { /* absent or damaged: write it again */ }
@@ -75,10 +80,13 @@ export const copies: Copies & {directory: typeof folder; verify(extension: strin
         let files;
         try { files = await readTree(folder(extension,revision),() => false); } catch { /* reported below */ }
         if (!files || revisionOf(files) !== revision)
-            throw new ExtensionError("integrity","저장된 사본이 설치할 때와 다릅니다. 실행하지 않았습니다. 다른 버전으로 되돌리거나 다시 불러오세요.");
+            throw new ExtensionError("integrity","저장된 사본이 설치할 때와 다릅니다. 실행하지 않았습니다. Extension이 자기 코드 폴더에 파일을 썼을 수도 있습니다. 다른 버전으로 되돌리거나 다시 불러오세요.");
         return files;
     },
-    async remove(extension,revision) { await rm(folder(extension,revision),{recursive:true,force:true}); },
+    async remove(extension,revision) {
+        await rm(folder(extension,revision),{recursive:true,force:true});
+        if (revision === undefined) await rm(dataFolder(extension),{recursive:true,force:true});
+    },
 };
 
 /** An offline package is one JSON file: readable, without links, and every file has its own hash. */
