@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -190,6 +190,11 @@ await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
 local("checks that an owner can really open a terminal",async () => {
     expect(await ownerWorks(launcher)).toBe(true);
     expect(existsSync(join(home,".ccc"))).toBe(false);
+    mkdirSync(join(home,".ccc/server"),{recursive:true});
+    // The folder for temporary files that a server was started with may be gone. The loader of this test needs one, so only the owner sees it.
+    const lost = "data:text/javascript,process.env.TMPDIR=" + encodeURIComponent(JSON.stringify(join(home,"removed")));
+    expect(await ownerWorks({command:launcher.command,args:[...launcher.args.slice(0,-1),"--import",lost,launcher.args.at(-1)!]})).toBe(true);
+    expect(readdirSync(join(home,".ccc/server"))).toEqual([]);
     expect(await ownerWorks({command:launcher.command,args:[join(home,"missing.js")]})).toBe(false);
 },20000);
 

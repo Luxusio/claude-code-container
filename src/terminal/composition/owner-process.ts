@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
@@ -137,7 +137,8 @@ async function main() {
 
 /** Opens one terminal and ends. Before an update this proves that the PTY library and its helper work. */
 async function check() {
-    const directory = mkdtempSync(join(tmpdir(),"ccc-check-"));
+    // The temporary folder that a server was started with may be gone, so its own place is used. Without a server nothing is created there.
+    const place = ownerDirectory() + "-check", directory = existsSync(dirname(place)) ? place : mkdtempSync(join(tmpdir(),"ccc-check-"));
     try {
         const host = nativeTerminalHost(() => {},directory);
         const code = await new Promise<number | undefined>(done => {
