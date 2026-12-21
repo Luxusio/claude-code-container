@@ -1,4 +1,4 @@
-import { adopt, fromDock, sameDocument, toDock, type DockState, type LayoutDocument } from "../../src/dashboard/domain/index.js";
+import { adopt, fromDock, panelsOf, sameDocument, toDock, type DockState, type LayoutDocument } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 
 /** The part of the dock this module needs. */
@@ -15,6 +15,9 @@ interface Item { id: string; revision: number; doc: LayoutDocument }
 /** Connects the dock with the saved layouts, so dragging a tab and editing the code change the same document. */
 export function connectArrangement(app: App, dock: DockPort) {
     let current: Item | undefined, timer = 0, running: Promise<void> | undefined, again = false, missed = false, gone = false;
+    /** Panels of the saved arrangement that the screen could not show, because their extension was off or not known yet. */
+    let absent = new Set<string>();
+    const away = () => panelsOf(current!.doc.root).filter(id => !dock.titles().has(id));
     async function latest(): Promise<Item> {
         const {items,selected} = await app.request<{items: Item[]; selected: string}>("dashboardList",{kind:"layout"});
         return items.find(i => i.id === selected) ?? items[0];
@@ -23,8 +26,10 @@ export function connectArrangement(app: App, dock: DockPort) {
         const known = current;
         if (gone) return;
         current = next;
-        if (known?.id === next.id && sameDocument(known.doc.root,next.doc.root)) return;
-        const {width,height} = dock.size(), state = toDock(next.doc.root,dock.titles(),width,height);
+        const titles = dock.titles();
+        if (known?.id === next.id && sameDocument(known.doc.root,next.doc.root) && ![...absent].some(id => titles.has(id))) return;
+        const {width,height} = dock.size(), state = toDock(next.doc.root,titles,width,height);
+        absent = new Set(away());
         if (state) dock.apply(state);
     }
     async function load() {
@@ -43,7 +48,8 @@ export function connectArrangement(app: App, dock: DockPort) {
                 app.say("저장된 화면 배치를 이제 불러왔습니다. 방금 바꾼 배치는 저장하지 않았습니다.");
                 return;
             }
-            const titles = dock.titles(), doc = {...base.doc,root:adopt(base.doc.root,root,id => titles.has(id))};
+            // A panel that is back but not on the screen yet was not closed by the user.
+            const titles = dock.titles(), doc = {...base.doc,root:adopt(base.doc.root,root,id => titles.has(id) && !absent.has(id))};
             if (sameDocument(doc,base.doc)) continue;
             try { current = {id:base.id,doc,revision:(await app.request<{revision: number}>("dashboardSave",{kind:"layout",id:base.id,base:base.revision,doc})).revision}; }
             catch (error) {
@@ -63,21 +69,34 @@ export function connectArrangement(app: App, dock: DockPort) {
         } while (again);
     }
     const failed = () => app.say("화면 배치를 저장하지 못했습니다. 다음에 배치를 바꿀 때 다시 저장합니다.","error");
+    function save() {
+        clearTimeout(timer);
+        timer = 0;
+        if (running) { again = true; return; }
+        running = write().catch(failed).finally(() => {
+            running = undefined;
+            if (missed && !timer && !gone) { missed = false; void load().catch(() => {}); }
+        });
+    }
+    // A reload ends the page before the delay is over.
+    const leave = () => { if (timer) save(); };
+    window.addEventListener("pagehide",leave);
     const unwatch = app.onEvents(["dashboard.changed"],(events,gap) => { if (gap || events.some(e => e.data?.kind === "layout" && !(e.data.id === current?.id && e.data.revision === current?.revision))) void load().catch(() => {}); });
     return {
         load,
         /** The user moved, resized, opened or closed something. */
         changed() {
             clearTimeout(timer);
-            timer = window.setTimeout(() => {
-                timer = 0;
-                if (running) { again = true; return; }
-                running = write().catch(failed).finally(() => {
-                    running = undefined;
-                    if (missed && !timer && !gone) { missed = false; void load().catch(() => {}); }
-                });
-            },600);
+            timer = window.setTimeout(save,600);
         },
-        dispose() { gone = true; clearTimeout(timer); unwatch(); },
+        /** Extensions came or went. A panel that is back takes its former place. */
+        entries() {
+            if (!current) return;
+            for (const id of away()) absent.add(id);
+            const titles = dock.titles();
+            if (![...absent].some(id => titles.has(id))) return;
+            if (timer || running) missed = true; else show(current);
+        },
+        dispose() { gone = true; clearTimeout(timer); window.removeEventListener("pagehide",leave); unwatch(); },
     };
 }

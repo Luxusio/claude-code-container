@@ -49,8 +49,41 @@ export function movePanel(root: LayoutNode, panel: string, path: number[], side:
 }
 export const removePanel = (root: LayoutNode, panel: string): LayoutNode => tidy(without(root,panel)) ?? root;
 
+/** Puts panels of a group that is not on the screen beside those that were next to it, with their former share. What is
+ *  on the screen keeps its proportions, so that leaving the group out again gives the same screen. */
+function restore(root: LayoutNode, group: Tabs, tabs: string[], saved: LayoutNode): LayoutNode {
+    const above: {split: Split; at: number}[] = [], added: LayoutNode = {...group,tabs};
+    const find = (node: LayoutNode): boolean => node === group || !isTabs(node) && (node as Split).children.some((child,i) => {
+        above.push({split:node as Split,at:i});
+        return find(child) || (above.pop(),false);
+    });
+    find(saved);
+    const shown = new Set(panelsOf(root)), round = (size: number) => Math.round(size * 1000) / 1000 || 0.001;
+    for (const {split,at} of above.reverse()) {
+        const beside = split.children.map((child,i) => ({i,panels:i === at ? [] : panelsOf(child).filter(panel => shown.has(panel))})).filter(({panels}) => panels.length)
+            .sort((a,b) => Math.abs(a.i - at) - Math.abs(b.i - at))[0];
+        if (!beside) continue;
+        const size = (i: number) => split.sizes?.[i] ?? 1, before = at < beside.i;
+        // Goes down to the smallest part of the screen that holds all of these neighbours now.
+        const place = (node: LayoutNode): LayoutNode => {
+            const {children = [],sizes,split:direction} = node as Partial<Split>, inner = children.findIndex(child => beside.panels.every(panel => panelsOf(child).includes(panel)));
+            const deeper = inner >= 0 && !isTabs(children[inner]) && (children[inner] as Split).children.some(child => beside.panels.every(panel => panelsOf(child).includes(panel)));
+            if (inner >= 0 && (deeper || direction !== split.split)) return {...node,children:children.map((child,i) => i === inner ? place(child) : child)};
+            if (inner >= 0) {
+                const share = size(at) / split.children.reduce((sum,_,i) => sum + size(i),0), all = children.reduce((sum,_,i) => sum + (sizes?.[i] ?? 1),0);
+                const next = children.map((child,i) => ({child,size:round((sizes?.[i] ?? 1) / all * (1 - share))}));
+                next.splice(before ? inner : inner + 1,0,{child:added,size:round(share)});
+                return {...node,sizes:next.map(n => n.size),children:next.map(n => n.child)};
+            }
+            const share = round(size(at) / (size(at) + size(beside.i))), rest = round(1 - share);
+            return before ? {split:split.split,sizes:[share,rest],children:[added,node]} : {split:split.split,sizes:[rest,share],children:[node,added]};
+        };
+        return tidy(place(root)) ?? root;
+    }
+    return tidy({split:"row",sizes:[2,1],children:[root,added]}) ?? root;
+}
 /** Takes an arrangement the user made on the screen into the saved one. Fields and panels the screen
- *  does not know stay: a panel of a removed extension returns to the group of its former neighbours. */
+ *  does not know stay: a panel of an extension that is off keeps its group, or its place beside its former neighbours. */
 export function adopt(saved: LayoutNode, shown: LayoutNode, known: (panel: string) => boolean): LayoutNode {
     const groups: Tabs[] = [];
     const collect = (node: LayoutNode) => { if (isTabs(node)) groups.push(node); else (node as Split).children.forEach(collect); };
@@ -67,15 +100,11 @@ export function adopt(saved: LayoutNode, shown: LayoutNode, known: (panel: strin
         return {...extra,...split,children:split.children.map((c,i) => merge(c,former?.children[i]))};
     };
     let next = merge(shown,saved);
-    for (const group of groups) for (const panel of group.tabs) if (!known(panel) && !panelsOf(next).includes(panel)) {
-        const neighbour = visible(group).find(t => panelsOf(next).includes(t));
-        const place = (node: LayoutNode): LayoutNode => {
-            if (isTabs(node)) return !neighbour || node.tabs.includes(neighbour) ? {...node,tabs:[...node.tabs,panel]} : node;
-            const split = node as Split;
-            if (neighbour) return {...split,children:split.children.map(place)};
-            return {...split,children:split.children.map((c,i) => i === split.children.length - 1 ? place(c) : c)};
-        };
-        next = place(next);
+    for (const group of groups) {
+        const rest = group.tabs.filter(panel => !known(panel) && !panelsOf(next).includes(panel)), neighbour = visible(group).find(panel => panelsOf(next).includes(panel));
+        if (!rest.length) continue;
+        const join = (node: LayoutNode): LayoutNode => !isTabs(node) ? {...node,children:(node as Split).children.map(join)} : node.tabs.includes(neighbour!) ? {...node,tabs:[...node.tabs,...rest]} : node;
+        next = neighbour ? join(next) : restore(next,group,rest,saved);
     }
     return next;
 }

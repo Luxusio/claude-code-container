@@ -4,7 +4,7 @@ import { h } from "./dom";
 
 const own = new Map([["session","세션"],["files","파일"],["editor","에디터"],["terminal","터미널"]]);
 /** Panels a screen layout can hold here. */
-export const panelTitles = () => new Map([...own,...panels.filter(p => p.entry === "session" || p.place !== "settings").map(p => [p.id,p.title] as const)]);
+export const panelTitles = (external: {id: string; title: string}[] = []) => new Map([...own,...panels.filter(p => p.entry === "session" || p.place !== "settings").map(p => [p.id,p.title] as const),...external.map(p => [p.id,p.title] as const)]);
 
 type Split = Extract<LayoutNode,{split: string}>;
 /** The whole screen as a drawing. Panels are dragged between groups, or to an edge to split a group. */

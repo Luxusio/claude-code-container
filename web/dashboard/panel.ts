@@ -4,7 +4,7 @@ import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { area, button, dialog, h, message } from "./dom";
 import { createGrid, type Grid } from "./grid";
 import { changeList, exportFile, importFile, problemList } from "./review";
-import { createScheme, panelTitles as titles } from "./scheme";
+import { createScheme, panelTitles } from "./scheme";
 import { issuesConnected, type Catalog } from "./widgets";
 
 type Doc = DashboardDocument | LayoutDocument;
@@ -24,6 +24,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const bar = h("div",{class:"dash-bar"},name,rest), note = h("div",{class:"dash-note",hidden:true,attrs:{role:"status"}}), main = h("div",{class:"dash-main"});
     root.replaceChildren(bar,note,main);
     main.append(h("p",{class:"dash-empty"},"불러오는 중…"));
+    const titles = () => panelTitles(catalog.panels);
     const known = (): Known => ({widgets:catalog.widgets,automations:catalog.automations.length ? catalog.automations.map(a => a.id) : undefined,projects:catalog.projects.map(p => p.id),panels:[...titles().keys()]});
     const check = (doc: unknown) => kind === "dashboard" ? checkDashboard(doc,known()) : checkLayout(doc,known());
     /** Whether the editor can draw it. Missing references are judged by the server. */
@@ -79,6 +80,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         await read();
         return true;
     }
+    /** Until the lists are read again nobody can open what was there before an import or a removal. */
+    function renew() { listing = undefined; clear(); drawBar(); return read(); }
     function clear() { grid?.dispose(); grid = undefined; clearTimeout(codeTimer); main.replaceChildren(); }
 
     const missingText = "저장하기 전에 표시된 문제를 고치세요.";
@@ -244,12 +247,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 const other = kind === "dashboard" ? "layout" : "dashboard";
                 let rest: string[];
                 try { rest = (await app.request<Listing>("dashboardList",{kind:other})).items.map(i => i.id); } catch (error) { return app.say(message(error),"error"); }
-                if (await importFile(root,app,k => k === kind ? listing!.items.map(i => i.id) : [...rest],catalog)) { clear(); await read(); }
+                if (await importFile(root,app,k => k === kind ? listing!.items.map(i => i.id) : [...rest],catalog)) await renew();
             })()),now && !now.builtin && button(now.id === listing!.standard.id ? "기본값으로" : "삭제",() => void (async () => {
                 const reset = now.id === listing!.standard.id;
                 if (reset) { edit(now); return change(listing!.standard); } // reviewed and undone like any other change
                 if (!await app.confirm({title:"삭제할까요?",text:title(now.doc) + " 설정을 삭제합니다. 세션과 자동화는 그대로 둡니다.",action:"삭제",danger:true})) return;
-                try { await app.request("dashboardRemove",{kind,id:now.id,base:now.revision}); current = ""; clear(); await read(); }
+                try { await app.request("dashboardRemove",{kind,id:now.id,base:now.revision}); current = ""; await renew(); }
                 catch (error) { app.say(message(error),"error"); }
             })())].filter((b): b is HTMLButtonElement => Boolean(b));
             for (const [i,b] of actions.entries()) mark("a" + i,b).disabled = !now;
@@ -289,12 +292,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 const [next,about] = await Promise.all([app.request<Listing>("dashboardList",{kind:wanted}),app.request<Catalog>("dashboardCatalog")]);
                 const issues = about.widgets.find(w => w.id === "ccc.issues");
                 if (issues?.available) issues.available = await issuesConnected(app);
-                if (wanted !== kind) { again = true; continue; }
+                if (wanted !== kind) again = true;
+                if (again) continue; // something changed meanwhile, so this is not the newest state
+                if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels)) scheme = undefined; // it knows the former titles
                 listing = next;
                 catalog = about;
                 if (!draft && !next.items.some(i => i.id === current)) current = next.selected;
             } while (again);
-            if (draft) drawBar(); else draw();
+            if (draft && (kind !== "layout" || scheme)) drawBar(); else draw();
         } catch (error) {
             if (listing) app.say(message(error),"error");
             else main.replaceChildren(h("p",{class:"dash-empty"},message(error)),button("다시 시도",() => void read()));

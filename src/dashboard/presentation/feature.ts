@@ -47,7 +47,8 @@ export const createDashboardFeature: FeatureFactory = context => {
             dashboardRemove:action(z.strictObject({...target,...base}),({kind,id,base}) => documents.remove(kind,id,base)),
             dashboardSelect:action(z.strictObject(target),({kind,id}) => documents.select(kind,id)),
             /** What a dashboard may contain on this computer. */
-            dashboardCatalog:action(z.strictObject({}),() => ({widgets:widgets(),automations:rules() ?? [],projects:projects.list().map(({id,name}) => ({id,name}))})),
+            dashboardCatalog:action(z.strictObject({}),() => ({widgets:widgets(),automations:rules() ?? [],projects:projects.list().map(({id,name}) => ({id,name})),
+                panels:(services.extensions?.list("panels") ?? []).filter(p => (p.extension as {revision?: string}).revision).map(({id,title}) => ({id,title}))})),
             dashboardQuery:action(z.strictObject({query:z.enum(queries),project:z.uuid().optional(),limit:z.int().min(1).max(100).optional()}),
                 ({query:name,project,limit = 20}) => query({query:name,project,limit})),
             /** The user pressed an action button. The server decides what the rule may do. */

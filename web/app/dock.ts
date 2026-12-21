@@ -155,7 +155,12 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         /** Extensions come and go while the page is open. */
         setEntries(next: PanelEntry[]) {
             known = list(next);
-            for (const id of [...parts.keys()]) if (!known.has(id)) remove(id);
+            // Not a change of the user: the place of such a panel stays in the saved arrangement.
+            changing = true;
+            try { for (const id of new Set([...parts.keys(),...dock.panels.map(panel => panel.id)])) if (!known.has(id)) remove(id); } finally { changing = false; }
+            if (!narrow) shown = shape(fromDock(wide()));
+            settle();
+            arrangement.entries();
         },
         dirty: () => [...parts.values()].some(p => p.host.dirty()),
         /** `front`: the user chose a session, so bring it forward, also when a file covers it. */

@@ -19,7 +19,7 @@ const labels: [string, (g: Partial<General>) => unknown][] = [["기본 도구",g
 
 /** What a document that does not exist here would bring, in words. */
 function contents({kind,doc}: Review["documents"][number], catalog: Catalog): string[] {
-    if (kind === "layout") return panelsOf((doc as LayoutDocument).root).map(id => "패널: " + (panelTitles().get(id) ?? id + " (이 컴퓨터에 없음)"));
+    if (kind === "layout") return panelsOf((doc as LayoutDocument).root).map(id => "패널: " + (panelTitles(catalog.panels).get(id) ?? id + " (이 컴퓨터에 없음)"));
     return (doc as DashboardDocument).widgets.map(w => {
         const rule = w.automationId === undefined ? undefined : String(w.automationId);
         return (w.title ? w.title + ": " : "") + (catalog.widgets.find(c => c.id === w.type)?.title ?? w.type + " (이 컴퓨터에 없음)")
@@ -27,7 +27,7 @@ function contents({kind,doc}: Review["documents"][number], catalog: Catalog): st
     });
 }
 function preview({kind,doc}: Review["documents"][number], app: App, catalog: Catalog): Node {
-    if (kind === "layout") { const scheme = createScheme(panelTitles()); scheme.draw(doc as LayoutDocument); return scheme.element; }
+    if (kind === "layout") { const scheme = createScheme(panelTitles(catalog.panels)); scheme.draw(doc as LayoutDocument); return scheme.element; }
     const sample = createGrid(app,{mode:"sample"});
     sample.draw(doc as DashboardDocument,catalog);
     return sample.element;

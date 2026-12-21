@@ -5,7 +5,9 @@ import { drawGraph, runtimes, stateOf } from "../graph/draw";
 import { button, h, message, when } from "./dom";
 
 export type CatalogWidget = WidgetInfo & {extension?: string; revision?: string; available: boolean};
-export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; title: string; enabled: boolean; project?: string}[]; projects: {id: string; name: string}[] }
+export interface Catalog { widgets: CatalogWidget[]; automations: {id: string; title: string; enabled: boolean; project?: string}[]; projects: {id: string; name: string}[];
+    /** Panels of extensions that run here. */
+    panels?: {id: string; title: string}[] }
 type Row = Record<string,string | number | boolean | undefined>;
 type Answer = {rows?: Row[]; at?: number; checked?: number; failed?: number; notices?: Row[]} & Partial<Graph>;
 

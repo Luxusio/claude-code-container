@@ -22,6 +22,7 @@ await sandbox(async t => {
     const start = async () => {
         await l(".project").getByLabel("app에 새 세션").click();
         await l("dialog select[name=runtime]").selectOption("claude");
+        await l("dialog select[name=environment]").selectOption("local");
         await l("dialog button[type=submit]").click();
         await l("dialog").waitFor({state:"detached"});
     };
@@ -81,10 +82,16 @@ await sandbox(async t => {
     }
     await go("git"); await l(".git-panel2").getByText("기록",{exact:true}).click().catch(() => {}); await t.delay(500); await shot("git-history");
     // The lines between commits join only if each drawing fills its row.
-    await l(".g-graph svg:visible").first().waitFor();
-    const lanes = await page.evaluate(() => [...document.querySelectorAll(".g-graph svg")].filter(e => e.checkVisibility()).map(e => { const b = e.getBoundingClientRect(); return [b.width,b.height,Number(e.getAttribute("width")),e.closest(".g-row").getBoundingClientRect().height]; }));
+    await l(".git-graph svg:visible").first().waitFor();
+    const lanes = await page.evaluate(() => [...document.querySelectorAll(".git-graph svg")].filter(e => e.checkVisibility()).map(e => { const b = e.getBoundingClientRect(); return [b.width,b.height,Number(e.getAttribute("width")),e.closest(".git-row").getBoundingClientRect().height]; }));
     assert(lanes.length >= 3 && lanes.every(([w,h,wide,row]) => w === wide && h === row),"every lane drawing fills its row: " + JSON.stringify(lanes));
     console.log("PASS editing fits at 1440 and 700 px");
+
+    // A reload directly after a change of the arrangement does not lose it.
+    await page.setViewportSize({width:1440,height:900}); await go("git"); const kept = async () => JSON.stringify((await server.api("dashboardList",{kind:"layout"})).items[0].doc.root);
+    for (const [name,there] of [["terminal",true],["layout",false]]) { await t.delay(1500); if (name === "layout") await page.getByLabel("배치 초기화").click(); else await l('[data-tool="terminal"]').click(); await t.delay(100); await page.reload(); await t.until(async () => (await kept()).includes("terminal") === there,"the arrangement after " + name); }
+    await l(".dot.running").first().waitFor();
+    console.log("PASS a reload keeps the last change of the arrangement");
 
     // One place for files: the basic settings point there, and an applied file shows up in them.
     await page.setViewportSize({width:1440,height:900});
