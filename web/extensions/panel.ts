@@ -1,6 +1,200 @@
-import type { PanelModule } from "../app/contract";
+import type { App, Panel, PanelModule } from "../app/contract";
+import { style } from "./style";
 
-export const mount: PanelModule["mount"] = root => {
-    root.textContent = "준비 중입니다.";
-    return {setVisible() {},dispose() { root.replaceChildren(); }};
+interface Version { revision: string; version: string; at: number; approved: boolean; ran: boolean; permissions: string[]; added: string[]; capabilities: string[] }
+interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; description?: string; value?: string | number | boolean; saved?: boolean }
+interface Contribution { kind: string; id: string; title: string }
+interface Extension {
+    id: string; name: string; description: string; follow: boolean; active?: string; state: "running" | "disabled" | "review" | "failed";
+    source: {type: "folder"; path: string} | {type: "git"; url: string; ref?: string; commit: string} | {type: "file"; name: string};
+    waiting?: Version; versions: Version[]; problem?: {code: string; message: string; at: number; revision?: string};
+    settings: Setting[]; contributions: Contribution[]; output: string; inUse: number;
+}
+interface List { builtin: {id: string; version: string; contributions: Contribution[]; settings: Setting[]}[]; extensions: Extension[] }
+
+const permissionText: Record<string,string> = {
+    "project.read":"프로젝트 이름과 연결된 폴더 목록 보기", "session.read":"세션 목록과 상태 보기", "session.events":"세션 시작과 종료 알림 받기",
+    "session.start":"세션 시작하기", "session.provide":"새 세션에서 실행할 명령 정하기", "git.read":"브랜치와 변경 여부 보기",
+    "notice.write":"Inbox에 알림 남기기", "automation.start":"자동화 실행하기",
+};
+const kindText: Record<string,string> = {
+    settings:"설정", widgets:"대시보드 위젯", panels:"화면", steps:"자동화 단계", triggers:"자동화 시작 조건", issueTrackers:"이슈 연동", repositoryProviders:"저장소 연동",
+    sessionListeners:"세션 이벤트", queries:"조회", gitActions:"Git 작업", runtimes:"세션 도구", environments:"실행 환경",
+};
+const stateText = {running:"사용 중",disabled:"꺼짐",review:"확인 필요",failed:"실행 안 됨"};
+type Child = Node | string | undefined | false;
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: object = {}, ...children: Child[]) {
+    const element = Object.assign(document.createElement(tag),props);
+    element.append(...children.filter((c): c is Node | string => !!c));
+    return element;
+}
+const time = (at: number) => new Date(at).toLocaleString("ko-KR",{dateStyle:"short",timeStyle:"short"});
+const sourceText = ({source}: Extension) => source.type === "folder" ? source.path : source.type === "git" ? source.url + (source.ref ? " · " + source.ref : "") + " · " + source.commit.slice(0,8) : source.name;
+
+export const mount: PanelModule["mount"] = (root,app: App): Panel => {
+    let list: List | undefined, visible = false, disposed = false, stopEvents: (() => void) | undefined, sequence = 0;
+    const busy = new Set<string>();
+    /** Typed but not saved, by `<extension>/<key>`. Kept while the list is drawn again. */
+    const drafts = new Map<string,string | boolean>();
+    const cards = h("div"), adding = h("div",{className:"ext-add"});
+    root.replaceChildren(h("section",{className:"ext"},h("style",{},style),
+        h("p",{className:"ext-note"},"Extension 코드는 별도 프로세스에서 실행됩니다. 오류가 나도 CCC는 계속 동작하지만, 코드는 이 컴퓨터에서 내 계정으로 할 수 있는 일을 모두 할 수 있습니다. 파일 접근은 제한되지 않으니 믿을 수 있는 코드만 연결하세요."),
+        adding,cards));
+
+    /** Every write answers with the new list. */
+    async function act(key: string, action: string, params: object, done?: string) {
+        if (busy.has(key)) return false;
+        busy.add(key);
+        draw();
+        const mine = ++sequence;
+        try {
+            const next = await app.request<List>(action,params);
+            if (disposed) return true;
+            if (mine === sequence) list = next;
+            if (done) app.say(done);
+            return true;
+        } catch (error) {
+            if (!disposed) app.say((error as Error).message,"error");
+            return false;
+        } finally {
+            busy.delete(key);
+            if (!disposed) { draw(); void refresh(); }
+        }
+    }
+    async function refresh() {
+        const mine = ++sequence;
+        try {
+            const next = await app.request<List>("extensionList");
+            if (disposed || mine !== sequence) return;
+            list = next;
+            draw();
+        } catch (error) { if (!disposed && !list) cards.replaceChildren(h("p",{},(error as Error).message),h("button",{onclick:() => void refresh()},"다시 시도")); }
+    }
+
+    function drawAdding() {
+        const path = h("input",{placeholder:"/Users/me/my-extension",ariaLabel:"폴더 경로",name:"path",spellcheck:false});
+        const url = h("input",{placeholder:"https://git.example.com/team/extension.git",ariaLabel:"저장소 주소",name:"url",spellcheck:false});
+        const ref = h("input",{placeholder:"브랜치 또는 태그 (선택)",ariaLabel:"브랜치 또는 태그",name:"ref",spellcheck:false});
+        const file = h("input",{type:"file",accept:".cccext",ariaLabel:"패키지 파일",name:"file"});
+        const form = (title: string, note: string, submit: (event: SubmitEvent) => Promise<void>, ...fields: Node[]) => {
+            const button = h("button",{type:"submit"},"추가");
+            return h("form",{onsubmit(event: SubmitEvent) { event.preventDefault(); button.disabled = true; void submit(event).finally(() => { button.disabled = false; }); }},
+                h("b",{},title),h("small",{},note),h("div",{className:"ext-row"},...fields,button));
+        };
+        adding.replaceChildren(h("details",{},h("summary",{},"Extension 추가"),
+            form("폴더 연결","개발 중인 폴더를 연결합니다. 파일을 저장하면 새 버전을 불러옵니다.",async () => { if (await act("+folder","extensionConnect",{path:path.value.trim()})) path.value = ""; },path),
+            form("Git 저장소","이 컴퓨터의 Git 로그인으로 파일만 내려받습니다. 저장소의 스크립트는 실행하지 않습니다.",async () => {
+                if (await act("+git","extensionInstallGit",{url:url.value.trim(),...(ref.value.trim() ? {ref:ref.value.trim()} : {}),requestId:crypto.randomUUID()})) url.value = ref.value = "";
+            },url,ref),
+            form("패키지 파일","다른 CCC에서 저장한 .cccext 파일을 설치합니다. 해시로 손상을 확인하지만 만든 사람까지 확인하지는 않습니다.",async () => {
+                const chosen = file.files?.[0];
+                if (!chosen) return app.say("패키지 파일을 선택하세요.","error");
+                if (chosen.size > 12 * 1024 * 1024) return app.say("패키지 파일은 12MB까지 설치할 수 있습니다.","error");
+                const text = await chosen.text(), upload = crypto.randomUUID();
+                try { for (let index = 0; index * 90000 < text.length; index++) await app.request("extensionUpload",{upload,index,data:text.slice(index * 90000,(index + 1) * 90000)}); }
+                catch (error) { return app.say((error as Error).message,"error"); }
+                if (await act("+file","extensionInstallFile",{upload,name:chosen.name})) file.value = "";
+            },file)));
+    }
+    function review({id}: Extension, version: Version) {
+        const permission = (name: string) => h("li",{className:version.added.includes(name) ? "ext-added" : ""},permissionText[name] ?? name,version.added.includes(name) && h("em",{}," 새로 추가"));
+        return h("div",{className:"ext-review"},
+            h("b",{},"버전 " + version.version + "을 실행하기 전에 확인하세요"),
+            h("small",{},"추가하는 기능: " + (version.capabilities.map(k => kindText[k] ?? k).join(", ") || "없음")),
+            version.permissions.length ? h("ul",{},...version.permissions.map(permission)) : h("small",{},"CCC에 요청하는 권한이 없습니다."),
+            h("small",{},"식별값 " + version.revision.slice(0,12)),
+            h("div",{className:"ext-row"},
+                h("button",{className:"ext-main",disabled:busy.has(id),onclick:() => void act(id,"extensionApprove",{extension:id,revision:version.revision,permissions:version.permissions},"새 버전을 적용했습니다.")},"확인하고 실행"),
+                h("button",{disabled:busy.has(id),onclick:() => void act(id,"extensionDecline",{extension:id,revision:version.revision})},"적용하지 않기")));
+    }
+    function settings(id: string, items: Setting[]) {
+        const key = (s: Setting) => id + "/" + s.key;
+        const changed = items.filter(s => drafts.has(key(s)));
+        const field = (s: Setting) => {
+            const name = key(s), draft = drafts.get(name), value = draft ?? (s.type === "secret" ? "" : s.value);
+            const common = {name,disabled:busy.has(id)};
+            const keep = (next: string | boolean, original: unknown) => { if (next === original) drafts.delete(name); else drafts.set(name,next); save.disabled = !items.some(i => drafts.has(key(i))); };
+            const input = s.type === "boolean" ? h("input",{...common,type:"checkbox",checked:!!value,onchange(e: Event) { keep((e.target as HTMLInputElement).checked,!!s.value); }})
+                : s.type === "choice" ? h("select",{...common,onchange(e: Event) { keep((e.target as HTMLSelectElement).value,s.value); }},...(s.value === undefined ? [h("option",{value:""},"선택")] : []),...(s.choices ?? []).map(c => h("option",{value:c,selected:c === value},c)))
+                : h("input",{...common,type:s.type === "secret" ? "password" : s.type === "number" ? "number" : "text",value:String(value ?? ""),autocomplete:s.type === "secret" ? "new-password" : "off",
+                    placeholder:s.type === "secret" && s.saved ? "저장됨. 바꾸려면 새 값을 입력하세요" : "",oninput(e: Event) { keep((e.target as HTMLInputElement).value,s.type === "secret" ? "" : String(s.value ?? "")); }});
+            if (input instanceof HTMLInputElement && s.type === "number") input.step = "any";
+            return h("label",{},h("span",{},s.title),h("span",{className:"ext-row"},input,
+                s.type === "secret" && s.saved && h("button",{type:"button",disabled:busy.has(id),onclick:() => { drafts.delete(name); void act(id,"extensionSettings",{extension:id,values:{},secrets:{[s.key]:null}},"지웠습니다."); }},"지우기")),
+                s.description && h("small",{},s.description));
+        };
+        const save = h("button",{type:"submit",disabled:!changed.length || busy.has(id)},"설정 저장");
+        return h("form",{className:"ext-settings",onsubmit(event: SubmitEvent) {
+            event.preventDefault();
+            const values: Record<string,unknown> = {}, secrets: Record<string,string> = {};
+            for (const s of items) {
+                const draft = drafts.get(key(s));
+                if (draft === undefined) continue;
+                if (s.type === "secret") secrets[s.key] = draft as string;
+                else if (s.type === "number") { if (draft === "") return app.say(s.title + " 값을 입력하세요.","error"); values[s.key] = Number(draft); }
+                else values[s.key] = draft;
+            }
+            void act(id,"extensionSettings",{extension:id,values,secrets},"설정을 저장했습니다.").then(ok => { if (ok) { for (const s of items) drafts.delete(key(s)); if (!disposed) draw(); } });
+        }},...items.map(field),save);
+    }
+    async function save(extension: Extension, {revision}: Version) {
+        try {
+            const {name,content} = await app.request<{name: string; content: string}>("extensionExport",{extension:extension.id,revision});
+            const url = URL.createObjectURL(new Blob([content],{type:"application/octet-stream"}));
+            h("a",{href:url,download:name}).click();
+            setTimeout(() => URL.revokeObjectURL(url),10000);
+        } catch (error) { app.say((error as Error).message,"error"); }
+    }
+    function card(e: Extension) {
+        const {id} = e, off = busy.has(id), current = e.versions.find(v => v.revision === e.active);
+        const versions = e.versions.map(v => h("li",{},h("span",{},v.version + " · " + time(v.at) + " · " + v.revision.slice(0,8)),
+            v.revision === e.active ? h("em",{},"사용 중") : v.ran && h("button",{disabled:off,onclick:() => void act(id,"extensionRestore",{extension:id,revision:v.revision},"이 버전으로 되돌렸습니다.")},"되돌리기"),
+            v.ran && h("button",{disabled:off,onclick:() => void save(e,v)},"파일로 저장")));
+        const remove = async () => {
+            const used = e.inUse ? "실행 중인 작업 " + e.inUse + "개가 이 Extension을 사용하고 있습니다. " : "";
+            if (await app.confirm({title:e.name + " 제거",text:used + "설정과 저장된 버전을 지웁니다. 연결한 폴더의 파일은 그대로 둡니다.",action:"제거",danger:true})) void act(id,"extensionRemove",{extension:id},"제거했습니다.");
+        };
+        return h("article",{},
+            h("header",{},h("b",{},e.name),current && h("span",{},current.version),h("span",{className:"ext-state " + e.state},off ? "처리 중…" : stateText[e.state])),
+            e.description && h("p",{},e.description),
+            h("small",{title:sourceText(e)},sourceText(e)),
+            e.source.type === "folder" && !e.follow && e.state !== "disabled" && h("p",{className:"ext-note"},"되돌린 버전을 사용 중입니다. 폴더가 바뀌어도 다시 불러오기를 누를 때까지 그대로 둡니다."),
+            e.waiting && review(e,e.waiting),
+            e.problem && h("div",{className:"ext-problem",role:"alert"},h("b",{},e.state === "running" ? (e.problem.revision !== e.active ? "새 버전을 불러오지 못해 이전 버전을 계속 사용합니다" : "문제가 있었습니다") : "실행하지 못했습니다"),h("span",{},e.problem.message),h("small",{},time(e.problem.at))),
+            e.contributions.length ? h("small",{},"제공 기능: " + e.contributions.filter(c => !["settings","queries"].includes(c.kind)).map(c => (kindText[c.kind] ?? c.kind) + " " + c.title).join(", ")) : undefined,
+            e.settings.length ? settings(id,e.settings) : undefined,
+            h("div",{className:"ext-row"},
+                e.source.type !== "file" && h("button",{disabled:off,onclick:() => void act(id,"extensionReload",{extension:id})},e.source.type === "git" ? "업데이트 확인" : "다시 불러오기"),
+                (e.active || e.state === "disabled") && h("button",{disabled:off,onclick:() => void act(id,"extensionEnable",{extension:id,enabled:e.state !== "running"})},e.state === "running" ? "끄기" : "켜기"),
+                h("button",{disabled:off,onclick:() => void remove()},"제거")),
+            h("details",{},h("summary",{},"버전 " + e.versions.length + "개"),h("ul",{className:"ext-versions"},...versions)),
+            e.output && h("details",{},h("summary",{},"출력"),h("pre",{},e.output)));
+    }
+    function draw() {
+        if (!list || disposed) return;
+        const focus = document.activeElement as HTMLInputElement | null, name = focus && cards.contains(focus) ? focus.name : "";
+        let place: number | null = null;
+        try { place = focus?.selectionStart ?? null; } catch { /* not a text field */ }
+        const opened = new Set([...cards.querySelectorAll<HTMLElement>("details[open]")].map(d => d.dataset.key));
+        const nodes = [...list.extensions.map(e => ({key:e.id,node:card(e)})),...list.builtin.filter(b => b.settings.length).map(b => ({key:b.id,node:h("article",{},h("header",{},h("b",{},b.id),h("span",{},b.version),h("span",{className:"ext-state"},"기본 기능")),settings(b.id,b.settings))}))];
+        for (const {key,node} of nodes) node.querySelectorAll("details").forEach((d,i) => { d.dataset.key = key + i; d.open = opened.has(d.dataset.key); });
+        cards.replaceChildren(...(list.extensions.length ? [] : [h("p",{className:"ext-note"},"연결된 Extension이 없습니다.")]),...nodes.map(n => n.node));
+        const again = name ? [...cards.querySelectorAll<HTMLInputElement>("input,select")].find(i => i.name === name) : undefined;
+        again?.focus();
+        if (again && place !== null) try { again.setSelectionRange(place,place); } catch { /* not a text field */ }
+    }
+    drawAdding();
+    return {
+        setVisible(next) {
+            if (next === visible || disposed) return;
+            visible = next;
+            stopEvents?.();
+            stopEvents = undefined;
+            if (!visible) return;
+            stopEvents = app.onEvents(["extension.changed"],() => void refresh());
+            void refresh();
+        },
+        dirty:() => drafts.size > 0,
+        dispose() { disposed = true; stopEvents?.(); drafts.clear(); root.replaceChildren(); },
+    };
 };

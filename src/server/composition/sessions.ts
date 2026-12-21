@@ -18,8 +18,9 @@ export interface StartSession {
     project: string;
     checkout?: string;
     folder?: string;
-    environment: "local" | "docker";
-    runtime: "shell" | Provider;
+    /** A name with a slash belongs to an extension. */
+    environment: "local" | "docker" | `${string}/${string}`;
+    runtime: "shell" | Provider | `${string}/${string}`;
     profile?: string;
     parent?: string;
     client: string;
@@ -36,6 +37,8 @@ export interface SessionPorts {
     hosted(project: string): HostedProject | undefined;
     container?: (root: string, cwd: string, profile?: string) => PreparedDocker;
     claim?: typeof claimContainer;
+    /** Command of a runtime or environment that an extension adds. `failed` is called if no session came out of it. */
+    extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}): Promise<{command: Command; failed(): void}>;
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
 }
@@ -95,8 +98,16 @@ export function createSessions(ports: SessionPorts) {
         if (parent && !(await list(project.id)).sessions.some(s => s.id === parent)) throw new ServerError("invalid","The parent session is not in this project.");
         const refs = {checkouts:[checkout.id],cwdRef:checkout.id,environment,profile,runtime,...(parent ? {parent} : {})};
         const start = (id: string, command: Command) => owner.call("start",{project:project.id,client,id,requestId,
-            size:{cols:request.cols,rows:request.rows},label:labels[runtime],refs,command},true);
+            size:{cols:request.cols,rows:request.rows},label:labels[runtime as keyof typeof labels] ?? "Extension",refs,command},true);
 
+        if (runtime.includes("/") || environment.includes("/")) {
+            // Agents exchange messages over a link that only the built-in environments provide.
+            if (isProvider(runtime) || environment === "docker" || !ports.extended) throw new ServerError("unsupported","This runtime cannot run in this environment.");
+            const id = randomUUID();
+            const {command,failed} = await ports.extended({session:id,project:project.id,checkout:checkout.id,path:cwd,environment,runtime});
+            try { return await start(id,command); }
+            catch (error) { if (!(error instanceof TerminalError && error.code === "unconfirmed")) failed(); throw error; }
+        }
         if (!isProvider(runtime)) {
             if (environment === "local") return start(randomUUID(),localShell(cwd));
             const id = randomUUID(), named = profile === "default" ? undefined : profile;

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<style>
+    :root { font: 13px system-ui, sans-serif; }
+    body { margin: 12px; }
+    ul { padding-left: 18px; }
+</style>
+<p id="summary">불러오는 중…</p>
+<ul id="sessions"></ul>
+<script>
+    const summary = document.getElementById("summary"), sessions = document.getElementById("sessions");
+    async function draw() {
+        try {
+            const [notes,projects] = await Promise.all([ccc.query("summary"),ccc.query("projects.list")]);
+            const names = new Map(projects.map(p => [p.id,p.name]));
+            summary.textContent = notes.prefix + " " + notes.version + " · 끝난 세션 " + notes.ended.length + "개";
+            sessions.replaceChildren(...notes.ended.map(e => {
+                const item = document.createElement("li");
+                item.textContent = (names.get(e.project) ?? "프로젝트") + " · " + new Date(e.at).toLocaleTimeString("ko-KR");
+                return item;
+            }));
+        } catch (error) { summary.textContent = error.message; }
+    }
+    // Also called when the page becomes visible or a session starts or ends.
+    ccc.onRefresh(draw);
+    draw();
+</script>
+</html>
