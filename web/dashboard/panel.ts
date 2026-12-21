@@ -1,11 +1,10 @@
-import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, movePanel, parseCode, sameDocument, updateWidget,
+import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, movePanel, panelsOf, parseCode, sameDocument, updateWidget,
     type Change, type DashboardDocument, type Kind, type Known, type LayoutDocument, type Problem, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
-import { panels } from "../app/panels";
 import { area, button, dialog, h, message } from "./dom";
 import { createGrid, type Grid } from "./grid";
 import { changeList, exportFile, importFile, problemList } from "./review";
-import { createScheme } from "./scheme";
+import { createScheme, panelTitles as titles } from "./scheme";
 import { issuesConnected, type Catalog } from "./widgets";
 
 type Doc = DashboardDocument | LayoutDocument;
@@ -14,16 +13,17 @@ interface Listing { items: Item[]; selected: string; standard: Doc }
 /** One edit. Every step is a whole document, so undo also brings back what the code view changed. */
 interface Draft { item: Item; doc: Doc; past: Doc[]; future: Doc[]; view: "visual" | "code"; text: string; broken?: Problem[] }
 const area_ = {dashboard:"대시보드",layout:"화면 배치"};
-const own = new Map([["session","세션"],["files","파일"],["editor","에디터"],["terminal","터미널"]]);
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     area(root);
     let kind: Kind = "dashboard", scope = first, visible = false, again = false, reading = false, saving = false, draft: Draft | undefined, grid: Grid | undefined;
     let listing: Listing | undefined, catalog: Catalog = {widgets:[],automations:[],projects:[]}, current = "", codeTimer = 0;
-    const bar = h("div",{class:"g-bar"}), note = h("div",{class:"g-note",hidden:true,attrs:{role:"status"}}), main = h("div",{class:"g-main"});
+    /** What the bar shows, so that an unrelated event does not replace a button between press and release. */
+    let shownBar = "", typing = false, edits = 0;
+    const name = h("input",{maxLength:100,ariaLabel:"이름",oninput:() => rename(name.value),onblur:() => { typing = false; }}), rest = h("div",{class:"g-rest"});
+    const bar = h("div",{class:"g-bar"},name,rest), note = h("div",{class:"g-note",hidden:true,attrs:{role:"status"}}), main = h("div",{class:"g-main"});
     root.replaceChildren(bar,note,main);
     main.append(h("p",{class:"g-empty"},"불러오는 중…"));
-    const titles = () => new Map([...own,...panels.filter(p => p.entry === "session" || p.place !== "settings").map(p => [p.id,p.title] as const)]);
     const known = (): Known => ({widgets:catalog.widgets,automations:catalog.automations.length ? catalog.automations.map(a => a.id) : undefined,projects:catalog.projects.map(p => p.id),panels:[...titles().keys()]});
     const check = (doc: unknown) => kind === "dashboard" ? checkDashboard(doc,known()) : checkLayout(doc,known());
     /** Whether the editor can draw it. Missing references are judged by the server. */
@@ -32,8 +32,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const title = (doc: Doc) => doc.title ?? doc.id;
     const changed = () => Boolean(draft && (draft.broken || draft.item.revision === 0 && !draft.item.builtin || !sameDocument(draft.item.doc,draft.doc)));
 
+    /** The input stays in place, so a composition and the next click survive. One stretch of typing is one step. */
+    function rename(value: string) {
+        if (!draft) return;
+        const {title:_title,...bare} = draft.doc, text = value.trim();
+        if (!typing) { draft.past.push(draft.doc); if (draft.past.length > 100) draft.past.shift(); draft.future = []; }
+        typing = true;
+        draft.doc = (text ? {...draft.doc,title:text} : bare) as Doc;
+        draft.text = formatDocument(draft.doc);
+        drawBar();
+    }
     function change(next: Doc) {
         if (!draft) return;
+        typing = false;
         draft.past.push(draft.doc);
         if (draft.past.length > 100) draft.past.shift();
         draft.future = [];
@@ -44,6 +55,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function step(back: boolean) {
         if (!draft) return;
+        typing = false;
         // Unreadable code was never a step of its own. Undo returns to the last readable text.
         const next = back && draft.broken ? draft.doc : (back ? draft.past : draft.future).pop();
         if (!next) return;
@@ -54,6 +66,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         draw(true);
     }
     function edit(from: Item, view: Draft["view"] = "visual") {
+        edits++;
+        typing = false;
         draft = {item:from,doc:from.doc,past:[],future:[],view,text:formatDocument(from.doc)};
         clear();
         draw();
@@ -87,18 +101,25 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (yes) await store(d,d.item.revision);
     }
     async function store(d: Draft, base: number): Promise<void> {
+        const sent = d.doc, id = d.item.id, of = {kind,id};
         saving = true;
         draw();
         try {
-            await app.request("dashboardSave",{kind,id:d.item.id,base,doc:d.doc});
-            await app.request("dashboardSelect",{kind,id:d.item.id});
-            current = d.item.id;
+            const {revision} = await app.request<{revision: number}>("dashboardSave",{...of,base,doc:sent});
+            // The editor stayed open while the server worked. What changed since then is a draft on top of what is saved now.
+            d.item = {id,revision,builtin:false,doc:sent};
+            await app.request("dashboardSelect",of);
             saving = false;
-            await leave(false);
+            if (draft === d) {
+                applyCode();
+                current = id;
+                if (changed()) { await read(); app.say("저장했습니다. 저장하는 동안 바꾼 내용은 아직 저장하지 않았습니다."); return; }
+                await leave(false);
+            }
             app.say("저장했습니다.");
         } catch (error) {
             const {code,details} = error as {code?: string; details?: {revision?: number; doc?: Doc; changes?: Change[]; problems?: Problem[]}};
-            if (code !== "changed" || !details) return app.say(message(error) + (details?.problems?.length ? " " + details.problems.filter(p => p.level === "error").map(p => p.message).join(" ") : ""),"error");
+            if (code !== "changed" || !details || draft !== d) return app.say(message(error) + (details?.problems?.length ? " " + details.problems.filter(p => p.level === "error").map(p => p.message).join(" ") : ""),"error");
             const choice = await dialog<"theirs" | "mine">(root,"다른 화면에서 먼저 저장했습니다",close => [
                 h("p",{},details.doc ? "저장된 내용에서 내 내용으로 바뀌는 부분입니다." : "저장된 설정이 삭제됐습니다. 내 내용으로 새로 저장할 수 있습니다."),changeList(details.changes ?? []),
                 h("div",{class:"g-actions"},button("계속 편집",() => close()),button("내 변경을 버리고 저장된 내용 열기",() => close("theirs")),button("내 내용으로 저장",() => close("mine"),"g-button main"))]);
@@ -193,10 +214,25 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         else if ((shown as DashboardDocument).widgets.length) main.querySelector(":scope>.g-empty")?.remove();
     }
     function drawBar() {
-        const focus = document.activeElement?.getAttribute("data-key"), mark = <T extends HTMLElement>(key: string, e: T) => { e.dataset.key = key; return e; };
-        const now = item();
-        note.hidden = !draft;
-        if (!draft) {
+        const now = item(), d = draft;
+        name.hidden = !d;
+        note.hidden = !d;
+        if (d) {
+            name.disabled = d.view === "code";
+            name.placeholder = d.doc.id;
+            if (!typing && name.value !== (d.doc.title ?? "")) name.value = d.doc.title ?? "";
+            const text = d.view === "code" ? "코드와 화면은 같은 설정을 편집합니다. 모르는 항목도 그대로 보관합니다." : root.classList.contains("g-narrow") && kind === "dashboard" ? "좁은 화면에서는 끌어서 옮길 수 없습니다. 위젯을 선택하고 화살표 키를 쓰거나 창을 넓히세요."
+                : kind === "dashboard" ? "제목을 끌어 옮기고 오른쪽 아래를 끌어 크기를 바꿉니다. 편집 중에는 예시 데이터를 표시하며 버튼은 작동하지 않습니다." : "패널을 다른 묶음으로 끌거나 가장자리에 놓아 화면을 나눕니다.";
+            if (note.textContent !== text) note.textContent = text;
+        }
+        const addable: [string,string][] = !d ? [] : kind === "dashboard" ? catalog.widgets.filter(w => w.available).map(w => [w.id,w.title])
+            : [...titles()].filter(([id]) => !panelsOf((d.doc as LayoutDocument).root).includes(id));
+        const state = {undo:Boolean(d && (d.past.length || d.broken)),redo:Boolean(d?.future.length),save:!saving && changed()};
+        const key = JSON.stringify(d ? [edits,kind,d.view,saving,state,addable] : [kind,now?.id,now?.revision,listing?.items.map(i => [i.id,title(i.doc)])]);
+        if (key === shownBar) return;
+        shownBar = key;
+        const focus = rest.contains(document.activeElement) ? document.activeElement?.getAttribute("data-key") : undefined, mark = <T extends HTMLElement>(key: string, e: T) => { e.dataset.key = key; return e; };
+        if (!d) {
             const kinds = (["dashboard","layout"] as const).map(k => { const b = mark("k" + k,button(area_[k],() => { if (kind !== k) { kind = k; current = ""; listing = undefined; clear(); void read(); } })); b.ariaPressed = String(kind === k); return b; });
             const pick = mark("pick",h("select",{ariaLabel:area_[kind] + " 선택",onchange:() => { current = pick.value; clear(); draw(); void app.request("dashboardSelect",{kind,id:current}).catch(error => app.say(message(error),"error")); }},...(listing?.items ?? []).map(i => h("option",{value:i.id},title(i.doc)))));
             if (now) pick.value = now.id;
@@ -208,8 +244,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 const other = kind === "dashboard" ? "layout" : "dashboard";
                 let rest: string[];
                 try { rest = (await app.request<Listing>("dashboardList",{kind:other})).items.map(i => i.id); } catch (error) { return app.say(message(error),"error"); }
-                if (await importFile(root,app,k => k === kind ? listing!.items.map(i => i.id) : [...rest],doc => {
-                    const sample = createGrid(app,{mode:"sample"}); sample.draw(doc as DashboardDocument,catalog); return sample.element; })) { clear(); await read(); }
+                if (await importFile(root,app,k => k === kind ? listing!.items.map(i => i.id) : [...rest],catalog)) { clear(); await read(); }
             })()),now && !now.builtin && button(now.id === listing!.standard.id ? "기본값으로" : "삭제",() => void (async () => {
                 const reset = now.id === listing!.standard.id;
                 if (reset) { edit(now); return change(listing!.standard); } // reviewed and undone like any other change
@@ -218,18 +253,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 catch (error) { app.say(message(error),"error"); }
             })())].filter((b): b is HTMLButtonElement => Boolean(b));
             for (const [i,b] of actions.entries()) mark("a" + i,b).disabled = !now;
-            bar.replaceChildren(...kinds,pick,h("span",{class:"g-space"}),...actions);
+            rest.replaceChildren(...kinds,pick,h("span",{class:"g-space"}),...actions);
         } else {
-            const d = draft, name = mark("name",h("input",{value:d.doc.title ?? "",placeholder:d.doc.id,maxLength:100,ariaLabel:"이름",disabled:d.view === "code",onchange:() => change({...d.doc,title:name.value.trim() || undefined} as Doc)}));
             const add = mark("add",h("select",{ariaLabel:kind === "dashboard" ? "위젯 추가" : "패널 추가",hidden:d.view === "code",onchange:() => {
                 const type = add.value;
+                add.value = ""; // the same entry can be added again
                 if (kind === "layout") return change({...d.doc,root:movePanel((d.doc as LayoutDocument).root,type,[],"right")} as Doc);
                 const info = catalog.widgets.find(w => w.id === type);
                 if (info) change(addWidget(d.doc as DashboardDocument,type,[Math.max(info.minimum[0],Math.min(4,(d.doc as DashboardDocument).columns)),info.minimum[1] + (info.id === "ccc.action" ? 0 : 1)]));
-            }},h("option",{value:""},kind === "dashboard" ? "위젯 추가…" : "패널 추가…"),...(kind === "dashboard" ? catalog.widgets.filter(w => w.available).map(w => h("option",{value:w.id},w.title))
-                : [...titles()].filter(([id]) => !JSON.stringify((d.doc as LayoutDocument).root).includes(JSON.stringify(id))).map(([id,label]) => h("option",{value:id},label)))));
+            }},h("option",{value:""},kind === "dashboard" ? "위젯 추가…" : "패널 추가…"),...addable.map(([id,label]) => h("option",{value:id},label))));
             const undo = mark("undo",button("실행 취소",() => step(true))), redo = mark("redo",button("다시 실행",() => step(false)));
-            undo.disabled = !d.past.length && !d.broken; redo.disabled = !d.future.length;
+            undo.disabled = !state.undo; redo.disabled = !state.redo;
             const views = (["visual","code"] as const).map(v => { const b = mark("v" + v,button(v === "visual" ? "화면" : "코드",() => {
                 if (d.view === v) return;
                 applyCode();
@@ -237,12 +271,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 d.view = v; d.text = formatDocument(d.doc); clear(); draw();
             })); b.ariaPressed = String(d.view === v); return b; });
             const save = mark("save",button(saving ? "저장하는 중…" : "변경 검토",() => void review(),"g-button main"));
-            save.disabled = saving || !changed();
-            bar.replaceChildren(name,...views,add,undo,redo,h("span",{class:"g-space"}),mark("reset",button("기본값",() => listing && change({...listing.standard,id:d.doc.id,...(d.item.id === listing.standard.id ? {} : {title:d.doc.title})} as Doc))),mark("end",button("편집 끝내기",() => void leave())),save);
-            note.textContent = d.view === "code" ? "코드와 화면은 같은 설정을 편집합니다. 모르는 항목도 그대로 보관합니다." : root.classList.contains("g-narrow") && kind === "dashboard" ? "좁은 화면에서는 끌어서 옮길 수 없습니다. 위젯을 선택하고 화살표 키를 쓰거나 창을 넓히세요."
-                : kind === "dashboard" ? "제목을 끌어 옮기고 오른쪽 아래를 끌어 크기를 바꿉니다. 편집 중에는 예시 데이터를 표시하며 버튼은 작동하지 않습니다." : "패널을 다른 묶음으로 끌거나 가장자리에 놓아 화면을 나눕니다.";
+            save.disabled = !state.save;
+            rest.replaceChildren(...views,add,undo,redo,h("span",{class:"g-space"}),mark("reset",button("기본값",() => listing && change({...listing.standard,id:d.doc.id,...(d.item.id === listing.standard.id ? {} : {title:d.doc.title})} as Doc))),mark("end",button("편집 끝내기",() => void leave())),save);
         }
-        if (focus) bar.querySelector<HTMLElement>('[data-key="' + focus + '"]')?.focus();
+        if (focus) rest.querySelector<HTMLElement>('[data-key="' + focus + '"]')?.focus();
     }
     async function read() {
         if (reading) { again = true; return; }

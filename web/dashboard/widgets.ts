@@ -1,5 +1,6 @@
 import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
+import { states } from "../automation/model";
 import { drawGraph, runtimes, stateOf } from "../graph/draw";
 import { button, h, message, when } from "./dom";
 
@@ -13,7 +14,6 @@ const row = (dot: string, title: string, detail: string, open?: () => void) => {
     const content = [h("i",{class:"g-dot " + dot}),h("span",{class:"g-clip"},title),h("span",{class:"g-quiet"},detail)];
     return open ? h("button",{type:"button",class:"g-row",onclick:open},...content) : h("div",{class:"g-row"},...content);
 };
-const runStates: Record<string,string> = {running:"실행 중",waiting:"대기 중",succeeded:"완료",completed:"완료",failed:"실패",cancelled:"취소됨",unconfirmed:"확인 필요"};
 const quota: Record<string,string> = {login:"로그인을 확인하세요",failed:"조회 실패",unsupported:"사용량을 제공하지 않음",limited:"조회가 잠시 제한됨"};
 const operations: Record<string,string> = {merge:"병합 중",rebase:"리베이스 중","cherry-pick":"체리픽 중",revert:"되돌리는 중"};
 const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [h("p",{class:"g-empty"},none)];
@@ -41,8 +41,8 @@ const views: Record<string,(answer: Answer, app: App) => Node[]> = {
                 : [h("p",{class:"g-empty"},quota[r.state] ?? "잔여량 미제공")]))),"조회할 계정이 없습니다."),h("p",{class:"g-empty"},at ? when(at) + " 기준" : "")],
     changedRepositories:({rows = [],checked = 0,failed = 0},app) => [...list(rows.map(r => row(r.operation ? "conflict" : "waiting",text(r.name) + (r.folder && r.folder !== r.name ? " (" + text(r.folder) + ")" : ""),
         (r.branch ? text(r.branch) : "분리된 HEAD") + " · " + (r.operation ? operations[text(r.operation)] ?? text(r.operation) : "변경 있음"),() => app.open("git",{project:text(r.project),checkout:text(r.checkout)}))),
-        checked - failed ? "작업 사본 " + (checked - failed) + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),failed ? h("p",{class:"g-empty g-warning"},"작업 사본 " + failed + "개는 확인하지 못했습니다.") : ""].filter((n): n is HTMLElement => n !== ""),
-    automationRuns:({rows = []},app) => list(rows.map(r => row(text(r.state),text(r.title),(runStates[text(r.state)] ?? text(r.state)) + " · " + when(Number(r.at)),() => app.open("automation"))),"실행한 기록이 없습니다."),
+        checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),failed ? h("p",{class:"g-empty g-warning"},"작업 사본 " + failed + "개는 확인하지 못했습니다.") : ""].filter((n): n is HTMLElement => n !== ""),
+    automationRuns:({rows = []},app) => list(rows.map(r => row(text(r.state),text(r.title),((states as Record<string,string>)[text(r.state)] ?? text(r.state)) + " · " + when(Number(r.at)),() => app.open("automation"))),"실행한 기록이 없습니다."),
     issues:({rows = []}) => list(rows.map(r => {
         const url = /^https?:\/\//i.test(text(r.url)) ? text(r.url) : undefined, content = [h("b",{},text(r.key)),h("span",{class:"g-clip"},text(r.title)),h("span",{class:"g-quiet"},text(r.status))];
         return url ? h("a",{class:"g-row",href:url,target:"_blank",rel:"noopener noreferrer"},...content) : h("div",{class:"g-row"},...content);
@@ -78,7 +78,7 @@ const samples: Record<string,Answer> = {
         edges:[{kind:"created",from:"example-0",to:"example-1"},{kind:"created",from:"example-0",to:"example-2"}]},
     usage:{rows:[{provider:"claude",profile:"예시",state:"ready",windows:[{label:"5시간",remaining:62},{label:"7일",remaining:81}]} as unknown as Row]},
     changedRepositories:{rows:[{name:"예시 저장소",branch:"feature/login"}],checked:3},
-    automationRuns:{rows:[{title:"예시 자동화",state:"succeeded",at:0}]},
+    automationRuns:{rows:[{title:"예시 자동화",state:"done",at:0}]},
     issues:{rows:[{key:"EX-1",title:"예시 이슈",status:"진행 중"}]},
 };
 const events: Record<string,string[]> = {recentSessions:["session.*","project.*"],attention:["inbox.changed"],graph:["session.*","project.*"],changedRepositories:["git.*","repository.*","project.*","session.ended"],automationRuns:["automation.*"],usage:[],issues:["integration.changed"]};

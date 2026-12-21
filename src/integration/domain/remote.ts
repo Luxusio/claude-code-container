@@ -7,7 +7,8 @@ export interface NewMergeRequest { repository: string; source: string; target: s
 /** Finds the repository name of a git remote at one configured service, or nothing. */
 export function repositoryAt(connection: Connection, remote: string): string | undefined {
     const base = /^https?:\/\/([^/]+)(\/.*)?$/.exec(connection.baseUrl);
-    if (!base || connection.kind.startsWith("jira")) return undefined;
+    // Whoever may write to the folder chooses this text.
+    if (!base || connection.kind.startsWith("jira") || remote.length > 2048) return undefined;
     const [,host,context = ""] = base, name = host.replace(/:\d+$/,"").toLowerCase();
     const web = /^https?:\/\/(?:[^@/]*@)?([^/]+)\/(.+)$/.exec(remote);
     const ssh = /^ssh:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.+)$/.exec(remote) ?? (remote.includes("://") ? null : /^(?:[^@/]*@)?([^/:]+):(.+)$/.exec(remote));
@@ -23,4 +24,11 @@ export function repositoryAt(connection: Connection, remote: string): string | u
 export function validRepository(kind: Connection["kind"], path: string) {
     const parts = path.split("/");
     return parts.every(p => /^[\w][\w.-]{0,100}$|^\.[\w-][\w.-]{0,100}$/.test(p)) && (kind === "github" ? parts.length === 2 : parts.length >= 2);
+}
+/** Branch of the service that a mapped base stands for. `refs` are the full names that the folder knows for it. Nothing for a tag or a commit. */
+export function targetBranch(base: string, refs: string[]): string | undefined {
+    if (base.startsWith("refs/")) return /^refs\/(?:heads|remotes\/[^/]+)\/(.+)$/.exec(base)?.[1];
+    if (refs.some(r => r === "refs/heads/" + base || (r.startsWith("refs/remotes/") && r.split("/").slice(3).join("/") === base))) return base;
+    if (refs.includes("refs/remotes/" + base)) return base.slice(base.indexOf("/") + 1);
+    return refs.includes("refs/tags/" + base) || /^[0-9a-f]{7,64}$/.test(base) ? undefined : base;
 }

@@ -27,8 +27,8 @@ const json = async (req: IncomingMessage, limit: number) => JSON.parse((await re
 export function reply(res: ServerResponse, status: number, value: unknown) {
     res.writeHead(status,{"Content-Type":"application/json"}).end(JSON.stringify(value));
 }
-// A 2 MB file, escaped as JSON.
-const maxRequest = 13 * 1024 * 1024;
+/** Bytes. A 2 MB file escaped as JSON needs 13 MB, a settings file with every screen that can be saved up to 20 MB. */
+export const maxRequest = 20 * 1024 * 1024;
 
 /** One loopback address with a private path. Serves the page, its files and its requests, nothing else. */
 export async function startPage(options: {address?: PageAddress; assets?: Assets} = {}) {

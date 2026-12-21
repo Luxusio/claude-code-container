@@ -15,6 +15,8 @@ export interface Notice {
     choices?: Choice[];
     reply?: boolean;
     source: {feature: string; id: string};
+    /** The session that caused it on behalf of `session`. One origin cannot push the notices of others out. */
+    origin?: string;
     at: number;
     /** Grows with every change of the question, so an answer to an earlier wording is refused. */
     revision: number;
@@ -23,20 +25,20 @@ export interface Notice {
     /** The text is removed after delivery. */
     answer?: {request: string; choice?: string; text?: string};
 }
-export type Incoming = Pick<Notice, "key" | "kind" | "project" | "session" | "title" | "text" | "choices" | "reply" | "source">;
+export type Incoming = Pick<Notice, "key" | "kind" | "project" | "session" | "title" | "text" | "choices" | "reply" | "source" | "origin">;
 export interface Answer { notice: string; id: string; choice?: string; text?: string }
 
 export const maximumOpen = 1000;
-const keptFinished = 300;
+const keptFinished = 300, keptUnread = 700, keptOfOrigin = 20;
 const approval: Choice[] = [{id:"approve",label:"승인"},{id:"reject",label:"거절"}];
 
 const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
 /** Notices come from many places. Oversized text is shortened, never refused. */
 export function normalized(notice: Incoming): Incoming {
-    const {key,kind,project,session,title,text,choices,reply,source} = notice;
+    const {key,kind,project,session,title,text,choices,reply,source,origin} = notice;
     const offered = choices?.length ? choices.slice(0,20).map(c => ({id:c.id,label:cut(c.label,200)})) : kind === "approval" && !reply ? approval : undefined;
     return {key:cut(key,400),kind,...(project ? {project} : {}),...(session ? {session} : {}),title:cut(title.trim() || "알림",200),
-        ...(text?.trim() ? {text:cut(text.trim(),8000)} : {}),...(offered ? {choices:offered} : {}),...(reply ? {reply} : {}),source:{feature:source.feature,id:source.id}};
+        ...(text?.trim() ? {text:cut(text.trim(),8000)} : {}),...(offered ? {choices:offered} : {}),...(reply ? {reply} : {}),source:{feature:source.feature,id:source.id},...(origin ? {origin} : {})};
 }
 export const needsAnswer = (n: Notice) => n.state === "open" && Boolean(n.choices?.length || n.reply);
 /** Waits for the user: an open question, a problem nobody has looked at, or an answer that got stuck. */
@@ -50,9 +52,14 @@ export function finish(n: Notice, state: "delivered" | "undelivered" | "closed")
     delete n.choices;
     if (n.answer) delete n.answer.text;
 }
-/** Drops the oldest finished notices. Open questions and undelivered answers stay. */
+/** Drops the oldest notices that need no answer, read or not. Open questions and answers on their way stay. */
 export function prune(notices: Notice[]) {
-    const finished = notices.filter(n => ["delivered","undelivered","closed"].includes(n.state) || n.state === "open" && n.read && !needsAnswer(n));
-    const surplus = new Set(finished.slice(0,Math.max(0,finished.length - keptFinished)));
+    const oldest = (list: Notice[], kept: number) => list.slice(0,Math.max(0,list.length - kept));
+    const settled = (n: Notice) => ["delivered","undelivered","closed"].includes(n.state) || n.state === "open" && !needsAnswer(n) && (n.read || n.kind === "completed");
+    const surplus = new Set(oldest(notices.filter(settled),keptFinished));
+    const unread = notices.filter(n => n.state === "open" && !needsAnswer(n) && !settled(n)), origins = new Map<string,Notice[]>();
+    for (const n of unread) if (n.origin) origins.set(n.origin,[...origins.get(n.origin) ?? [],n]);
+    for (const list of origins.values()) for (const n of oldest(list,keptOfOrigin)) surplus.add(n);
+    for (const n of oldest(unread.filter(n => !surplus.has(n)),keptUnread)) surplus.add(n);
     for (let i = notices.length - 1; surplus.size && i >= 0; i--) if (surplus.delete(notices[i])) notices.splice(i,1);
 }

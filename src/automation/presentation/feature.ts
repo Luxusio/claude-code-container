@@ -4,7 +4,7 @@ import { action, type FeatureFactory } from "../../server/presentation/feature.j
 import { definition, name } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
-import type { Rule } from "../domain/rule.js";
+import { activeVersion, type Rule } from "../domain/rule.js";
 import { status, type Run } from "../domain/run.js";
 
 const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
@@ -36,6 +36,9 @@ export const createAutomationFeature: FeatureFactory = context => {
     context.services.automations = {
         receive:guarded(({id,type,project,data}) => automations.receive({id,type,data:(data ?? {}) as Json,...(project ? {project} : {})})),
         start:(id,requestId,input) => guarded(() => automations.start(id,requestId,(input ?? {}) as Json))(undefined),
+        rules:() => rules.list().filter(activeVersion).map(r => ({id:r.id,title:r.name,enabled:r.enabled,...(r.project ? {project:r.project} : {})})),
+        runs:(limit,project) => runs.list().filter(r => !project || r.project === project).reverse().slice(0,limit)
+            .map(r => ({id:r.id,rule:r.rule,title:r.name,state:status(r).status,at:r.createdAt,...(r.project ? {project:r.project} : {})})),
     };
     return {
         actions:{

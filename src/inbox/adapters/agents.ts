@@ -17,7 +17,8 @@ export const endKey = (session: string) => "ended:" + session;
 export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
     /** Notices of the coordinators that were handled. They live as long as this server. */
     const seen = new Set<string>();
-    const restored = new Set<string>();
+    /** Projects whose open questions were given back, with the way to stop listening to them. */
+    const restored = new Map<string,() => void>();
     const waiting = new Map<string,{project: string; session: string; fail(error: Error): void}>();
     const at = (project?: string) => agents().find(a => a.project === project)?.registry;
     const working = (project: string, session?: string) => at(project)?.list().some(s => s.id === session && (s.phase === "open" || s.phase === "running"));
@@ -28,13 +29,20 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
         const unfinished = mine().filter(n => n.project === project && n.session && (n.state === "open" && asks(kindOf(n.kind)) || ["answered","delivering","unconfirmed"].includes(n.state)));
         for (const n of unfinished) seen.add(n.source.id);
         registry.restore(unfinished.filter(n => n.state === "open").map(n => ({id:n.source.id,session:n.session!,kind:kindOf(n.kind),text:n.text ?? "",at:n.at})));
-        restored.add(project);
+        restored.set(project,registry.watch(n => tell(project,n)));
+    }
+    function tell(project: string, n: Reported) {
+        if (seen.has(n.id)) return;
+        add(project,n);
+        seen.add(n.id);
     }
     function add(project: string, n: Reported) {
         const ended = !asks(n.kind);
         if (n.status !== "new" || ended && inbox.list().some(old => old.key === endKey(n.session))) return;
+        // Failures of the work one session delegates count together.
+        const origin = ended && at(project)?.list().find(s => s.id === n.session)?.parent;
         const incoming: Incoming = {key:ended ? endKey(n.session) : "agent:" + n.id,kind:kinds[n.kind],project,session:n.session,title:labels[n.provider] + titles[n.kind],
-            ...(n.text ? {text:n.text} : {}),...(asks(n.kind) && n.provider !== "antigravity" ? {reply:true} : {}),source:{feature,id:n.id}};
+            ...(n.text ? {text:n.text} : {}),...(asks(n.kind) && n.provider !== "antigravity" ? {reply:true} : {}),source:{feature,id:n.id},...(origin ? {origin} : {})};
         inbox.raise(incoming);
     }
     function poll() {
@@ -43,7 +51,7 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
             if (!restored.has(host.project)) restore(host);
             const reported = host.registry.notifications(), stored = new Map(mine().filter(n => n.state === "open").map(n => [n.source.id,n]));
             for (const n of reported.reverse()) {
-                if (!seen.has(n.id)) { add(host.project,n); seen.add(n.id); }
+                if (!seen.has(n.id)) tell(host.project,n);
                 // Answered through another view of the same coordinator, or the session ended.
                 else if (n.status !== "new" && asks(n.kind) && stored.has(n.id)) inbox.close(stored.get(n.id)!.key);
             }
@@ -71,7 +79,9 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
     // The queue of a coordinator is lost with its server, and a pickup is stored before it happens.
     }),() => "not-done");
     return {
+        /** Questions and ends of jobs are stored at once. This finds what was missed: other views, ended sessions, new projects. */
         poll,
+        stop() { for (const unwatch of restored.values()) unwatch(); restored.clear(); },
         /** Keeps the coordinator from waiting for a question the user has put aside. */
         acknowledge(project: string | undefined, id: string) {
             try { at(project)?.respond(id); } catch { /* Already handled there. */ }

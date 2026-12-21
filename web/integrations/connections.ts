@@ -17,7 +17,7 @@ export function connectionsView(host: Host): View {
             const {secret,email,...rest} = d;
             const saved = await host.request<Connection>("integrationConnectionSave",{...rest,...(d.kind === "jira-cloud" ? {email} : {})});
             d.id = saved.id;
-            if (secret) await host.request("integrationTokenSet",{id:saved.id,token:secret});
+            if (secret) await host.request("integrationTokenSet",{id:saved.id,token:secret,baseUrl:saved.baseUrl});
             edit(undefined);
             await host.reload();
             host.say("연결을 저장했습니다.");
@@ -28,7 +28,7 @@ export function connectionsView(host: Host): View {
                 d.kind = value as Kind; touched = true; drawForm();
             })),
             field("이름",input(d.name,set("name"))),
-            field("주소",input(d.baseUrl,set("baseUrl"),{placeholder:examples[d.kind],inputMode:"url"}),"https 주소만 사용합니다. 주소를 바꾸면 토큰을 다시 입력해야 합니다."),
+            field("주소",input(d.baseUrl,set("baseUrl"),{placeholder:examples[d.kind],inputMode:"url"}),"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."),
             d.kind === "jira-cloud" && field("계정 이메일",input(d.email ?? "",set("email"),{inputMode:"email"})),
             field("토큰",input(d.secret,set("secret"),{type:"password",autocomplete:"off",placeholder:d.id ? "바꿀 때만 입력" : ""}),tokens[d.kind] + ". 이 컴퓨터에만 저장합니다."),
         ),h("div",{className:"row"},save,button("취소",() => edit(undefined)))));

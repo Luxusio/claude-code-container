@@ -37,6 +37,9 @@ function at(node: LayoutNode, path: number[], change: (target: LayoutNode) => La
 }
 /** `path` names a group of the given tree. The last panel cannot be removed. */
 export function movePanel(root: LayoutNode, panel: string, path: number[], side: Side): LayoutNode {
+    const group = path.reduce<LayoutNode | undefined>((node,i) => node && !isTabs(node) ? (node as Split).children[i] : undefined,root);
+    // Splitting a group off itself changes nothing. A new group would lose the settings of the old one.
+    if (group && isTabs(group) && group.tabs.length === 1 && group.tabs[0] === panel) return root;
     const next = at(without(root,panel),path,target => {
         if (side === "center" && isTabs(target)) return {...target,tabs:[...target.tabs,panel],...(target.active === undefined ? {} : {active:panel})};
         const added: LayoutNode = {tabs:[panel]}, first = side === "left" || side === "above";
