@@ -55,6 +55,14 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         // A saved arrangement may name a panel of an extension that is off now. `load` removes it.
         createComponent:({id}) => ({element:known.has(id) ? part(id).root : h("div"),init() {}}),
     });
+    /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
+     *  Leaving the field before that completes the syllable. */
+    function rearrange(run: () => void) {
+        const field = document.activeElement, own = field instanceof HTMLElement && root.contains(field) ? field : undefined;
+        own?.blur();
+        run();
+        if (own?.isConnected && document.activeElement === document.body) own.focus({preventScroll:true});
+    }
     function load(saved: ReturnType<typeof dock.toJSON>) {
         dock.fromJSON(saved);
         for (const panel of [...dock.panels]) if (!known.has(panel.id)) dock.removePanel(panel);
@@ -75,21 +83,20 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         return sibling ? {referencePanel:sibling.id,direction:"within"} : {direction:"right"};
     }
     // Activating attaches the panel again, which would take the focus from a terminal inside.
-    function activate(panel: NonNullable<ReturnType<typeof dock.getPanel>>) { if (dock.activePanel !== panel) panel.api.setActive(); }
+    function activate(panel: NonNullable<ReturnType<typeof dock.getPanel>>) { if (dock.activePanel !== panel) rearrange(() => panel.api.setActive()); }
     function open(id: string, at?: Scope) {
         if (!known.has(id)) return;
         if (at) own.set(id,at); else own.delete(id);
         const existing = dock.getPanel(id);
         if (existing) { activate(existing); return settle(); }
         const target = position(id);
-        dock.addPanel({id,component:id,title:known.get(id)!.title,position:target,
+        rearrange(() => dock.addPanel({id,component:id,title:known.get(id)!.title,position:target,
             initialWidth:target?.direction === "right" ? Math.min(460,Math.round(root.clientWidth * .4)) : undefined,
-            initialHeight:target?.direction === "below" ? Math.round(root.clientHeight * .4) : undefined});
+            initialHeight:target?.direction === "below" ? Math.round(root.clientHeight * .4) : undefined}));
     }
     /** Closes the arrangement, not the panels: unsaved input stays until its panel is opened again. */
     function reset() {
-        dock.clear();
-        open(sessionPanel.id);
+        rearrange(() => { dock.clear(); open(sessionPanel.id); });
     }
     function settle() {
         if (changing || !active) return;
@@ -107,9 +114,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         apply(state) {
             const next = state as unknown as ReturnType<typeof dock.toJSON>;
             if (narrow) { desktop = next; return; }
-            changing = true;
-            try { load(next); } catch { dock.clear(); } finally { changing = false; }
-            open(sessionPanel.id);
+            rearrange(() => {
+                changing = true;
+                try { load(next); } catch { dock.clear(); } finally { changing = false; }
+                open(sessionPanel.id);
+            });
             if (active) dock.layout(root.clientWidth,root.clientHeight);
             shown = shape(fromDock(wide()));
             settle();
@@ -125,15 +134,17 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             const ids = dock.panels.map(p => p.id), selected = dock.activePanel?.id;
             if (next) desktop = dock.toJSON();
             narrow = next;
-            changing = true;
-            try {
-                dock.clear();
-                if (!narrow && desktop) load(desktop);
-                for (const panel of [...dock.panels]) if (!ids.includes(panel.id)) dock.removePanel(panel);
-                open(sessionPanel.id);
-                for (const id of ids) if (!dock.getPanel(id)) open(id,own.get(id));
-                if (selected) open(selected,own.get(selected));
-            } finally { changing = false; }
+            rearrange(() => {
+                changing = true;
+                try {
+                    dock.clear();
+                    if (!narrow && desktop) load(desktop);
+                    for (const panel of [...dock.panels]) if (!ids.includes(panel.id)) dock.removePanel(panel);
+                    open(sessionPanel.id);
+                    for (const id of ids) if (!dock.getPanel(id)) open(id,own.get(id));
+                    if (selected) open(selected,own.get(selected));
+                } finally { changing = false; }
+            });
         }
         dock.layout(root.clientWidth,root.clientHeight);
         settle();
