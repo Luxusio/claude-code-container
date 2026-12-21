@@ -1,3 +1,192 @@
-import type { FeatureFactory } from "../../server/presentation/feature.js";
+import { createHash } from "node:crypto";
+import { basename } from "node:path";
+import type { z } from "zod";
+import { ProjectError } from "../../project/domain/registry.js";
+import { ServerError } from "../../server/adapters/errors.js";
+import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { commitDiff, rowDiff } from "../adapters/diff.js";
+import { conflict } from "../adapters/changes.js";
+import { commitDetail, compare, graphPage, references, reflog, search } from "../adapters/history.js";
+import type { Context, Surroundings } from "../adapters/plan.js";
+import { locksFor, outcomeOf, planFor } from "../adapters/plans.js";
+import { pointState, pointStore } from "../adapters/points.js";
+import { openRepository, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
+import { worktrees } from "../adapters/worktrees.js";
+import { differences } from "../application/guard.js";
+import { createQueue } from "../application/queue.js";
+import type { Point, RepositorySummary, Worktree } from "../domain/model.js";
+import { schemas } from "./schemas.js";
 
-export const createGitFeature: FeatureFactory = () => ({});
+type In<K extends keyof typeof schemas> = z.infer<typeof schemas[K]>;
+interface Place { project: string; checkout?: string }
+const pointLimit = 1000;
+
+export const createGitFeature: FeatureFactory = context => {
+    const {projects,sessions,events,operations} = context;
+    const serial = createQueue();
+    const reading = new Map<string,Promise<Snapshot>>();
+    /** Last state that this server saw, to notice changes by other programs. */
+    const stamps = new Map<string,{common: string; stamp: string}>();
+
+    const locate = async ({project,checkout}: Place) => {
+        const found = projects.resolve(project,checkout);
+        return {id:found.checkout.id,repo:await openRepository(found.cwd)};
+    };
+    const look = (repo: Repository) => {
+        const task = reading.get(repo.cwd) ?? snapshot(repo).finally(() => reading.delete(repo.cwd));
+        reading.set(repo.cwd,task);
+        return task;
+    };
+    /** Sessions that may still run, by checkout. */
+    async function active(project: string) {
+        const map = new Map<string,{id: string; title: string; project: string}[]>();
+        const first = projects.list(true).find(p => p.id === project)?.checkouts[0]?.id;
+        for (const s of (await sessions.list(project)).sessions) if (s.state === "running" || s.state === "unknown") {
+            // A session from the user's own terminal does not say where it works. It was opened in the project folder.
+            const used = "checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first ?? ""];
+            for (const id of new Set(used)) map.set(id,[...map.get(id) ?? [],{id:s.id,title:s.title,project}]);
+        }
+        return map;
+    }
+    function around(project: string, checkout: string): Surroundings {
+        return {
+            async worktrees(repo): Promise<Worktree[]> {
+                const known = new Map<string,Awaited<ReturnType<typeof active>>>();
+                const list: Worktree[] = [];
+                for (const found of await worktrees(repo)) {
+                    const at = projects.find(found.path);
+                    if (at && !known.has(at.project.id)) known.set(at.project.id,await active(at.project.id));
+                    list.push({...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),sessions:at ? known.get(at.project.id)!.get(at.checkout.id) ?? [] : []});
+                }
+                return list;
+            },
+            sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
+            connect(path) {
+                try {
+                    projects.connect(project,path);
+                    events.publish({type:"project.changed",project});
+                    return {checkout:projects.find(path)?.checkout.id};
+                } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
+            },
+            keep(path) {
+                const at = projects.find(path);
+                return at?.project.checkouts.length === 1 ? "This is the only folder of the project " + at.project.name + ". Connect another folder first." : undefined;
+            },
+            disconnect(path) {
+                const at = projects.find(path);
+                if (!at) return;
+                projects.disconnect(at.project.id,at.checkout.id);
+                events.publish({type:"project.changed",project:at.project.id});
+            },
+        };
+    }
+    async function changed(project: string, checkout: string, repo: Repository, data: Record<string,string | boolean>) {
+        for (const [id,{common}] of stamps) if (common === repo.common) stamps.delete(id);
+        events.publish({type:"git.changed",project,data:{checkout,repository:repo.common,...data}});
+    }
+
+    async function gitStatus({project,checkout,known}: In<"gitStatus">) {
+        const {id,repo} = await locate({project,checkout}), now = await look(repo);
+        const last = stamps.get(id);
+        stamps.set(id,{common:repo.common,stamp:now.stamp});
+        if (last && last.stamp !== now.stamp) events.publish({type:"git.changed",project,data:{checkout:id,repository:repo.common,outside:true}});
+        return known === now.stamp ? {unchanged:true} : publicStatus(now);
+    }
+    async function gitRepositories({project}: In<"gitRepositories">): Promise<{repositories: RepositorySummary[]}> {
+        const found = projects.list(true).find(p => p.id === project), used = await active(project).catch(() => new Map());
+        return {repositories:await Promise.all((found?.checkouts ?? []).map(async c => {
+            const base = {checkout:c.id,name:basename(c.path),path:c.path,sessions:(used.get(c.id) ?? []).length};
+            try {
+                const {repo} = await locate({project,checkout:c.id}), now = await look(repo);
+                return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated,
+                    ahead:now.ahead,behind:now.behind,...(now.operation ? {operation:now.operation.kind} : {})};
+            } catch (error) { return {...base,problem:(error as {code?: string}).code ?? "not-readable"}; }
+        }))};
+    }
+    async function gitDiff({project,checkout,id,whitespace}: In<"gitDiff">) {
+        const {repo} = await locate({project,checkout});
+        for (let tries = 0;; tries++) {
+            const row = (await snapshot(repo)).changes.find(r => r.id === id);
+            if (!row) throw new ServerError("changed","This file has no such change any more.");
+            const diff = await rowDiff(repo,row,whitespace);
+            // The lines and `seen` must describe the same moment.
+            if ((await snapshot(repo)).changes.find(r => r.id === id)?.seen === row.seen) return diff;
+            if (tries) throw new ServerError("changing","This file is being written right now. Try again in a moment.");
+        }
+    }
+    async function prepare(place: Place, repo: Repository, id: string): Promise<Context> {
+        return {repo,now:await snapshot(repo),around:around(place.project,id)};
+    }
+    async function gitPreview(input: In<"gitPreview">) {
+        const {id,repo} = await locate(input);
+        return (await planFor(await prepare(input,repo,id),input.request)).preview;
+    }
+    async function gitRun(input: In<"gitRun">) {
+        const {project,requestId,request,seen} = input, {id,repo} = await locate(input);
+        // Only a hash is stored: messages and file contents do not belong into the record of requests.
+        const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
+        return operations.run(requestId,meaning,() => serial(locksFor(repo,request),async () => {
+            const {preview,run} = await planFor(await prepare(input,repo,id),request);
+            const differs = differences(preview.ids,seen);
+            if (differs.length) throw new ServerError("changed","The repository changed after you looked at it. Check the current state and confirm again.",{differs,now:preview});
+            if (preview.blocked) throw new ServerError(preview.blocked.code,preview.blocked.message);
+            if (preview.confirm && !(request as unknown as Record<string,unknown>)[preview.confirm.field])
+                throw new ServerError("confirm",preview.confirm.message,{field:preview.confirm.field});
+            // A refused change may still have moved something, so everybody looks again in both cases.
+            try { return await run(); } finally { await changed(project,id,repo,{action:request.kind}); }
+        }),() => outcomeOf(repo,request,seen));
+    }
+
+    async function gitPointAdd({project,session,requestId,note}: In<"gitPointAdd">): Promise<Point> {
+        const found = (await sessions.list(project)).sessions.find(s => s.id === session);
+        if (!found) throw new ServerError("not-found","Select a session of this project.");
+        const all = projects.list(true).find(p => p.id === project)!.checkouts;
+        const used = "checkouts" in found.refs ? all.filter(c => (found.refs as {checkouts: string[]}).checkouts.includes(c.id)) : all.slice(0,1);
+        const earlier = pointStore.read().find(p => p.id === requestId);
+        if (earlier) return earlier;
+        const states = await Promise.all(used.slice(0,20).map(c => pointState(c.id,basename(c.path),c.path)));
+        const point: Point = {id:requestId,project,session,at:Date.now(),note,states};
+        return pointStore.update(points => {
+            const known = points.find(p => p.id === requestId);
+            if (known) return known;
+            if (points.length >= pointLimit) throw new ServerError("limit","Remove recorded points that you no longer need.");
+            points.push(point);
+            return point;
+        });
+    }
+
+    context.services.git = {async summary(project,checkout) {
+        const {repo} = await locate({project,checkout}), now = await look(repo), kind = now.operation?.kind;
+        return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length > 0 || now.truncated,...(kind && kind !== "am" ? {operation:kind} : {})};
+    }};
+    const at = async (place: Place) => (await locate(place)).repo;
+    return {
+        actions:{
+            gitStatus:action(schemas.gitStatus,gitStatus),
+            gitDiff:action(schemas.gitDiff,gitDiff),
+            gitRepositories:action(schemas.gitRepositories,gitRepositories),
+            gitGraph:action(schemas.gitGraph,async input => graphPage(await at(input),input)),
+            gitSearch:action(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
+            gitCommitDetail:action(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
+            gitCompare:action(schemas.gitCompare,async input => { const repo = await at(input); return compare(repo,await requireCommit(repo,input.from),await requireCommit(repo,input.to)); }),
+            gitCommitDiff:action(schemas.gitCommitDiff,async input => {
+                const repo = await at(input), to = await requireCommit(repo,input.to), from = input.from && await requireCommit(repo,input.from);
+                return commitDiff(repo,from,to,input.path,input.earlier,input.whitespace);
+            }),
+            gitReferences:action(schemas.gitReferences,async input => {
+                const {id,repo} = await locate(input), [refs,list] = await Promise.all([references(repo),around(input.project,id).worktrees(repo)]);
+                return {...refs,worktrees:list};
+            }),
+            gitReflog:action(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
+            gitConflict:action(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
+            gitPreview:action(schemas.gitPreview,gitPreview),
+            gitRun:action(schemas.gitRun,gitRun),
+            gitPointAdd:action(schemas.gitPointAdd,gitPointAdd),
+            gitPointList:action(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),
+            gitPointRemove:action(schemas.gitPointRemove,({project,id}) => pointStore.update(points => {
+                const found = points.findIndex(p => p.id === id && p.project === project);
+                if (found >= 0) points.splice(found,1);
+            })),
+        },
+    };
+};
