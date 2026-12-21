@@ -1,4 +1,4 @@
-import { addedPermissions, checkSetting, confirmed, disposable, ExtensionError, needsReview, versionOf,
+import { addedPermissions, checkSetting, confirmed, disposable, ExtensionError, isLatest, needsReview, settingValues, versionOf,
     type Installed, type SettingDefinition, type Source, type SourceFile, type State, type Version } from "../domain/index.js";
 import type { Host } from "../ports/host.js";
 import type { LifecyclePorts, Values } from "../ports/lifecycle.js";
@@ -6,7 +6,13 @@ import type { Registry } from "./registry.js";
 
 interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown}): void; detach?: () => void }
 export interface Fact { type: string; project?: string; session?: string; data?: object }
-const messageOf = (error: unknown) => error instanceof ExtensionError ? error : new ExtensionError((error as {code?: string}).code ?? "failed",(error as Error)?.message ?? String(error));
+const messageOf = (error: unknown) => {
+    if (error instanceof ExtensionError && error.code) return error;
+    const {code,message} = (error ?? {}) as {code?: unknown; message?: unknown};
+    return new ExtensionError(typeof code === "string" && code ? code : "failed",String(message ?? error));
+};
+/** Leaves room for the rest of a message to the process, which is limited to 1 MB. */
+const settingsLimit = 250000;
 
 /** Install, load, replace, turn off and remove. One change at a time per extension.
  *  A new version becomes active only after its process registered everything. */
@@ -17,6 +23,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     const watches = new Map<string,Set<Watch>>();
     /** Newest folder content that was looked at, so an unchanged folder does not ask again. */
     const seen = new Map<string,string>();
+    /** Reading a source can take minutes. It never blocks turning off, returning or removing. */
+    const reads = new Map<string,AbortController>();
     let ended = false;
 
     function serial<T>(extension: string, work: () => Promise<T>): Promise<T> {
@@ -38,22 +46,23 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         store.update(state => { const extension = state.extensions.find(e => e.id === id); if (extension) edit(extension,state); });
         ports.changed(id);
     };
-    const problem = (id: string, error: unknown, revision?: string) => {
+    /** Also called from process events, where an exception would end the server. */
+    const safely = (work: () => void) => { try { work(); } catch (error) { ports.report(error); } };
+    const problem = (id: string, error: unknown, revision?: string) => safely(() => {
         const {code,message} = messageOf(error);
         change(id,e => { e.problem = {code,message,at:ports.now(),...(revision ? {revision} : {})}; });
-    };
+    });
+    const reserved = (id: string) => new ExtensionError("duplicate","기본 기능이 사용하는 ID입니다: " + id);
 
     // Settings of external and built-in extensions follow the same rules.
-    function definitions(id: string): SettingDefinition[] {
-        const external = find(id);
-        const version = external && (versionOf(external,external.active) ?? confirmed(external));
-        return external ? (version?.contributions ?? []).filter(c => c.kind === "settings").map(c => c.data as unknown as SettingDefinition)
-            : registry.of(id).filter(r => r.kind === "settings").map(r => r.value as SettingDefinition);
+    function definitions(id: string, revision?: string): SettingDefinition[] {
+        if (registry.reserved(id)) return registry.ofBuiltin(id).filter(r => r.kind === "settings").map(r => r.value as SettingDefinition);
+        const external = find(id), exact = external && versionOf(external,revision);
+        // What a new version declares is known only once it ran.
+        const version = exact?.ran ? exact : external && (versionOf(external,external.active) ?? confirmed(external));
+        return (version?.contributions ?? []).filter(c => c.kind === "settings").map(c => c.data as unknown as SettingDefinition);
     }
-    function settings(id: string): Record<string,unknown> {
-        const defaults = Object.fromEntries(definitions(id).filter(d => d.type !== "secret" && d.default !== undefined).map(d => [d.key,d.default]));
-        return {...defaults,...store.read().settings[id],...ports.secrets.read(id)};
-    }
+    const settings = (id: string, revision?: string): Record<string,unknown> => settingValues(definitions(id,revision),store.read().settings[id] ?? {},ports.secrets.read(id));
 
     function hostOf(id: string, version: Version): Host {
         const own = hosts.get(id) ?? new Map<string,Host>();
@@ -62,12 +71,17 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         if (existing) return existing;
         const {revision} = version;
         const isActive = () => own.get(revision) === host && registry.has(id) && find(id)?.active === revision;
-        const host = ports.open(id,version,settings(id),{
+        const host = ports.open(id,version,settings(id,revision),{
             contributions(items) {
                 if (!isActive()) return;
                 try { registry.replace(id,ports.bind(id,version,items,host)); }
                 catch (error) { return problem(id,error,revision); }
-                change(id,e => { const saved = versionOf(e,revision); if (saved) saved.contributions = items; });
+                safely(() => {
+                    const before = JSON.stringify(settings(id,revision));
+                    change(id,e => { const saved = versionOf(e,revision); if (saved) saved.contributions = items; });
+                    const now = settings(id,revision);
+                    if (JSON.stringify(now) !== before) host.configure(now);
+                });
             },
             problem(code,message) { if (own.get(revision) === host) problem(id,new ExtensionError(code,message),revision); },
             gaveUp(code,message) {
@@ -111,6 +125,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     }
     async function load(id: string, revision: string) {
         const extension = need(id), version = needVersion(extension,revision), previous = extension.active;
+        if (registry.reserved(id)) {
+            registry.remove(id);
+            problem(id,reserved(id),revision);
+            throw reserved(id);
+        }
         const replaced = registry.has(id);
         let host: Host | undefined;
         try {
@@ -127,7 +146,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 delete e.problem;
             });
             // Settings the new version declares for the first time now have defaults.
-            host.configure(settings(id));
+            host.configure(settings(id,revision));
         } catch (error) {
             if (host && !(replaced && previous === revision)) await drop(id,revision);
             // A failing first version has nothing behind it. A failing later one leaves the earlier one untouched.
@@ -139,13 +158,15 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         await retire(id);
         await prune(id);
     }
+    /** The source can be read again. Problems of a certain version stay. */
+    const readable = (extension: Installed) => { if (extension.problem && !extension.problem.revision) delete extension.problem; };
     /** Stores a candidate. Runs it only if the user already agreed to everything it asks for. */
     async function offer(source: Source, files: SourceFile[], expected?: string) {
         const manifest = ports.parse(files), {id} = manifest;
         if (expected !== undefined && expected !== id) throw new ExtensionError("id-changed","Extension ID가 " + expected + "에서 " + id + "로 바뀌었습니다. 제거한 뒤 다시 연결하세요.");
         const task = async () => {
             const existing = find(id);
-            if (!existing && registry.has(id)) throw new ExtensionError("duplicate","기본 기능이 사용하는 ID입니다: " + id);
+            if (registry.reserved(id)) throw reserved(id);
             const same = !existing || existing.source.type === source.type && (source.type === "file"
                 || (source.type === "folder" ? source.path === (existing.source as {path: string}).path : source.url === (existing.source as {url: string}).url));
             if (!same) throw new ExtensionError("duplicate","같은 ID의 Extension이 다른 위치에서 설치되어 있습니다. 먼저 제거하세요: " + id);
@@ -156,15 +177,16 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 if (!e) state.extensions.push(e = {id,source,enabled:true,follow:true,versions:[]});
                 e.source = source;
                 e.follow = true;
+                delete e.declined;
                 const saved = versionOf(e,revision);
-                if (saved) saved.at = ports.now();
-                else e.versions.push({revision,manifest,at:ports.now(),approved:false,ran:false,contributions:[]});
+                if (saved) Object.assign(saved,{at:ports.now(),source});
+                else e.versions.push({revision,manifest,at:ports.now(),approved:false,ran:false,contributions:[],source});
             });
             const extension = need(id), version = needVersion(extension,revision);
             if (extension.active === revision && extension.enabled && registry.has(id)) {
                 change(id,e => { delete e.waiting; delete e.problem; });
             } else if (!extension.enabled || (!version.approved && needsReview(extension,manifest))) {
-                change(id,e => { e.waiting = revision; });
+                change(id,e => { e.waiting = revision; readable(e); });
             } else {
                 change(id,e => { versionOf(e,revision)!.approved = true; delete e.waiting; });
                 await load(id,revision);
@@ -179,13 +201,15 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         const extension = find(id);
         ports.follow(id,extension?.enabled && extension.follow && extension.source.type === "folder" ? extension.source.path : undefined);
     }
+    const cancelRead = (id: string) => reads.get(id)?.abort(new ExtensionError("cancelled","Extension 상태가 바뀌어 새 버전 확인을 중단했습니다."));
+    /** The state must already say that it is off, so that nothing opens a process again. */
     async function quiet(id: string) {
+        cancelRead(id);
         ports.follow(id,undefined);
         for (const watch of watches.get(id) ?? []) watch.detach?.();
         watches.delete(id);
         registry.remove(id);
-        const all = [...hosts.get(id)?.keys() ?? []];
-        await Promise.all(all.map(revision => drop(id,revision)));
+        for (let own; (own = hosts.get(id))?.size;) await Promise.all([...own.keys()].map(revision => drop(id,revision)));
         hosts.delete(id);
     }
 
@@ -193,37 +217,62 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         definitions,settings,need,
         offer:(source: Source, files: SourceFile[]) => offer(source,files),
         /** Reads the source again. `automatic` ignores content that was already looked at. */
-        renew:(id: string, read: (extension: Installed) => Promise<{source: Source; files: SourceFile[]}>, automatic?: {revision(files: SourceFile[]): string}) => serial(id,async () => {
+        renew:(id: string, read: (extension: Installed, signal: AbortSignal) => Promise<{source: Source; files: SourceFile[]}>, automatic?: {revision(files: SourceFile[]): string}) => serial("read " + id,async () => {
             const extension = need(id);
             if (automatic && !(extension.enabled && extension.follow)) return;
             if (!extension.enabled) throw new ExtensionError("disabled","먼저 Extension을 켜세요.");
+            const reading = new AbortController(), {signal} = reading;
+            reads.set(id,reading);
             try {
-                const {source,files} = await read(extension);
-                if (automatic) {
-                    const revision = automatic.revision(files);
-                    if (seen.get(id) === revision || (!seen.has(id) && extension.active === revision)) return void seen.set(id,revision);
-                    seen.set(id,revision);
-                }
-                await offer(source,files,id);
-            } catch (error) {
-                // Loading problems are already recorded with their version.
-                const now = find(id);
-                if (now?.problem?.message !== messageOf(error).message && !(automatic && now?.problem && !registry.has(id))) problem(id,error);
-                throw messageOf(error);
-            }
+                const content = await read(extension,signal).catch((error: unknown) => ({error}));
+                await serial(id,async () => {
+                    const current = find(id);
+                    // Another change came first. What was read belongs to the state before it.
+                    if (!signal.aborted && JSON.stringify(current?.source) !== JSON.stringify(extension.source)) cancelRead(id);
+                    if (signal.aborted) { if (automatic) return; throw signal.reason as Error; }
+                    try {
+                        // The same content is looked at again once the source is back.
+                        if ("error" in content) { seen.delete(id); throw content.error; }
+                        const {source,files} = content;
+                        if (automatic) {
+                            const revision = automatic.revision(files), known = seen.get(id);
+                            const {active,declined,waiting,problem} = current!;
+                            seen.set(id,revision);
+                            // Running already, or not wanted. Whatever else was found in between is gone.
+                            if (revision === declined || (revision === active && (known === undefined || known === revision))) {
+                                if (waiting || (problem && !problem.revision)) change(id,e => { delete e.waiting; readable(e); });
+                                return;
+                            }
+                            if (known === revision) return;
+                        }
+                        await offer(source,files,id);
+                    } catch (error) {
+                        // Loading problems are already recorded with their version.
+                        const now = find(id);
+                        if (now?.problem?.message !== messageOf(error).message && !(automatic && now?.problem && !registry.has(id))) problem(id,error);
+                        throw messageOf(error);
+                    }
+                });
+            } finally { if (reads.get(id) === reading) reads.delete(id); }
         }),
         /** The page repeats what it showed, so nobody confirms a list that changed meanwhile. */
         approve:(id: string, revision: string, shown: string[]) => serial(id,async () => {
             const extension = need(id), version = needVersion(extension,revision), {permissions} = version.manifest;
             if (extension.waiting !== revision || shown.length !== permissions.length || permissions.some(p => !shown.includes(p)))
                 throw new ExtensionError("changed","확인하는 동안 새 버전이 도착했습니다. 권한을 다시 확인하세요.");
-            change(id,e => { versionOf(e,revision)!.approved = true; delete e.waiting; e.enabled = true; });
+            change(id,e => {
+                const saved = versionOf(e,revision)!;
+                saved.approved = true;
+                delete e.waiting;
+                // After a return the user may still take the newest version. Its source is followed again.
+                Object.assign(e,{enabled:true,follow:isLatest(e,saved)});
+            });
             follow(id);
             await load(id,revision);
         }),
         decline:(id: string, revision: string) => serial(id,async () => {
             if (need(id).waiting !== revision) throw new ExtensionError("changed","확인할 버전이 바뀌었습니다. 목록을 새로고침하세요.");
-            change(id,e => { delete e.waiting; });
+            change(id,e => { delete e.waiting; e.declined = revision; });
         }),
         enable:(id: string, enabled: boolean) => serial(id,async () => {
             const extension = need(id);
@@ -248,19 +297,21 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 change(id,e => { e.waiting = revision; });
                 throw new ExtensionError("permission-review","이 버전의 권한을 먼저 확인하세요.");
             }
+            cancelRead(id);
             await load(id,revision);
             change(id,e => { e.follow = false; });
             follow(id);
         }),
         remove:(id: string) => serial(id,async () => {
             need(id);
+            change(id,e => { e.enabled = false; });
             await quiet(id);
             store.update(state => {
                 state.extensions = state.extensions.filter(e => e.id !== id);
                 state.holds = state.holds.filter(h => h.extension !== id);
-                delete state.settings[id];
+                if (!registry.reserved(id)) delete state.settings[id];
             });
-            ports.secrets.remove(id);
+            if (!registry.reserved(id)) ports.secrets.remove(id);
             seen.delete(id);
             await copies.remove(id);
             ports.changed(id);
@@ -272,16 +323,24 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 ?? (() => { throw new ExtensionError("setting-invalid","이 버전에 없는 설정입니다: " + key.slice(0,60)); })();
             for (const [key,value] of Object.entries(values)) checked[key] = checkSetting(definition(key,false),value);
             for (const [key,value] of Object.entries(secrets)) { definition(key,true); if (value !== null) checkSetting(definition(key,true),value); }
+            const next = {...settings(id),...checked,...Object.fromEntries(Object.entries(secrets).filter(([,value]) => value !== null))};
+            if (JSON.stringify(next).length > settingsLimit) throw new ExtensionError("setting-invalid","설정 값의 전체 길이가 너무 깁니다. 25만 자까지 저장할 수 있습니다.");
             if (Object.keys(checked).length) store.update(state => { state.settings[id] = {...state.settings[id],...checked}; });
-            if (Object.keys(secrets).length) ports.secrets.update(id,secrets);
-            const now = settings(id);
-            for (const host of hosts.get(id)?.values() ?? []) host.configure(now);
+            if (Object.keys(secrets).length) {
+                ports.secrets.update(id,secrets);
+                // An earlier version may have kept the same key as readable text.
+                store.update(state => { for (const key of Object.keys(secrets)) delete state.settings[id]?.[key]; });
+            }
+            for (const [revision,host] of hosts.get(id) ?? []) host.configure(settings(id,revision));
             ports.changed(id);
         },
         /** Registers from the last known descriptions first, so nothing is missing while processes start. */
         async start(running: (session: string) => boolean) {
             store.update(state => { state.holds = state.holds.filter(h => !h.holder.startsWith("session:") || running(h.holder.slice(8))); });
-            const enabled = store.read().extensions.filter(e => e.enabled);
+            const enabled = store.read().extensions.filter(e => {
+                if (e.enabled && registry.reserved(e.id)) problem(e.id,reserved(e.id),e.active);
+                return e.enabled && !registry.reserved(e.id);
+            });
             for (const extension of enabled) {
                 const version = versionOf(extension,extension.active);
                 if (version) try { registry.replace(extension.id,ports.bind(extension.id,version,version.contributions,hostOf(extension.id,version))); }
@@ -294,6 +353,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         },
         async stop() {
             ended = true;
+            for (const reading of reads.values()) reading.abort(new ExtensionError("closing","CCC 서버가 종료되는 중입니다."));
             for (const {id} of store.read().extensions) ports.follow(id,undefined);
             await Promise.all([...hosts.values()].flatMap(own => [...own.values()].map(host => host.stop())));
         },
@@ -320,10 +380,10 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         /** Lasts across reloads and restarts, and ends when the extension is turned off. */
         watch(id: string, trigger: string, values: unknown, emit: Watch["emit"], signal: AbortSignal) {
             if (signal.aborted) return;
-            const watch: Watch = {trigger,settings:values,emit}, own = watches.get(id) ?? new Set();
+            const watch: Watch = {trigger,settings:values,emit:event => safely(() => emit(event))}, own = watches.get(id) ?? new Set();
             watches.set(id,own.add(watch));
             const extension = find(id), version = extension && versionOf(extension,extension.active);
-            if (version && registry.has(id)) watch.detach = hostOf(id,version).watch(trigger,values,emit);
+            if (version && registry.has(id)) watch.detach = hostOf(id,version).watch(trigger,values,watch.emit);
             signal.addEventListener("abort",() => { own.delete(watch); watch.detach?.(); },{once:true});
         },
         /** A session hears the version that was active when it started. */

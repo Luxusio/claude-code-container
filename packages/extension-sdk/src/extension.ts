@@ -12,7 +12,7 @@ export type Permission =
     | "session.read"
     /** Session listeners for `session.*` */
     | "session.events"
-    /** `sessions.start` */
+    /** `sessions.start`, also with a first input for Claude or Codex in `prompt`, and further folders in `checkouts` */
     | "session.start"
     /** Runtimes and environments */
     | "session.provide"

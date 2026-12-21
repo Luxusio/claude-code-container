@@ -28,6 +28,7 @@ export interface Host {
     /** Last lines the extension printed, without known secrets. Kept in memory only. */
     output(): string;
 }
+/** Called from process events, so none of these may throw. */
 export interface HostEvents {
     /** The extension added or removed something while running. */
     contributions(items: Described[]): void;
