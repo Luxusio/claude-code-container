@@ -12,7 +12,7 @@ function contracts(ports: ContainerLaunchArgumentPorts<ContainerIdentity>, optio
     // @ts-expect-error Foreign identities cannot replace the caller's identity.
     launch.buildPlan({ ...inward, identity: "foreign" });
     // @ts-expect-error Host observations must remain synchronous.
-    createContainerLaunchArguments({ ...ports, observeHostFacts: async () => ({ clipboardPortFilePresent: false }) });
+    createContainerLaunchArguments({ ...ports, observeHostFacts: async () => ({ ownerDirectory: "/owner" }) });
     // @ts-expect-error Native argv is not a semantic launch plan.
     const argv: string[] = plan;
     void argv;

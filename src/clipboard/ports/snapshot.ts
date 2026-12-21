@@ -13,6 +13,6 @@ export interface ClipboardSnapshotPorts<Bytes extends ClipboardBytes> {
     readChangeMarker(platform: ClipboardPlatform): Promise<ClipboardMarkerObservation>;
     capture(platform: ClipboardPlatform): Promise<ClipboardCaptureObservation<Bytes>>;
     readImageFile(filePath: string): Bytes | null;
-    copyImageFile(filePath: string): Bytes | null;
+    retryImageFile(filePath: string): Bytes | null;
     createReadError(): Error;
 }

@@ -501,9 +501,6 @@ function fullCredentialMountsJson(
         Type: "bind",
         RW: true,
     };
-    const clipboardMounts = [
-        { Source: clipboardFilesDir(), Destination: CLIPBOARD_FILES_CONTAINER_DIR, Type: "bind", RW: true },
-    ];
     const hostSshPath = join(homedir(), ".ssh");
     const runtime = getRuntimeInfo();
     const coreMounts = [
@@ -564,7 +561,6 @@ function fullCredentialMountsJson(
             ...projectMounts,
             ...credMounts,
             ...gitIdentityMounts,
-            ...clipboardMounts,
             ...coreMounts,
             ...deviceLabMounts,
             ...labStateMounts,
@@ -1583,7 +1579,7 @@ describe("docker.ts module exports", () => {
             expect(args).toContain("/home/user/.ccc/claude.json:/home/ccc/.claude.json");
         });
 
-        it("includes clipboard shared-files mount when configured", () => {
+        it("omits all clipboard host paths on new containers", () => {
             mockExistsSync.mockReturnValue(false);
             const args = buildDockerRunArgs({
                 containerName: "ccc-my-project-abc123",
@@ -1596,9 +1592,8 @@ describe("docker.ts module exports", () => {
                 imageName: "ccc",
                 hostSshDir: null,
                 sshAgentSocket: null,
-                clipboardFilesHostDir: "/home/user/.ccc/clipboard-files",
             });
-            expect(args).toContain("/home/user/.ccc/clipboard-files:/run/ccc/clipboard-files");
+            expect(args.join(" ")).not.toContain("/run/ccc/clipboard");
         });
     });
 
@@ -2923,6 +2918,23 @@ describe("docker.ts module exports", () => {
             )).toThrow("Container observed running at startup became unavailable or changed identity");
             expectNoContainerReplacement();
         });
+
+        it.each(["new", "legacy", "wrong source", "writable port", "readonly share"])(
+            "verifies %s clipboard layout before reusing a running container", mode => {
+                const port = "/owned/clipboard.port";
+                const inspected = JSON.parse(fullCredentialMountsJson());
+                if (mode !== "new") inspected.Mounts.push(
+                    { Source: clipboardFilesDir(), Destination: CLIPBOARD_FILES_CONTAINER_DIR, Type: "bind", RW: mode !== "readonly share" },
+                    { Source: mode === "wrong source" ? "/foreign/clipboard.port" : port,
+                        Destination: "/run/ccc/clipboard.port", Type: "bind", RW: mode === "writable port" },
+                );
+                mockReplacementRuntime(JSON.stringify(inspected));
+                const start = () => startProjectContainer(projectPath, ensureDirs, undefined, port, undefined, undefined, () => false);
+                if (mode === "legacy" || mode === "new") expect(start()).toBe(getContainerName(projectPath));
+                else expect(start).toThrow();
+                expectNoContainerReplacement();
+            },
+        );
 
         it("returns container name when container is already running", () => {
             mockReplacementRuntime(fullCredentialMountsJson());

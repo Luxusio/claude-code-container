@@ -96,7 +96,7 @@ describe("Clipboard text-write application transaction", () => {
                 const snapshot = captures === 1 ? await gate : { targets: ["text/plain"], text: latest, imagePng: null, imageBmp: null, marker: "m" };
                 return { kind: "captured", snapshot, fileReferences: [], textImagePaths: [] };
             },
-            readImageFile: () => null, copyImageFile: () => null,
+            readImageFile: () => null, retryImageFile: () => null,
             createReadError: () => new Error("snapshot unavailable"),
         };
         const read = createClipboardSnapshotReader(ports, f.state)("windows", true);

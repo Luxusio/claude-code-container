@@ -15,13 +15,11 @@ import {
     fchmodSync,
     ftruncateSync,
     fsyncSync,
-    existsSync,
     readFileSync,
     readSync,
     realpathSync,
     type BigIntStats,
     writeFileSync,
-    copyFileSync,
     readdirSync,
     openSync,
     closeSync,
@@ -32,8 +30,7 @@ import {
 import { join, dirname, basename, relative, isAbsolute, sep, resolve } from "path";
 import { platform } from "os";
 import { fileURLToPath } from "url";
-import { CLIPBOARD_FILES_CONTAINER_DIR } from "./utils.js";
-import { cccHome, clipboardFilesDir, clipboardPortFile, clipboardStartingLock, helperBinDir, locksDir } from "./home-layout.js";
+import { cccHome, clipboardPortFile, clipboardStartingLock, helperBinDir, locksDir } from "./home-layout.js";
 import { tryAcquireClipboardStartupLock, recoverDeadClipboardStartupLock, releaseClipboardStartupLock } from "./clipboard-startup-lock.js";
 import { clipboardPortBindAdmission, clipboardPortMayHaveBindUsers } from "./clipboard-bind-users.js";
 import { runtimeBindAdmission } from "./runtime/application/runtime-bind-admission.js";
@@ -804,20 +801,30 @@ export function isImageFilePath(filePath: string): boolean {
     return IMAGE_FILE_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
-function copiedClipboardFileContainerPath(destName: string): string {
-    return `${CLIPBOARD_FILES_CONTAINER_DIR}/${destName}`;
-}
-
-function copyImageFileToClipboardShare(filePath: string): Buffer | null {
-    if (!isImageFilePath(filePath) || !existsSync(filePath)) return null;
+// File references originate exclusively in a native clipboard snapshot. A client
+// cannot select a host filename via an RPC argument. Never advertise a path
+// into a host bind mount: all consumers already support binary image reads.
+const MAX_FILE_IMAGE_BYTES = 32 * 1024 * 1024;
+function readClipboardImageFile(filePath: string): Buffer | null {
+    if (!isImageFilePath(filePath) || !isAbsolute(filePath) || /^[\\/]{2}/.test(filePath)) return null;
+    let fd: number | undefined;
     try {
-        mkdirSync(clipboardFilesDir(), { recursive: true });
-        const destName = `${Date.now()}-${randomBytes(4).toString("hex")}-${basename(filePath)}`;
-        copyFileSync(filePath, join(clipboardFilesDir(), destName));
-        return Buffer.from(copiedClipboardFileContainerPath(destName), "utf-8");
-    } catch {
-        return null;
-    }
+        const before = lstatSync(filePath);
+        if (!before.isFile() || !before.size || before.size > MAX_FILE_IMAGE_BYTES) return null;
+        fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const opened = fstatSync(fd);
+        if (!opened.isFile() || before.dev !== opened.dev || before.ino !== opened.ino || before.size !== opened.size) return null;
+        const bytes = Buffer.allocUnsafe(opened.size);
+        let offset = 0;
+        while (offset < opened.size) {
+            const n = readSync(fd, bytes, offset, opened.size - offset, offset);
+            if (!n) return null;
+            offset += n;
+        }
+        const after = fstatSync(fd);
+        return after.size === opened.size && after.mtimeMs === opened.mtimeMs && after.ctimeMs === opened.ctimeMs ? bytes : null;
+    } catch { return null; }
+    finally { if (fd !== undefined) closeSync(fd); }
 }
 
 export function parseClipboardFileUriList(input: string): string[] {
@@ -828,7 +835,8 @@ export function parseClipboardFileUriList(input: string): string[] {
         .map((line) => {
             if (line.startsWith("file://")) {
                 try {
-                    return decodeURIComponent(new URL(line).pathname);
+                    const uri = new URL(line);
+                    return uri.hostname ? "" : decodeURIComponent(uri.pathname);
                 } catch {
                     return "";
                 }
@@ -854,21 +862,13 @@ export function buildImageFileClipboardFallbackFromPaths(
     paths: string[],
     options: {
         readImageFile?: (filePath: string) => Buffer | null;
-        copyImageFile?: (filePath: string) => Buffer | null;
+        retryImageFile?: (filePath: string) => Buffer | null;
     } = {},
 ): Omit<ClipboardSnapshot, "timestamp"> {
-    const readImageFile = options.readImageFile ?? ((filePath: string) => {
-        if (!isImageFilePath(filePath)) return null;
-        try {
-            const body = readFileSync(filePath);
-            return body.length > 0 ? body : null;
-        } catch {
-            return null;
-        }
-    });
-    const copyImageFile = options.copyImageFile ?? copyImageFileToClipboardShare;
+    const readImageFile = options.readImageFile ?? readClipboardImageFile;
+    const retryImageFile = options.retryImageFile ?? readClipboardImageFile;
 
-    return buildImageFileFallback(paths, readImageFile, copyImageFile);
+    return buildImageFileFallback(paths, readImageFile, retryImageFile);
 }
 
 
@@ -937,13 +937,24 @@ export function buildWindowsClipboardChangeMarkerCommand(): string {
     ].join("; ");
 }
 
-export function buildWindowsClipboardReadCommand(
-    sharedHostDir = clipboardFilesDir(),
-    sharedContainerDir = CLIPBOARD_FILES_CONTAINER_DIR,
-): string {
+export function buildWindowsClipboardReadCommand(): string {
     const extensions = WINDOWS_IMAGE_FILE_EXTENSIONS.map(psSingleQuote).join(",");
-    const sharedHost = psSingleQuote(sharedHostDir);
-    const sharedContainer = psSingleQuote(sharedContainerDir);
+    // FileShare.ReadWrite also supports a file still held open by its producer.
+    const captureFileBytes = [
+        "$stream = $null",
+        "try {",
+        "  $stream = [System.IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')",
+        "  $len = $stream.Length",
+        `  if ($len -gt 0 -and $len -le ${MAX_FILE_IMAGE_BYTES}) {`,
+        "    $reader = [System.IO.BinaryReader]::new($stream)",
+        "    $bytes = $reader.ReadBytes([int]$len)",
+        "    if ($bytes.Length -eq $len -and $stream.Length -eq $len) {",
+        "      $r.targets += 'image/png'; $r.targets += 'application/x-ccc-image-file'",
+        "      $r.imagePng = [Convert]::ToBase64String($bytes)",
+        "    }",
+        "  }",
+        "} catch { } finally { if ($stream) { $stream.Dispose() } }",
+    ];
     return [
         "$previousErrorActionPreference = $ErrorActionPreference",
         "$ErrorActionPreference = 'Stop'",
@@ -954,8 +965,6 @@ export function buildWindowsClipboardReadCommand(
         "$r = @{ marker = $null; targets = @(); text = $null; imagePng = $null }",
         "try { $r.marker = [CCCClipboardSequence]::GetClipboardSequenceNumber() } catch { }",
         `$imageExts = @(${extensions})`,
-        `$sharedHost = ${sharedHost}`,
-        `$sharedContainer = ${sharedContainer}`,
         "$dataObj = [System.Windows.Forms.Clipboard]::GetDataObject()",
         "if ($dataObj) {",
         "  foreach ($fmt in @('PNG', 'image/png')) {",
@@ -984,32 +993,14 @@ export function buildWindowsClipboardReadCommand(
         "  $files = [System.Windows.Forms.Clipboard]::GetFileDropList()",
         "  foreach ($file in $files) {",
         "    $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()",
-        "    if ($imageExts -contains $ext -and [System.IO.File]::Exists($file)) {",
+        `    if ($imageExts -contains $ext -and $file -match '^[a-zA-Z]:[\\\\/]' -and [System.IO.File]::Exists($file) -and ([System.IO.FileInfo]::new($file)).Length -le ${MAX_FILE_IMAGE_BYTES}) {`,
         "      try {",
         "        $img = [System.Drawing.Image]::FromFile($file)",
         "        $r.targets += 'application/x-ccc-image-file'",
         "        break",
         "      } catch {",
-        "        try {",
-        "          $bytes = [System.IO.File]::ReadAllBytes($file)",
-        "          if ($bytes.Length -gt 0) {",
-        "            $r.targets += 'image/png'",
-        "            $r.targets += 'application/x-ccc-image-file'",
-        "            $r.imagePng = [Convert]::ToBase64String($bytes)",
-        "            break",
-        "          }",
-        "        } catch {",
-        "          try {",
-        "          [System.IO.Directory]::CreateDirectory($sharedHost) | Out-Null",
-        "          $destName = ([System.Guid]::NewGuid().ToString() + '-' + [System.IO.Path]::GetFileName($file))",
-        "          $dest = [System.IO.Path]::Combine($sharedHost, $destName)",
-        "          Copy-Item -LiteralPath $file -Destination $dest -Force",
-        "          $r.targets += 'text/plain'",
-        "          $r.targets += 'application/x-ccc-copied-image-file'",
-        "          $r.text = ($sharedContainer.TrimEnd('/') + '/' + $destName)",
-        "          break",
-        "          } catch { }",
-        "        }",
+        ...captureFileBytes,
+        "        if ($r.imagePng) { break }",
         "      }",
         "    }",
         "  }",
@@ -1031,29 +1022,12 @@ export function buildWindowsClipboardReadCommand(
         "if ($text -and !$r.imagePng -and !$r.text) {",
         "  $file = $text.Trim().Trim([char]34).Trim([char]39)",
         "  $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()",
-        "  if ($imageExts -contains $ext -and [System.IO.File]::Exists($file)) {",
+        `  if ($imageExts -contains $ext -and $file -match '^[a-zA-Z]:[\\\\/]' -and [System.IO.File]::Exists($file) -and ([System.IO.FileInfo]::new($file)).Length -le ${MAX_FILE_IMAGE_BYTES}) {`,
         "    try {",
         "      $img = [System.Drawing.Image]::FromFile($file)",
         "      $r.targets += 'application/x-ccc-image-file'",
         "    } catch {",
-        "      try {",
-        "        $bytes = [System.IO.File]::ReadAllBytes($file)",
-        "        if ($bytes.Length -gt 0) {",
-        "          $r.targets += 'image/png'",
-        "          $r.targets += 'application/x-ccc-image-file'",
-        "          $r.imagePng = [Convert]::ToBase64String($bytes)",
-        "        }",
-        "      } catch {",
-        "        try {",
-        "          [System.IO.Directory]::CreateDirectory($sharedHost) | Out-Null",
-        "          $destName = ([System.Guid]::NewGuid().ToString() + '-' + [System.IO.Path]::GetFileName($file))",
-        "          $dest = [System.IO.Path]::Combine($sharedHost, $destName)",
-        "          Copy-Item -LiteralPath $file -Destination $dest -Force",
-        "          $r.targets += 'text/plain'",
-        "          $r.targets += 'application/x-ccc-copied-image-file'",
-        "          $r.text = ($sharedContainer.TrimEnd('/') + '/' + $destName)",
-        "        } catch { }",
-        "      }",
+        ...captureFileBytes,
         "    }",
         "  }",
         "}",
@@ -1090,7 +1064,6 @@ export function buildWindowsClipboardReadCommand(
 async function readAllClipboardWindows(): Promise<Omit<ClipboardSnapshot, "timestamp">> {
     // Single-line command: PS interactive stdin (-Command -) without a console
     // cannot handle multi-line continuation blocks (if { ... } across lines).
-    mkdirSync(clipboardFilesDir(), { recursive: true });
     const command = buildWindowsClipboardReadCommand();
 
     const output = await runPSCommand(command);
@@ -1235,14 +1208,9 @@ const getCachedClipboard = createClipboardSnapshotReader<Buffer>({
     now: () => Date.now(),
     readChangeMarker: observeClipboardChangeMarker,
     capture: captureNativeClipboard,
-    readImageFile: (filePath) => {
-        if (!isImageFilePath(filePath)) return null;
-        try {
-            const body = readFileSync(filePath);
-            return body.length > 0 ? body : null;
-        } catch { return null; }
-    },
-    copyImageFile: copyImageFileToClipboardShare,
+    readImageFile: readClipboardImageFile,
+    // A transient file lock may clear while processing other file references.
+    retryImageFile: readClipboardImageFile,
     createReadError: () => new ClipboardReadError(),
 }, clipboardState);
 

@@ -17,7 +17,7 @@ function fixture() {
         readChangeMarker: async p => { calls.push(`marker:${p}`); return { kind: "observed", marker }; },
         capture: async p => { calls.push(`capture:${p}`); return { kind: "captured", snapshot: capture, fileReferences: [], textImagePaths: [] }; },
         readImageFile: p => { calls.push(`read:${p}`); return null; },
-        copyImageFile: p => { calls.push(`copy:${p}`); return null; },
+        retryImageFile: p => { calls.push(`copy:${p}`); return null; },
         createReadError: () => sentinel,
     };
     const state = createClipboardSnapshotState<Buffer>();
@@ -125,11 +125,11 @@ describe("Clipboard snapshot application policy", () => {
         expect((await f.read("darwin"))[format]).toBe(bytes);
         expect(f.calls).toEqual(["marker:darwin", "marker:darwin"]);
     });
-    it("resolves each group before observing the final marker, with reference copies before text reads", async () => {
-        const f = fixture(); const copied = Buffer.from("/run/ccc/clipboard-files/image");
+    it("resolves each group before observing the final marker, with reference retries before text reads", async () => {
+        const f = fixture(); const copied = Buffer.from("image bytes");
         f.ports.capture = async () => captured({ marker: "m", targets: [], text: null, imagePng: null, imageBmp: null }, ["a", "b"], ["text"]);
-        f.ports.copyImageFile = p => { f.calls.push(`copy:${p}`); return p === "b" ? copied : null; };
-        const result = await f.read("darwin"); expect(result.text).toBe(copied); expect(result.marker).toBe("m");
+        f.ports.retryImageFile = p => { f.calls.push(`copy:${p}`); return p === "b" ? copied : null; };
+        const result = await f.read("darwin"); expect(result.imagePng).toBe(copied); expect(result.text).toBeNull(); expect(result.marker).toBe("m");
         expect(f.calls).toEqual(["marker:darwin", "read:a", "read:b", "copy:a", "copy:b", "marker:darwin"]);
     });
     it("tries the text group after all reference failures and preserves ordinary text when both fail", async () => {
@@ -149,7 +149,7 @@ describe("Clipboard snapshot application policy", () => {
     it("tries every candidate read before copying and propagates actual file failures", () => {
         const calls: string[] = []; const copied = Buffer.from("path");
         const result = buildImageFileClipboardFallbackFromPaths(["a", "b"], p => { calls.push(`read:${p}`); return null; }, p => { calls.push(`copy:${p}`); return p === "b" ? copied : null; });
-        expect(result.text).toBe(copied); expect(calls).toEqual(["read:a", "read:b", "copy:a", "copy:b"]);
+        expect(result.imagePng).toBe(copied); expect(result.text).toBeNull(); expect(calls).toEqual(["read:a", "read:b", "copy:a", "copy:b"]);
         const failure = new Error("file read");
         expect(() => buildImageFileClipboardFallbackFromPaths(["a"], () => { throw failure; }, () => null)).toThrow(failure);
     });

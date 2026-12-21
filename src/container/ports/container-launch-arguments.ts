@@ -3,7 +3,6 @@ import type { ContainerLaunchOptions } from "../domain/container-launch-argument
 export interface ContainerLaunchArgumentPorts<Identity> {
     observeHostFacts(options: ContainerLaunchOptions<Identity>): {
         ownerDirectory?: string;
-        clipboardPortFilePresent: boolean;
     };
     identityLabels(identity: Identity): Array<[string, string]>;
     readCliVersion(): string;
@@ -12,6 +11,5 @@ export interface ContainerLaunchArgumentPorts<Identity> {
     readCodexPackagesVolumeName(): string;
     readCodexPackagesContainerDir(): string;
     readBrokerAuthContainerFile(): string;
-    readClipboardFilesContainerDir(): string;
 }
 

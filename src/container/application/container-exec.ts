@@ -100,9 +100,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             const sessionLockFile = acquired.lockFile;
             let requiresLiveVerification = acquired.requiresLiveVerification === true;
 
-            // Start clipboard server early — must complete before container creation so
-            // the port file exists and can be bind-mounted (file mount requires the file
-            // to already exist at docker run time).
+            // Session credentials travel with exec. Keep the trusted port path
+            // solely to verify a pre-existing legacy container.
             let clipboardSelection = await ports.ensureClipboard().catch(() => null);
             // The session's service endpoint may advance while an existing
             // container retains its exact legacy file bind. Native startup
@@ -167,7 +166,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             ): Promise<string> => {
                 const readyId = await ports.stateLock(async bindGuard => {
                     clipboardSelection = await ports.validateClipboard(clipboardSelection, bindGuard);
-                    // Validation and native bind share this held global capability.
+                    // Selection and legacy verification share this held global capability.
                     const selectedPortFile = clipboardSelection && (clipboardSelection.generation
                         ? portFile === clipboardMountPath : clipboardSelection.portFile === portFile)
                         ? portFile : undefined;

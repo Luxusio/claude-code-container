@@ -6,7 +6,7 @@ import { resolve, join } from "path";
 import { fileURLToPath } from "url";
 import { createHash } from "crypto";
 import { tmpdir } from "os";
-import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, statSync, symlinkSync, chmodSync, renameSync } from "fs";
+import { truncateSync, existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, statSync, symlinkSync, chmodSync, renameSync } from "fs";
 import {createSlackSizedClipboardImageFixture, slackClipboardImageMinimums} from "./helpers/clipboard-image-fixture.js";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), platform: "win32", home: "" }));
@@ -559,6 +559,32 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             await start("darwin");
             const { readClipboardImagePng } = await import("../codex-clipboard-image.js");
             expect(await readClipboardImagePng(`http://127.0.0.1:${port}`, token)).toEqual(png);
+        } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it("delivers file snapshot bytes without a share and refuses path arguments, links and oversized files", async () => {
+        const root = mkdtempSync(join(tmpdir(), "ccc-image-rpc-"));
+        try {
+            const path = join(root, "한글.webp");
+            const bytes = Buffer.from("RIFF....WEBP");
+            writeFileSync(path, bytes);
+            state = { sequence: 1, image: null, text: path };
+            native.spawnSync.mockReturnValue({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
+            await start("darwin");
+            expect((await get("image/png", "bad")).status).toBe(401);
+            expect((await get("image/png?path=" + encodeURIComponent(path))).status).toBe(404);
+            expect((await get("image/png")).body).toEqual(bytes);
+            expect((await get("text")).status).toBe(204);
+            expect(existsSync(join(fixtureHome, ".ccc/run/clipboard-files"))).toBe(false);
+            const link = join(root, "link.png");
+            symlinkSync(path, link);
+            state = { sequence: 2, image: null, text: link };
+            expect((await get("image/png")).status).toBe(204);
+            truncateSync(path, 32 * 1024 * 1024 + 1);
+            state = { sequence: 3, image: null, text: path };
+            expect((await get("image/png")).status).toBe(204);
+            expect((await get("text")).body.toString()).toBe(path);
+            expect(mod.parseClipboardFileUriList("file://remote/tmp/image.jpg")).toEqual([]);
         } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

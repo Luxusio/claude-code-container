@@ -22,7 +22,7 @@ function compileContracts(ports: ClipboardSnapshotPorts<Bytes>, bytes: Bytes) {
     // @ts-expect-error Capture facts include both normalized file groups.
     createClipboardSnapshotReader({ ...ports, capture: async () => ({ kind: "captured", snapshot: {} }) }, state);
     // @ts-expect-error File-copy effects retain synchronous byte results.
-    createClipboardSnapshotReader({ ...ports, copyImageFile: async () => bytes }, state);
+    createClipboardSnapshotReader({ ...ports, retryImageFile: async () => bytes }, state);
     // @ts-expect-error Concrete bytes stay opaque and cannot silently become strings.
     createClipboardSnapshotReader({ ...ports, readImageFile: () => "text" }, state);
     // @ts-expect-error Native read failures must supply the concrete error factory.

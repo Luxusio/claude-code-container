@@ -6,6 +6,13 @@ an old immutable port-file bind must not override its explicit current
 selection. Preserve legacy client refresh and the original mounted source
 verification. See [generation ownership](REQ__clipboard-generation-coexistence.md).
 
+New containers receive the selected clipboard connection at session launch.
+Neither the host port record nor the clipboard file directory is bound into
+the container. For an existing container, inspect its previous destinations
+and validate any retained clipboard mounts against the host's own paths,
+identities and access modes. A writable port bind or a substituted share
+must fail verification. These legacy allowances never apply to a replacement.
+
 Keep the existing serialized native reads and marker coherence. For recurring
 old-image reports, verify image → text → empty → identical image at the actual
 HTTP/shim and X11 consumers, including immediate startup and owned selection

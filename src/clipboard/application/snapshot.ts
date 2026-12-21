@@ -20,35 +20,18 @@ export function invalidateClipboardCache<Bytes>(state: ClipboardSnapshotState<By
     state.generation += 1;
     state.cache = null;
 }
-function withCopiedImageFileTextFallback<Bytes>(text: Bytes | null): CapturedClipboardSnapshot<Bytes> {
-    return {
-        targets: text ? ["text/plain", "application/x-ccc-copied-image-file"] : [],
-        text,
-        imagePng: null,
-        imageBmp: null,
-    };
-}
 export function buildImageFileClipboardFallbackFromPaths<Bytes>(
     paths: string[],
     readImageFile: (filePath: string) => Bytes | null,
-    copyImageFile: (filePath: string) => Bytes | null,
+    retryImageFile: (filePath: string) => Bytes | null,
 ): CapturedClipboardSnapshot<Bytes> {
-    for (const filePath of paths) {
-        const image = readImageFile(filePath);
-        if (image) {
-            return {
-                targets: ["image/png", "application/x-ccc-image-file"],
-                text: null,
-                imagePng: image,
-                imageBmp: null,
-            };
+    for (const read of [readImageFile, retryImageFile]) {
+        for (const filePath of paths) {
+            const image = read(filePath);
+            if (image) return { targets: ["image/png", "application/x-ccc-image-file"], text: null, imagePng: image, imageBmp: null };
         }
     }
-    for (const filePath of paths) {
-        const copiedPath = copyImageFile(filePath);
-        if (copiedPath) return withCopiedImageFileTextFallback(copiedPath);
-    }
-    return withCopiedImageFileTextFallback<Bytes>(null);
+    return { targets: [], text: null, imagePng: null, imageBmp: null };
 }
 
 export function createClipboardSnapshotReader<Bytes extends ClipboardBytes>(
@@ -56,7 +39,7 @@ export function createClipboardSnapshotReader<Bytes extends ClipboardBytes>(
     state: ClipboardSnapshotState<Bytes>,
 ) {
     function fileFallback(paths: string[]): CapturedClipboardSnapshot<Bytes> {
-        return buildImageFileClipboardFallbackFromPaths(paths, path => ports.readImageFile(path), path => ports.copyImageFile(path));
+        return buildImageFileClipboardFallbackFromPaths(paths, path => ports.readImageFile(path), path => ports.retryImageFile(path));
     }
     async function readMarker(plat: ClipboardPlatform): Promise<string | null> {
         const observation = await ports.readChangeMarker(plat);

@@ -34,8 +34,6 @@ export interface ContainerLaunchOptions<Identity> {
         containerPath: string;
     }>;
     projectMountIdentity?: string;
-    clipboardPortFile?: string;
-    clipboardFilesHostDir?: string;
     /**
      * Optional in-container QEMU/KVM contract. Despite the historical
      * `labRunner` name, this is now used for ordinary containers too so

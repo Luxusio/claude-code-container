@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-const native = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), read: vi.fn(), exists: vi.fn(), mkdir: vi.fn(), trusted: vi.fn(), platform: "linux", handlers: [] as unknown[], states: [] as unknown[] }));
+const native = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), read: vi.fn(), stat: vi.fn(), beforeCapture: vi.fn(), exists: vi.fn(), mkdir: vi.fn(), trusted: vi.fn(), platform: "linux", handlers: [] as unknown[], states: [] as unknown[] }));
 vi.mock("child_process", () => ({ spawn: native.spawn, spawnSync: native.spawnSync }));
 vi.mock("os", async actual => ({ ...await actual<typeof import("node:os")>(), platform: () => native.platform }));
 vi.mock("./../../utils.js", () => ({ CLIPBOARD_FILES_CONTAINER_DIR: "/clipboard-files" }));
@@ -12,12 +12,17 @@ vi.mock("./../../clipboard-bind-users.js", () => ({ clipboardPortMayHaveBindUser
 vi.mock("./../../session-lock-liveness.js", () => ({ sessionLockLiveness: () => { throw new Error("No native session probe"); } }));
 vi.mock("@ccc/device-lab/windows-system-powershell.js", () => ({ canonicalWindowsPowerShellPath: native.trusted, hiddenWindowsPowerShellArgs: () => [] }));
 vi.mock("http", () => ({ request: () => { throw new Error("No actual network"); }, createServer: (handler: unknown) => { native.handlers.push(handler); return new EventEmitter(); } }));
-vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: native.read, existsSync: native.exists,
+vi.mock("fs", async actual => ({ ...await actual<typeof import("node:fs")>(), readFileSync: native.read, lstatSync: native.stat, fstatSync: () => native.stat("/text.png"), closeSync: () => {}, readSync: (_fd: number, out: Buffer) => native.read("/text.png").copy(out), existsSync: native.exists,
     mkdirSync: native.mkdir, copyFileSync: () => { throw new Error("No native copy"); },
-    readdirSync: () => { throw new Error("No native directory scan"); }, openSync: () => { throw new Error("No native open"); }, writeFileSync: () => { throw new Error("No native write"); } }));
+    readdirSync: () => { throw new Error("No native directory scan"); }, openSync: () => 12, writeFileSync: () => { throw new Error("No native write"); } }));
 vi.mock("../../clipboard/application/snapshot.js", async actual => {
     const mod = await actual<typeof import("../../clipboard/application/snapshot.js")>();
-    return { ...mod, createClipboardSnapshotReader: (...args: Parameters<typeof mod.createClipboardSnapshotReader>) => { native.states.push(args[1]); return mod.createClipboardSnapshotReader(...args); } };
+    return { ...mod, createClipboardSnapshotReader: (...args: Parameters<typeof mod.createClipboardSnapshotReader>) => { native.states.push(args[1]);
+        const [ports, state] = args;
+        return mod.createClipboardSnapshotReader({ ...ports, capture(platform) {
+            native.beforeCapture();
+            return ports.capture(platform);
+        } }, state); } };
 });
 
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
@@ -75,6 +80,10 @@ describe("Clipboard snapshot actual public facade composition", () => {
     });
     it("selects the first nonempty URI group before falling back to a text image path", async () => {
         const file = Buffer.from("text-path-image");
+        native.stat.mockImplementation((path: string) => {
+            if (path === "/missing.png") throw new Error("missing");
+            return { isFile: () => true, size: file.length };
+        });
         native.read.mockImplementation((path: string) => {
             if (path.endsWith(".js")) return "fixture-policy";
             if (path === "/text.png" || path === "/later-uri.png") return file;
@@ -91,8 +100,8 @@ describe("Clipboard snapshot actual public facade composition", () => {
         mod.createClipboardServer("secret", "linux-x11");
         const result = await request(0, "/clipboard/image/png");
         expect(result.status).toBe(200); expect(result.body).toEqual(file);
-        expect(native.read).toHaveBeenCalledWith("/missing.png"); expect(native.read).toHaveBeenCalledWith("/text.png");
-        expect(native.read).not.toHaveBeenCalledWith("/later-uri.png");
+        expect(native.stat).toHaveBeenCalledWith("/missing.png"); expect(native.read).toHaveBeenCalledWith("/text.png");
+        expect(native.stat).not.toHaveBeenCalledWith("/later-uri.png");
         expect(native.spawnSync.mock.calls.some(([, args]) => args.includes("x-special/gnome-copied-files"))).toBe(false);
     });
     it("captures legacy Darwin data and places converted image targets ahead of text", async () => {
@@ -138,8 +147,9 @@ describe("Clipboard snapshot actual public facade composition", () => {
             return Object.assign(new EventEmitter(), { stdin, stdout, stderr: new EventEmitter(), killed: false, exitCode: null, kill: vi.fn() });
         });
         mod.createClipboardServer("secret", "windows");
+        native.beforeCapture.mockImplementationOnce(() => { throw new Error("unexpected capture failure"); });
         const failed = await request(0, "/clipboard/text"); expect(failed.status).toBe(500); expect(failed.body).toBe("Internal error");
-        native.mkdir.mockReturnValue(undefined);
+        expect(native.mkdir).not.toHaveBeenCalled();
         const recovered = await request(0, "/clipboard/text"); expect(recovered.status).toBe(200); expect(recovered.body).toEqual(Buffer.from("recovered"));
     });
 });

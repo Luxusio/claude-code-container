@@ -4,13 +4,12 @@ import type { ContainerLaunchOptions } from "../../container/domain/container-la
 import type { ContainerLaunchArgumentPorts } from "../../container/ports/container-launch-arguments.js";
 
 function fixture() {
-    const facts = { ownerDirectory: "/native/owner", clipboardPortFilePresent: true };
+    const facts = { ownerDirectory: "/native/owner" };
     const ports: ContainerLaunchArgumentPorts<object> = {
         observeHostFacts: () => facts, identityLabels: () => [["duplicate", "first"], ["duplicate", "second"]],
         readCliVersion: () => "version", readProjectMountIdentityLabel: () => "project.identity",
         readDeviceLabMountIdentityLabel: () => "device.identity", readCodexPackagesVolumeName: () => "packages",
         readCodexPackagesContainerDir: () => "/packages", readBrokerAuthContainerFile: () => "/auth",
-        readClipboardFilesContainerDir: () => "/clipboard",
     };
     const options: ContainerLaunchOptions<object> = {
         containerName: "x".repeat(80), fullPath: "/project", projectMountPath: "/guest",
@@ -61,13 +60,11 @@ describe("semantic launch plan", () => {
             { kind: "env", key: "CCC_DEVICE_BROKER_AUTH_FILE", value: "/auth" },
         ]);
     });
-    it("preserves clipboard and duplicate labels after extra mounts", () => {
+    it("ignores obsolete clipboard mount options and preserves duplicate labels after extra mounts", () => {
         const f = fixture(); Object.assign(f.options, { identity: {}, projectMountIdentity: "physical", deviceLabMountIdentity: "devices", extraMounts: [{ hostPath: "/extra", containerPath: "/extra" }], clipboardPortFile: "/port", clipboardFilesHostDir: "/files", proxyEnabled: true, containerHostRemote: true });
         const ops = f.app.buildPlan(f.options).operations;
-        expect(ops.slice(-8)).toEqual([
+        expect(ops.slice(-6)).toEqual([
             { kind: "bind", source: "/extra", destination: "/extra" },
-            { kind: "bind", source: "/port", destination: "/run/ccc/clipboard.port", readonly: true },
-            { kind: "bind", source: "/files", destination: "/clipboard" },
             { kind: "management-labels", projectPath: "/project", profile: "", cliVersion: "version" },
             { kind: "label", key: "project.identity", value: "physical" },
             { kind: "label", key: "duplicate", value: "first" }, { kind: "label", key: "duplicate", value: "second" },
@@ -75,7 +72,7 @@ describe("semantic launch plan", () => {
         ]);
         expect(ops).toContainEqual({ kind: "env", key: "CCC_PROXY_ENABLED", value: "1" });
         expect(ops).toContainEqual({ kind: "env", key: "CCC_CONTAINER_HOST_REMOTE", value: "1" });
-        f.facts.clipboardPortFilePresent = false;
+        expect(ops.some(op => op.kind === "bind" && ["/files", "/port"].includes(op.source))).toBe(false);
         expect(f.app.buildPlan(f.options).operations).not.toContainEqual({ kind: "bind", source: "/port", destination: "/run/ccc/clipboard.port", readonly: true });
     });
     it("retains group zero and omits unsupported lab state and devices", () => {

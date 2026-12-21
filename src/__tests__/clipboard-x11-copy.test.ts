@@ -449,6 +449,28 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         expect(posts).toEqual([]);
     }, 20000);
 
+    it("reconnects with the next session's endpoint and no host clipboard mount", async () => {
+        const portFile = join(dir, "port");
+        rmSync(portFile);
+        env.CCC_CLIPBOARD_GENERATION = "a1b2c3d4e5f6";
+        const first = launchBridge();
+        expect(await waitUntilBridgeReady(), stderr).toEqual({ code: 0, signal: null });
+        expect(await read()).toEqual(hostText);
+
+        const current = { image: null, text: Buffer.from("새 세션의 한글 텍스트") };
+        const next = await privateEndpoint("new-session-token", current);
+        env.CCC_CLIPBOARD_URL = `http://127.0.0.1:${next.port}`;
+        env.CCC_CLIPBOARD_TOKEN = "new-session-token";
+        launchBridge();
+        await waitFor(() => first.exitCode !== null || first.signalCode !== null, 8000);
+        expect(await waitUntilBridgeReady(), stderr).toEqual({ code: 0, signal: null });
+        expect(await read()).toEqual(current.text);
+        expect(next.requests.length).toBeGreaterThan(0);
+        expect(next.requests.every(req => req.auth === "Bearer new-session-token")).toBe(true);
+        expect(existsSync(portFile)).toBe(false);
+        expect(posts).toEqual([]);
+    }, 20000);
+
     it("replaces an owned bridge when its pinned bearer changes on the same endpoint", async () => {
         env.CCC_CLIPBOARD_GENERATION = "a1b2c3d4e5f6";
         const first = launchBridge();

@@ -328,8 +328,6 @@ export interface DockerRunArgsOptions {
         presence?: RequiredContainerMount["presence"];
     }>;
     projectMountIdentity?: string;
-    clipboardPortFile?: string;
-    clipboardFilesHostDir?: string;
     /**
      * Optional in-container QEMU/KVM contract. Despite the historical
      * `labRunner` name, this is now used for ordinary containers too so
@@ -367,7 +365,6 @@ function nativeContainerLaunchArguments() {
             ownerDirectory: opts.deviceLabStateHostDir && opts.deviceLabOwnerId
                 ? join(opts.deviceLabStateHostDir, "owners", opts.deviceLabOwnerId)
                 : undefined,
-            clipboardPortFilePresent: !!opts.clipboardPortFile && existsSync(opts.clipboardPortFile),
         }),
         identityLabels: (identity) => Object.entries(getIdentityLabels(identity)),
         readCliVersion: () => CLI_VERSION,
@@ -376,7 +373,6 @@ function nativeContainerLaunchArguments() {
         readCodexPackagesVolumeName: () => CODEX_PACKAGES_VOLUME_NAME,
         readCodexPackagesContainerDir: () => CODEX_PACKAGES_CONTAINER_DIR,
         readBrokerAuthContainerFile: () => DEVICE_BROKER_AUTH_CONTAINER_FILE,
-        readClipboardFilesContainerDir: () => CLIPBOARD_FILES_CONTAINER_DIR,
     });
 }
 
@@ -1703,7 +1699,6 @@ function startProjectContainerLocked(
     assertRetainedTarget();
     recordRuntimeBindAuthority(bindGuard, getRuntimeInvocation());
     ensureDirs();
-    mkdirSync(clipboardFilesDir(), { recursive: true, mode: 0o700 });
     const currentProofImage = existingContainerId === undefined ? getCurrentImageId : () => null;
     const miseVolumeName = getIdentityMiseVolumeName(identity);
     const codexPackagesVolumeName = getIdentityCodexPackagesVolumeName(identity);
@@ -1798,7 +1793,6 @@ function startProjectContainerLocked(
             type: "tmpfs",
             presence: "additive",
         },
-        filesystemBind(clipboardFilesDir(), CLIPBOARD_FILES_CONTAINER_DIR, false),
         {
             hostPath: miseVolumeName,
             containerPath: "/home/ccc/.local/share/mise",
@@ -1838,9 +1832,6 @@ function startProjectContainerLocked(
                 sourceProof: { kind: "path" as const, canonical: false },
             }]
             : []),
-        ...(clipboardPortFile && existsSync(clipboardPortFile)
-            ? [filesystemBind(clipboardPortFile, "/run/ccc/clipboard.port", true)]
-            : []),
     ];
     if (currentDeviceLabOwnerAuthFile) {
         requiredMounts.push(filesystemBind(
@@ -1858,8 +1849,9 @@ function startProjectContainerLocked(
         // may still carry it, which is fine as long as it is exactly this volume.
         presence: labRunner.status === "ready" ? "additive" : "optional",
     });
+    let verificationMounts = requiredMounts;
     const assertRequiredFilesystemMountSources = () => {
-        for (const mount of requiredMounts) {
+        for (const mount of verificationMounts) {
             if (mount.sourceProof?.kind === "filesystem") {
                 assertBindMountSourceIdentity(mount.hostPath, mount.sourceProof.identity);
             }
@@ -1892,6 +1884,18 @@ function startProjectContainerLocked(
     if (previousContainer && (previousContainer.Id !== listedContainer.containerId
         || typeof previousContainer.Image !== "string" || !Array.isArray(previousContainer.Mounts))) {
         throw new Error("Previous container identity or state provenance could not be verified; the container was preserved.");
+    }
+    // Only a previously inspected container can retain the old clipboard mounts.
+    // Match sources against CCC's own paths (never a path supplied by inspect).
+    // A replacement must satisfy the new contract without either bind.
+    verificationMounts = [...requiredMounts];
+    const previousDestinations = new Set(Array.isArray(previousContainer?.Mounts)
+        ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
+    if (previousDestinations.has(CLIPBOARD_FILES_CONTAINER_DIR)) {
+        verificationMounts.push(filesystemBind(clipboardFilesDir(), CLIPBOARD_FILES_CONTAINER_DIR, false, "core"));
+    }
+    if (previousDestinations.has("/run/ccc/clipboard.port") && clipboardPortFile) {
+        verificationMounts.push(filesystemBind(clipboardPortFile, "/run/ccc/clipboard.port", true, "core"));
     }
     let mutationIntentPublished = false;
     const beforeMutation = () => {
@@ -1959,7 +1963,7 @@ function startProjectContainerLocked(
             assertRetainedTarget();
             let reason = "container contract changed";
             const verified = containerMatchesRunContract(
-                id, requiredMounts, labRunner, fullPath, imageId, identity,
+                id, verificationMounts, labRunner, fullPath, imageId, identity,
                 value => { reason = value; reportReason(value); }, "preflight", bindGuard, currentProofImage,
             );
             if (existingContainerId !== undefined && verified !== true) {
@@ -1973,7 +1977,7 @@ function startProjectContainerLocked(
             assertPreparedDeviceLabMountSources(preparedDeviceLabSources);
             assertRequiredFilesystemMountSources();
             let reason = "container contract changed";
-            const verified = containerMatchesRunContract(id, requiredMounts, labRunner,
+            const verified = containerMatchesRunContract(id, verificationMounts, labRunner,
                 fullPath, imageId, identity, value => { reason = value; }, "live", bindGuard, currentProofImage);
             if (verified !== true) {
                 throw new Error(`Existing container live verification failed (${reason}); preserving it without replacement or join.`);
@@ -1987,7 +1991,7 @@ function startProjectContainerLocked(
         },
         safeToDefer: (id, reportReason) => existingContainerId === undefined
             && containerRunContractIsSafeToDefer(
-                id, requiredMounts, labRunner, fullPath, identity, reportReason, bindGuard,
+                id, verificationMounts, labRunner, fullPath, identity, reportReason, bindGuard,
             ),
         isRunning: isContainerRunning,
         canExec: canExecContainer,
@@ -2010,7 +2014,7 @@ function startProjectContainerLocked(
             publishStarted(id);
         },
         beforeRemove: prepareRetainedState,
-        requiredMountDestinations: () => requiredMounts.map(mount => mount.containerPath),
+        requiredMountDestinations: () => verificationMounts.map(mount => mount.containerPath),
         projectPath: fullPath,
         profile,
     }).run({
@@ -2026,6 +2030,7 @@ function startProjectContainerLocked(
         throw new Error("Retained recovery target became unavailable; creation and replacement were refused.");
     }
 
+    verificationMounts = requiredMounts;
     let creation: RuntimeBindCreationTicket | undefined;
     return createNativeContainerCreateLifecycle({
         withFamilyLock: withProjectFamilyLifecycleLock,
@@ -2081,8 +2086,6 @@ function startProjectContainerLocked(
                 sshAgentSocket,
                 extraMounts: preparedExtraMounts,
                 projectMountIdentity,
-                clipboardPortFile,
-                clipboardFilesHostDir: clipboardFilesDir(),
                 labRunner,
                 deviceLabStateHostDir,
                 deviceLabOwnerId: currentDeviceLabOwnerId,

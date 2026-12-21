@@ -650,7 +650,6 @@ describe("buildDockerRunArgs — clipboard port file", () => {
     let tmpDir: string;
     let portFile: string;
 
-    // Create a real temp file (existsSync must return true for mount to appear)
     function setup(): void {
         tmpDir = join(tmpdir(), `ccc-test-${Date.now()}`);
         mkdirSync(tmpDir, { recursive: true });
@@ -662,70 +661,11 @@ describe("buildDockerRunArgs — clipboard port file", () => {
         try { rmSync(tmpDir, { recursive: true }); } catch { /* ignore */ }
     }
 
-    it("mounts clipboard port file when file exists", () => {
+    it("never binds a clipboard port file or shared directory even with legacy options", () => {
         setup();
         try {
-            const args = buildDockerRunArgs(makeOpts({ clipboardPortFile: portFile }));
-            const mounts = extractVolumeMounts(args);
-            expect(mounts).toContain(`${portFile}:/run/ccc/clipboard.port:ro`);
-        } finally { teardown(); }
-    });
-
-    it("mounts clipboard port file read-only", () => {
-        setup();
-        try {
-            const args = buildDockerRunArgs(makeOpts({ clipboardPortFile: portFile }));
-            const mounts = extractVolumeMounts(args);
-            const clipMount = mounts.find((m) => m.includes("clipboard.port"));
-            expect(clipMount).toBeDefined();
-            expect(clipMount!.endsWith(":ro")).toBe(true);
-        } finally { teardown(); }
-    });
-
-    it("mounts clipboard port file to /run/ccc/clipboard.port in container", () => {
-        setup();
-        try {
-            const args = buildDockerRunArgs(makeOpts({ clipboardPortFile: portFile }));
-            const mounts = extractVolumeMounts(args);
-            const clipMount = mounts.find((m) => m.includes("clipboard.port"));
-            expect(clipMount).toBe(`${portFile}:/run/ccc/clipboard.port:ro`);
-        } finally { teardown(); }
-    });
-
-    it("omits clipboard mount when clipboardPortFile is undefined", () => {
-        const args = buildDockerRunArgs(makeOpts({ clipboardPortFile: undefined }));
-        const mounts = extractVolumeMounts(args);
-        const clipMount = mounts.find((m) => m.includes("clipboard.port"));
-        expect(clipMount).toBeUndefined();
-    });
-
-    it("omits clipboard mount when file does not exist on disk", () => {
-        const nonExistent = join(tmpdir(), "ccc-no-such-file.port");
-        const args = buildDockerRunArgs(makeOpts({ clipboardPortFile: nonExistent }));
-        const mounts = extractVolumeMounts(args);
-        const clipMount = mounts.find((m) => m.includes("clipboard.port"));
-        expect(clipMount).toBeUndefined();
-    });
-
-    it("adds exactly 1 extra mount when clipboard port file exists", () => {
-        setup();
-        try {
-            const without = buildDockerRunArgs(makeOpts());
-            const with_ = buildDockerRunArgs(makeOpts({ clipboardPortFile: portFile }));
-            expect(extractVolumeMounts(with_).length).toBe(
-                extractVolumeMounts(without).length + 1,
-            );
-        } finally { teardown(); }
-    });
-
-    it("clipboard mount appears before image name", () => {
-        setup();
-        try {
-            const args = buildDockerRunArgs(makeOpts({ clipboardPortFile: portFile }));
-            const mountIdx = args.indexOf(`${portFile}:/run/ccc/clipboard.port:ro`);
-            const imageIdx = args.lastIndexOf("ccc");
-            expect(mountIdx).toBeGreaterThan(0);
-            expect(mountIdx).toBeLessThan(imageIdx);
+            const legacy = { ...makeOpts(), clipboardPortFile: portFile, clipboardFilesHostDir: tmpDir };
+            expect(buildDockerRunArgs(legacy)).toEqual(buildDockerRunArgs(makeOpts()));
         } finally { teardown(); }
     });
 });

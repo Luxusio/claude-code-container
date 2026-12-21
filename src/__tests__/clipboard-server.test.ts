@@ -737,7 +737,7 @@ describe("clipboard-server", () => {
     describe("Clipboard Reading", () => {
         describe("readAllClipboardWindows", () => {
             let parseWindowsClipboardSnapshot: (output: string) => { marker?: string | null; targets: string[]; text: Buffer | null; imagePng: Buffer | null; imageBmp: null } | null;
-            let buildWindowsClipboardReadCommand: (sharedHostDir?: string, sharedContainerDir?: string) => string;
+            let buildWindowsClipboardReadCommand: () => string;
             let buildWindowsClipboardChangeMarkerCommand: () => string;
 
             beforeEach(async () => {
@@ -801,21 +801,8 @@ describe("clipboard-server", () => {
                 expect(result!.text!.toString()).toBe("C:\\Users\\me\\Documents\\notes.txt");
             });
 
-            it("preserves copied container fallback paths when image conversion failed", () => {
-                const result = parseWindowsClipboardSnapshot(JSON.stringify({
-                    targets: ["text/plain", "application/x-ccc-copied-image-file"],
-                    text: "/run/ccc/clipboard-files/abc-clip.avif",
-                    imagePng: null,
-                }));
-
-                expect(result).not.toBeNull();
-                expect(result!.targets).toEqual(["text/plain", "application/x-ccc-copied-image-file"]);
-                expect(result!.imagePng).toBeNull();
-                expect(result!.text!.toString()).toBe("/run/ccc/clipboard-files/abc-clip.avif");
-            });
-
-            it("builds a Windows command that tries WebP/AVIF image files and copies fallback files into the shared mount", () => {
-                const command = buildWindowsClipboardReadCommand("C:\\Users\\me\\.ccc\\clipboard-files", "/run/ccc/clipboard-files");
+            it("reads Windows file snapshots without requiring shared storage", () => {
+                const command = buildWindowsClipboardReadCommand();
 
                 expect(command).toContain("'.webp'");
                 expect(command).toContain("'.avif'");
@@ -825,25 +812,19 @@ describe("clipboard-server", () => {
                 expect(command).toContain("$dataObj = [System.Windows.Forms.Clipboard]::GetDataObject()");
                 expect(command).toContain("foreach ($fmt in @('PNG', 'image/png'))");
                 expect(command).toContain("[System.Drawing.Image]::FromFile($file)");
-                expect(command).toContain("[System.IO.File]::ReadAllBytes($file)");
-                expect(command).toContain("Copy-Item -LiteralPath $file -Destination $dest -Force");
+                expect(command).toContain("$reader.ReadBytes([int]$len)");
+                expect(command).not.toContain("Copy-Item -LiteralPath $file -Destination $dest -Force");
                 expect(command).toContain("$file = $text.Trim().Trim([char]34).Trim([char]39)");
                 expect(command).toContain("if ($bytes.Length -gt 0) {");
                 expect(command.indexOf("[System.Drawing.Image]::FromFile($file)")).toBeLessThan(
-                    command.indexOf("[System.IO.File]::ReadAllBytes($file)"),
-                );
-                expect(command.indexOf("[System.IO.File]::ReadAllBytes($file)")).toBeLessThan(
-                    command.indexOf("Copy-Item -LiteralPath $file -Destination $dest -Force"),
-                );
-                expect(command.indexOf("Copy-Item -LiteralPath $file -Destination $dest -Force")).toBeLessThan(
-                    command.indexOf("$text = [System.Windows.Forms.Clipboard]::GetText()"),
+                    command.indexOf("$reader.ReadBytes([int]$len)"),
                 );
                 expect(command.indexOf("$file = $text.Trim().Trim([char]34).Trim([char]39)")).toBeGreaterThan(
                     command.indexOf("$text = [System.Windows.Forms.Clipboard]::GetText()"),
                 );
                 expect(command).toContain("if ($text -and !$r.imagePng -and !$r.text)");
-                expect(command).toContain("$sharedContainer.TrimEnd('/') + '/' + $destName");
-                expect(command).toContain("application/x-ccc-copied-image-file");
+                expect(command).not.toContain("$sharedContainer.TrimEnd('/') + '/' + $destName");
+                expect(command).not.toContain("application/x-ccc-copied-image-file");
             });
 
             it("builds a lightweight Windows clipboard sequence marker command", () => {
@@ -865,7 +846,7 @@ describe("clipboard-server", () => {
                 // Replace only the clipboard source with an in-memory IDataObject.
                 // The actual generated Stream/CopyTo branch executes unchanged;
                 // no user's desktop clipboard is read or written.
-                const command = buildWindowsClipboardReadCommand("C:\\ccc-owned-fixture", "/owned-fixture")
+                const command = buildWindowsClipboardReadCommand()
                     .replaceAll("[System.Windows.Forms.Clipboard]", "[CCCFixtureClipboard]")
                     .replaceAll("[CCCClipboardSequence]::GetClipboardSequenceNumber()", "7");
                 const script = [
@@ -975,7 +956,7 @@ describe("clipboard-server", () => {
                 paths: string[],
                 options?: {
                     readImageFile?: (filePath: string) => Buffer | null;
-                    copyImageFile?: (filePath: string) => Buffer | null;
+                    retryImageFile?: (filePath: string) => Buffer | null;
                 },
             ) => { targets: string[]; text: Buffer | null; imagePng: Buffer | null; imageBmp: null };
 
@@ -1137,12 +1118,12 @@ describe("clipboard-server", () => {
                 expect(isImageFilePath("/tmp/clip.txt")).toBe(false);
             });
 
-            it("uses readable image file bytes before copied path fallback", () => {
+            it("uses readable image file bytes before retrying", () => {
                 const result = buildImageFileClipboardFallbackFromPaths(
                     ["/tmp/clip.avif"],
                     {
                         readImageFile: () => Buffer.from("avif-bytes"),
-                        copyImageFile: () => Buffer.from("/run/ccc/clipboard-files/copied.avif"),
+                        retryImageFile: () => Buffer.from("avif-data"),
                     },
                 );
 
@@ -1153,7 +1134,7 @@ describe("clipboard-server", () => {
 
             it("skips unreadable earlier image files and uses the first readable image bytes", () => {
                 const readCalls: string[] = [];
-                const copyCalls: string[] = [];
+                const retryCalls: string[] = [];
                 const result = buildImageFileClipboardFallbackFromPaths(
                     ["/tmp/first.avif", "/tmp/second.webp"],
                     {
@@ -1161,36 +1142,36 @@ describe("clipboard-server", () => {
                             readCalls.push(filePath);
                             return filePath.endsWith("second.webp") ? Buffer.from("second-bytes") : null;
                         },
-                        copyImageFile: (filePath) => {
-                            copyCalls.push(filePath);
-                            return Buffer.from(`/run/ccc/clipboard-files/${filePath.split("/").pop()}`);
+                        retryImageFile: (filePath) => {
+                            retryCalls.push(filePath);
+                            return Buffer.from(`retry-${filePath.split("/").pop()}`);
                         },
                     },
                 );
 
                 expect(readCalls).toEqual(["/tmp/first.avif", "/tmp/second.webp"]);
-                expect(copyCalls).toEqual([]);
+                expect(retryCalls).toEqual([]);
                 expect(result.targets).toEqual(["image/png", "application/x-ccc-image-file"]);
                 expect(result.imagePng!.toString()).toBe("second-bytes");
             });
 
-            it("falls back to copied container path when image file bytes cannot be read", () => {
+            it("returns bytes when a second read succeeds", () => {
                 const result = buildImageFileClipboardFallbackFromPaths(
                     ["/tmp/clip.avif"],
                     {
                         readImageFile: () => null,
-                        copyImageFile: () => Buffer.from("/run/ccc/clipboard-files/copied.avif"),
+                        retryImageFile: () => Buffer.from("avif-data"),
                     },
                 );
 
-                expect(result.targets).toEqual(["text/plain", "application/x-ccc-copied-image-file"]);
-                expect(result.imagePng).toBeNull();
-                expect(result.text!.toString()).toBe("/run/ccc/clipboard-files/copied.avif");
+                expect(result.targets).toEqual(["image/png", "application/x-ccc-image-file"]);
+                expect(result.text).toBeNull();
+                expect(result.imagePng!.toString()).toBe("avif-data");
             });
 
-            it("tries copy fallback in file order after all image byte reads fail", () => {
+            it("tries read retry in file order after all image byte reads fail", () => {
                 const readCalls: string[] = [];
-                const copyCalls: string[] = [];
+                const retryCalls: string[] = [];
                 const result = buildImageFileClipboardFallbackFromPaths(
                     ["/tmp/first.avif", "/tmp/second.webp"],
                     {
@@ -1198,27 +1179,27 @@ describe("clipboard-server", () => {
                             readCalls.push(filePath);
                             return null;
                         },
-                        copyImageFile: (filePath) => {
-                            copyCalls.push(filePath);
+                        retryImageFile: (filePath) => {
+                            retryCalls.push(filePath);
                             return filePath.endsWith("second.webp")
-                                ? Buffer.from("/run/ccc/clipboard-files/second.webp")
+                                ? Buffer.from("webp-data")
                                 : null;
                         },
                     },
                 );
 
                 expect(readCalls).toEqual(["/tmp/first.avif", "/tmp/second.webp"]);
-                expect(copyCalls).toEqual(["/tmp/first.avif", "/tmp/second.webp"]);
-                expect(result.targets).toEqual(["text/plain", "application/x-ccc-copied-image-file"]);
-                expect(result.text!.toString()).toBe("/run/ccc/clipboard-files/second.webp");
+                expect(retryCalls).toEqual(["/tmp/first.avif", "/tmp/second.webp"]);
+                expect(result.targets).toEqual(["image/png", "application/x-ccc-image-file"]);
+                expect(result.imagePng!.toString()).toBe("webp-data");
             });
 
-            it("returns an empty snapshot when image reads and copy fallback all fail", () => {
+            it("returns an empty snapshot when image reads and read retry all fail", () => {
                 const result = buildImageFileClipboardFallbackFromPaths(
                     ["/tmp/clip.avif"],
                     {
                         readImageFile: () => null,
-                        copyImageFile: () => null,
+                        retryImageFile: () => null,
                     },
                 );
 
