@@ -154,7 +154,7 @@ async function become(entry: string, folder?: string) {
         outside:(req,res) => req.url === "/control" ? control(req,res) : hook(req,res).catch(error => { report(error); res.destroy(); })});
     const {server} = page;
 
-    const descriptor = {id,port:page.address.port,key,url:page.url,release:CLI_VERSION};
+    const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
     function repair() {
         try {
@@ -235,7 +235,7 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     void own.replaced.then(async () => process.exit(await replaceServer(own,serverProcess(entry),parent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
-    console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it.");
+    console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. Pages that are open then reconnect by themselves.");
     console.log(folder !== undefined && project === undefined ? homeNote : own.agents ? "CCC agent coordinator ready. Run ccc agent open claude or ccc agent open codex from this project."
         : "An earlier CCC server still coordinates agents in this folder. Stop it and restart this one to move them.");
     console.log("Open terminals keep running after this server stops.");

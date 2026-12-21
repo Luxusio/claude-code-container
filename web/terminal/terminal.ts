@@ -4,16 +4,16 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import type { App, RequestError } from "../app/contract";
 import { h } from "../app/dom";
-import { createInput, droppedPath, type InputProblem } from "./input";
+import { createInput, droppedPath, pastedText, type InputProblem } from "./input";
 
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
 interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number}; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
-export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean; note: string }
+export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean; /** Why nothing is known now. */ trouble: string; note: string }
 export interface TerminalPorts {
     request: App["request"];
     image(project: string, session: string, image: Blob): Promise<{path: string}>;
-    /** One page load holds the input right under this ID. */
+    /** One browser tab holds the input right under this ID. */
     client: string;
     ended(): void;
 }
@@ -35,7 +35,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const fit = new FitAddon();
     term.loadAddon(fit);
     const listeners = new Set<() => void>();
-    let status: TerminalStatus = {state:"connecting",owner:false,connected:true,note:""};
+    let status: TerminalStatus = {state:"connecting",owner:false,connected:true,trouble:"",note:""};
     let visible = false, disposed = false, opened = false, reading = false, drained = false, replaying = true;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
@@ -66,9 +66,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     });
     root.addEventListener("paste",event => {
         const images = Array.from(event.clipboardData?.files ?? []).filter(f => f.type.startsWith("image/"));
-        if (!images.length) return;
         event.preventDefault();
         event.stopPropagation();
+        if (!images.length) {
+            const text = pastedText(event.clipboardData?.getData("text/plain") ?? "");
+            if (text) term.paste(text);
+            return;
+        }
         if (!status.owner || status.state !== "running") return tell({note:"입력권이 있는 실행 중인 세션에만 붙여넣을 수 있습니다."});
         for (const image of images) input.push(image);
     },true);
@@ -122,7 +126,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const current = mark === input.mark();
             if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else input.revoke(mark);
-            tell({connected:true,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            tell({connected:true,trouble:"",...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             if (!status.owner && (term.cols !== output.cols || term.rows !== output.rows)) term.resize(output.cols,output.rows);
             if (output.gap) {
                 const lost = output.missing ? output.missing.to - output.missing.from : 0;
@@ -148,7 +152,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             else if (!output.data) delay = 40;
         } catch (error) {
             if (disposed || own.signal.aborted) return;
-            const {code} = error as RequestError;
+            const {code,message} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
                 input.revoke(input.mark());
@@ -156,7 +160,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 ports.ended();
                 return;
             }
-            tell({connected:false});
+            // The server may answer although the process that holds the terminal does not.
+            tell({connected:false,trouble:code === "offline" || code === "unconfirmed" ? "서버에 연결할 수 없습니다. 프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 확인합니다." : message});
             delay = 1500;
         } finally {
             reading = false;
@@ -197,6 +202,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         known(state: State) { if (status.state === "connecting" || drained || state === "lost" || state === "unknown") tell({state}); },
         /** Input or images that still have to be sent. */
         busy: () => input.busy(),
+        disposed: () => disposed,
         dispose() {
             disposed = true;
             clearTimeout(timer);

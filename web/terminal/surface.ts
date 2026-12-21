@@ -16,12 +16,28 @@ export function createSurface(app: App) {
     note.setAttribute("role","status");
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
 
+    /** The pool may have removed the view meanwhile, and another surface may show it now. */
+    const held = () => !!view && !view.disposed() && view.root.parentNode === stage;
+    function attach(next: Session) {
+        if (held()) return;
+        stop?.();
+        view = terminalFor(next.project,next.id,page().terminal,next.mode !== "pipe");
+        stage.append(view.root);
+        stop = view.onStatus(draw);
+        view.known(next.state);
+        view.setVisible(true);
+    }
+    function detach() {
+        stop?.();
+        if (held()) view!.setVisible(false);
+        stop = view = undefined;
+    }
     function draw() {
         if (!view || !session) { note.hidden = true; return; }
         const s = view.status(), live = s.state === "running" || s.state === "connecting";
-        const reading = session.mode === "pipe" ? "위임 작업의 출력입니다. 입력할 수 없습니다." : "읽기 전용입니다. 다른 창이 입력권을 가지고 있습니다.";
+        const reading = session.mode === "pipe" ? "위임 작업의 출력입니다. 입력할 수 없습니다." : "읽기 전용입니다. 이 창에는 아직 입력권이 없습니다. 다른 창에서 입력하고 있을 수 있습니다.";
         const detail = s.state === "lost" || s.state === "unknown" ? sessionState({...session,state:s.state}).detail : undefined;
-        setText(text,[!s.connected ? "서버에 연결할 수 없습니다. 셸은 계속 실행됩니다." : "",!live ? words[s.state] + ". " + (detail ?? "") : "",
+        setText(text,[s.trouble,!live ? words[s.state] + ". " + (detail ?? "") : "",
             s.note,live && s.state === "running" && s.connected && !s.owner ? reading : ""].filter(Boolean).join(" "));
         claim.hidden = !(s.state === "running" && !s.owner && s.connected && session.mode !== "pipe");
         again.hidden = s.connected;
@@ -34,24 +50,20 @@ export function createSurface(app: App) {
     return {
         nodes:[stage,note],
         show(next: Session | undefined, focus = false) {
-            if (next?.id !== session?.id || !next) {
-                stop?.();
-                view?.setVisible(false);
-                view = undefined;
-                session = next;
-                if (next) {
-                    view = terminalFor(next.project,next.id,page().terminal,next.mode !== "pipe");
-                    if (view.root.parentNode !== stage) stage.append(view.root);
-                    stop = view.onStatus(draw);
-                    view.setVisible(visible);
-                }
-            } else session = next;
-            if (next) view?.known(next.state);
+            if (next?.id !== session?.id) detach();
+            session = next;
+            // A hidden surface holds nothing. It takes the view when it is shown.
+            if (next && visible) attach(next);
+            if (next && held()) view!.known(next.state);
             draw();
             if (focus && visible) view?.focus();
         },
-        setVisible(next: boolean) { visible = next; view?.setVisible(next); },
-        view: () => view,
-        dispose() { stop?.(); view?.setVisible(false); view = undefined; session = undefined; },
+        setVisible(next: boolean) {
+            visible = next;
+            if (next && session) attach(session);
+            if (held()) view!.setVisible(next);
+            draw();
+        },
+        dispose() { detach(); session = undefined; },
     };
 }
