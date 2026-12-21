@@ -213,3 +213,10 @@ it("keeps an environment while Docker does not answer and leaves only after a pr
     expect(answers).toEqual([]);
     expect(pauses).toEqual([1000,2000,4000,8000,16000,30000,30000,1000,2000]);
 });
+
+it("uses class names in the page that no other area uses", () => {
+    const text = readFileSync(join(import.meta.dirname,"../../web/environments/panel.ts"),"utf8"), css = /const css = `([^`]*)`/.exec(text)![1];
+    const styled = new Set([...css.matchAll(/\.([a-z][\w-]*)/g)].map(m => m[1]));
+    expect([...styled].filter(name => !name.startsWith("env"))).toEqual([]);
+    expect([...text.matchAll(/"((?:danger|warning|state|row|review|env-[a-z]+))"/g)].map(m => m[1]).filter(name => !styled.has(name))).toEqual([]);
+});

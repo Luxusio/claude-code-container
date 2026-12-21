@@ -44,6 +44,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         report,now:Date.now,
         later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },
     });
+    context.services.environments = {standard:environments.standard,ready:environments.ready};
     return {
         actions:{
             environmentList:action(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),
@@ -52,6 +53,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
                 events.publish({type:"environment.chosen",...(project ? {project} : {})});
                 return result;
             }),
+            environmentReady:action(z.strictObject({...target,environment:z.string().min(1).max(200).optional()}),input => environments.ready(input)),
             environmentState:action(z.strictObject(target),async input => ({...await environments.state(input),
                 mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
                 // The user's own CCC setting for trusted work. The page shows it and never sets it.

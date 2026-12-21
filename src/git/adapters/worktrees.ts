@@ -99,7 +99,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         : found.locked !== undefined ? blocked("locked","잠긴 사본입니다. 먼저 잠금을 푸세요.")
         : found.sessions.length ? blocked("sessions",`실행 중인 세션 ${found.sessions.length}개를 먼저 끝내세요.`)
         : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
-    const kept = around.keep(path);
+    const kept = around.keep(path), needed = reason || kept ? undefined : await around.needed(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
     const run = async () => {
         // Without --force Git checks once more for changes.
@@ -108,6 +108,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         return {state:"done" as const,head:found.head};
     };
     if (reason || kept) return plan(ids,facts,run,reason ?? blocked("last-folder",kept!));
+    if (needed) return plan(ids,facts,run,blocked("in-use",needed));
     const anchor = /^0*$/.test(found.head) || (await read(repo.cwd,["for-each-ref","--count=1","--format=x","--contains",found.head])).out.length > 0;
     const lost = anchor ? undefined : blocked("lost-commits","어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요: " + found.head);
     if (found.missing) return plan(ids,facts,run,lost ?? {confirm:{field:"missing",

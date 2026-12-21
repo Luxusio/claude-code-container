@@ -18,6 +18,8 @@ export interface Surroundings {
     connect(path: string): {checkout?: string; note?: string};
     /** Reason why this working copy must stay connected, for example as the only folder of a project. */
     keep(path: string): string | undefined;
+    /** Reason why something else of CCC still needs this folder, for example its running container. */
+    needed(path: string): Promise<string | undefined>;
     disconnect(path: string): void;
 }
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;

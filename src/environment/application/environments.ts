@@ -86,7 +86,22 @@ export function createEnvironments(ports: EnvironmentPorts) {
             return {operation:requestId};
         },async () => ports.operations.read().some(o => o.id === requestId) ? {result:{operation:requestId}} : "not-done");
     }
+    const standard = (project: string) => { const {standard,projects} = ports.settings.read(); return projects[project] ?? standard; };
     return {
+        standard,
+        /** Whether a session could start now. Only Docker needs a preparation. */
+        async ready({project,checkout,...wanted}: Target & {environment?: string}) {
+            const usual = standard(project), {environment = usual.environment} = wanted;
+            const choice = {environment,profile:wanted.profile ?? (environment === usual.environment ? usual.profile : "default")};
+            const not = (reason: "busy" | "profile-missing" | Exclude<Observation["state"],"running">) => ({...choice,ready:false as const,reason});
+            // It may have been deleted after it was saved as the default.
+            if (!ports.profiles().includes(choice.profile)) return not("profile-missing");
+            const at = ports.place(project,checkout,choice.profile);
+            if (environment !== "docker") return {...choice,ready:true as const};
+            if (active(latest(at.container))) return not("busy");
+            const {state} = await observe(at);
+            return state === "running" ? {...choice,ready:true as const} : not(state);
+        },
         list(project?: string) {
             const {standard,projects} = ports.settings.read();
             const own = project === undefined ? undefined : projects[project];

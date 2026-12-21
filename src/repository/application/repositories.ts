@@ -151,6 +151,7 @@ export function createRepositories(ports: Ports) {
     async function undo(item: Work) {
         const {copy,repository:{common},fresh,did} = item;
         if (did.worktree) {
+            if (did.checkout) await ports.beforeDisconnect?.(copy.project,did.checkout);
             if (!await untouched(item)) throw new RepositoryError("dirty","This folder is in use.");
             if (did.checkout) projects.disconnect(copy.project,did.checkout);
             // Git calls the rest of an unfinished checkout a change.
@@ -349,6 +350,9 @@ export function createRepositories(ports: Ports) {
         await guarded(repository,async () => {
             const current = copyOf(copy.id);
             if (!current) return;
+            const connected = current.checkout && projects.list(true).some(p => p.id === copy.project && p.checkouts.some(c => c.id === current.checkout)) ? current.checkout : undefined;
+            // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
+            if (connected) await ports.beforeDisconnect?.(copy.project,connected);
             const seen = await inspect(current);
             if (seen.objections.length) throw new RepositoryError(seen.objections[0].code,seen.objections[0].message,seen);
             if (!seen.missing && current.state !== "removing" && seen.head !== head) throw new RepositoryError("changed","This working copy changed since you looked at it. Check it again.",seen);
@@ -360,7 +364,7 @@ export function createRepositories(ports: Ports) {
             }
             const last = seen.head ?? current.last;
             if (copy.newBranch && last && seen.branch === copy.branch) await git.deleteBranch(repository.common,copy.branch,last);
-            if (current.checkout && projects.list(true).some(p => p.id === copy.project && p.checkouts.some(c => c.id === current.checkout))) projects.disconnect(copy.project,current.checkout);
+            if (connected) projects.disconnect(copy.project,connected);
             store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
         });
         ports.changed(copy.project);

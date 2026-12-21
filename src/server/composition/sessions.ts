@@ -73,6 +73,9 @@ function withProfile(env: Record<string,string>, profile: string) {
     return profile === "default" ? rest : {...rest,CCC_PROFILE:profile};
 }
 
+/** Every session of a folder shares its container, and `ccc` in a terminal accepts no container with further mounts. */
+const oneFolder = "Docker 세션은 연결한 폴더 하나만 쓸 수 있습니다. 이 컴퓨터에서 직접 실행하거나, 필요한 저장소가 바로 들어 있는 상위 폴더를 프로젝트에 연결하세요. 원본 저장소와 작업 사본이 섞인 상위 폴더는 쓸 수 없습니다.";
+
 /** Claude and Codex let the user pick the conversation. Antigravity opens the last one. */
 const resumeArguments: Record<Provider,string[]> = {claude:["--resume"],codex:["resume"],antigravity:["--continue"]};
 
@@ -89,7 +92,7 @@ export function agentCommand(request: {environment: string; provider: Provider; 
     if (prompt !== undefined && (provider === "antigravity" || !prompt.trim() || prompt.startsWith("-"))) throw new ServerError("unsupported","This CLI cannot start with this input.");
     const first = resume ? resumeArguments[provider] : prompt === undefined ? [] : [prompt];
     // A container sees only the folder it was created with.
-    if (environment !== "local" && folders.length) throw new ServerError("unsupported","Agents in Docker can use one folder of the project. Select Local, or start one session per folder.");
+    if (environment !== "local" && folders.length) throw new ServerError("unsupported",oneFolder);
     const env = terminalEnvironment(cwd);
     const mode = task === undefined ? "pty" as const : "pipe" as const;
     if (environment === "local") {
@@ -145,7 +148,7 @@ export function createSessions(ports: SessionPorts) {
         if (signIn && (environment !== "docker" || request.account)) throw new ServerError("unsupported","Sign in on this computer with the CLI itself. Select Docker for the login of a profile.");
         if (parent && !(await list(project.id)).sessions.some(s => s.id === parent)) throw new ServerError("invalid","The parent session is not in this project.");
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
-        if (others.length && runtime === "shell" && environment === "docker") throw new ServerError("unsupported","A Docker shell can use one folder of the project.");
+        if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),environment,profile,runtime,...(parent ? {parent} : {})};
         const start = (id: string, command: Command, title?: string) => owner.call("start",{project:project.id,client,id,requestId,
             size:{cols:request.cols,rows:request.rows},label:title ?? labels[runtime as keyof typeof labels] ?? "Extension",refs,command},true);
@@ -171,6 +174,8 @@ export function createSessions(ports: SessionPorts) {
             return session;
         }
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
+        // `ccc` would look for a container of the subfolder, which nobody can prepare.
+        if (environment === "docker" && cwd !== checkout.path) throw new ServerError("unsupported","Docker 에이전트는 연결한 폴더에서만 시작합니다. 하위 폴더에서 시작하려면 그 폴더를 프로젝트에 연결하고 컨테이너를 준비하세요.");
         const host = await ports.host(project.id);
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;
