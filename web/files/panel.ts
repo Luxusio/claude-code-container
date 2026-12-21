@@ -63,7 +63,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         catch (error) { if (!signal.aborted) { info.textContent = (error as Error).message; loaded = ""; } }
     }
     /** Shells and other programs change files too. Reads what is open again and draws only what is different. */
-    async function refresh() {
+    async function refresh(asked = false) {
         if (!loaded) return load();
         const {signal} = abort;
         try {
@@ -74,7 +74,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 if (button.isConnected) await list(button.dataset.path!,button.nextElementSibling as HTMLElement).catch((error: RequestError) => { if (error.code !== "file-missing") throw error; });
             }
             if (!signal.aborted) count();
-        } catch (error) { if (!signal.aborted && (error as RequestError).code !== "offline") info.textContent = (error as Error).message; }
+        } catch (error) { if (!signal.aborted && (asked || (error as RequestError).code !== "offline")) info.textContent = (error as Error).message; }
     }
     function watch() {
         clearTimeout(timer);
@@ -90,7 +90,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             select.ariaLabel = "작업 사본";
             select.title = project?.checkouts.find(c => c.id === scope.checkout)?.path ?? "";
             select.onchange = () => { scope = {...scope,checkout:select.value}; draw(); };
-            head.replaceChildren(select,iconButton("refresh","파일 목록 새로고침",() => void refresh()));
+            head.replaceChildren(select,iconButton("refresh","파일 목록 새로고침",() => void refresh(true)));
         }
         if (loaded !== scope.project + "/" + scope.checkout) void load();
     }
