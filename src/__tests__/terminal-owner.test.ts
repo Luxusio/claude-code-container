@@ -23,9 +23,9 @@ function connect() {
 const start = (client: OwnerClient, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
     refs,command:localShell(home),...more},true);
 const type = (client: OwnerClient, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
-async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a") {
+async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a", timeout = 8000) {
     let output = "";
-    for (const end = Date.now() + 8000; Date.now() < end;) {
+    for (const end = Date.now() + timeout; Date.now() < end;) {
         const part = await client.call("read",{project,id,client:me,after,wait:250});
         output += part.data;
         after = part.cursor;
@@ -224,9 +224,14 @@ local("a new server continues the same shell, command, cursor and size", async (
     expect(ticks).toEqual(Array.from({length:ticks.length},(_,i) => ticks[0] + i));
     expect(ticks[0]).toBeLessThanOrEqual(5);
     await after.call("claim",{project:"a",id,client:other});
-    await after.call("input",{project:"a",id,client:other,data:"\x03"});
-    await after.call("input",{project:"a",id,client:other,data:"pwd; stty size; echo $$\r"});
-    expect((await until(after,id,"" + pid)).output).toMatch(new RegExp("/usr\\r\\n37 101\\r\\n" + pid));
+    // bash 3.2 of macOS loses about one in a hundred Ctrl+C between two commands of a loop, also without CCC. Press it again then.
+    let answer: string | undefined;
+    for (let press = 0; press < 5 && !answer; press++) {
+        await after.call("input",{project:"a",id,client:other,data:"\x03"});
+        await after.call("input",{project:"a",id,client:other,data:"pwd; stty size; echo $$\r"});
+        answer = (await until(after,id,"" + pid,cursor,"a",4000).catch(() => undefined))?.output;
+    }
+    expect(answer).toMatch(new RegExp("/usr\\r\\n37 101\\r\\n" + pid));
 
     // More output than the buffer holds is reported, not silently skipped.
     await after.call("input",{project:"a",id,client:other,data:"seq 1 80000; echo all-$((1))done\r"});
