@@ -1,78 +1,15 @@
-import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getWorktreeGitMounts } from "../worktree.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import { client } from "./helpers/repository-client.js";
-import { temporaryHome } from "./helpers/terminal-owner.js";
+import { at, clones, git, home, id, other, photograph, real, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 
-let home: string;
-const real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
-const git = (cwd: string, ...args: string[]) => execFileSync(real,["-c","protocol.file.allow=always",...args],{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
-const at = (...parts: string[]) => join(home,...parts);
-const id = () => randomUUID();
-const calls = () => existsSync(at("calls")) ? readFileSync(at("calls"),"utf8").split("\n") : [];
-const clones = () => calls().filter(l => l.includes(" clone ")).length;
-
-beforeEach(() => {
-    home = temporaryHome();
-    vi.stubEnv("HOME",home);
-    vi.stubEnv("GIT_CONFIG_NOSYSTEM","1");
-    writeFileSync(at(".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n[commit]\n gpgSign = false\n");
-    // The real Git behind a log. A file named after a command makes that command slow.
-    mkdirSync(at("bin"));
-    writeFileSync(at("bin/git"),`#!/bin/sh\necho " $* " >> "${home}/calls"\nfor a in "$@"; do if [ -f "${home}/slow-$a" ]; then : > "${home}/reached"; sleep 1.5; fi; done\nexec "${real}" "$@"\n`);
-    chmodSync(at("bin/git"),0o755);
-    vi.stubEnv("PATH",at("bin") + ":" + process.env.PATH);
-});
-afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
-
-function repository(name: string) {
-    mkdirSync(at(name),{recursive:true});
-    git(at(name),"init","-q");
-    writeFileSync(at(name,"a.txt"),"one\n");
-    git(at(name),"add",".");
-    git(at(name),"commit","-qm","first");
-    return at(name);
-}
-/** A bare repository that plays the server. */
-function served(name: string) {
-    const source = repository("src-" + name);
-    git(source,"branch","develop");
-    git(home,"clone","-q","--bare",source,at(name + ".git"));
-    return {url:"file://" + at(name + ".git"),bare:at(name + ".git"),source};
-}
-/** Every file, link and time that a user or an outside Git GUI could notice. */
-function photograph(folder: string, skip = /^\.git\/(refs|logs|worktrees|objects)(\/|$)/) {
-    const rows: string[] = [];
-    (function visit(path: string) {
-        for (const name of readdirSync(join(folder,path)).sort()) {
-            const relative = path ? path + "/" + name : name, full = join(folder,relative), stat = lstatSync(full);
-            if (skip.test(relative)) continue;
-            if (stat.isDirectory()) visit(relative);
-            else rows.push([relative,stat.mode,stat.mtimeMs,stat.isSymbolicLink() ? readlinkSync(full) : createHash("sha256").update(readFileSync(full)).digest("hex")].join(" "));
-        }
-    })("");
-    return rows;
-}
-function other(request: [string,object]) {
-    const child = spawn(process.execPath,["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("./helpers/repository-client.ts",import.meta.url)),JSON.stringify(request)],{env:process.env,stdio:["ignore","pipe","inherit"]});
-    let text = "";
-    child.stdout.on("data",chunk => { text += chunk; });
-    return {child,answer:new Promise<{value?: any; code?: string; message?: string}>(done => child.once("close",() => done(text ? JSON.parse(text) : {})))};
-}
-async function until(check: () => boolean) {
-    for (const end = Date.now() + 20000; !check();) {
-        if (Date.now() > end) throw new Error("Timed out");
-        await new Promise(next => setTimeout(next,20));
-    }
-}
-const refusal = (work: Promise<unknown>) => work.then(() => { throw new Error("expected a refusal"); },(error: {code: string; details: any}) => error);
+useRepositoryHome();
 
 it("eight processes that ask first make one clone and one shared copy", async () => {
     const {url} = served("one"), {projects} = client();

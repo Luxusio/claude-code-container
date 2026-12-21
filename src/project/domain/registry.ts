@@ -43,12 +43,12 @@ export function locate(registry: Registry, path: string, observe: Observe) {
 /** The directory decides, then the path: a known folder may have taken the place of another one. */
 function recognise(registry: Registry, folder: Folder, observe: Observe) {
     const here = locate(registry,folder.path,observe);
-    return here && checkoutState(here.checkout,observe) === "ready" ? here : moved(registry,folder,observe) ?? here;
+    return here && checkoutState(here.checkout,observe) === "ready" ? here : moved(registry,folder) ?? here;
 }
-/** The same directory under a new path, once nothing of it is left at the old one. */
-function moved(registry: Registry, folder: Folder, observe: Observe) {
+/** The same directory under another path: it was moved, or its name was once written in another letter case or Unicode form. */
+function moved(registry: Registry, folder: Folder) {
     for (const project of registry.projects) for (const checkout of project.checkouts)
-        if (sameFolder(checkout.identity,folder.identity) && checkoutState(checkout,observe) !== "ready") return {project,checkout};
+        if (sameFolder(checkout.identity,folder.identity)) return {project,checkout};
 }
 
 /** The user opened this folder. Reuse its project or create one. Mutates the registry. */
