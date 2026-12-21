@@ -96,6 +96,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     /** Dockview forgets the shares of a column that it rebuilds for a new or closed neighbour. The size that a group has already makes it note them. */
     function keepShares() { for (const {api,width,height} of dock.groups) api.setSize({width,height}); }
+    /** Which panels share a group, and how the groups lie. Without sizes: a small window may hold a group at its minimum, which is not what the user chose. */
+    const structure = () => JSON.stringify(dock.toJSON().grid.root,(key,value: unknown) => key === "size" || key === "activeView" ? undefined : value);
     /** Closes the arrangement, not the panels: unsaved input stays until its panel is opened again. */
     function reset() {
         rearrange(() => { dock.clear(); open(sessionPanel.id); });
@@ -105,7 +107,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         sync();
         focus(dock.activePanel?.id ?? "");
     }
-    let desktop: ReturnType<typeof dock.toJSON> | undefined, shown = "";
+    let desktop: ReturnType<typeof dock.toJSON> | undefined, shown = "", built = "";
     const wide = () => (narrow && desktop ? desktop : dock.toJSON()) as unknown as DockState;
     reset();
     const arrangement = connectArrangement(app,{
@@ -161,7 +163,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const now = narrow ? shown : shape(fromDock(wide()));
         if (now === shown) return;
         shown = now;
-        if (!narrow) keepShares();
+        if (!narrow && built !== (built = structure())) keepShares();
         arrangement.changed();
     });
     return {

@@ -226,5 +226,24 @@ sandbox(async t => {
     }
     await tab("files").getByRole("button").click();
     assert.equal((await shares()).length,2);
+    // A small window holds a low strip at its minimum. A click there does not make that the strip's share.
+    await page.getByLabel("배치 초기화").click();
+    await l('[data-tool="terminal"]').click();
+    await t.until(async () => await l(".dv-groupview").count() === 2,"the terminal below");
+    await t.delay(300);
+    const [,[,high]] = await sizes(), divider = await l(".dv-sash:not(.dv-disabled)").last().boundingBox();
+    await page.mouse.move(divider.x + divider.width / 2,divider.y + divider.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(divider.x + divider.width / 2,divider.y + high - 125,{steps:10});
+    await page.mouse.up();
+    await t.delay(300);
+    const strip = (await sizes())[1][1];
+    assert(strip > 100 && strip < 160,"a low strip: " + strip);
+    await page.setViewportSize({width:1360,height:520});
+    await t.delay(300);
+    for (const name of ["session","terminal"]) { await tab(name).click(); await t.delay(200); }
+    await page.setViewportSize({width:1360,height:860});
+    await t.delay(300);
+    assert(Math.abs((await sizes())[1][1] - strip) < 3,`the strip was ${strip} and is ${(await sizes())[1][1]}`);
     console.log("PASS every panel keeps its share while the window changes");
 });
