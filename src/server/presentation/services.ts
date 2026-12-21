@@ -25,7 +25,7 @@ export interface Work {
     folder?: string;
     environment: "local" | "docker";
     runtime: "claude" | "codex" | "antigravity";
-    /** Docker only, like `account`. */
+    /** Docker only, like `account`. Default there: the profile of the server. */
     profile?: string;
     account?: string;
     /** Reaches the CLI unchanged, as one argument. Neither stored nor logged. */
@@ -38,7 +38,7 @@ export interface WorkOutcome { state: "running" | "completed" | "failed" | "canc
 export interface DelegationService {
     /** Sessions, links, permissions and messages of one project. Undefined while an earlier CCC server still serves it. */
     registry(project: string): Registry | undefined;
-    /** Starts a job that no session asked for. Resolves once its process exists, or its fate is unknown. If it throws, nothing was
+    /** Starts a job that no session asked for. Resolves once its process exists, or CCC gave up looking for it after some seconds. If it throws, nothing was
      *  started and the same request may try again. A repetition of a started request returns the same session. */
     start(work: Work): Promise<{session: string}>;
     /** The session that a request started. For finding out what became of it after a crash. */
@@ -46,7 +46,7 @@ export interface DelegationService {
     outcome(project: string, session: string): Promise<WorkOutcome>;
     /** Resolves when the work is over. Another server may ask again. This server's end does not settle it, so give a signal. */
     wait(project: string, session: string, signal?: AbortSignal): Promise<WorkOutcome>;
-    /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. */
+    /** Asks for the end. `wait` tells whether it came. Does nothing if the work is over. For `unknown` work: ends its process if it still runs, or throws. */
     cancel(project: string, session: string): Promise<void>;
 }
 

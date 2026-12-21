@@ -6,13 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { preparedContainerVariable } from "../environment/domain/environment.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
-import { readCoordinator, serverDirectory } from "../server/adapters/state.js";
+import { readCoordinator, saveCoordinator, serverDirectory } from "../server/adapters/state.js";
 import { createEvents, type ServerEvent } from "../server/application/events.js";
 import { delegation } from "../server/composition/delegation.js";
 import { createSessions, type HostedProject } from "../server/composition/sessions.js";
 import type { AccountService, Work } from "../server/presentation/services.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
+import { TerminalError } from "../terminal/domain/session.js";
 import { alive, gone, launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
@@ -68,7 +69,7 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
     coordinator.save();
     const own = {stop() { coordinator.detach(); owner.close(); }};
     servers.push(own);
-    return {service:work.service(() => host,hosting),sessions,coordinator,seen,claim,container,client,stop() { servers.splice(servers.indexOf(own),1); own.stop(); }};
+    return {service:work.service(() => host,hosting),sessions,coordinator,owner:used,seen,claim,container,client,stop() { servers.splice(servers.indexOf(own),1); own.stop(); }};
 }
 const work = (extra: Partial<Work> = {}): Work => ({requestId:randomUUID(),project,environment:"local",runtime:"codex",prompt:"/do AB-1; $(x)",...extra});
 
@@ -176,8 +177,8 @@ it.skipIf(process.platform === "win32")("settles the account of delegated work i
     // Unknown at first.
     confirm = false;
     const unclear = await s.service.start(work({...docker,prompt:"unclear"}));
-    expect(await s.service.wait(project,unclear.session)).toMatchObject({state:"unknown"});
-    await vi.waitFor(() => expect(given[2].started).toHaveBeenCalledOnce());
+    expect(await s.service.wait(project,unclear.session)).toEqual({state:"completed",answer:"answer: unclear"});
+    expect(given[2].started).toHaveBeenCalledOnce();
     expect(given[2].failed).not.toHaveBeenCalled();
     confirm = true;
     // Without a prepared container nothing is chosen or started.
@@ -208,4 +209,91 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
     expect(await listed(inside)).toMatchObject({refs:{environment:"docker",profile:"work",parent:box.id}});
     expect(alive(parent.pid)).toBe(true);
     writeFileSync(join(home,"go"),"");
+});
+
+it.skipIf(process.platform === "win32")("starts a child where its parent worked, also after the terminal owner forgot that one", {timeout:60000}, async () => {
+    let s = await server();
+    const open = (extra: object) => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"},...extra} as never);
+    const end = async (id: string) => {
+        await s.owner.call("claim",{project,id,client:s.client}); await s.owner.call("stop",{project,id,client:s.client});
+        await vi.waitFor(async () => expect((await s.sessions.list(project)).sessions.find(x => x.id === id)).toMatchObject({source:"external",state:"exited"}));
+    };
+    const by = (text: string) => vi.waitFor(() => { const run = runs().find(r => r.args.at(-1) === "Delegated task:\n" + text); expect(run).toBeDefined(); return run!; },{timeout:10000});
+    const adopt = (parent: string, task: string, mode: "job" | "terminal" = "job") => s.coordinator.registry.adopt(parent,{provider:"codex",task,mode});
+    const local = await open({checkout:more,checkouts:[checkout]}), box = await open({checkout:more,environment:"docker",profile:"work"});
+    await end(local.id); await end(box.id);
+    for (const round of ["first","next"]) {
+        s.container.mockClear();
+        await adopt(local.id,round + " job"); await adopt(local.id,round + " hold","terminal");
+        const boxed = await adopt(box.id,round + " box");
+        for (const text of [round + " job",round + " hold"]) expect(await by(text)).toMatchObject({cwd:join(home,"lib"),args:expect.arrayContaining(["--add-dir=" + join(home,"app")])});
+        expect(await by(round + " box")).toMatchObject({cwd:join(home,"lib"),env:{CCC_PROFILE:"work",[preparedContainerVariable]:"c".repeat(64)}});
+        expect(s.container).toHaveBeenCalledWith(join(home,"lib"),join(home,"lib"),"work");
+        // The place of a job is kept as well.
+        expect(s.coordinator.registry.place(boxed)).toEqual({checkout:more,checkouts:[more],profile:"work",environment:"docker"});
+        s.stop(); s = await server();
+    }
+    // An agent in the user's own terminal: the ordinary command in the first folder, as before.
+    const own = s.coordinator.registry.open("codex",undefined,"docker",undefined,{});
+    s.container.mockClear();
+    await adopt(own,"own");
+    expect(await by("own")).toMatchObject({cwd:join(home,"app")});
+    expect((await by("own")).env).not.toHaveProperty(preparedContainerVariable);
+    expect(s.container).not.toHaveBeenCalled();
+    // An earlier version did not keep the place.
+    s.stop();
+    const saved = readCoordinator(project)!;
+    saveCoordinator(project,{...saved,sessions:saved.sessions.map(({place:_place,...x}) => x)});
+    s = await server();
+    const known = s.coordinator.registry.list().length, count = runs().length;
+    for (const mode of ["job","terminal"] as const) await expect(adopt(local.id,"lost",mode)).rejects.toMatchObject({code:"place-unknown"});
+    await expect(s.coordinator.registry.adopt(local.id,{provider:"codex",task:"lost",environment:"local"})).rejects.toMatchObject({code:"place-unknown"});
+    expect([s.coordinator.registry.list().length,runs().length]).toEqual([known,count]);
+    writeFileSync(join(home,"go"),"");
+});
+
+it.skipIf(process.platform === "win32")("follows and cancels work whose start was not confirmed", {timeout:60000}, async () => {
+    let lost = true;
+    const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
+        const value = await owner.call(method as "start",params,launch);
+        if (method === "start" && lost) throw new TerminalError("unconfirmed","no answer");
+        return value;
+    }}) as unknown as OwnerClient);
+    const first = await s.service.start(work({prompt:"hold a"})), second = await s.service.start(work({prompt:"hold b"}));
+    await vi.waitFor(() => expect(runs()).toHaveLength(2),{timeout:10000});
+    expect(await s.service.outcome(project,first.session)).toEqual({state:"running"});
+    const pid = (text: string) => runs().find(r => r.args.at(-1) === text)!.pid;
+    await s.service.cancel(project,first.session);
+    expect(await s.service.wait(project,first.session)).toMatchObject({state:"cancelled"});
+    expect(await gone(pid("hold a"))).toBe(true);
+    // Work that an earlier server gave up although it runs.
+    lost = false;
+    const third = await s.service.start(work({prompt:"hold c"}));
+    await vi.waitFor(() => expect(runs()).toHaveLength(3),{timeout:10000});
+    s.stop();
+    const saved = readCoordinator(project)!, given = new Set([second.session,third.session]);
+    saveCoordinator(project,{...saved,sessions:saved.sessions.map(x => given.has(x.id) ? {...x,phase:"unknown" as const} : x)});
+    const next = await server();
+    expect(await next.service.outcome(project,second.session)).toEqual({state:"unknown"});
+    await next.service.cancel(project,second.session);
+    expect(await gone(pid("hold b"))).toBe(true);
+    writeFileSync(join(home,"go"),"");
+    await vi.waitFor(async () => expect(await next.service.outcome(project,third.session)).toEqual({state:"completed",answer:"answer: hold c"}),{timeout:10000});
+    await next.service.cancel(project,third.session); // over: its answer stays readable
+    next.stop();
+    expect(await (await server()).service.wait(project,third.session)).toEqual({state:"completed",answer:"answer: hold c"});
+});
+
+it.skipIf(process.platform === "win32")("uses the login of this computer for local agents without a profile, whatever profile the server has", {timeout:30000}, async () => {
+    vi.stubEnv("CCC_PROFILE","work");
+    const s = await server(), request = {project,environment:"local" as const,runtime:"codex" as const,client:s.client,cols:80,rows:24,requestId:randomUUID()};
+    const {session} = await s.service.start(work());
+    expect(await s.service.wait(project,session)).toMatchObject({state:"completed"});
+    const opened = await s.sessions.start(request);
+    expect(opened.refs.profile).toBe("default");
+    expect((await s.sessions.start(request)).id).toBe(opened.id);
+    // One that the caller named is still refused, and a container still uses the profile of the server.
+    await expect(s.service.start(work({profile:"work"}))).rejects.toMatchObject({code:"unsupported"});
+    await s.service.start(work({environment:"docker",prompt:"in docker"}));
+    expect(s.container).toHaveBeenLastCalledWith(join(home,"app"),join(home,"app"),"work");
 });

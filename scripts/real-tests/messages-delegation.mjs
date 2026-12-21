@@ -2,7 +2,7 @@
 //   node scripts/real-tests/messages-delegation.mjs
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { alive, sandbox, terminals, until } from "./messages-support.mjs";
@@ -163,6 +163,18 @@ const orphans = scenario("children outlive their parent and the server, keep the
     assert.equal(runs().filter(r => r.job).length,1,"the work ran once");
     assert.equal((await view(child)).others.find(s => s.id === parent.id).relation,"parent");
     assert.equal(await code("messageSend",{session:parent.id,requestId:randomUUID(),text:"x"}),"ended");
+
+    // Another folder than the first one of the project. The owner forgets the parent, and a server later the place still counts.
+    const lib = join(home,"work/lib");
+    mkdirSync(lib);
+    const {checkouts} = await api("checkoutConnect",{path:lib}), there = await open("codex",undefined,{checkout:checkouts.find(c => c.path === lib).id});
+    await there.stop();
+    for (const mode of ["job","terminal"]) {
+        await until(async () => (await api("sessionList")).sessions.find(s => s.id === there.id)?.source === "external","forgotten parent");
+        await api("delegateStart",{session:there.id,requestId:randomUUID(),runtime:"claude",mode,task:"폴더 " + mode});
+        assert.equal((await until(() => runs().find(r => r.last.endsWith("폴더 " + mode)),"child of an ended parent")).cwd,lib);
+        await replace("SIGTERM");
+    }
 });
 
 const permissions = scenario("links and creation are separate permissions that the user can take back",async ({open,api,code,view,messagesOf,queue,home,replace}) => {

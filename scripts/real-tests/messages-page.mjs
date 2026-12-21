@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { sandbox, terminals, until } from "./messages-support.mjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
-await sandbox(async ({serve}) => {
+await sandbox(async ({serve,root,runs}) => {
     const server = await serve(), project = (await server.api("projectList")).projects[0].id;
     const {open} = terminals(() => server,project);
     const claude = await open("claude"), codex = await open("codex"), shell = await open("shell");
@@ -79,6 +79,12 @@ await sandbox(async ({serve}) => {
         await shows("완료");
         await until(async () => await panel.isVisible() && (await measure()).outside.length === 0,"the panel fits a narrow window");
         await shot("messages-page-narrow");
+        // The panel offers a child also below an ended session.
+        await claude.stop();
+        await shows("끝난 세션입니다.");
+        await panel.getByLabel("자식 세션이 할 일").fill("마무리하세요");
+        await panel.getByRole("button",{name:"자식 만들기"}).click();
+        assert.equal((await until(() => runs().find(r => r.last.endsWith("마무리하세요")),"child of an ended session")).cwd,root);
         assert.deepEqual(errors,[]);
         console.log("PASS messages panel inside the page (" + tools.join(", ") + ")");
     } catch (error) {

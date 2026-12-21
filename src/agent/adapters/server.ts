@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { z } from "zod";
-import { AgentError, type Provider, type SavedSession } from "../domain/session.js";
+import { AgentError, type Place, type Provider, type SavedSession } from "../domain/session.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
@@ -24,6 +24,7 @@ const savedState = z.object({
     sessions:z.array(z.object({id:z.uuid(),parent:z.uuid().optional(),provider,
         phase:z.enum(["open","running","completed","failed","cancelling","cancelled","unknown"]),retrieved:z.int(),peers:z.array(z.uuid()),
         job:z.boolean().optional(),lost:z.int().optional(),unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
+        place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
         request:z.object({id:z.string(),meaning:z.string()}).optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
@@ -43,7 +44,7 @@ export interface Continuity {
 }
 
 /** What the server around a coordinator offers. `conversation` hears which conversation the CLI of a session shows. */
-export interface Surroundings { terminal?(request: TerminalRequest): Promise<string>; place?(parent?: string): Promise<string>; fact?(fact: AgentFact): void; conversation?(session: string, id: string): void }
+export interface Surroundings { terminal?(request: TerminalRequest): Promise<string>; place?(parent?: string, wanted?: string): Promise<string>; fact?(fact: AgentFact): void; conversation?(session: string, id: string): void }
 
 export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,...around}: Surroundings = {}) {
     const admin = secret();
@@ -167,7 +168,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (!caller) {
                 switch (req.url) {
                     case "/open": {
-                        const id = registry.open(data.provider, undefined, "docker");
+                        // The user chose where it runs. Its children use the defaults of the project.
+                        const id = registry.open(data.provider, undefined, "docker", undefined, {});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         return reply({id, key: grant(id)});
                     }
@@ -204,8 +206,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     }
     return {server, admin, registry, external: () => Array.from(external), close, save,
         /** Identity for a terminal that this server starts itself. */
-        open(provider: Provider, parent?: string, environment?: string, request?: string) {
-            const id = registry.open(provider, parent, environment, request);
+        open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place) {
+            const id = registry.open(provider, parent, environment, request, place);
             const key = grant(id);
             save();
             return {id, key};

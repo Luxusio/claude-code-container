@@ -1,5 +1,8 @@
 import type { CreatePermission } from "./permission.js";
 
+/** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. */
+export interface Place { checkout?: string; checkouts?: string[]; folder?: string; profile?: string }
+
 export type Provider = "claude" | "codex" | "antigravity";
 export type Phase = "open" | "running" | "completed" | "failed" | "cancelling" | "cancelled" | "unknown";
 export interface Notice {
@@ -27,6 +30,8 @@ export interface Session {
     unlinked?: boolean;
     create?: CreatePermission;
     environment?: string;
+    /** Kept after the end, because children still start where their parent worked. Missing: nobody knows it. */
+    place?: Place;
     result?: string;
     /** `result` is the confirmed final answer and not the reason why there is none. In memory only. */
     answered?: boolean;
@@ -45,7 +50,7 @@ export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;
 /** Reasons a request of an agent or the page was refused. The message tells an agent what to do. */
 export class AgentError extends Error {
     constructor(readonly code: "unknown-session" | "no-channel" | "not-linked" | "ended" | "conflict" | "inbox-full" | "invalid"
-        | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain", message: string) {
+        | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain" | "place-unknown", message: string) {
         super(message);
         this.name = "AgentError";
     }

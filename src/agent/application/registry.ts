@@ -1,7 +1,7 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { endOf, fingerprint, isEnd, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
 import { initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission } from "../domain/permission.js";
-import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Notice, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
+import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
 
 export interface ChildRequest {
@@ -159,8 +159,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (child && !child.job && child.phase === "unknown") throw new AgentError("uncertain","CCC cannot tell whether this request opened a session or what it did. Check for changes. To start another one, use a new request ID.");
         return child?.id;
     }
-    /** Known before anything is registered, so the permission that is shown is the one that applies. */
-    const where = async (parent: string | undefined, request: ChildRequest) => request.environment ?? find(parent)?.environment ?? await host.place?.(parent);
+    /** Known before anything is registered, so the permission that is shown is the one that applies, and a parent whose place nobody knows starts nothing. */
+    async function where(parent: string | undefined, request: ChildRequest) {
+        const above = find(parent), settled = above?.place || (!parent && request.environment) || started(parent,request);
+        const place = settled ? undefined : await host.place?.(parent,request.environment);
+        return request.environment ?? above?.environment ?? place;
+    }
     function job(caller: string | undefined, parent: string | undefined, request: ChildRequest, place: string | undefined) {
         const provider = check(request), {task,work} = request;
         const earlier = started(parent,request);
@@ -206,6 +210,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 reading.delete(s.id);
                 s.result = ok === undefined ? "The result text is no longer available." : result.slice(-32768);
                 s.answered = ok === true;
+                // Its end was not seen, but the confirmed answer tells it.
+                if (ok && s.phase === "unknown") { s.phase = "completed"; host.changed?.(); }
                 host.fact?.({kind:"session",id:s.id});
             });
         }
@@ -261,8 +267,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             return { status: notice.status };
         },
         /** `parent` records who created the terminal. It grants nothing to sessions outside this project. */
-        open(provider: string, parent?: string, environment?: string, request?: string) {
+        open(provider: string, parent?: string, environment?: string, request?: string, place?: Place) {
             const session = create(provider, "open", parent, environment), pending = request && opening.get(request);
+            if (place) session.place = place;
             if (pending) {
                 pending.session = session.id;
                 session.request = {id:request,meaning:pending.meaning};
@@ -270,6 +277,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             changed(session.id);
             return session.id;
         },
+        /** Where a session works or worked. Undefined if that is not known here. */
+        place(id: string): Place & {environment?: string} | undefined {
+            const s = find(id);
+            return s?.place && {...s.place,...(s.environment ? {environment:s.environment} : {})};
+        },
+        /** A job learns its place while it starts. */
+        placed(id: string, place: Place) { lookup(undefined, id).place = place; host.changed?.(); },
         /** `never`: it did not open. `unknown`: CCC lost sight of it, perhaps before it opened. */
         close(id: string, end: "closed" | "never" | "unknown" = "closed") {
             const session = lookup(undefined, id);
@@ -340,7 +354,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!job) throw new AgentError("invalid","This session is not a job and has no final answer.");
             if (phase === "open" || active({phase}) || phase === "completed" && reading.has(id)) return {state:"running"};
             if (phase === "completed") return {state:phase,...(answered ? {answer:result} : {})};
-            return {state:phase as "failed" | "cancelled" | "unknown",...(result ? {reason:result} : {})};
+            return {state:phase as "failed" | "cancelled" | "unknown",...(result && !answered ? {reason:result} : {})};
         },
         /** Reported by the CLI's own hooks. An end without a known start is still a fact. */
         subagent(caller: string, id: string, type: string, state: Subagent["state"]) {

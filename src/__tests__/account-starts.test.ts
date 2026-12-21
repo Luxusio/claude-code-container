@@ -80,12 +80,17 @@ it("settles the count of a start that nobody confirmed", {timeout:20000}, async 
     expect(context.services.accounts!.accountOf(id)?.label).toBe("office");
 });
 
-it("settles delegated work in the same way", async () => {
+it("settles delegated work in the same way", {timeout:20000}, async () => {
     const opened = vi.fn(), finish = vi.fn(), prepare = async () => ({command:{args:[],env:{}}}) as never;
     confirm = "late";
     delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
     await vi.waitFor(() => expect(opened).toHaveBeenCalledExactlyOnceWith(process.ppid));
-    expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String));
+    // It runs after all, so it is followed.
+    expect(finish).not.toHaveBeenCalled();
+    confirm = "never";
+    delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String)),{timeout:12000});
+    expect(opened).toHaveBeenLastCalledWith();
 });
 
 it("counts sessions of an earlier server again and forgets them at their end", async () => {

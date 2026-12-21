@@ -27,7 +27,7 @@ import { received, reply, startPage } from "../../web/presentation/server.js";
 import { delegation } from "./delegation.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
-import { createSessions, type HostedProject } from "./sessions.js";
+import { createSessions, placeOf, type HostedProject } from "./sessions.js";
 
 interface Host extends HostedProject { root: string; project: string }
 
@@ -46,9 +46,13 @@ async function become(entry: string, folder?: string) {
         const jobs = delegatedJobs(owner,project,client);
         const saved = readCoordinator(project);
         // An earlier version did not store where its agents run. What they may start depends on it.
-        if (saved?.sessions.some(s => !s.environment)) {
-            const known = new Map((await sessions.list(project)).sessions.map(s => [s.id,"environment" in s.refs ? s.refs.environment : undefined]));
-            for (const s of saved.sessions) s.environment ??= known.get(s.id) ?? (s.id in saved.external ? "docker" : undefined);
+        if (saved?.sessions.some(s => !s.environment || !s.place)) {
+            const {sessions:listed} = await sessions.list(project).catch(error => { if (saved.sessions.every(s => s.environment)) return {sessions:[]}; throw error; });
+            for (const s of saved.sessions) {
+                const refs = listed.find(l => l.id === s.id)?.refs, external = s.id in saved.external;
+                if (refs && "cwdRef" in refs) { s.environment ??= refs.environment; s.place ??= placeOf(refs); }
+                else if (external) { s.environment ??= "docker"; s.place ??= {}; }
+            }
         }
         let port = 0;
         const agents = work.coordinate(project,jobs,saved,() => port);

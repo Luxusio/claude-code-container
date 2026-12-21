@@ -1,5 +1,5 @@
 import type { SavedMessage } from "../domain/message.js";
-import type { Provider } from "../domain/session.js";
+import type { Place, Provider } from "../domain/session.js";
 
 /** `undefined` means that nobody can tell whether the job finished. */
 export type Finish = (ok: boolean | undefined, result: string) => void;
@@ -9,16 +9,16 @@ export interface TerminalRequest { parent?: string; provider: Provider; environm
 /** Facts for the page. Never a text. */
 export type AgentFact = {kind: "message"} & Pick<SavedMessage, "id" | "from" | "to" | "state"> | {kind: "session"; id: string};
 
-/** Where work without a parent runs. IDs and names only. */
-export interface WorkPlace { checkout?: string; checkouts?: string[]; folder?: string; profile?: string; account?: string }
+/** Where work without a parent runs. */
+export interface WorkPlace extends Place { account?: string }
 export interface LaunchRequest { id?: string; work?: WorkPlace }
 
 export interface AgentHost {
     id(): string;
     now(): number;
     launch(id: string, provider: Provider, prompt: string, finish: Finish, parent?: string, environment?: string, request?: LaunchRequest): () => void;
-    /** Where work without a stated environment runs, for a parent that is not registered here, such as a shell. */
-    place?(parent?: string): Promise<string>;
+    /** The environment of new work, for a parent whose place is not registered here, such as a shell. Throws if nobody knows where that works. */
+    place?(parent?: string, wanted?: string): Promise<string>;
     /** Follow a job that an earlier server launched. */
     resume?(id: string, provider: Provider, finish: Finish): () => void;
     /** Opens a terminal and returns its session, which is registered by then. */

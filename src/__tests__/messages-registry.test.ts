@@ -248,7 +248,7 @@ it("stores the real environment of a child and allows none that is unknown", asy
     const place = vi.fn(async () => "docker"), {registry,host} = setup({place});
     const shell = randomUUID();
     const child = await registry.adopt(shell,{provider:"claude",task:"x"});
-    expect(place).toHaveBeenCalledWith(shell);
+    expect(place).toHaveBeenCalledWith(shell,undefined);
     expect(host.launch.mock.calls[0].slice(4,6)).toEqual([shell,"docker"]);
     const own = registry.list().find(s => s.id === child)!;
     expect(own).toMatchObject({environment:"docker",create:{environments:["docker"]}});

@@ -1,5 +1,5 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
-import { coordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { coordinator, type Coordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -10,7 +10,7 @@ import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
 import type { AccountAssignment, AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
-import { agentCommand, agentContainer, profileId, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
+import { agentCommand, agentContainer, agentProfile, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
 
 export interface DelegationPorts {
     projects: Projects;
@@ -34,18 +34,28 @@ export function delegation(ports: DelegationPorts) {
     /** Work of `start` below whose process does not exist yet. */
     const beginnings = new Map<string,Beginning>();
 
+    /** By project. */
+    const coordinators = new Map<string,{agents: Coordinator; jobs: ReturnType<typeof delegatedJobs>}>();
+
+    async function parentPlace(project: string, parent: string) {
+        const kept = coordinators.get(project)?.agents.registry.place(parent);
+        if (kept) return kept;
+        // A shell, or an agent of an earlier version.
+        const refs = (await ports.sessions().list(project)).sessions.find(s => s.id === parent)?.refs;
+        if (refs && "cwdRef" in refs) return {...placeOf(refs),environment:refs.environment};
+        throw new AgentError("place-unknown","CCC does not know where that session worked, so nothing was started. Use another session.");
+    }
     /** A child works where its parent works. Without a parent it uses the project defaults. */
     async function place(project: string, parent?: string, wanted?: string, work?: WorkPlace) {
-        const refs = parent && (await ports.sessions().list(project)).sessions.find(s => s.id === parent)?.refs;
-        const from = refs && "cwdRef" in refs ? refs : undefined;
+        const from = parent ? await parentPlace(project,parent) : undefined, at: WorkPlace | undefined = work ?? from;
         const environment = wanted ?? from?.environment ?? "docker";
         if (environment !== "local" && environment !== "docker") throw new ServerError("unsupported","Agents run on this computer or in Docker.");
         // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
-        const profile = work ? profileId(work.profile) : environment === "local" ? "default" : from?.environment === environment ? from.profile : process.env.CCC_PROFILE || "default";
-        const folder = work ? work.folder : from?.folder, {project:known,checkout,cwd} = projects.resolve(project,work ? work.checkout : from?.cwdRef,folder);
+        const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default" : (from?.environment === environment && from.profile) || process.env.CCC_PROFILE || "default";
+        const folder = at?.folder, {project:known,checkout,cwd} = projects.resolve(project,at?.checkout,folder);
         if (work && known.archived) throw new ProjectError("archived","Restore the project before starting a session.");
-        const others = [...new Set((work ? work.checkouts : from?.checkouts) ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
-        return {environment,profile,checkout,cwd,folder,others,inherited:from !== undefined} as const;
+        const others = [...new Set(at?.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
+        return {environment,profile,checkout,cwd,folder,others,inherited:from?.checkout !== undefined} as const;
     }
 
     /** The coordinator of one project. `port` is asked when work starts. */
@@ -63,10 +73,11 @@ export function delegation(ports: DelegationPorts) {
                 if (environment === "docker") account = await ports.accounts()?.assign({session,profile,runtime:provider,account:work?.account});
                 const container = prepared === "routed" && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
                 checkouts = [checkout.id,...others.map(o => o.checkout.id)];
+                const refs = {checkouts,cwdRef:checkout.id,...(folder ? {folder} : {}),environment,profile,runtime:provider,...(parent ? {parent} : {})};
+                agents.registry.placed(session,placeOf(refs));
                 // The command would stop a container that nobody else uses.
                 if (joins) protect = pid => { (ports.claim ?? claimContainer)(cwd,profile === "default" ? undefined : profile,pid,session).catch(() => undefined); };
-                return {size:{cols:80,rows:24},label:"Task",...(request?.id ? {requestId:request.id} : {}),
-                    refs:{checkouts,cwdRef:checkout.id,...(folder ? {folder} : {}),environment,profile,runtime:provider,...(parent ? {parent} : {})},
+                return {size:{cols:80,rows:24},label:"Task",...(request?.id ? {requestId:request.id} : {}),refs,
                     command:agentCommand({environment,provider,cwd,profile,port:port(),key,...(work ? {prompt:{text:task,mode:"job"}} : {task}),folders:others.map(o => o.cwd),entry,account,container})};
             },(pid,error) => {
                 try { if (pid === undefined) account?.failed(); else account?.started(pid); } catch (failure) { report(failure); }
@@ -89,7 +100,7 @@ export function delegation(ports: DelegationPorts) {
                 return (await ports.sessions().start({project,checkout:checkout.id,...(others.length ? {checkouts:others.map(o => o.checkout.id)} : {}),...(folder ? {folder} : {}),
                     environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
             },
-            place:async parent => (await place(project,parent)).environment,
+            place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             conversation:(session,id) => void ports.sessions().list(project).then(({sessions}) => {
                 const refs = sessions.find(s => s.id === session && s.source === "ccc")?.refs;
                 if (refs && "environment" in refs) ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
@@ -98,6 +109,7 @@ export function delegation(ports: DelegationPorts) {
                 if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
                 else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
             }});
+        coordinators.set(project,{agents,jobs});
         return agents;
     }
     function begin(session: string): Beginning {
@@ -146,9 +158,11 @@ export function delegation(ports: DelegationPorts) {
                 }
             },
             async cancel(project,session) {
-                if ((await outcome(project,session)).state !== "running") return;
-                const agents = await registry(project);
-                plain(() => agents.cancel(undefined,session));
+                const {state} = await outcome(project,session);
+                if (state === "running") { const agents = await registry(project); plain(() => agents.cancel(undefined,session)); }
+                // Nobody saw its end, so its process may still run. An ended one keeps its output.
+                else if (state === "unknown" && (await ports.sessions().list(project)).sessions.some(s => s.id === session && s.source === "ccc" && (s.state === "running" || s.state === "unknown")))
+                    await coordinators.get(project)!.jobs.stop(session);
             },
         };
     }

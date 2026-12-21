@@ -43,6 +43,9 @@ export interface StartSession {
     /** First input of an agent, as one argument of its process. Set by features of this server, never by the page. Neither stored nor logged. */
     prompt?: Prompt;
 }
+/** What a coordinator keeps of the place of a session. The terminal owner forgets the session some time after its end. */
+export const placeOf = ({cwdRef,checkouts,folder,profile}: OwnerReplies["start"]["refs"]) => ({checkout:cwdRef,checkouts,...(folder ? {folder} : {}),profile});
+
 export interface HostedProject { coordinator: Coordinator; port: number; watch(id: string): void }
 export interface SessionPorts {
     projects: Projects;
@@ -67,6 +70,10 @@ export function profileId(value = process.env.CCC_PROFILE || "default") {
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(value)) throw new ServerError("invalid","Select an existing profile.");
     return value;
 }
+
+/** An agent on this computer uses its own login, so the profile that the server was started with does not count there. */
+export const agentProfile = (profile: string | undefined, environment: string) => profile === undefined && environment === "local" ? "default" : profileId(profile);
+const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
 
 /** What `ccc` in this session uses must be what the session says. */
 function withProfile(env: Record<string,string>, profile: string) {
@@ -176,7 +183,7 @@ export function createSessions(ports: SessionPorts) {
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
-        const profile = profileId(request.profile);
+        const profile = sessionProfile(request);
         const {environment,runtime,parent,client,requestId,resumeOf,signIn} = request;
         if ((resumeOf || signIn) && (!isProvider(runtime) || request.prompt !== undefined || (resumeOf && signIn))) throw new ServerError("unsupported","This runtime cannot be opened this way.");
         if (signIn && (environment !== "docker" || request.account)) throw new ServerError("unsupported","Sign in on this computer with the CLI itself. Select Docker for the login of a profile.");
@@ -216,7 +223,7 @@ export function createSessions(ports: SessionPorts) {
         // Refused before the coordinator knows it, so nothing is left in the lists.
         const resume = resumeOf === undefined ? undefined : await conversation(request,checkout.id,profile);
         if (resumeOf && environment === "local") ports.accounts?.()?.checkComputer?.(resumeOf,runtime);
-        const {id,key} = host.coordinator.open(runtime,parent,environment,requestId);
+        const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs));
         let account: AccountAssignment | undefined;
         try {
             if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account,resumeOf,signIn});
@@ -247,7 +254,7 @@ export function createSessions(ports: SessionPorts) {
                 const earlier = (await terminals(request.project)).find(s => s.requestId === request.requestId);
                 if (!earlier) { const session = await open(request); ports.started?.(session); await protect(session); return session; }
                 const r = earlier.refs;
-                if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== profileId(request.profile) || r.folder !== request.folder
+                if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== sessionProfile(request) || r.folder !== request.folder
                     || (request.checkouts ?? []).some(c => !r.checkouts.includes(c))
                     || (request.checkout !== undefined && r.cwdRef !== request.checkout)
                     || (request.account !== undefined && ports.accounts?.()?.accountOf(earlier.id)?.account !== request.account)) throw new TerminalError("conflict","This request ID already started a different session.");

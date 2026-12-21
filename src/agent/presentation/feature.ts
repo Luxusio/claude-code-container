@@ -24,6 +24,7 @@ const explained: Record<AgentError["code"],string> = {
     unsupported:"Antigravity는 대화형 자식으로 작업을 받을 수 없습니다. ‘한 번 실행’을 선택하세요.",
     unavailable:"메시지를 저장하지 못해 보내지 않았습니다. 디스크 공간을 확인하세요.",
     uncertain:"지난 요청으로 자식 세션이 열렸는지 확인할 수 없습니다. 목록과 바뀐 파일을 확인하세요. 다시 만들면 새 자식이 시작됩니다.",
+    "place-unknown":"이 세션이 일한 폴더를 알 수 없어 자식을 만들지 않았습니다. 다른 세션에서 만드세요.",
 };
 async function plain<T>(run: () => T | Promise<T>): Promise<T> {
     try { return await run(); }

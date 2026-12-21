@@ -20,7 +20,7 @@ const standIn = `
 const {execFile}=require("node:child_process"),fs=require("node:fs"),args=process.argv.slice(2),name=require("node:path").basename(process.argv[1]);
 const {CCC_AGENT_URL:url,CCC_AGENT_KEY:key,HOME}=process.env;
 const settings=name==="claude"&&JSON.parse(args[args.indexOf("--settings")+1]);
-const hook=name==="claude"?settings.hooks.UserPromptSubmit[0].hooks[0].command:name==="codex"?JSON.parse(/command=(".*")\\}\\]\\}\\]$/s.exec(args.find(a=>a.startsWith("hooks.UserPromptSubmit=")))[1]):undefined;
+const hook=name==="claude"?settings.hooks.UserPromptSubmit[0].hooks[0].command:name==="codex"?JSON.parse(/command=("(?:[^"\\\\]|\\\\.)*")/.exec(args.find(a=>a.startsWith("hooks.UserPromptSubmit=")))[1]):undefined;
 const post=(path,body)=>fetch(url+path,{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify(body)});
 async function call(tool,input){const r=(await (await post("/mcp",{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:tool,arguments:input}})).json()).result;return (r.isError?"refused ":"")+r.content[0].text}
 const shell=(command,input="")=>new Promise(done=>{const c=execFile("/bin/sh",["-c",command],(e,out)=>done(out));c.stdin.end(input)});
@@ -130,8 +130,8 @@ export function terminals(current, project) {
             stop: () => current().api("sessionStop",target)};
         return t;
     }
-    return {client,attach,async open(runtime,parent) {
-        const session = await current().api("sessionStart",{project,environment:"local",runtime,client,cols:400,rows:50,requestId:randomUUID(),...(parent ? {parent} : {})});
+    return {client,attach,async open(runtime,parent,more = {}) {
+        const session = await current().api("sessionStart",{project,environment:"local",runtime,client,cols:400,rows:50,requestId:randomUUID(),...(parent ? {parent} : {}),...more});
         const t = await attach(session.id,runtime);
         t.pid = session.pid;
         if (runtime !== "shell") await t.wait(/<<ready \w+>>/);
