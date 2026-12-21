@@ -8,6 +8,7 @@ export interface Services {
     git?: GitService;
     inbox?: InboxService;
     automations?: AutomationService;
+    issues?: IssueService;
 }
 
 /** src/extension */
@@ -20,6 +21,7 @@ export interface ExtensionService {
     changed(listener: () => void): () => void;
 }
 
+export interface UsageRow { provider: string; profile: string; state: string; windows: {label: string; remaining: number; reset?: number}[] }
 /** src/account */
 export interface AccountService {
     profiles(): {id: string; name: string}[];
@@ -27,6 +29,8 @@ export interface AccountService {
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
     /** Room for one more session, or why work has to wait. Never calls a model. */
     capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
+    /** Remaining limits for the usage widget. Never calls a model. Without it the widget reads the default profiles. */
+    usage?(): Promise<UsageRow[]>;
 }
 
 export interface PrepareWork {
@@ -74,10 +78,22 @@ export interface InboxService {
         reconcile?: (answer: InboxAnswer) => Promise<"done" | "not-done" | undefined> | "done" | "not-done" | undefined): void;
 }
 
+/** src/integration */
+export interface IssueService {
+    /** False until the user connected a tracker. The issue widget is not offered then. */
+    connected(): boolean;
+    /** Issues of the saved connections. External text: data only. */
+    recent(limit: number, project?: string): Promise<{key: string; title: string; url: string; status: string}[]>;
+}
+
 /** src/automation */
 export interface AutomationService {
     /** Feed an outside event. The same event ID starts at most one run per rule. */
     receive(event: {id: string; type: string; project?: string; data: unknown}): Promise<{runs: string[]}>;
     /** Start one rule by hand. The same request ID returns the same run. */
     start(rule: string, requestId: string, input?: unknown): Promise<{run: string}>;
+    /** Rules the user may start by hand. */
+    rules?(): {id: string; title: string; enabled: boolean; project?: string}[];
+    /** Newest first. */
+    runs?(limit: number, project?: string): {id: string; rule: string; title: string; state: string; at: number; project?: string}[];
 }
