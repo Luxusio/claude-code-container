@@ -28,8 +28,9 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursi
 
 function native(status = {exists:true,running:true,containerId:id,imageId:"i"}) {
     const start = vi.fn((..._args: unknown[]) => "ccc-app"), prepareCommand = vi.fn(), installProjectTools = vi.fn(), ensureProjectTools = vi.fn();
-    const ports = {containerStatus:() => status,prepareContainer:() => ({start,initialize:vi.fn()}),prepareCommand,installProjectTools,ensureProjectTools} as unknown as ContainerExecPorts<object>;
-    return {ports,start,prepareCommand,installProjectTools,ensureProjectTools};
+    const prepareContainer = vi.fn(() => ({start,initialize:vi.fn()}));
+    const ports = {containerStatus:() => status,prepareContainer,prepareCommand,installProjectTools,ensureProjectTools} as unknown as ContainerExecPorts<object>;
+    return {ports,start,prepareContainer,prepareCommand,installProjectTools,ensureProjectTools};
 }
 /** A script stands for docker. It never reaches the real one. */
 function standin() {
@@ -46,6 +47,9 @@ const intent = {runtime:"docker",target:"ccc-app",workdir:"/project/app",environ
 it("lets an agent of the page join only the prepared container, without replacing it or installing its tools", async () => {
     const n = native(), ports = preparedContainerPorts(n.ports,id,() => true);
     expect(ports.containerStatus("ccc-app").containerId).toBe(id);
+    // Its own image is good enough, so no newer one is downloaded for it.
+    ports.prepareContainer({omitProfiles:true});
+    expect(n.prepareContainer).toHaveBeenLastCalledWith({omitProfiles:true,joinedContainerId:id});
     ports.prepareContainer().start("/app",() => undefined,undefined,undefined,undefined,undefined,(recreate: () => void) => { recreate(); return true; });
     const guard = n.start.mock.calls[0][6] as (recreate: () => void) => boolean, recreate = vi.fn();
     expect(guard(recreate)).toBe(false);
