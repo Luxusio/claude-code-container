@@ -37,6 +37,15 @@ export function readSettings({settings}: AddedKind, entered: Record<string,Value
     }
     return {settings:kept,address:addresses.join(" ")};
 }
+type Values = Readonly<Record<string,unknown>>;
+/** What a service gets: the values of the connection, then those saved for the whole extension, then the defaults. */
+const given = (settings: Setting[], own: Values, shared: Values) =>
+    Object.fromEntries(settings.flatMap(s => { const value = [own[s.key],shared[s.key],s.default].find(v => fits(s,v)); return value === undefined ? [] : [[s.key,value]]; }));
+/** Everything that may decide where the service of this connection is, also what only the extension itself reads. A secret says nothing about that. */
+export function placeValues({settings: own = {}}: Connection, kind: AddedKind, extensions: Pick<ExtensionService,"list" | "settings">): Values {
+    const saved = extensions.settings(kind.extension), shared = Object.fromEntries(extensions.list("settings").filter(s => s.extension.id === kind.extension && s.type !== "secret").map(s => [s.key,saved[s.key]]));
+    return {...shared,...given(kind.settings.filter(s => s.type !== "secret"),own,shared)};
+}
 
 /** Only a web address, without a login. It is shown as a link and may become part of a start command. */
 function address(value: unknown) {
@@ -54,16 +63,15 @@ const silent = new Set(["timeout","cancelled","busy","extension-stopped","closin
 export interface AddedPorts {
     kind(): AddedKind | undefined;
     /** Saved for the whole extension, with defaults. */
-    shared(extension: string): Readonly<Record<string,unknown>>;
+    shared(extension: string): Values;
     secrets(): Record<string,string>;
 }
 /** A service of an extension behind the same interface as the built-in ones. Its answers are as untrusted as those of an outside service. */
 export function addedService(connection: Connection, ports: AddedPorts, {timeoutMs = 30000,signal:life}: HttpOptions = {}): Service {
-    async function ask<T>(work: (kind: AddedKind, settings: Readonly<Record<string,unknown>>, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, limit = timeoutMs): Promise<T> {
+    async function ask<T>(work: (kind: AddedKind, settings: Values, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, limit = timeoutMs): Promise<T> {
         const kind = ports.kind();
         if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
-        const shared = ports.shared(kind.extension), secrets = ports.secrets(), own: Record<string,unknown> = {...connection.settings,...secrets};
-        const settings = Object.fromEntries(kind.settings.flatMap(s => { const value = [own[s.key],shared[s.key],s.default].find(v => fits(s,v)); return value === undefined ? [] : [[s.key,value]]; }));
+        const secrets = ports.secrets(), settings = given(kind.settings,{...connection.settings,...secrets},ports.shared(kind.extension));
         try { return await work(kind,settings,AbortSignal.any([signal,life,AbortSignal.timeout(limit)].filter(s => s !== undefined))); }
         catch (error) {
             if (error instanceof IntegrationError) throw error;
