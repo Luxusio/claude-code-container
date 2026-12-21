@@ -44,8 +44,8 @@ const facts: Record<string, (value: string) => string> = {
 const codes: Record<string, string> = {
     changed:"미리 본 뒤 상태가 바뀌었습니다. 내용을 다시 확인하세요.",
     unconfirmed:"적용 여부를 확인하지 못했습니다. 아래 목록에서 현재 상태를 확인하세요.",
-    "account-renewal":"CCC가 지금 이 로그인을 갱신하고 있습니다. 잠시 뒤 다시 시도하세요.",
-    "account-login":"여기에 로그인이 없습니다. 먼저 로그인하세요.",
+    "account-renewal":"CCC가 보관한 로그인을 지금 갱신하고 있습니다. 잠시 뒤 다시 시도하세요.",
+    "account-login":"여기에 쓸 수 있는 로그인이 없습니다. 먼저 로그인하세요.",
     "account-unidentified":"어느 계정인지 아직 알 수 없습니다. 그 Profile에서 CLI를 한 번 실행한 뒤 다시 시도하세요.",
     unsupported:"이 로그인은 컨테이너만 갱신할 수 있어 자기 Profile에서만 쓸 수 있습니다.",
     conflict:"이미 쓰는 Profile 이름입니다.",
@@ -129,6 +129,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
     function field(key: string, label: string, initial = "") {
         const node = element("input");
         node.setAttribute("aria-label",label);
+        node.dataset.key = key;
         node.placeholder = label;
         node.maxLength = 64;
         node.value = typed.get(key) ?? initial;
@@ -205,6 +206,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         if (choices.length) {
             const select = element("select"), key = "connect:" + profile.name;
             select.setAttribute("aria-label",profile.name + "에 연결할 로그인");
+            select.dataset.key = key + ":login";
             for (const login of choices) { const option = element("option",names[login.runtime] + " · " + place(login.source)); option.value = login.runtime + ":" + login.source; select.append(option); }
             if (typed.has(key + ":login")) select.value = typed.get(key + ":login")!;
             select.onchange = () => { typed.set(key + ":login",select.value); };
@@ -238,9 +240,16 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         node.append(table,element("p","끝난 Docker 세션의 '대화 이어가기'는 CLI가 알려 준 대화 하나를 그 대화를 시작한 계정으로 엽니다. 이 컴퓨터에서 직접 실행한 세션은 컴퓨터에 지금 로그인된 계정으로 엽니다. 대화를 시작할 때 계정을 확인했고 지금 로그인이 그 계정이 아니면 열지 않지만, API 키를 쓰는 경우처럼 계정을 확인하지 못했으면 그대로 엽니다. Antigravity는 대화를 알려 주지 않아 마지막 대화를 엽니다. CLI 안의 목록에는 이 Profile의 다른 계정 대화도 나오며, 거기서 직접 고르면 CCC는 계정을 확인하거나 막지 않습니다."));
         return node;
     }
+    let composing = false, due = false;
+    // Replacing a field while a Korean syllable is being composed would split it.
+    page.addEventListener("compositionstart",() => { composing = true; });
+    page.addEventListener("compositionend",() => { composing = false; if (due) setTimeout(draw); });
     function draw() {
         if (disposed || !visible) return;
+        due = composing;
+        if (due) return;
         const scroll = page.scrollTop, open = page.querySelector("details")?.open;
+        const used = [...page.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]")].find(node => node === document.activeElement);
         const head = row(element("small","Profile과 계정 선택은 Docker 세션에 적용됩니다. 이 컴퓨터에서 직접 실행하는 Agent는 컴퓨터에 로그인된 계정을 씁니다.","acct-grow"),
             button("사용량 확인",() => void load("accountUsage")));
         const nodes: Node[] = [head];
@@ -273,6 +282,10 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         page.replaceChildren(...nodes);
         const details = page.querySelector("details");
         if (details && open) details.open = true;
+        // An answer that arrives while the user types must not take the field away.
+        const same = used && [...page.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]")].find(node => node.dataset.key === used.dataset.key);
+        same?.focus({preventScroll:true});
+        if (used instanceof HTMLInputElement && same instanceof HTMLInputElement) same.setSelectionRange(used.selectionStart,used.selectionEnd);
         page.scrollTop = scroll;
     }
     const off = app.onEvents(["account.changed","session.started","session.ended"],() => {
