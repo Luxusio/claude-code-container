@@ -39,10 +39,11 @@ function open(settings, call) {
 const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"secret"},{key:"board",title:"보드",type:"choice",choices:["A","B"],default:"A"},{key:"size",title:"개수",type:"number",default:50}];
 export function activate(context) {
     context.register("settings",{key:"size",title:"개수",type:"number",default:7});
+    context.register("settings",{key:"address",title:"주소",type:"text"});
     context.register("issueTrackers",{id:"work",title:"Forge",settings,
         search:async (s,query) => { const {state,faults:{listed = {}}} = open(s,"search"); return state.issues.map(i => ({...i,key:listed[i.key] ?? i.key})).filter(i => i.key.includes(query)); },
-        get:async (s,key) => { const {state,faults:{away,refused,broken,slow = 0,listed = {},moved = listed}} = open(s,"get"), now = moved[key]; await new Promise(next => setTimeout(next,slow)); if (refused) throw Object.assign(new Error("token expired"),{code:"login"}); if (broken) throw new TypeError("fetch failed"); if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
-            const found = now ? {...state.issues.find(i => i.key === key),key:now} : state.issues.find(i => i.key === key || i.key === Object.keys(moved).find(k => moved[k] === key)); if (!found) throw Object.assign(new Error("none"),{code:"not-found"}); return found; }});
+        get:async (s,key) => { const {state,faults:{away,refused,broken,slow = 0,listed = {},moved = listed}} = open(s,"get"), found = state.issues.find(i => i.key === key || moved[i.key] === key); await new Promise(next => setTimeout(next,slow)); if (refused) throw Object.assign(new Error("token expired"),{code:"login"}); if (broken) throw new TypeError("fetch failed"); if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
+            if (!found) throw Object.assign(new Error("none"),{code:"not-found"}); return {...found,key:moved[found.key] ?? found.key}; }});
     context.register("repositoryProviders",{id:"work",title:"Forge",settings,
         search:async s => open(s,"repositories").state.repositories,
         findMergeRequest:async (s,repository,source) => { const {state,faults:{late = []}} = open(s,"find"); return [...state.merges,...late].filter(m => m.repository === repository && m.source === source).at(-1); },
@@ -702,6 +703,47 @@ it("sends an uncertain merge request again for no other run, only when the user 
     expect([(await two())[0].status,sent()]).toEqual(["unconfirmed",1]);
     expect([await answering(w,two)("retry"),sent()]).toEqual(["done",2]);
     expect([await answering(w,one)("retry"),sent(),stored().merges.length]).toEqual(["done",2,1]);
+});
+it("tells a run that sends its merge request again about a later uncertain one of another run", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await map(w);
+    faults({lost:true});
+    const one = await activated(w), two = await activated(w);
+    await until(async () => (await one())[0]?.status === "unconfirmed" && (await two())[0]?.status === "unconfirmed","questions of both runs");
+    expect(sent()).toBe(1);
+    expect([await answering(w,one)("retry"),sent()]).toEqual(["unconfirmed",2]);
+    faults({});
+    // Its user knows only of the first one.
+    expect([await answering(w,two)("retry"),sent()]).toEqual(["unconfirmed",2]);
+    const question = async (runs: typeof one) => (await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.wait.question;
+    expect(await question(two)).toContain("다른 실행이나 화면에서 먼저 보냈고");
+    expect(await question(one)).not.toContain("다른 실행");
+    appears();
+    expect([await answering(w,two)("recheck"),await answering(w,one)("recheck"),sent(),stored().merges.length]).toEqual(["done","done",2,0]);
+});
+it.each(["during the creation","after the question"])("takes an older merge request for no result when the address was corrected in the settings of the extension %s", {timeout:60000}, async when => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]), corrected = service + ".corrected", old = {id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"};
+    writeFileSync(corrected,JSON.stringify({...stored(),merges:[old]}));
+    await install(w);
+    const lead = (to: string) => w.call("extensionSettings",{extension:"test.forge",values:{address:to},secrets:{}});
+    await lead(address());
+    const {id} = await w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}});
+    await w.call("integrationTokenSet",{id,secrets:{token:secret},baseUrl:""});
+    await map(w);
+    faults({lost:true});
+    const runs = await activated(w), answer = answering(w,runs);
+    if (when === "during the creation") { await until(() => sent() === 1,"creation"); await lead(address() + ".corrected"); }
+    await until(async () => ["unconfirmed","done"].includes((await runs())[0]?.status),"end of the creation");
+    expect((await runs())[0].status).toBe("unconfirmed");
+    if (when === "after the question") await lead(address() + ".corrected");
+    expect(await answer("recheck")).toBe("unconfirmed");
+    expect(await answer("retry")).toBe("done");
+    expect((await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output.requests).toMatchObject([{id:"2",state:"open"}]);
+    expect([sent(),JSON.parse(readFileSync(corrected,"utf8")).merges.length]).toEqual([1,2]);
 });
 it("ends the question about a merge request after the address of its connection was corrected", {timeout:60000}, async () => {
     change(s => { s.issues.splice(1); });
