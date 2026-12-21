@@ -116,8 +116,8 @@ await sandbox(async t => {
         const l = s => page.locator(s), auto = l(".auto"), press = name => auto.getByRole("button",{name,exact:true}).first().click();
         const show = id => l(`aside [data-key="v:${id}"]`).click();
         const settings = async (section, tab) => { await l("#settings").click(); await l(`[data-section="${section}"]`).click(); if (tab) await page.getByRole("tab",{name:tab,exact:true}).click(); };
-        const issues = l(".ccc-integrations section:not([hidden])"), item = text => issues.locator(".item").filter({hasText:text}).first();
-        const notice = text => l("article.g-card").filter({hasText:text}).first();
+        const issues = l(".ccc-integrations section:not([hidden])"), item = text => issues.locator(".ig-item").filter({hasText:text}).first();
+        const notice = text => l("article.dash-card").filter({hasText:text}).first();
         const accept = async () => { await l("dialog button[type=submit]").click(); await l("dialog").waitFor({state:"detached"}); };
         /** Opens one run of the main rule in the page. */
         async function openRun(key) {
@@ -166,7 +166,7 @@ await sandbox(async t => {
         });
         async function addSolution(name, match) {
             await issues.getByRole("button",{name:"솔루션 추가"}).click();
-            const card = l(".ccc-integrations section:not([hidden]) > .card").last();
+            const card = l(".ccc-integrations section:not([hidden]) > .ig-card").last();
             await card.getByLabel("솔루션",{exact:true}).fill(name);
             await card.getByLabel(/fixVersions 값/).fill(match);
             await card.getByLabel(/^프로젝트/).selectOption({label:"app"});
@@ -434,7 +434,7 @@ await sandbox(async t => {
             await show("inbox");
             await notice("AB-1 병합 요청을 만들까요?").waitFor();
             await shot("13a-inbox-after-git");
-            const places = await l("article.g-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
+            const places = await l("article.dash-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
             assert(places.every(([x],i) => x === places[0][0] && (!i || places[i][1] > places[i - 1][1])),"cards at [x, y, width]: " + JSON.stringify(places));
         });
         await clause("restart-approval","server killed while the approval is open, second night: the same approval, no merge request yet",["place-free"],async () => {
@@ -451,7 +451,7 @@ await sandbox(async t => {
             await show("inbox");
             const card = notice("AB-1 병합 요청을 만들까요?");
             await shot("13-approval");
-            await card.locator(".g-actions button.main").first().click();
+            await card.locator(".dash-actions button.main").first().click();
             await until(() => posts() === 1,"creation");
             await settled({"AB-1":"unconfirmed"},"unclear merge request");
             assert.deepEqual([lab.merges.length,posts()],[1,1]);
@@ -465,7 +465,7 @@ await sandbox(async t => {
             assert.equal(posts(),1);
             lab.faults.length = 0;
             await show("inbox");
-            await l("article.g-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
+            await l("article.dash-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
             await settled({"AB-1":"done"},"finished run");
             const step = (await state())["AB-1"].steps.at(-1).activity;
             assert.deepEqual([lab.merges.length,posts(),lab.merges[0].source,lab.merges[0].target,step.how,step.output.requests[0].id],[1,1,"feature/AB-1","develop","reconciled","1"]);
@@ -488,7 +488,7 @@ await sandbox(async t => {
             await page.keyboard.press("Control+d");
             await settled({"AB-2":"approval"},"approval of AB-2");
             await show("inbox");
-            await notice("AB-2 병합 요청을 만들까요?").locator(".g-actions button.main").first().click();
+            await notice("AB-2 병합 요청을 만들까요?").locator(".dash-actions button.main").first().click();
             await settled({"AB-2":"done"},"finished AB-2");
             assert.deepEqual([lab.merges.length,posts()],[2,2]);
         });
