@@ -53,7 +53,6 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
                 return record ? integration.view(record) : {state:"starting"};
             }),
             integrationIssueCancel:guarded(input.byRecord,async ({id}) => integration.view(await starter.dismiss(id))),
-            integrationIssueRetry:guarded(input.none,() => starter.pump(true)),
             integrationMergeRequests:guarded(input.byRecord,async ({id}) => ({repositories:await integration.links(id)})),
             integrationMergeCreate:guarded(input.mergeCreate,value => integration.createMerge(value)),
         },
