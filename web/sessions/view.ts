@@ -6,7 +6,7 @@ import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
-import { resumeLabel, resumeSession } from "./resume";
+import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { stopSession } from "./stop";
 import "./view.css";
 
@@ -60,7 +60,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         bar.replaceChildren(h("i",{class:"dot " + tone}),h("b",{data:{state:s.state}},label),
             own ? h("span",{class:"badge " + (s.refs.environment ?? ""),title:environment === "docker" ? "프로젝트의 컨테이너에서 실행" : environment.includes("/") ? "Extension이 제공하는 실행 환경" : "이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."},place) : "",
             own && s.refs.profile !== "default" ? h("span",{class:"badge"},s.refs.profile) : "",checkout ? h("span",{class:"quiet clip grow",title:[checkout,...others].map(c => c.path).join("\n")},folderName(checkout.path) + (others.length ? " 외 " + others.length + "개 폴더" : "")) : h("span",{class:"grow"}),
-            ...(own ? [s.resumable === true && h("button",{type:"button",data:{action:"resume"},title:"새 세션에서 같은 프로필과 폴더, 그 대화를 시작한 계정으로 이어갑니다.",onclick:() => void resumeSession(app,s)},resumeLabel(s)),
+            ...(own ? [s.resumable === true && h("button",{type:"button",data:{action:"resume"},title:resumeTitle(s),onclick:() => void resumeSession(app,s)},resumeLabel(s)),
                 ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
                 h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 보관하지 않은 끝난 세션부터 출력과 함께 제거하고, 보관한 세션은 직접 제거할 때까지 둡니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
                 h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},ended ? "제거" : "종료")]

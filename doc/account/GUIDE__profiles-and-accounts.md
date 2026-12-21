@@ -78,14 +78,19 @@ Codex processes that already use this login should be ended first.
 
 The profile keeps an `auth.json` with access only. Codex inside Claude sessions, `ccc shell`
 and scripts uses it, and so does an earlier CCC until that access expires. Every start of CCC
-in the profile renews it if it is about to expire. An expired one is removed, so Codex asks
+in the profile renews it if it is about to expire, also a Docker shell from the page. Such a
+start waits two seconds for the renewal at most. The renewal goes on, and the copy follows
+while the server or that session runs, or at the next start. An expired one is removed, so Codex asks
 for a sign-in. A sign-in there makes the profile use its own login again until the new one
 is connected.
 
 The complete file goes back to the profile when no account uses it any more: after a
 disconnect, after the only profile that used it was removed, and at the next start of the
 server if CCC ended in between. `ccc codex logout` also puts it back first, so Codex signs out
-the real login. To return to an earlier CCC version, disconnect first.
+the real login. If the profile has a sign-in to another account at that time, CCC keeps the
+held login where it is, and `logout` ends only the other one. The held login is used again once
+that sign-in is gone. Connecting the other sign-in deletes it. The previews say all of this.
+A newer sign-in to the same account replaces the held file. To return to an earlier CCC version, disconnect first.
 
 The CLI that renews runs in its own session. The end of a terminal, of CCC or of the
 server does not stop it, and nobody starts a second one meanwhile. Callers wait up to
@@ -112,11 +117,20 @@ document on its standard input ([Claude](https://code.claude.com/docs/en/hooks),
 environment, profile and folder. It uses the account that had the conversation first, also if
 the user later opened it inside a session of another account. It is refused if that account is
 not connected or signed in, if the conversation is still open in another session, or if the CLI
-never reported one, for example because nothing was asked. Sessions on this computer use the
-login of the computer, and CCC does not check which account that is.
+never reported one, for example because nothing was asked. A CLI can record its account after the
+first prompt. CCC then learns it at a later prompt, unless another session showed the conversation
+meanwhile. Without a known account the conversation is refused (`conversation-account`).
 
-Antigravity reports no conversation. Its button opens the last one of the account. A
-conversation that the user picks inside a CLI is neither checked nor blocked.
+Sessions on this computer use the login that the computer has now. CCC compares the account in
+`~/.claude.json` or `~/.codex/auth.json` with the one at the first prompt and refuses if it is
+another one or gone. If CCC could not tell the account at the first prompt, for example with an API
+key or `CODEX_HOME`, it opens the conversation without a check.
+
+Antigravity reports no conversation. Its button opens the last one, which can belong to
+another session. It is refused while another Antigravity session of the project with the same
+environment and profile runs, unless that is known to use another account. A session in another
+project on this computer is not noticed. A conversation that the user picks inside a CLI is
+neither checked nor blocked.
 
 ## Evidence
 

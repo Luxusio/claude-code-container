@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
-import { keptLogin, mountedLogin } from "../../credentials/adapters/kept-login.js";
-import { failedRenewal, giveLogin, nativeLoginHost, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
+import { keptLogin, mountedLogin, returnOf } from "../../credentials/adapters/kept-login.js";
+import { computerAccount, failedRenewal, giveLogin, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
 import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Quota } from "../../credentials/domain/index.js";
@@ -50,13 +50,13 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         const kept = tool === "codex" ? keptLogin(source) : undefined;
         if (kept) {
             const mounted = mountedLogin(source);
-            return {...described(kept),held:true,...(mounted ? {mounted:{identity:mounted.identity,expiresAt:mounted.expiresAt,stable:true,renewal}} : {})};
+            return {...described(kept),held:returnOf(source),...(mounted ? {mounted:{identity:mounted.identity,expiresAt:mounted.expiresAt,stable:true,renewal}} : {})};
         }
         const login = profileLogin(tool,source);
         return login && {...described(login),stable:login.stable};
     }
     /** Containers never see these. */
-    const onHost = (tool: Tool, source: string) => renewsOnHost(tool,source,host) || (tool === "codex" && source !== "mac" && keptLogin(source) !== undefined);
+    const onHost = (tool: Tool, source: string, identity: string) => renewsOnHost(tool,source,host) || (tool === "codex" && source !== "mac" && keptLogin(source)?.identity === identity);
     return {
         connections:connectionStore,bindings:bindingStore,conversations:conversationStore,
         profiles:{list:listProfiles,valid:validateProfileName,create:name => { forgetProfile(name); createProfile(name); },homeServers:homeMcpServers,servers:mcpServersOf,dropHomeServers:dropHomeMcpServers},
@@ -65,7 +65,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             find,
             async usable(account,profile) {
                 const tool = tools[account.runtime];
-                const shared = account.sources.filter(source => onHost(tool,source));
+                const shared = account.sources.filter(source => onHost(tool,source,account.identity));
                 // Connected before Codex was installed here, or after `codex logout` and a new sign-in.
                 for (const source of shared) if (source !== "mac" && !keptLogin(source) && mountedLogin(source)?.identity === account.identity)
                     try { takeLogin(source,account.identity); } catch { /* It is used as it is. */ }
@@ -86,7 +86,12 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 try { giveLogin(source); }
                 catch { throw new ServerError("account-renewal","CCC is renewing this login now. Try again in a moment."); }
             },
-            own:(runtime,profile) => { const login = profileLogin(tools[runtime],profile); return login?.stable ? login.identity : undefined; },
+            async freshen(profile) { await plainLogin(profile,undefined,[],host).catch(() => undefined); },
+            own(runtime,profile) {
+                if (profile === undefined) return computerAccount(tools[runtime],host);
+                const login = profileLogin(tools[runtime],profile);
+                return login?.stable ? login.identity : undefined;
+            },
             routedElsewhere:(runtime,profile) => profile === "default" && sessionPool(tools[runtime],[],{...process.env,CCC_PROFILE:undefined}) !== undefined,
         },
         usage:{
@@ -117,7 +122,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 };
             },
             variables:(profile,{account,usable}) => ({CCC_PROFILE:profile,...(usable === "host" ? {[sessionAccountVariable]:formatSessionAccount({tool:tools[account.runtime],
-                identity:account.identity,sources:account.sources.filter(source => onHost(tools[account.runtime],source))})} : {})}),
+                identity:account.identity,sources:account.sources.filter(source => onHost(tools[account.runtime],source,account.identity))})} : {})}),
             ownVariables:profile => ({CCC_PROFILE:profile,[sessionAccountVariable]:ownLogin}),
         },
         digest:value => createHash("sha256").update(value).digest("hex"),

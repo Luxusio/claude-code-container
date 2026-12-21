@@ -65,7 +65,7 @@ async function become(entry: string, folder?: string) {
         },undefined,{saved,save:value => { try { saveCoordinator(project,value); } catch (error) { console.error("Agent links not saved: " + (error as Error).message); } },
             resume:(session,provider,finish) => jobs.resume(session,provider,finish)},(session,id) => void sessions.list(project).then(({sessions:open}) => {
             const refs = open.find(s => s.id === session && s.source === "ccc")?.refs;
-            if (refs && "environment" in refs) services.accounts?.conversation?.(session,id,refs.environment === "docker" ? {profile:refs.profile,runtime:refs.runtime} : undefined);
+            if (refs && "environment" in refs) services.accounts?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
         }).catch(report));
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };

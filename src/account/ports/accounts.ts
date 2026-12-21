@@ -5,8 +5,9 @@ import type { Account, Candidate, Connections, Renewal, Runtime } from "../domai
 export interface FoundLogin { identity: string; stable: boolean; renewal: Renewal; expiresAt: number;
     /** When the last renewal of this login failed. */
     failedAt?: number;
-    /** CCC took this login out of the profile folder. `mounted` is a later sign-in there that is not connected yet. */
-    held?: boolean;
+    /** Set if CCC took this login out of the profile folder. Says what putting it back does now: `newer` drops it for a later sign-in to
+     *  the same account, `stays` leaves it because the profile has a sign-in to another one. `mounted` is that later sign-in. */
+    held?: "returns" | "newer" | "stays";
     mounted?: FoundLogin }
 /** `state` belongs to the latest lookup. If that failed, `windows` are the last known ones, measured at `measuredAt`. */
 export interface Usage { state: Quota["state"]; windows: Quota["windows"]; checkedAt: number; measuredAt?: number }
@@ -35,10 +36,12 @@ export interface AccountPorts {
         usable(account: Account, profile: string): Promise<Pick<Candidate, "usable" | "notRenewed">>;
         /** Moves the login of a profile to a folder that no container mounts. From then on only the host renews it. */
         hold(runtime: Runtime, source: string, identity: string): void;
-        /** Puts such a login back into the profile. */
+        /** Puts such a login back into the profile, unless that has a sign-in to another account now. */
         giveBack(runtime: Runtime, source: string): void;
-        /** Account of the login in the profile folder itself. Undefined if CCC cannot tell. */
-        own(runtime: Runtime, profile: string): string | undefined;
+        /** Account of the login in the profile folder itself, or without a profile that of this computer. Undefined if CCC cannot tell. */
+        own(runtime: Runtime, profile?: string): string | undefined;
+        /** Codex can be called in a shell of this profile. Renews its copy of the login, but does not wait long and never fails. */
+        freshen(profile: string): Promise<void>;
         /** Sessions of the pool variables decide for themselves. */
         routedElsewhere(runtime: Runtime, profile: string): boolean;
     };

@@ -149,7 +149,7 @@ export function createSessions(ports: SessionPorts) {
     }
     /** The conversation of an ended session. Other choices than it had would open it elsewhere, or not at all. */
     async function conversation(request: StartSession, checkout: string, profile: string) {
-        const all = await terminals(request.project), earlier = all.find(s => s.id === request.resumeOf);
+        const {project} = request, all = await terminals(project), earlier = all.find(s => s.id === request.resumeOf);
         if (!earlier) throw new ServerError("conversation-unknown","This session is no longer listed, so CCC cannot tell which conversation it had.");
         const {runtime,environment,cwdRef,folder} = earlier.refs;
         if (runtime !== request.runtime || environment !== request.environment || earlier.refs.profile !== profile || cwdRef !== checkout || folder !== request.folder)
@@ -158,7 +158,13 @@ export function createSessions(ports: SessionPorts) {
         if (reports(runtime) && id === undefined) throw new ServerError("conversation-unknown","The CLI of this session never reported a conversation.");
         if ((id !== undefined && [...opening.values()].includes(id)) || all.some(s => (s.state === "running" || s.state === "unknown") && (s.id === earlier.id || (id !== undefined && known.get(s.id) === id))))
             throw new ServerError("conversation-open","This conversation is still open in a running session.");
-        if (id !== undefined) opening.set(request.requestId,id);
+        if (id === undefined) {
+            // The last conversation can be the one of any session that shares its files. Those are kept per profile and account, not per folder.
+            const accountOf = (session: string) => ports.accounts?.()?.accountOf(session)?.account, own = accountOf(earlier.id), last = ["last",project,runtime,environment,profile].join(" ");
+            if ([...opening.values()].includes(last) || all.some(({state,id:other,refs}) => (state === "running" || state === "unknown") && refs.runtime === runtime && refs.environment === environment && refs.profile === profile
+                && (own === undefined || [own,undefined].includes(accountOf(other))))) throw new ServerError("conversation-open","Another running session could have the last conversation open.");
+            opening.set(request.requestId,last);
+        } else opening.set(request.requestId,id);
         return id ?? "";
     }
     async function open(request: StartSession) {
@@ -192,8 +198,9 @@ export function createSessions(ports: SessionPorts) {
             }
             const id = randomUUID(), named = profile === "default" ? undefined : profile;
             const env = terminalEnvironment(checkout.path);
-            const session = await start(id,{...dockerTerminal((ports.container ?? preparedContainer)(checkout.path,cwd,named),id,env),cwd:checkout.path,mode:"pty"} as Command);
-            return session;
+            const container = (ports.container ?? preparedContainer)(checkout.path,cwd,named);
+            await ports.accounts?.()?.freshen?.(profile);
+            return start(id,{...dockerTerminal(container,id,env),cwd:checkout.path,mode:"pty"} as Command);
         }
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
         // Asked before anything is registered. `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
@@ -201,13 +208,14 @@ export function createSessions(ports: SessionPorts) {
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
         const resume = resumeOf === undefined ? undefined : await conversation(request,checkout.id,profile);
+        if (resumeOf && environment === "local") ports.accounts?.()?.checkComputer?.(resumeOf,runtime);
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;
         try {
             if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account,resumeOf,signIn});
             const container = prepared === "routed" && account ? agentContainer({provider:runtime,cwd,profile,account},ports.container) : prepared;
             // Until its CLI reports, the new session shows the conversation it was opened with.
-            if (resume) ports.accounts?.()?.conversation?.(id,resume,environment === "docker" ? {profile,runtime} : undefined);
+            if (resume) ports.accounts?.()?.conversation?.(id,resume,{runtime,...(environment === "docker" ? {profile} : {})});
             const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,container,folders:others.map(o => o.cwd),resume,...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             account?.started(session.pid);
             host.watch(id);

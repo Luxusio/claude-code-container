@@ -122,7 +122,7 @@ it("chooses the explicit account, then the resumed one, then the least busy one 
     await assign({session,account:company});
     expect((await assign({resumeOf:session}))!.account).toBe(company);
     await expect(assign({resumeOf:session,account:personal})).rejects.toMatchObject({code:"unsupported"});
-    await expect(assign({resumeOf:randomUUID()})).rejects.toMatchObject({code:"unknown-account"});
+    await expect(assign({resumeOf:randomUUID()})).rejects.toMatchObject({code:"conversation-account"});
     await expect(assign({account:randomUUID()})).rejects.toMatchObject({code:"unknown-account"});
     first.failed();
     expect(accountsInUse("codex").filter(i => i === loginIdentity("A","A"))).toHaveLength(1);
@@ -362,6 +362,47 @@ it("puts back a login that was still held although nothing uses it", async () =>
     writeFileSync(join(home,".ccc/server/account/connections.json"),JSON.stringify({version:1,content:{accounts:[],profiles:[]}}),{mode:0o600});
     await start();
     expect(profileFile("work")!.refresh_token).toMatch(/^refresh-/);
+});
+
+const heldFile = (profile: string) => { try { return JSON.parse(readFileSync(join(home,".ccc/server/account/logins",profile,"auth.json"),"utf8")).tokens as Record<string,string>; } catch { return undefined; } };
+it("a disconnect never loses the held login while the profile has another sign-in, and says what happens to it", async () => {
+    const {personal,company} = await two();
+    await apply({kind:"disconnect",profile:"work",account:personal});
+    const held = heldFile("work")!;
+    logins.codex("work","D",Date.now() + hour);
+    const own = profileFile("work"), change = {kind:"disconnect",profile:"work",account:company};
+    expect((await request("accountPreview",{change})).body.effects).toEqual([{fact:"own-login-again",values:["Codex"]},{fact:"login-waits",values:["work"]},{fact:"running-stay"}]);
+    await apply(change);
+    await start();
+    expect([profileFile("work"),heldFile("work")]).toEqual([own,held]);
+    // The profile uses its own sign-in, and another one in its place is announced.
+    expect(await plainLogin("work","codex",[],logins.host)).toBeUndefined();
+    const next = {kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"next"};
+    expect((await request("accountPreview",{change:next})).body.effects).toContainEqual({fact:"login-dropped",values:["work"]});
+    // Once that sign-in is gone, the held one comes back.
+    rmSync(join(home,".ccc/profiles/work/codex/auth.json"));
+    expect(await plainLogin("work","codex",[],logins.host)).toMatchObject({identity:loginIdentity("B","B")});
+    await start();
+    expect([profileFile("work"),heldFile("work")]).toEqual([held,undefined]);
+});
+
+it("removing the last profile of an account leaves its login where another sign-in took its place", async () => {
+    createProfile("work"); createProfile("other");
+    logins.codex("work","B",Date.now() + hour);
+    await apply({kind:"connect",profile:"other",runtime:"codex",source:"work",alias:"company"});
+    const held = heldFile("work")!;
+    logins.codex("work","D",Date.now() + hour);
+    removeProfile("other"); forgetProfile("other");
+    expect(profileFile("work")!.account_id).toBe("D");
+    expect(heldFile("work")).toEqual(held);
+});
+
+it("a disconnect keeps the newer sign-in to the same account and says that the older file goes", async () => {
+    const {company} = await two();
+    logins.codex("work","B",Date.now() + hour);
+    const own = profileFile("work");
+    expect(await apply({kind:"disconnect",profile:"work",account:company})).toContain("login-newer");
+    expect([profileFile("work"),heldFile("work")]).toEqual([own,undefined]);
 });
 
 it("asks for usage with any copy of an account that works", async () => {

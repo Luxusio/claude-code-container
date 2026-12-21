@@ -31,6 +31,10 @@ sandbox(async t => {
     const login = {auth_mode:"chatgpt",tokens:{account_id:"stand-in",access_token:token,id_token:token,refresh_token:"stand-in-refresh"},last_refresh:new Date().toISOString()};
     writeFileSync(file,JSON.stringify(login),{mode:0o600});
 
+    // Which account the Claude login of this computer belongs to. There is no login behind it.
+    const signedIn = account => writeFileSync(join(t.home,".claude.json"),JSON.stringify({oauthAccount:{accountUuid:account,organizationUuid:"stand-in"}}));
+    signedIn("first");
+
     const server = await t.serve(one), {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1280,height:900}}), page = await t.page(context,server.url);
     const l = s => page.locator(s), shot = async name => { if (shots) await page.screenshot({path:join(shots,name + ".png")}); };
@@ -45,7 +49,16 @@ sandbox(async t => {
         await t.line(page,"exit");
         await l("[data-action=resume]").waitFor();
         await shot("ended-" + runtime);
+        assert.match(await l("[data-action=resume]").getAttribute("title"),/이 컴퓨터에 지금 로그인된 계정으로 이어갑니다/);
         const first = page.url();
+        if (runtime === "claude") {
+            signedIn("second");
+            await l("[data-action=resume]").click();
+            await page.getByText("이 컴퓨터에 지금 로그인된 계정이 이 대화를 시작한 계정과 다르거나").waitFor();
+            assert.equal(page.url(),first,"nothing was opened");
+            await shot("other-login");
+            signedIn("first");
+        }
         await l("[data-action=resume]").click();
         await t.sees(page,"RESUMED " + id);
         assert.notEqual(page.url(),first,"the new session is selected");
@@ -98,6 +111,16 @@ sandbox(async t => {
     await page.setViewportSize({width:1280,height:900});
     await page.getByText("대화를 이어갈 수 있는 범위").click();
     await shot("resume-table");
+
+    // Meanwhile the user signed in to another account there. The preview must not promise that the login comes back.
+    const other = "x." + Buffer.from(JSON.stringify({exp,iat:exp - 7200,"https://api.openai.com/auth":{chatgpt_account_id:"other",chatgpt_user_id:"other"}})).toString("base64url") + ".x";
+    writeFileSync(file,JSON.stringify({auth_mode:"chatgpt",tokens:{account_id:"other",access_token:other,id_token:other,refresh_token:"other-refresh"}}),{mode:0o600});
+    await work.getByRole("button",{name:"연결 해제"}).click();
+    await preview.getByText("옮겨 보관하던 로그인은 이 컴퓨터에 남겨 둡니다").waitFor();
+    assert.equal(await preview.getByText("돌려놓습니다").count(),0);
+    await shot("disconnect-with-another-login");
+    await preview.getByRole("button",{name:"취소"}).click();
+    rmSync(file);
 
     await work.getByRole("button",{name:"연결 해제"}).click();
     await preview.getByText("Profile work에 돌려놓습니다").waitFor();

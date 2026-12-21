@@ -37,8 +37,12 @@ export interface AccountService {
     /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
      *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. `resumeOf` keeps the account of the conversation. */
     assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
-    /** A CLI reported the conversation it shows now. `place`: set for a profile in Docker, whose own login may be in use. */
-    conversation?(session: string, id: string, place?: {profile: string; runtime: string}): void;
+    /** A CLI reported the conversation it shows now. `place` says whose login may be in use: of a profile in Docker, or without one of this computer. */
+    conversation?(session: string, id: string, place?: {profile?: string; runtime: string}): void;
+    /** Before a conversation continues directly on this computer. Refuses with `other-account` if the login there is known to have changed since. */
+    checkComputer?(resumeOf: string, runtime: string): void;
+    /** Before a Docker shell of this profile opens. Renews the access that Codex inside it uses. Takes a few seconds at most and never fails. */
+    freshen?(profile: string): Promise<void>;
     /** The conversation each session showed last. Sessions whose CLI never reported one are missing. */
     conversationsOf?(sessions: string[]): Map<string, string>;
     /** Room for one more session, or why work has to wait. Never calls a model. `login` with `retryAt`: only the renewal failed, which may pass. */

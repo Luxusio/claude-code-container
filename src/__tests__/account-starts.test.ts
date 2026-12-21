@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeAccountPorts } from "../account/composition/native.js";
@@ -7,6 +7,8 @@ import { accountFeature } from "../account/presentation/feature.js";
 import { coordinator } from "../agent/adapters/server.js";
 import { accountsInUse, releaseSession } from "../credentials/adapters/account-routing.js";
 import { loginIdentity } from "../credentials/adapters/login.js";
+import type { PreparedDocker } from "../execution/adapters/docker.js";
+import { captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { createProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
@@ -21,6 +23,7 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real session, account and project code. The terminal owner and the logins are stand-ins.
 let home: string, logins: StandinLogins, project: string, context: FeatureContext, feature: Feature, agents: ReturnType<typeof coordinator>, sessions: Sessions;
+let invocation: PreparedDocker["invocation"];
 let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never";
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
@@ -34,7 +37,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: any) => {
 const hour = 3600_000;
 
 beforeEach(async () => {
-    home = temporaryHome(); open = []; confirm = "yes";
+    home = temporaryHome(); open = []; confirm = "yes"; invocation = {} as never;
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     logins = await standinLogins(home,0);
@@ -46,9 +49,9 @@ beforeEach(async () => {
     feature = accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"})))(context);
     agents = coordinator(() => () => {},20000);
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
-    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,
+    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,claim:async () => undefined,
         // Docker agents join a container that the user prepared before.
-        container:(_root,cwd) => ({invocation:{} as never,containerId:"a".repeat(64),cwd})});
+        container:(_root,cwd) => ({invocation,containerId:"a".repeat(64),cwd})});
 });
 afterEach(() => { void feature.stop?.(); agents.shutdown(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
@@ -99,7 +102,7 @@ it("counts sessions of an earlier server again and forgets them at their end", a
 });
 
 /** What the prompt hook of a CLI reports, and the end of its process. */
-const says = (session: string, id: string, runtime = "codex") => context.services.accounts!.conversation!(session,id,{profile:"work",runtime});
+const says = (session: string, id: string, runtime = "codex", profile: {profile?: string} = {profile:"work"}) => context.services.accounts!.conversation!(session,id,{...profile,runtime});
 const end = (id: string) => { open.find(s => s.id === id)!.state = "exited"; };
 
 it("continues exactly the reported conversation, with the account it had, and refuses once that is gone", async () => {
@@ -163,6 +166,79 @@ it("continues a conversation of the profile's own login only while that is still
     await apply(change);
     logins.codex("work","Z",Date.now() + hour);
     await expect(start({resumeOf:first.id})).rejects.toMatchObject({code:"other-account"});
+});
+
+/** A session directly on this computer. The CLIs only have to exist. */
+function local(runtime: "claude" | "codex" | "antigravity", extra: Partial<StartSession> = {}, apiKey = "") {
+    for (const name of ["claude","codex","agy"]) { writeFileSync(join(home,"bin",name),"#!/bin/sh\n"); chmodSync(join(home,"bin",name),0o755); }
+    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
+    for (const name of Object.keys(process.env)) if (/^(ANTHROPIC|CLAUDE|CODEX)_/.test(name)) vi.stubEnv(name,"");
+    vi.stubEnv("ANTHROPIC_API_KEY",apiKey);
+    return start({environment:"local",profile:"default",runtime,...extra});
+}
+it("continues a conversation on this computer only with the login it began with, if CCC knows that", async () => {
+    logins.claude("A",Date.now() + hour);
+    const first = await local("claude"), talk = randomUUID();
+    says(first.id,talk,"claude",{}); end(first.id);
+    const again = await local("claude",{resumeOf:first.id});
+    expect(open.at(-1)!.args.slice(-2)).toEqual(["--resume",talk]);
+    end(again.id);
+    logins.claude("B",Date.now() + hour);
+    const before = open.length;
+    for (const id of [first.id,again.id]) await expect(local("claude",{resumeOf:id})).rejects.toMatchObject({code:"other-account"});
+    rmSync(join(home,".claude.json"));
+    await expect(local("claude",{resumeOf:first.id})).rejects.toMatchObject({code:"other-account"});
+    expect(open).toHaveLength(before);
+    // With an API key there is no account to compare, neither then nor now.
+    const keyed = await local("claude",{},"key"), other = randomUUID();
+    says(keyed.id,other,"claude",{}); end(keyed.id);
+    await local("claude",{resumeOf:keyed.id},"key");
+    expect(open.at(-1)!.args.slice(-2)).toEqual(["--resume",other]);
+});
+
+it("learns the account of a conversation at a later prompt, unless another session showed it meanwhile", async () => {
+    const record = join(home,".ccc/profiles/work/claude.json");
+    logins.claudeProfile("work","C",Date.now() + hour);
+    const known = readFileSync(record,"utf8"), unknown = () => writeFileSync(record,"{}");
+    unknown();
+    const first = await start({runtime:"claude"}), lost = await start({runtime:"claude"}), third = await start({runtime:"claude"}), talk = randomUUID(), shared = randomUUID();
+    says(first.id,talk,"claude"); says(lost.id,shared,"claude"); says(third.id,shared,"claude");
+    end(first.id);
+    await expect(start({runtime:"claude",resumeOf:first.id})).rejects.toMatchObject({code:"conversation-account"});
+    writeFileSync(record,known);
+    says(first.id,talk,"claude"); says(lost.id,shared,"claude");
+    end(lost.id); end(third.id);
+    end((await start({runtime:"claude",resumeOf:first.id})).id);
+    expect(open.at(-1)!.args.slice(-2)).toEqual(["--resume",talk]);
+    await expect(start({runtime:"claude",resumeOf:lost.id})).rejects.toMatchObject({code:"conversation-account"});
+    await apply({kind:"connect",profile:"work",runtime:"claude",source:"work",alias:"office"});
+    end((await start({runtime:"claude",resumeOf:first.id})).id);
+    await expect(start({runtime:"claude",resumeOf:lost.id})).rejects.toMatchObject({code:"conversation-account"});
+});
+
+it("does not open the last Antigravity conversation while another session could have it open", async () => {
+    const [a,b] = [await local("antigravity"),await local("antigravity")];
+    end(a.id);
+    await expect(local("antigravity",{resumeOf:a.id})).rejects.toMatchObject({code:"conversation-open"});
+    end(b.id);
+    const results = await Promise.allSettled([local("antigravity",{resumeOf:a.id}),local("antigravity",{resumeOf:b.id})]);
+    expect(results.map(r => r.status).sort()).toEqual(["fulfilled","rejected"]);
+    expect(open.at(-1)!.args).toContain("--continue");
+});
+
+it("renews the copy of the login before a Docker shell opens", async () => {
+    await connect();
+    const file = join(home,".ccc/profiles/work/codex/auth.json");
+    // The held login and its copy expired meanwhile.
+    logins.codex("work","A",Date.now() - 1000);
+    await connect();
+    // A script stands for docker. It never reaches the real one.
+    writeFileSync(join(home,"bin/docker"),"#!/bin/sh\necho '{\"Name\":\"default\",\"Endpoints\":{\"docker\":{\"Host\":\"unix:///nonexistent\"}}}'"); chmodSync(join(home,"bin/docker"),0o755);
+    vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin"); vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
+    invocation = captureNativeRuntimeInvocation("docker");
+    await start({runtime:"shell"});
+    expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
+    expect(JSON.parse(readFileSync(file,"utf8")).tokens).toMatchObject({account_id:"A",refresh_token:""});
 });
 
 it("opens a sign-in without choosing or counting an account", async () => {

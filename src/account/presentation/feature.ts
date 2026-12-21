@@ -29,7 +29,9 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
             if (!found || (found.usable === "cli" && !stillSignedIn(found.runtime,found.profile,found.identity))) return undefined;
             return {account:found.account,label:found.label,runtime:found.runtime};
         },
-        conversation(session,id,place) { accounts.conversation(session,id,place && isRuntime(place.runtime) ? {profile:place.profile,runtime:place.runtime} : undefined); },
+        conversation(session,id,place) { accounts.conversation(session,id,place && isRuntime(place.runtime) ? {...place,runtime:place.runtime} : undefined); },
+        checkComputer(resumeOf,kind) { if (isRuntime(kind)) accounts.checkComputer(resumeOf,kind); },
+        freshen:name => accounts.freshen(name),
         conversationsOf:sessions => accounts.conversationsOf(sessions),
         async capacity(name,kind) {
             // A shell needs no account.

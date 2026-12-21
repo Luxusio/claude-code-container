@@ -23,9 +23,12 @@ const facts: Record<string, (value: string) => string> = {
     "renewal-host":() => "로그인은 이 컴퓨터에서 갱신하고 세션에는 단기 인증만 전달합니다.",
     "renewal-cli":() => "로그인은 컨테이너 안의 CLI가 직접 갱신합니다. 여러 세션이 동시에 만료되면 한 세션이 실패할 수 있습니다.",
     "login-moves":v => "Profile " + v + "의 Codex 로그인 파일(auth.json)을 컨테이너가 볼 수 없는 이 컴퓨터의 폴더로 옮깁니다. 지금 이 로그인으로 실행 중인 Codex가 있으면 먼저 끝내세요. 끝내지 않으면 다시 로그인해야 할 수 있습니다.",
-    "login-copy":() => "그 Profile에는 스스로 갱신할 수 없는 단기 인증만 남깁니다. Claude 세션, Shell, 스크립트에서 부른 Codex는 이 인증을 쓰며, CCC로 세션을 새로 열 때 만료된 인증을 갱신합니다.",
-    "login-back":() => "연결을 해제하면 로그인 파일을 원래 자리로 돌려놓습니다. 이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요. 그대로 돌아가면 단기 인증이 끝난 뒤 다시 로그인해야 합니다.",
+    "login-copy":() => "그 Profile에는 스스로 갱신할 수 없는 단기 인증만 남깁니다. Claude 세션, Shell, 스크립트에서 부른 Codex는 이 인증을 쓰며, 이 Profile의 Docker 세션이나 Shell을 CCC로 새로 열 때 만료된 인증을 갱신합니다. 갱신이 늦어지면 기다리지 않고 엽니다.",
+    "login-back":() => "연결을 해제하면 로그인 파일을 원래 자리로 돌려놓습니다. 그 자리에 다른 로그인이 있으면 해제하기 전에 알려 드립니다. 이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요. 그대로 돌아가면 단기 인증이 끝난 뒤 다시 로그인해야 합니다.",
     "login-returns":v => "옮겨 보관하던 Codex 로그인 파일을 Profile " + v + "에 돌려놓습니다. 이후에는 컨테이너 안의 Codex가 갱신합니다. 실행 중인 Codex 세션은 지금 받은 인증이 끝나면 새로 시작해야 할 수 있습니다.",
+    "login-newer":v => "Profile " + v + "에 같은 계정으로 새로 로그인한 파일이 있어 그것을 남깁니다. 옮겨 보관하던 이전 로그인은 지웁니다.",
+    "login-waits":v => "Profile " + v + "에 지금 다른 로그인이 있어 그것을 그대로 두고, 옮겨 보관하던 로그인은 이 컴퓨터에 남겨 둡니다. 그 다른 로그인에서 로그아웃하면 남겨 둔 로그인을 다시 쓰고, 다른 로그인을 계정으로 연결하면 남겨 둔 로그인을 지웁니다.",
+    "login-dropped":v => "Profile " + v + "에서 연결을 해제할 때 이 컴퓨터에 남겨 둔 다른 계정의 로그인을 지웁니다. 그 계정을 다시 쓰려면 새로 로그인해야 합니다.",
     "login-stays":() => "저장된 로그인은 지우거나 바꾸지 않습니다.",
     "running-stay":() => "실행 중인 세션의 계정은 바뀌지 않습니다.",
     "own-login-again":v => "새 " + v + " 세션은 다시 이 Profile 자체 로그인을 씁니다.",
@@ -232,7 +235,7 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
             const r = data.resume[runtime];
             line("td",names[runtime],r.kept === "profile" ? "Profile" : "계정별 컨테이너 폴더",r.survivesContainer ? "파일이 남음" : "파일이 사라짐",r.otherAccount ? "가능" : "확인되지 않음",r.readsRenewedLogin ? "읽음" : "대화 재개 필요");
         }
-        node.append(table,element("p","끝난 세션의 '대화 이어가기'는 CLI가 알려 준 대화 하나를 그 대화를 시작한 계정으로 엽니다. Antigravity는 대화를 알려 주지 않아 그 계정의 마지막 대화를 엽니다. CLI 안의 목록에는 이 Profile의 다른 계정 대화도 나오며, 거기서 직접 고르면 CCC는 계정을 확인하거나 막지 않습니다."));
+        node.append(table,element("p","끝난 Docker 세션의 '대화 이어가기'는 CLI가 알려 준 대화 하나를 그 대화를 시작한 계정으로 엽니다. 이 컴퓨터에서 직접 실행한 세션은 컴퓨터에 지금 로그인된 계정으로 엽니다. 대화를 시작할 때 계정을 확인했고 지금 로그인이 그 계정이 아니면 열지 않지만, API 키를 쓰는 경우처럼 계정을 확인하지 못했으면 그대로 엽니다. Antigravity는 대화를 알려 주지 않아 마지막 대화를 엽니다. CLI 안의 목록에는 이 Profile의 다른 계정 대화도 나오며, 거기서 직접 고르면 CCC는 계정을 확인하거나 막지 않습니다."));
         return node;
     }
     function draw() {
