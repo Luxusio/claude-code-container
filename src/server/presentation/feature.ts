@@ -10,7 +10,7 @@ import type { Services } from "./services.js";
 export interface Action { input: ZodType; run(input: never): unknown }
 export const action = <T>(input: ZodType<T>, run: (input: T) => unknown): Action => ({input,run:run as Action["run"]});
 
-/** This server process. Only src/system replaces it. */
+/** This server process. Only src/system ends or replaces it. */
 export interface ServerControl {
     id: string;
     release: string;
@@ -19,6 +19,8 @@ export interface ServerControl {
     entry: string;
     /** Ends this server and starts the installed one. Sessions continue. */
     replace(): void;
+    /** Ends this server. Sessions continue. */
+    end(): void;
 }
 /** Everything a feature may use. No keys, no database, no process handles. */
 export interface FeatureContext {

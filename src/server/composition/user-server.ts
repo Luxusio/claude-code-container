@@ -123,7 +123,7 @@ async function become(entry: string, folder?: string) {
     const page = new URL(dashboard.url);
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
-    const control = {id,release:CLI_VERSION,startedAt,entry,replace};
+    const control = {id,release:CLI_VERSION,startedAt,entry,replace,end:() => void stop()};
     const context: FeatureContext = {server:control,projects,owner,sessions,events,operations:nativeOperations(),services:{},origin:() => page.origin,report};
     const features = factories.map(create => create(context));
     const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});

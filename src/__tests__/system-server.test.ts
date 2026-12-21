@@ -64,7 +64,7 @@ local("shows the server, announces an update and holds it for the session that b
     const events = createEvents(Date.now,vi.fn());
     const inbox: InboxService = {raise:notice => { raised.push(notice); return "n"; },close:key => { closed.push(key); },onAnswer:(_feature,handle) => { answers.push(handle); }};
     const context = {projects,owner,events,operations:nativeOperations(),services:{inbox},origin:() => "",report:vi.fn(),
-        server:{id:randomUUID(),release:"1.0.0",startedAt:Date.now(),entry,replace}} as unknown as FeatureContext;
+        server:{id:randomUUID(),release:"1.0.0",startedAt:Date.now(),entry,replace,end:vi.fn()}} as unknown as FeatureContext;
     const login = {state:async () => "off" as const,set:vi.fn(async () => undefined)};
     const feature = systemFeature({login,ready:async () => ready,every:30})(context);
     const ask = (name: string, input: object = {}) => { const {input:schema,run} = (feature.actions as Record<string,Action>)[name]; return run(schema.parse(input) as never) as Promise<never>; };

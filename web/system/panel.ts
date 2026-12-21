@@ -23,8 +23,8 @@ const style = `.system{height:100%;overflow:auto;padding:24px clamp(16px,3vw,48p
 .system dt,.system small{color:var(--muted,#a2a2a7)}.system small{font-size:12px}.system dd{overflow-wrap:anywhere}
 .system .line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.system .grow{flex:1 1 220px;min-width:0}
 .system ul{padding:8px 0 0;list-style:none}.system li button{padding:3px 0;color:inherit;background:none;border:0;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.system .news{padding:12px 14px;margin-top:12px;border:1px solid var(--border,#48484d);border-radius:8px}
-.system .status{min-height:22px;padding-top:12px}.system .bad{color:var(--red,#ff9185)}
+.system .actions{padding-top:14px}.system .news{padding:12px 14px;margin-top:12px;border:1px solid var(--border,#48484d);border-radius:8px}
+.system .status:not(:empty){padding-top:12px}.system .bad{color:var(--red,#ff9185)}
 .system input[type=checkbox]{width:17px;height:17px;accent-color:#bbb}`;
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, name = "", ...children: (Node | string)[]) {
@@ -68,6 +68,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const {owner,sessions,update,login} = state;
         const again = button(update ? "다시 시작해서 적용" : "다시 시작",restart,update ? "primary" : "plain");
         again.disabled = busy;
+        const off = button("서버 끄기",stopServer);
+        off.disabled = busy;
         const copy = button("링크 복사",async () => {
             try { await navigator.clipboard.writeText(location.origin + location.pathname); say("링크를 복사했습니다. 이 컴퓨터의 셸을 열 수 있는 링크이니 공유하지 마세요."); }
             catch { say("복사하지 못했습니다. 주소창의 주소를 복사하세요.",true); }
@@ -83,19 +85,20 @@ export const mount: PanelModule["mount"] = (root, app) => {
         page.replaceChildren(make("h2","","서버"),
             ...(update ? [make("div","news line",make("div","grow",make("strong","",update.version === state.release ? "CCC가 다시 설치되었습니다" : "CCC " + update.version + " 설치됨"),
                 make("p","","서버를 다시 시작하면 적용됩니다.")),again)] : []),
+            status,...(blocking.length ? [list(blocking)] : []),
             make("section","",facts([["버전",state.release],["주소",make("span","line",location.origin,copy)],
                 ["실행 시간",duration(state.now - state.startedAt)],["환경","Node.js " + state.node + " · " + state.system + " · PID " + state.pid]]),
-                ...(update ? [] : [make("p","line",again,make("small","","실행 중인 세션은 끝나지 않습니다."))])),
+                make("p","line actions",...(update ? [] : [again]),off,make("small","","실행 중인 세션은 끝나지 않습니다."))),
             make("section","",make("h2","","터미널 관리"),make("p","",make("small","","서버와 따로 실행되어 서버를 다시 시작해도 세션을 유지합니다.")),
                 facts([["상태",terminals],["실행 중인 세션",owner.state === "silent" ? "확인할 수 없음" : sessions.length + "개"]]),...(sessions.length ? [list(sessions)] : [])),
-            make("section","",make("label","line",toggle,make("strong","","로그인할 때 시작")),make("p","",make("small","",logins[login]))),
-            status,...(blocking.length ? [list(blocking)] : []));
+            make("section","",make("label","line",toggle,make("strong","","로그인할 때 시작")),make("p","",make("small","",logins[login]))));
     }
     async function load() {
         const mine = ++turn;
         try {
             const next = await app.request<State>("systemState");
             if (mine !== turn || disposed) return;
+            if (next.id !== state?.id) { message = ""; blocking = []; } // about an earlier server
             state = next;
             draw();
         } catch (error) {
@@ -113,6 +116,16 @@ export const mount: PanelModule["mount"] = (root, app) => {
         busy = false;
         draw();
         if (message) void load();
+    }
+    async function stopServer() {
+        if (busy) return;
+        busy = true;
+        if (await app.confirm({title:"서버를 끌까요?",text:"실행 중인 세션은 계속되지만 이 화면은 쓸 수 없습니다. 다시 열려면 터미널에서 ccc agent serve를 실행하세요.",action:"서버 끄기"})) {
+            try { await app.request("systemStop"); say("서버를 껐습니다. 다시 열려면 터미널에서 ccc agent serve를 실행하세요."); }
+            catch (error) { say(lost(error) ? "서버가 꺼졌는지 확인하지 못했습니다." : (error as Error).message,true); }
+        }
+        busy = false;
+        draw();
     }
     async function restart() {
         if (!state || busy) return;

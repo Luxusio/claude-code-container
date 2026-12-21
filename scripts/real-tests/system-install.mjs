@@ -29,7 +29,9 @@ for (const folder of [home,app,project,bin,at("packs")]) mkdirSync(folder);
 // Only node and system programs: no provider CLI of this computer can be found.
 symlinkSync(process.execPath,join(bin,"node"));
 const npm = realpathSync(execFileSync("which",["npm"],{encoding:"utf8"}).trim());
-const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0"};
+const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",
+    // Without it the usage display reads the login of this Mac from the keychain, whatever HOME says.
+    CCC_PROFILE:"default"};
 
 /** Every package version of node_modules, except this repository's own workspaces. */
 function installedPackages() {
@@ -94,7 +96,7 @@ const install = file => run(process.execPath,[npm,"install","--prefix",app,"--no
 const started = new Set();
 /** The command as the user types it. */
 async function serve() {
-    const child = spawn(join(app,"node_modules/.bin/ccc"),["agent","serve"],{cwd:project,env,stdio:["ignore","pipe","pipe"]});
+    const child = spawn(join(app,"node_modules/.bin/ccc"),["agent","serve"],{cwd:project,env,detached:true,stdio:["ignore","pipe","pipe"]});
     started.add(child);
     let text = "";
     for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
@@ -232,7 +234,7 @@ try {
     step("going back to the earlier version works the same way");
 
     const last = server().identity.pid, ended = once(first,"exit");
-    first.kill("SIGTERM");
+    process.kill(-first.pid,"SIGINT"); // Ctrl+C reaches the whole group
     await ended;
     await until(() => !alive(last),"server end");
     assert(alive(one.pid) && !server(),"stopping the server keeps the shell");
@@ -243,7 +245,7 @@ try {
     second.kill("SIGTERM");
     await once(second,"exit");
     assert(!existsSync(join(home,"Library")),"nothing starts at login unless the user asks for it");
-    step("one signal stops the server, the next ccc agent serve finds the shell again");
+    step("Ctrl+C stops the server, the next ccc agent serve finds the shell again");
     console.log("PASS system-install");
 } finally {
     await browser?.close();
