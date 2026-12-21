@@ -124,8 +124,7 @@ await sandbox(async t => {
             await show("automation");
             await l(".auto-rule").filter({hasText:"이슈 개발"}).click();
             await auto.getByRole("tab",{name:"실행 기록",exact:true}).click();
-            const id = (await state())[key].event.id;
-            await l(".auto-runs button").filter({hasText:id}).click();
+            await l(".auto-runs button").filter({hasText:key + " 이슈"}).click();
             await l(".auto-main").getByText("이벤트 내용").waitFor();
         }
         async function answer(key, text) {
@@ -176,7 +175,7 @@ await sandbox(async t => {
         }
 
         // 2. The rule, looked at before it is used -------------------------------------------------------------------
-        const card = id => l(".auto-main .auto-card").filter({has:page.locator("header .auto-muted",{hasText:new RegExp("^" + id + "$")})});
+        const card = id => l(".auto-main .auto-card").filter({has:page.locator(".auto-head .auto-muted",{hasText:new RegExp("^" + id + "$")})});
         const addStep = async type => { await auto.getByLabel("단계 추가").selectOption(type); await card(type.replace(".","-")).waitFor(); };
         let before;
         await clause("preview","previews of mapping and rule start nothing (sessions, programs, copies, runs, outside writes)",["setup"],async () => {
@@ -201,21 +200,21 @@ await sandbox(async t => {
             await addStep("ask");
             await card("ask").getByLabel("질문 *",{exact:true}).fill("{{issue.key}} 개발을 시작할까요?");
             await addStep("issue.start");
-            await card("issue-start").getByLabel("issue * 연결").selectOption("issue.key");
-            await card("issue-start").getByLabel("connection",{exact:true}).fill("Jira");
+            await card("issue-start").getByLabel("이슈 키 * 연결").selectOption("issue.key");
+            await card("issue-start").getByLabel("연결 이름",{exact:true}).fill("Jira");
             await addStep("session.wait");
             await card("session-wait").getByLabel("세션 * 연결").selectOption("steps.issue-start.session");
             await addStep("approve");
             await card("approve").getByLabel("승인할 내용 *",{exact:true}).fill("{{issue.key}} 병합 요청을 만들까요?");
             await addStep("issue.merge-requests");
-            await card("issue-merge-requests").getByLabel("issue * 연결").selectOption("issue.key");
-            await card("issue-merge-requests").getByLabel("connection",{exact:true}).fill("Jira");
+            await card("issue-merge-requests").getByLabel("이슈 키 * 연결").selectOption("issue.key");
+            await card("issue-merge-requests").getByLabel("연결 이름",{exact:true}).fill("Jira");
             await shot("3-rule");
             await auto.getByRole("tab",{name:"미리보기",exact:true}).click();
             const sample = auto.getByLabel("예시 이벤트 내용");
             await sample.fill(JSON.stringify({issue:{key:"AB-1",title:"이슈 1",url:"",status:"Open",fields:{}},connection:""}));
             const read = tracker.requests.length;
-            await l(".auto-main .primary",{hasText:"미리보기"}).last().click();
+            await l(".auto-main .auto-primary",{hasText:"미리보기"}).last().click();
             await l(".auto-main .auto-card").filter({hasText:"issue-start"}).getByText("실행 예정").waitFor();
             await shot("4-rule-preview");
             await t.delay(700);
@@ -245,8 +244,8 @@ await sandbox(async t => {
             await auto.getByLabel("프로젝트",{exact:true}).selectOption("");
             await auto.getByLabel("시작 조건").selectOption("webhook");
             await addStep("issue.start");
-            await card("issue-start").getByLabel("issue *",{exact:true}).fill("{{issue.key}}");
-            await card("issue-start").getByLabel("connection",{exact:true}).fill("Jira");
+            await card("issue-start").getByLabel("이슈 키 *",{exact:true}).fill("{{issue.key}}");
+            await card("issue-start").getByLabel("연결 이름",{exact:true}).fill("Jira");
             await addStep("delay");
             await card("delay").getByLabel("분 *",{exact:true}).fill("60");
             await press("적용하고 켜기");
