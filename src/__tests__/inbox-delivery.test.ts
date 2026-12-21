@@ -378,6 +378,32 @@ it("the next conflict of the same rebase is told again, also if nobody saw the s
     } finally { box.close(); }
 });
 
+it("the next conflict is told also when the resolved commit became empty and HEAD stayed", async () => {
+    const box = gitSandbox();
+    try {
+        const f = box.feature(), commit = (file: string, text: string) => { box.put(file,text); box.git("add","-A"); box.git("commit","-qm",text.trim()); };
+        commit("f","base\n"); commit("g","base g\n"); box.git("switch","-qc","side"); commit("f","side f\n"); commit("g","side g\n");
+        box.git("switch","-q","main"); commit("f","main f\n"); commit("g","main g\n"); box.git("switch","-q","side");
+        // The Git feature does not name the commit yet. Git does.
+        const git = f.services.git!, services = {...f.services,git:{...git,unfinished:async (project: string, checkout: string) => {
+            const found = await git.unfinished!(project,checkout);
+            return found && {current:box.git("rev-parse","REBASE_HEAD"),...found};
+        }}};
+        const s = await server(undefined,undefined,{projects:f.projects,services,sessions:{list:async () => ({sessions:[]})}}), look = () => s.events.publish({type:"git.changed"});
+        const conflicts = async () => (await s.list()).map(n => [n.state,n.attention]);
+        expect(() => box.git("rebase","main")).toThrow(); look();
+        await vi.waitFor(async () => expect(await conflicts()).toEqual([["open",true]]),{timeout:5000});
+        await s.call("inboxRead",{ids:[(await s.list())[0].id]});
+        look(); await new Promise(done => setTimeout(done,300)); expect(await conflicts()).toEqual([["open",false]]);
+        const head = box.git("rev-parse","HEAD");
+        box.put("f","main f\n"); box.git("add","f"); expect(() => box.git("-c","core.editor=true","rebase","--continue")).toThrow();
+        expect([box.git("rev-parse","HEAD"),box.git("diff","--name-only","--diff-filter=U")]).toEqual([head,"g"]);
+        look();
+        await vi.waitFor(async () => expect(await conflicts()).toEqual([["open",true],["closed",false]]),{timeout:5000});
+        await s.feature.stop!();
+    } finally { box.close(); }
+});
+
 it("a merge that stops at a conflict is one notice until the merge is over, whoever runs it", async () => {
     const box = gitSandbox();
     try {

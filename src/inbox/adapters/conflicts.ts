@@ -22,8 +22,9 @@ export function conflictNotices(inbox: Inbox, {projects,services}: FeatureContex
                 // No repository, or it cannot be read now: nothing is known, so nothing changes.
                 try {
                     const found = await git.unfinished!(project,id);
-                    // A rebase that continued stands on another commit. Its next conflict is news, also when nobody saw the step between.
-                    if (found?.conflicted) { key = "git:" + id + ":" + (await git.summary(project,id)).head; title = name + ": " + names[found.operation] + " 중 충돌이 생겼습니다"; }
+                    // The next conflict of a rebase is news, also when nobody saw the step between. HEAD alone does not tell:
+                    // it stays when the resolved commit became empty. The applied commit alone does not either: it can be applied again elsewhere.
+                    if (found?.conflicted) { key = "git:" + id + ":" + [(await git.summary(project,id)).head,found.current].filter(Boolean).join(":"); title = name + ": " + names[found.operation] + " 중 충돌이 생겼습니다"; }
                 } catch { continue; }
                 if (!active()) return;
                 const before = open.get(id);
