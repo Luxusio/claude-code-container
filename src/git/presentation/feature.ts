@@ -176,8 +176,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const {repo} = await locate({project,checkout}), now = await look(repo), kind = now.operation?.kind;
         return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length > 0 || now.truncated,...(kind && kind !== "am" ? {operation:kind} : {})};
     },async unfinished(project,checkout) {
-        const {repo} = await locate({project,checkout}), kind = (await operation(repo,""))?.kind;
-        return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo.cwd,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0} : undefined;
+        const {repo} = await locate({project,checkout}), now = await operation(repo,""), kind = now?.kind;
+        return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo.cwd,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
     const at = async (place: Place) => (await locate(place)).repo;
     return {

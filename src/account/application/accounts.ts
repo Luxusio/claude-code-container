@@ -1,5 +1,5 @@
 import { exhausted } from "../../credentials/domain/index.js";
-import { accountsOf, applyChange, chooseAccount, existing, profileOf, resumeRanges, type Account, type Candidate, type Change, type Connections, type Renewal, type Runtime } from "../domain/index.js";
+import { accountsOf, applyChange, chooseAccount, existing, profileOf, resumeRanges, unusedSources, type Account, type Candidate, type Change, type Connections, type Renewal, type Runtime } from "../domain/index.js";
 import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
 const runtimes: Runtime[] = ["claude","codex","antigravity"];
@@ -13,7 +13,7 @@ const renewalPause = 30_000;
 /** Facts for the user before anything changes. The page turns them into sentences. */
 export interface Preview {
     stamp: string;
-    effects: {fact: "same-login" | "chooses-connected" | "renewal-host" | "renewal-cli" | "running-stay" | "login-stays" | "login-moves" | "own-login-again" | "home-servers-leave" | "home-servers-return" | "own-servers-leave" | "own-servers-stay"
+    effects: {fact: "same-login" | "chooses-connected" | "renewal-host" | "renewal-cli" | "running-stay" | "login-stays" | "login-moves" | "login-copy" | "login-back" | "login-returns" | "login-newer" | "login-waits" | "login-dropped" | "own-login-again" | "home-servers-leave" | "home-servers-return" | "own-servers-leave" | "own-servers-stay"
         | "own-folders" | "container-replaced" | "folder-created" | "antigravity-separate" | "replaces-login"; values?: string[]}[];
 }
 export interface AssignRequest { session: string; profile: string; runtime: Runtime; account?: string; resumeOf?: string; signIn?: boolean }
@@ -27,7 +27,7 @@ export interface Assignment {
 }
 
 export function createAccounts(ports: AccountPorts) {
-    const {connections,bindings,profiles,logins,usage,sessions,refuse} = ports;
+    const {connections,bindings,conversations,profiles,logins,usage,sessions,refuse} = ports;
 
     function known(profile: string) {
         if (!profiles.valid(profile) || !profiles.list().includes(profile)) throw refuse("unknown-profile","Select an existing profile.");
@@ -46,7 +46,7 @@ export function createAccounts(ports: AccountPorts) {
     }
     async function usageOf(account: Account, within?: number): Promise<Usage | undefined> {
         const {matching} = await places(account);
-        return matching.length ? usage.read(account.runtime,matching[0].source,account.identity,within) : undefined;
+        return matching.length ? usage.read(account.runtime,matching.map(m => m.source),account.identity,within) : undefined;
     }
     async function candidate(account: Account, profile: string, within?: number, early?: (found: Candidate) => void): Promise<Candidate> {
         const found: Candidate = {account,...await logins.usable(account,profile)};
@@ -88,7 +88,7 @@ export function createAccounts(ports: AccountPorts) {
             const place = await logins.find(runtime,source), login = place?.mounted ?? place;
             if (!login) return [];
             const account = state.accounts.find(a => a.runtime === runtime && a.identity === login.identity);
-            return [{runtime,source,stable:login.stable,renewal:login.renewal,account:account?.id,connected:!place!.mounted && (account?.sources.includes(source) ?? false),
+            return [{runtime,source,stable:login.stable,renewal:login.renewal,...(expired(login) ? {expired:true} : {}),...(login.failedAt ? {renewalFailedAt:login.failedAt} : {}),account:account?.id,connected:!place!.mounted && (account?.sources.includes(source) ?? false),
                 usage:usage.known(runtime,login.identity)}];
         })))).flat();
         return {accounts,logins:found,resume:resumeRanges,
@@ -98,11 +98,13 @@ export function createAccounts(ports: AccountPorts) {
     }
     /** Asks the providers again. Answers younger than a minute are reused. */
     async function refresh() {
-        const state = connected();
-        await Promise.all([...state.accounts.map(account => usageOf(account)),...runtimes.flatMap(runtime => logins.sources(runtime).map(async source => {
-            const place = await logins.find(runtime,source), login = place?.mounted ?? place;
-            if (login) await usage.read(runtime,source,login.identity);
-        }))]);
+        await Promise.all(runtimes.map(async runtime => {
+            // One question per real login, with every copy of it. A dead copy alone would answer for the working ones.
+            const copies = new Map<string,string[]>();
+            for (const {source,place} of await Promise.all(logins.sources(runtime).map(async source => ({source,place:await logins.find(runtime,source)}))))
+                for (const identity of new Set([place?.identity,place?.mounted?.identity])) if (identity) copies.set(identity,[...copies.get(identity) ?? [],source]);
+            await Promise.all(Array.from(copies,([identity,sources]) => usage.read(runtime,sources,identity)));
+        }));
         return list();
     }
     /** One row per connected account and per login that is not connected. Reads the same answers as the page. */
@@ -131,14 +133,23 @@ export function createAccounts(ports: AccountPorts) {
             const replaced = state.accounts.find(a => a !== same && a.runtime === change.runtime && a.sources.includes(change.source));
             if (same) effects.push({fact:"same-login",values:[same.alias]});
             if (replaced) effects.push({fact:"replaces-login",values:[replaced.alias]});
+            // Left there by an earlier disconnect. This one takes its place.
+            else if (place!.held === "stays" && login.renewal === "host") effects.push({fact:"login-dropped",values:[change.source]});
             if (!accountsOf(state,change.profile,change.runtime).length) effects.push({fact:"chooses-connected",values:[names[change.runtime]]});
             effects.push({fact:login.renewal === "host" ? "renewal-host" : "renewal-cli"});
-            effects.push(change.source !== "mac" && login.renewal === "host" && !login.held ? {fact:"login-moves",values:[change.source]} : {fact:"login-stays"},{fact:"running-stay"});
+            effects.push(...(change.source !== "mac" && login.renewal === "host" && !login.held ? [{fact:"login-moves" as const,values:[change.source]},{fact:"login-copy" as const},{fact:"login-back" as const}] : [{fact:"login-stays" as const}]),{fact:"running-stay"});
         } else if (change.kind === "disconnect") {
             const account = state.accounts.find(a => a.id === change.account);
             if (!account || !profileOf(state,change.profile).accounts.includes(account.id)) throw refuse("unknown-account","This account is not connected to the profile.");
             if (accountsOf(state,change.profile,account.runtime).length === 1) effects.push({fact:"own-login-again",values:[names[account.runtime]]});
-            effects.push({fact:"login-stays"},{fact:"running-stay"});
+            const after = structuredClone(state);
+            applyChange(after,change);
+            const places = await Promise.all(unusedSources(state,after).map(async source => ({source,held:(await logins.find(account.runtime,source))?.held})));
+            const moved = (["returns","newer","stays"] as const).flatMap(held => {
+                const values = places.filter(p => p.held === held).map(p => p.source);
+                return values.length ? [{fact:({returns:"login-returns",newer:"login-newer",stays:"login-waits"} as const)[held],values}] : [];
+            });
+            effects.push(...(moved.length ? moved : [{fact:"login-stays" as const}]),{fact:"running-stay"});
         } else if (change.kind === "order") {
             if ([...profileOf(state,change.profile).accounts].sort().join() !== [...change.accounts].sort().join()) throw refuse("changed","The connected accounts changed. Check the list again.");
             effects.push({fact:"running-stay"});
@@ -172,11 +183,14 @@ export function createAccounts(ports: AccountPorts) {
         // Before the state is locked, because this also drops what is left of an earlier profile of that name.
         if (change.kind === "create") profiles.create(change.profile);
         connections.update(saved => {
-            const state = Object.assign(saved,existing(saved,profiles.list()));
+            const earlier = structuredClone(saved), names = profiles.list();
+            const state = Object.assign(saved,existing(saved,names));
             if (JSON.stringify(state) !== before) throw stale();
             if (change.kind === "connect") logins.hold(change.runtime,change.source,now.login!.identity);
             if (change.kind === "separate" && change.separate) profiles.dropHomeServers(change.profile);
             applyChange(state,change,now.login && {id,identity:now.login.identity});
+            // Without a connection the profile uses its own login again, so its CLI has to find and renew it.
+            for (const source of unusedSources(earlier,state)) if (names.includes(source)) logins.giveBack("codex",source);
         });
         ports.changed();
     }
@@ -193,7 +207,12 @@ export function createAccounts(ports: AccountPorts) {
         // Which account this will be is not known before the user signed in.
         if (request.signIn) return {account:"",label:"",env:sessions.ownVariables(profile),started() {},failed() {}};
         const usable = accountsOf(connected(),profile,runtime);
-        const earlier = request.resumeOf === undefined ? undefined : bindings.read().find(b => b.session === request.resumeOf);
+        // The conversation decides, not the session. Without a report only the account of the session is known.
+        const talk = request.resumeOf === undefined ? undefined : lastTalk(request.resumeOf);
+        const owner = talk?.identity === undefined ? undefined : usable.find(a => a.identity === talk.identity);
+        const earlier = talk ? owner && {profile,runtime,account:owner.id} : bindings.read().find(b => b.session === request.resumeOf);
+        const unidentified = () => refuse("conversation-account","CCC does not know which account began this conversation.");
+        if (talk?.identity !== undefined && usable.length && !owner) throw refuse("unknown-account","The account of this conversation is no longer connected to the profile.");
         if (request.account !== undefined && !usable.some(a => a.id === request.account)) throw refuse("unknown-account","This account is not connected to the profile.");
         if (earlier) {
             if (earlier.profile !== profile || earlier.runtime !== runtime) throw refuse("unsupported","A conversation continues only in its own profile and CLI.");
@@ -201,8 +220,13 @@ export function createAccounts(ports: AccountPorts) {
                 throw refuse("unsupported","Continuing this conversation with another account was never verified. Start a new session for that account.");
             if (!usable.some(a => a.id === earlier.account)) throw refuse("unknown-account","The account of this conversation is no longer connected to the profile.");
         } else if (request.resumeOf !== undefined && request.account === undefined && usable.length)
-            throw refuse("unknown-account","CCC does not know the account of this conversation. Choose an account.");
-        if (!usable.length) return undefined;
+            throw unidentified();
+        if (!usable.length) {
+            if (talk && talk.identity === undefined) throw unidentified();
+            if (talk && (logins.own(runtime,profile) !== talk.identity || logins.routedElsewhere(runtime,profile)))
+                throw refuse("other-account","This profile now uses another login than this conversation, or CCC cannot tell.");
+            return undefined;
+        }
 
         // A start does not wait long for usage. Unknown usage is not a limit.
         const fixed = usable.find(a => a.id === (request.account ?? earlier?.account));
@@ -226,10 +250,43 @@ export function createAccounts(ports: AccountPorts) {
             bindings.update(all => { const i = all.findIndex(b => b.session === session); if (i >= 0) all.splice(i,1); });
         }};
     }
+    /** For a session directly on this computer, where the CLI uses the computer's login. Refuses if that is not the account of the conversation any more.
+     *  Without a known account, for example with an API key, there is nothing to compare. */
+    function checkComputer(resumeOf: string, runtime: Runtime) {
+        const identity = lastTalk(resumeOf)?.identity;
+        if (identity !== undefined && logins.own(runtime) !== identity) throw refuse("other-account","This computer now uses another login than this conversation, or CCC cannot tell.");
+    }
     /** With the alias the account has now. */
     function binding(session: string) {
         const found = bindings.read().find(b => b.session === session);
         return found && {...found,label:connected().accounts.find(a => a.id === found.account)?.alias ?? found.label};
+    }
+    const lastTalk = (session: string) => conversations.read().filter(c => c.session === session).at(-1);
+    /** A CLI reported its conversation. It belongs to the account that had it first, also if another one opened it inside its CLI. */
+    function conversation(session: string, id: string, place?: {profile?: string; runtime: Runtime}) {
+        const last = lastTalk(session), same = last?.conversation === id;
+        if (same && last.identity !== undefined) return;
+        const bound = bindings.read().find(b => b.session === session), own = bound ?? place;
+        // A CLI that renews its own login can also have signed in to another account.
+        const identity = bound?.usable === "host" ? bound.identity : own && (bound || place?.profile === undefined || !logins.routedElsewhere(own.runtime,place.profile)) ? logins.own(own.runtime,own.profile) : undefined;
+        if (same && identity === undefined) return;
+        conversations.update(all => {
+            // A CLI can record its account after the first prompt. Once another session has shown the conversation, it could be the account of that one.
+            const shown = all.filter(c => c.conversation === id), owner = shown[0]?.identity ?? (shown.every(c => c.session === session) ? identity : undefined);
+            if (owner !== undefined) for (const c of shown) c.identity = owner;
+            if (same) return;
+            const mine = all.filter(c => c.session === session);
+            // One session cannot push the others out of the list.
+            if (mine.length >= 20) all.splice(all.indexOf(mine[0]),1);
+            all.push({session,conversation:id,...(owner === undefined ? {} : {identity:owner})});
+            all.splice(0,Math.max(0,all.length - remembered));
+        });
+    }
+    const conversationsOf = (sessions: string[]) => new Map(conversations.read().filter(c => sessions.includes(c.session)).map(c => [c.session,c.conversation]));
+    /** Puts back logins that CCC still holds although no account uses them, for example after a crash. */
+    function settle() {
+        const {accounts} = connected();
+        for (const source of logins.sources("codex")) if (source !== "mac" && !accounts.some(a => a.runtime === "codex" && a.sources.includes(source))) logins.giveBack("codex",source);
     }
     /** Counts sessions that a server which ended meanwhile could not count any more. */
     function recount(running: {id: string; pid: number}[]) {
@@ -250,7 +307,10 @@ export function createAccounts(ports: AccountPorts) {
             const own = await logins.find(runtime,profile);
             if (!own) return {available:false,reason:"login"};
             // A login that CCC holds is not used while the profile has a newer one of its own.
-            const used = limitOf(await usage.read(runtime,profile,(own.mounted ?? own).identity));
+            const login = own.mounted ?? own;
+            // CCC tried to renew exactly this login and failed. Only a session where the user signs in helps.
+            if (expired(login) && login.failedAt) return {available:false,reason:"login"};
+            const used = limitOf(await usage.read(runtime,[profile],login.identity));
             return used ? {available:false,reason:"limit",...(used.until === undefined ? {} : {retryAt:used.until})} : {available:true};
         }
         const choice = chooseAccount(await candidates(accounts,profile),sessions.active(runtime),{});
@@ -258,6 +318,6 @@ export function createAccounts(ports: AccountPorts) {
         if (choice.wait === "renewal") return {available:false,reason:"login",retryAt:ports.now() + renewalPause};
         return {available:false,reason:choice.wait,...(choice.until === undefined ? {} : {retryAt:choice.until})};
     }
-    return {profiles:profiles.list,list,refresh,usageRows,usageById,preview,apply,assign,binding,recount,ended,capacity};
+    return {profiles:profiles.list,list,refresh,usageRows,usageById,preview,apply,assign,checkComputer,freshen:logins.freshen,binding,conversation,conversationsOf,settle,recount,ended,capacity};
 }
 export type Accounts = ReturnType<typeof createAccounts>;

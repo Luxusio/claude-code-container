@@ -18,8 +18,8 @@ export interface StartPorts {
     sessions(project: string): Promise<{id: string; requestId?: string; state: MainSession}[] | undefined>;
     /** Whether this folder still belongs to the project and can be used. */
     connected(project: string, checkout: string): boolean;
-    /** Repositories of the plan that already have this branch. */
-    continued(plan: StartPlan, branch: string): Promise<string[]>;
+    /** Earlier work on this branch: connected folders that have it checked out, and repositories where only the branch exists. */
+    continued(plan: StartPlan, branch: string): Promise<{checkouts: PreparedCheckout[]; existing: string[]}>;
     /** Both calls are safe to repeat with the same ID. `existing`: repositories that continue their branch without a base. */
     prepare(id: string, plan: StartPlan, branch: string, existing: string[]): Promise<PreparedCheckout[]>;
     /** The session starts in the first folder and may use the others. */
@@ -35,7 +35,7 @@ export interface StartPorts {
     id(): string;
 }
 export interface MergeRequests {
-    /** Newest first, all states. */
+    /** Newest first, all states. A service that can only tell the latest one of a branch may name another target. */
     list(repository: string, source: string, target?: string): Promise<MergeRequest[]>;
     create(request: NewMergeRequest): Promise<MergeRequest>;
 }

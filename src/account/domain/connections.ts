@@ -42,6 +42,12 @@ export function existing(state: Connections, names: readonly string[]): Connecti
 }
 export const withoutProfile = (state: Connections, name: string) => existing(state,state.profiles.map(p => p.name).concat(state.accounts.flatMap(a => a.sources)).filter(n => n !== name));
 
+/** Codex logins of profiles that no account uses after a change. CCC has no reason to hold them any longer. */
+export function unusedSources(before: Connections, after: Connections): string[] {
+    const held = (state: Connections) => state.accounts.filter(a => a.runtime === "codex").flatMap(a => a.sources).filter(s => s !== "mac");
+    return held(before).filter(source => !held(after).includes(source));
+}
+
 function editable(state: Connections, name: string) {
     let profile = state.profiles.find(p => p.name === name);
     if (!profile) state.profiles.push(profile = {name,accounts:[],separate:false});

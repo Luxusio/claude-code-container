@@ -52,21 +52,28 @@ export interface Widget {
 }
 export interface PanelView { id: string; title: string; place: "center" | "right" | "below"; page: string }
 export interface Issue { key: string; title: string; url: string; status: string; fields: Record<string, unknown> }
+/** The user connects it under 연동, once or several times. `settings` are asked for each connection, saved values of the extension fill the rest.
+ *  Throw an error with the code `not-found`, `login`, `limited` or `unreachable` to say what is wrong. */
 export interface IssueTracker {
     id: string;
     title: string;
     settings: Setting[];
+    /** All matches, at most 200 are used. A waiting issue that is missing here is not started any more. Keys may contain letters, digits and . _ - / #
+     *  The same key at the same address (settings that start with http) is the same issue, whatever connection it comes from. */
     search(settings: Readonly<Record<string, unknown>>, query: string, signal: AbortSignal): Promise<Issue[]>;
     get(settings: Readonly<Record<string, unknown>>, key: string, signal: AbortSignal): Promise<Issue>;
 }
 export interface RemoteRepository { id: string; name: string; cloneUrl: string; defaultBranch: string; url?: string }
 export interface MergeRequest { id: string; url: string; state: "open" | "merged" | "closed"; source: string; target: string }
+/** Connected like an `IssueTracker`. With the same ID as a tracker, both are one connection. */
 export interface RepositoryProvider {
     id: string;
     title: string;
     settings: Setting[];
     search(settings: Readonly<Record<string, unknown>>, query: string, signal: AbortSignal): Promise<RemoteRepository[]>;
+    /** `repository` is the `name` of a search result. The open one of this branch, or else the latest. Without this function CCC creates no merge request. */
     findMergeRequest?(settings: Readonly<Record<string, unknown>>, repository: string, source: string, signal: AbortSignal): Promise<MergeRequest | undefined>;
+    /** Throw the code `unconfirmed` if nobody can tell whether it was created. CCC then looks for it and does not send it again. */
     createMergeRequest?(settings: Readonly<Record<string, unknown>>, request: {repository: string; source: string; target: string; title: string; body: string}, signal: AbortSignal): Promise<MergeRequest>;
 }
 export interface SessionListener { id: string; events: string[]; handle(event: {type: string; project?: string; session?: string; data?: object}, signal: AbortSignal): void | Promise<void> }

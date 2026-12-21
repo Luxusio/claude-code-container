@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const image = process.argv[2] ?? "ccc:latest";
@@ -53,7 +53,13 @@ if (child) {
         const first = start();
         assert.equal(inside(first,"grep -rl refresh- /home/ccc/.codex || true"),"");
         console.log("ok the refresh token of the profile login is not readable in its container");
+        // Stands for the Codex daemon of a plain session, which works with the profile's own login.
+        inside(first,"mkdir -p /home/ccc/.codex/app-server-control /home/ccc/.codex/app-server-daemon");
+        docker("exec","-d","-w","/home/ccc/.codex/app-server-control",first,"/usr/bin/python3","-c","import socket,time;s=socket.socket(socket.AF_UNIX);s.bind('app-server-control.sock');s.listen();time.sleep(600)");
+        await eventually(() => inside(first,"test -S /home/ccc/.codex/app-server-control/app-server-control.sock && echo yes || true") === "yes");
         const [a,b] = await Promise.all([session(first,"A",["mac"]),session(first,"B",["work"])]);
+        for (const {folder} of [a,b]) assert.equal(inside(first,`ls -d ${folder}/app-server* 2>/dev/null || true`),"");
+        console.log("ok no session is linked to the daemon of the profile");
         const account = folder => JSON.parse(inside(first,`cat ${folder}/auth.json`)).tokens;
         assert.deepEqual([account(a.folder).account_id,account(b.folder).account_id],["A","B"]);
         assert.deepEqual([account(a.folder).refresh_token,account(b.folder).refresh_token],["",""]);
@@ -71,9 +77,10 @@ if (child) {
         console.log("ok killed session: its login is gone, the other session keeps its own");
 
         // The helper itself can be killed too. Docker then closes its input.
-        const helpers = execFileSync("ps",["-axo","pid=,command="],{encoding:"utf8"}).split("\n").filter(line => line.includes(b.folder) && line.includes("echo ready"));
+        // Numbers only: a full process listing can contain the environment of other programs.
+        const helpers = execFileSync("pgrep",["-f","echo ready.*" + b.folder],{encoding:"utf8"}).trim().split("\n");
         assert.equal(helpers.length,1);
-        process.kill(Number(helpers[0].trim().split(/\s+/)[0]),"SIGKILL");
+        process.kill(Number(helpers[0]),"SIGKILL");
         await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "");
         b.process.kill("SIGKILL");
         console.log("ok killed cleanup helper: the login is removed at once");
@@ -93,7 +100,7 @@ if (child) {
         const second = start(), again = await session(second,"A",["mac"]);
         assert.equal(inside(second,`cat ${again.folder}/sessions/conversation.jsonl; cat ${again.folder}/config.toml`),"turn\nmodel = \"shared\"");
         assert.deepEqual(readdirSync(profile).filter(name => name.includes("other")),[]);
-        assert.ok(!readdirSync(profile).includes("auth.json"));
+        assert.equal(JSON.parse(readFileSync(join(profile,"auth.json"),"utf8")).tokens.refresh_token,"");
         again.process.kill("SIGTERM");
         await eventually(() => inside(second,"ls /dev/shm") === "");
         console.log("ok new container: settings and conversation files are back, the profile holds no other login");

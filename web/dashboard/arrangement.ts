@@ -49,7 +49,14 @@ export function connectArrangement(app: App, dock: DockPort) {
             catch (error) {
                 if ((error as {code?: string}).code !== "changed") throw error;
                 // Until the new state is known the old one stays, so the next change asks again instead of being lost.
-                show(await latest());
+                const next = await latest();
+                if (next.id === base.id && sameDocument(next.doc.root,base.doc.root)) {
+                    // Only something else changed there, such as the name. The arrangement of the user goes on top of it.
+                    current = next;
+                    again = true;
+                    continue;
+                }
+                show(next);
                 again = false;
                 app.say("다른 창에서 화면 배치를 먼저 바꿔서 그 배치를 불러왔습니다.");
             }

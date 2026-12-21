@@ -35,8 +35,16 @@ export interface AccountService {
     /** Undefined unless the account of this session is really known. Never a guess. */
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
     /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
-     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. */
+     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. `resumeOf` keeps the account of the conversation. */
     assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
+    /** A CLI reported the conversation it shows now. `place` says whose login may be in use: of a profile in Docker, or without one of this computer. */
+    conversation?(session: string, id: string, place?: {profile?: string; runtime: string}): void;
+    /** Before a conversation continues directly on this computer. Refuses with `other-account` if the login there is known to have changed since. */
+    checkComputer?(resumeOf: string, runtime: string): void;
+    /** Before a Docker shell of this profile opens. Renews the access that Codex inside it uses. Takes a few seconds at most and never fails. */
+    freshen?(profile: string): Promise<void>;
+    /** The conversation each session showed last. Sessions whose CLI never reported one are missing. */
+    conversationsOf?(sessions: string[]): Map<string, string>;
     /** Room for one more session, or why work has to wait. Never calls a model. `login` with `retryAt`: only the renewal failed, which may pass. */
     capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
     /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */
@@ -62,8 +70,9 @@ export interface RepositoryService {
 export interface GitService {
     /** Read-only facts for graphs, notices and automation history. */
     summary(project: string, checkout: string): Promise<{head: string; branch?: string; dirty: boolean; operation?: "merge" | "rebase" | "cherry-pick" | "revert"}>;
-    /** The unfinished operation of a checkout and whether files still conflict. Cheap enough to ask regularly. Undefined: nothing is unfinished. */
-    unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean} | undefined>;
+    /** The unfinished operation of a checkout, whether files still conflict, and the commit it is applying or merging.
+     *  Cheap enough to ask regularly. Undefined: nothing is unfinished. */
+    unfinished?(project: string, checkout: string): Promise<{operation: "merge" | "rebase" | "cherry-pick" | "revert"; conflicted: boolean; current?: string} | undefined>;
 }
 
 export interface NewNotice {
