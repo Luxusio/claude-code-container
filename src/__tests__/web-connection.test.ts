@@ -1,0 +1,98 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createConnection, type Change, type Connection } from "../../web/app/connection.js";
+import { explain } from "../../web/app/messages.js";
+import { builtAssets } from "../web/adapters/assets.js";
+import type { PageAddress } from "../web/adapters/address.js";
+import { startPage } from "../web/presentation/server.js";
+
+// The connection of the page against the real server, without a browser.
+let home: string, sent: string[], place: {host: string; pathname: string; hash: string}, closers: (() => Promise<void>)[], timers: NodeJS.Timeout[];
+const native = globalThis.fetch;
+beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(),"ccc-connection-"));
+    mkdirSync(join(home,"assets"));
+    for (const name of ["app.js","app.css"]) { writeFileSync(join(home,"assets",name),""); writeFileSync(join(home,"assets",name + ".gz"),gzipSync("")); }
+    writeFileSync(join(home,"assets/manifest.json"),JSON.stringify({build:"0123456789abcdef",files:["app.js","app.css"]}));
+    sent = []; closers = []; timers = [];
+    place = {host:"",pathname:"",hash:"#p/1"};
+    vi.stubGlobal("location",place);
+    vi.stubGlobal("history",{state:null,replaceState:(_state: unknown, _title: string, url: string) => { place.pathname = url.split("#")[0]; }});
+    vi.stubGlobal("document",{hidden:false,addEventListener:vi.fn()});
+    vi.stubGlobal("window",{addEventListener:vi.fn(),setTimeout:(run: () => void) => { const timer = setTimeout(run,20); timers.push(timer); return timer; }});
+    vi.stubGlobal("fetch",(url: string, init: RequestInit) => { sent.push(url); return native("http://" + place.host + url,{...init,headers:{...init.headers as object,Origin:"http://" + place.host}}); });
+});
+afterEach(async () => { timers.forEach(clearTimeout); for (const close of closers) await close(); vi.unstubAllGlobals(); vi.restoreAllMocks(); rmSync(home,{recursive:true,force:true}); });
+
+// fetch notices a closed connection a moment later.
+const closing = (server: Server) => { const close = () => new Promise<void>(done => { server.close(() => setTimeout(done,50)); server.closeAllConnections(); }); closers.push(close); return close; };
+async function serve(address?: PageAddress, api = async () => ({status:200,body:{ok:true}})) {
+    const page = await startPage({assets:builtAssets(join(home,"assets")),address});
+    page.serve({api});
+    return {...page,end:closing(page.server)};
+}
+async function visit(page: Awaited<ReturnType<typeof serve>>) {
+    Object.assign(place,{host:page.origin.slice(7),pathname:new URL(page.url).pathname});
+    const connection = createConnection({key:page.address.key,build:"0123456789abcdef"}), changes: Change[] = [];
+    connection.onChange(change => changes.push(change));
+    await connection.start();
+    return {connection,changes};
+}
+const outcome = (task: Promise<unknown>) => task.then(() => "ok",(error: {code: string}) => error.code);
+const eventually = (connection: Connection) => vi.waitFor(() => expect(connection.online()).toBe(true),{timeout:3000});
+
+it("follows the next server to its new path, without telling it to anyone in between", async () => {
+    const first = await serve();
+    const {connection,changes} = await visit(first);
+    expect(await connection.request("x")).toEqual({ok:true});
+    const old = place.pathname;
+    await first.end();
+    const seen: string[] = [];
+    const stranger = createServer((req,res) => { seen.push(req.method + " " + req.url); res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({sealed:"AAAA".repeat(20),proof:"x"})); });
+    const leave = closing(stranger);
+    await new Promise<void>(done => stranger.listen(first.port,"127.0.0.1",done));
+    // No request was open and some time went by, so nobody has told the page. It asks before it sends anything.
+    const now = performance.now();
+    vi.spyOn(performance,"now").mockImplementation(() => now + 5000);
+    expect(await outcome(connection.request("secret"))).toBe("offline");
+    expect(await outcome(connection.reachable())).toBe("offline");
+    await vi.waitFor(() => expect(changes.at(-1)).toMatchObject({online:false,missing:true}),{timeout:3000});
+    expect(new Set(seen)).toEqual(new Set(["POST /probe"]));
+    await leave();
+    const next = await serve(first.address);
+    await connection.start();
+    await eventually(connection);
+    expect(changes.at(-1)).toEqual({online:true,replaced:true,outdated:false,missing:false});
+    expect(place.pathname).toBe(new URL(next.url).pathname);
+    expect(place.pathname).not.toBe(old);
+    expect(await connection.request("x")).toEqual({ok:true});
+});
+
+it("notices a server that was replaced between two requests, and never says that an unread refusal was a lost answer", async () => {
+    const first = await serve();
+    const {connection,changes} = await visit(first);
+    await first.end();
+    await serve(first.address);
+    expect(await outcome(connection.request("x"))).toBe("offline"); // not processed
+    await eventually(connection);
+    expect(changes.at(-1)?.replaced).toBe(true);
+    expect(await outcome(connection.request("x"))).toBe("ok");
+    const before = sent.length;
+    expect(await outcome(connection.image("p","s",new Blob([new Uint8Array(20 * 1024 * 1024 + 1)])))).toBe("image-large");
+    expect(sent.length).toBe(before);
+    vi.stubGlobal("fetch",async () => new Response(null,{status:409}));
+    expect(await outcome(connection.request("x"))).toBe("invalid");
+    expect(connection.online()).toBe(true);
+    vi.stubGlobal("fetch",async () => new Response("{",{status:200}));
+    expect(await outcome(connection.request("x"))).toBe("unconfirmed");
+});
+
+it("says when a limit ends, if the server knows it", () => {
+    const retryAt = new Date(2026,0,2,15,30).getTime();
+    expect(explain("account-limit","reached",{retryAt})).toMatch(/1월 2일.*3:30|1월 2일.*03:30|1월 2일.*15:30/);
+    expect(explain("account-limit","reached")).not.toMatch(/undefined|Invalid|초기화:/);
+});

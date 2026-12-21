@@ -1,4 +1,5 @@
 const known: Record<string,string> = {
+    offline:"CCC 서버에 연결되어 있지 않습니다. 다시 연결하는 중입니다.",
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
@@ -9,14 +10,17 @@ const known: Record<string,string> = {
     archived:"보관한 프로젝트입니다. 먼저 복원하세요.",
     "in-use":"이 폴더에서 실행 중인 세션을 먼저 종료하세요. 마지막 폴더는 연결을 해제할 수 없습니다.",
     "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
-    "environment-not-ready":"이 프로젝트의 Docker 컨테이너가 실행 중이 아닙니다. 먼저 시작하세요. CCC는 컨테이너를 만들거나 시작하지 않았습니다.",
+    "environment-not-ready":"이 프로젝트의 Docker 컨테이너가 실행 중이 아닙니다. 설정의 실행 환경에서 준비하거나 터미널에서 ccc로 시작한 뒤 다시 시도하세요. CCC는 컨테이너를 만들거나 시작하지 않았습니다.",
     "environment-running":"이 폴더의 Docker 컨테이너가 계속 실행되도록 설정돼 있습니다. 실행 환경에서 먼저 중지하세요.",
     "agents-unavailable":"지금은 이 프로젝트에서 에이전트를 시작할 수 없습니다. 서버 출력에서 원인을 확인하세요.",
     "account-login":"이 프로필에 연결된 계정이 로그인되어 있지 않습니다. 다시 로그인하거나 설정의 프로필과 계정에서 다른 계정을 연결하세요.",
     "account-limit":"이 프로필에 연결된 계정의 한도를 모두 사용했습니다. 초기화된 뒤 다시 시도하거나 다른 계정을 연결하세요.",
+    "unknown-account":"선택한 계정이 이 프로필에 연결되어 있지 않습니다. 계정을 다시 고르세요.",
+    "not-protected":"세션은 이미 실행 중입니다. 다만 다른 ccc 명령이 컨테이너를 멈추지 않도록 보호하지 못했습니다. 다시 누르면 같은 세션의 보호만 다시 시도합니다. 취소해도 세션은 실행 중이며 왼쪽 목록에 있습니다.",
     "runtime-missing":"선택한 도구가 이 컴퓨터에 설치되어 있지 않습니다.",
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 맡고 있습니다. 그 서버를 종료한 뒤 다시 시도하세요.",
     limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요.",
+    "history-full":"이 프로젝트의 세션 기록 16개가 모두 보관했거나 실행 중이거나 확인되지 않은 세션입니다. 필요 없는 세션을 제거한 뒤 다시 시도하세요. 보관한 기록은 자동으로 지우지 않습니다.",
     conflict:"같은 요청이 다른 내용으로 이미 처리되었습니다.",
     "not-owner":"다른 창이 입력권을 가지고 있습니다.",
     "stale-lease":"다른 창이 입력권을 가져갔습니다.",
@@ -42,8 +46,13 @@ const known: Record<string,string> = {
     "file-large":"2 MB 이하의 텍스트 파일만 편집할 수 있습니다.",
     "file-binary":"UTF-8 텍스트 파일만 편집할 수 있습니다.",
     "image-type":"PNG, JPEG, GIF, WebP 이미지만 붙여넣을 수 있습니다.",
+    "image-large":"20 MB 이하의 이미지만 붙여넣을 수 있습니다.",
     "image-undelivered":"이미지를 컨테이너로 복사하지 못했습니다. 컨테이너가 실행 중인지 확인하세요.",
 };
 /** The core answers in English with stable codes. A Korean message is more exact than ours, and an unknown code keeps its text. */
-export const explain = (code: string, message: string) => /[가-힣]/.test(message) ? message
-    : known[code] ?? (message || "요청을 처리하지 못했습니다. (" + code + ")");
+export function explain(code: string, message: string, details?: unknown) {
+    if (/[가-힣]/.test(message)) return message;
+    const at = code === "account-limit" ? (details as {retryAt?: unknown} | undefined)?.retryAt : undefined;
+    return (known[code] ?? (message || "요청을 처리하지 못했습니다. (" + code + ")"))
+        + (typeof at === "number" ? " 가장 이른 초기화: " + new Date(at).toLocaleString("ko-KR",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "");
+}

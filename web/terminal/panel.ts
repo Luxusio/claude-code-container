@@ -3,7 +3,7 @@ import { h } from "../app/dom";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { createSurface } from "./surface";
-import { startSession } from "../sessions/start";
+import { startSession, undecided } from "../sessions/start";
 import { stopSession } from "../sessions/stop";
 
 /** Extra shells next to a session. They are ordinary sessions below it in the tree. */
@@ -48,7 +48,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             wanted = undefined;
             if (scope.session === session) { chosen = started.id; draw(true); }
         } catch (error) {
-            if (!["unconfirmed","offline"].includes((error as {code?: string}).code ?? "")) wanted = undefined;
+            if (!undecided(error)) wanted = undefined;
             app.say((error as Error).message,"error");
         } finally { add.disabled = false; }
     };

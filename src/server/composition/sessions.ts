@@ -132,12 +132,16 @@ export function createSessions(ports: SessionPorts) {
                 agent:links.get(a.id)})),
         ]};
     }
-    /** Keeps other ccc commands from stopping the container under a web shell. */
+    /** Keeps other ccc commands from stopping the container under a web shell. The command of an agent claims it by
+     *  itself, but would replace a container that nobody else uses and stop it at the end. A second claim prevents both. */
     async function protect(session: OwnerReplies["start"]) {
-        if (session.refs.environment !== "docker" || session.refs.runtime !== "shell" || session.state !== "running") return;
+        if (session.refs.environment !== "docker" || session.state !== "running") return;
         const {profile} = session.refs;
-        try { await (ports.claim ?? claimContainer)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id); }
-        catch { throw new ServerError("not-protected","The shell runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
+        const claim = (ports.claim ?? claimContainer)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id);
+        // Fails only while another ccc command works on the container, whose own claim has the same effect.
+        if (session.refs.runtime !== "shell") return void claim.catch(() => undefined);
+        try { await claim; }
+        catch { throw new ServerError("not-protected","The session runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
     }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
@@ -176,12 +180,14 @@ export function createSessions(ports: SessionPorts) {
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
         // `ccc` would look for a container of the subfolder, which nobody can prepare.
         if (environment === "docker" && cwd !== checkout.path) throw new ServerError("unsupported","Docker 에이전트는 연결한 폴더에서만 시작합니다. 하위 폴더에서 시작하려면 그 폴더를 프로젝트에 연결하고 컨테이너를 준비하세요.");
+        // Asked before anything is registered. `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
+        const prepared = environment === "docker" ? agentContainer({provider:runtime,cwd,profile},ports.container) : undefined;
         const host = await ports.host(project.id);
         const {id,key} = host.coordinator.open(runtime,parent);
         let account: AccountAssignment | undefined;
         try {
             if (environment === "docker") account = await ports.accounts?.()?.assign({session:id,profile,runtime,account:request.account,resumeOf,signIn});
-            const container = environment === "docker" ? agentContainer({provider:runtime,cwd,profile,account},ports.container) : undefined;
+            const container = prepared === "routed" && account ? agentContainer({provider:runtime,cwd,profile,account},ports.container) : prepared;
             const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,account,container,folders:others.map(o => o.cwd),resume:resumeOf !== undefined,...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             account?.started(session.pid);
             host.watch(id);
