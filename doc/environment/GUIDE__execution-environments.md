@@ -11,6 +11,8 @@ Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/en
 
 `environmentList` returns a list with a `source`. Extensions may add entries later, so nothing may assume two entries. The choice is a global default plus an optional choice per project. It only affects new sessions. A session stores the environment it started with.
 
+The dialog for a new session starts with this choice. Before the user chooses anything it is Docker with the profile `default`: Local gives a session all rights of the user, so it is never a silent default. The dialog shows whether the container is ready, leads to the panel, and names Local as the other way. A saved profile that no longer exists stays visible and is refused instead of being replaced by another login.
+
 ## Requests
 
 | Request | Effect |
@@ -33,6 +35,7 @@ The writes answer at once with an operation ID. `environment.changed` reports th
 - Agents of the page only join a container that already runs, like shells. Otherwise the start is refused with `environment-not-ready`. The server hands the container ID to the `ccc` process in `CCC_PREPARED_CONTAINER`. That process never replaces a container. If `CCC_CLAUDE_ACCOUNTS`, `CCC_CODEX_ACCOUNTS` or `CCC_AGY_ACCOUNTS` choose another profile, its container may be created or started, but not replaced.
 - After preparing, the process stays and holds an ordinary CCC session claim named `environment`. Other `ccc` commands therefore do not stop the container when their session ends. The process ends with the container, whoever stops it. If Docker does not answer, it keeps asking and does not leave. It uses about 100 MB, its guardian 55 MB.
 - While it holds the claim, `ccc stop` in a terminal needs `--force`.
+- A container that `ccc` in a terminal started is not kept. It stops with its last session, whichever that is. Agents of the page are `ccc` processes and take part in that by themselves, so the server adds no claim for them. A page shell is only a docker client. It gets a claim and, unless the container is kept, a process (`environment-process.js shell`) that waits for its end and then does what every `ccc` command does last. Other sessions hand the duty to stop the container over to it. This works without the server. It uses about 90 MB, its guardian 55 MB, for each such shell. Neither appears as a session.
 - Stop and replace compare the claims again under the container lock that every new session needs. Replacing stops and removes under one lock, so `changed` always means that nothing was ended.
 - A folder cannot be disconnected while its kept container runs. This also holds when a working copy is cleaned up or a worktree is removed in the Git panel. A deleted folder has only the CCC labels of the container left as proof. They are enough to stop it, not to replace it.
 - If the process dies during an operation, the result is `unconfirmed`. Nothing is repeated. The container itself shows what happened.

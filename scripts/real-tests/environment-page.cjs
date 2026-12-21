@@ -1,8 +1,10 @@
-// The environments panel inside the merged page of a built server, together with the styles of every other panel.
+// The environments panel inside the merged page of a built server, together with the styles of every other panel,
+// and the dialog for a new session, which starts with the environment that was saved there.
 // Project, defaults and page are real. Container states are stand-in answers, because this check starts no Docker;
 // environment-container.mjs covers the real ones, also in this page.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/environment-page.cjs [picture folder]
 const assert = require("node:assert/strict");
+const { mkdirSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 const { contrast, foreign } = require("./environment-look.cjs");
@@ -15,13 +17,14 @@ sandbox(async t => {
     const page = await t.page(context,server.url);
     const id = "a".repeat(64), kept = {state:"running",id,kept:true,socket:false,outdated:false};
     const sessions = [{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
-    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [];
+    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready;
     await page.route(server.url + "/api",async route => {
         const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
         if (action === "environmentState") return answer(state);
         if (action === "environmentOperation") return answer({operation:state.operation});
         if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files:{total:3,groups:[{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]}});
         if (action === "environmentLeft") return answer({containers:left});
+        if (action === "environmentReady" && ready) return answer(ready);
         return route.continue();
     });
     const section = name => page.locator(`.sections [data-section="${name}"]`), panel = page.locator(".section-panel:not([hidden])");
@@ -31,6 +34,50 @@ sandbox(async t => {
         if (pictures) await page.screenshot({path:join(pictures,name + ".png")});
         assert.deepEqual(await contrast(page,".section-panel:not([hidden])"),[],name + " is hard to read");
     }
+
+    // The saved environment and profile reach the dialog. Everything but the state of the container is real.
+    const dialog = page.locator("dialog"), pick = name => dialog.locator(`select[name=${name}]`), saved = key => panel.locator(`[data-key="${key}"]`);
+    const chosen = async () => [await pick("environment").inputValue(),await pick("profile").inputValue()];
+    const create = async () => { await page.getByLabel("app에 새 세션").first().click(); await dialog.waitFor(); };
+    const settings = async () => { await page.locator("#settings").click(); await section("environments").click(); await saved("own-environment").waitFor(); };
+    const [{id:project}] = (await server.api("projectList")).projects;
+    const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await saved(key).selectOption(value); await done; await t.delay(100); };
+    mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
+    await create();
+    assert.deepEqual(await chosen(),["docker","default"]);
+    await dialog.getByText("Docker를 사용할 수 없습니다.").waitFor();
+    await page.keyboard.press("Escape");
+    await settings();
+    await save("own-environment","docker");
+    await save("own-profile","work");
+    ready = {ready:false,reason:"none"};
+    await create();
+    assert.deepEqual(await chosen(),["docker","work"]);
+    await dialog.getByText("준비된 컨테이너가 없습니다.").waitFor();
+    if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
+    assert.deepEqual(await contrast(page,"dialog"),[]);
+    await pick("environment").selectOption("local");
+    assert.deepEqual(await chosen(),["local","default"]);
+    assert.equal(await dialog.getByRole("button",{name:"실행 환경 열기"}).isVisible(),false);
+    await pick("environment").selectOption("docker");
+    assert.deepEqual(await chosen(),["docker","work"],"looking at Local loses the saved profile");
+    await pick("runtime").selectOption("shell");
+    await dialog.getByRole("button",{name:"시작"}).click();
+    await dialog.locator(".problem:not([hidden])").waitFor();
+    assert.deepEqual((await server.api("sessionList",{project})).sessions,[],"nothing starts on this computer instead");
+    await dialog.getByRole("button",{name:"실행 환경 열기"}).click();
+    await dialog.waitFor({state:"detached"});
+    await panel.getByText("컨테이너 없음").waitFor();
+    rmSync(join(t.home,".ccc/profiles/work"),{recursive:true});
+    await create();
+    assert.deepEqual(await chosen(),["docker","work"],"a deleted profile is not replaced by another login");
+    assert.equal(await pick("profile").locator("option:checked").textContent(),"work (사용할 수 없음)");
+    await page.keyboard.press("Escape");
+    await save("own-environment","local");
+    await create();
+    assert.deepEqual(await chosen(),["local","default"]);
+    await page.keyboard.press("Escape");
+    console.log("PASS a new session starts with the saved environment and profile, and leads to an environment that is not ready");
 
     // Styles of the other panels stay in the page after they were opened once.
     await page.locator("#settings").click();
