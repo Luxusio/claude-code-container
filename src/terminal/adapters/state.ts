@@ -12,6 +12,7 @@ export const protocol = 1;
 export const ownerDirectory = () => join(cccHome(),"server","pty");
 export const descriptorFile = (directory: string) => join(directory,"owner.json");
 export const journalFile = (directory: string) => join(directory,"sessions.json");
+export const helperFile = (directory: string) => join(directory,"spawn-helper");
 export const lockFile = (directory: string) => join(directory,"owner.lock");
 
 const identity = z.object({pid:z.int().positive(), startToken:z.string().min(1), commandHash:z.string().min(1), stable:z.string().optional()});

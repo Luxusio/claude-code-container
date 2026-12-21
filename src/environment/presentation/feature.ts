@@ -5,6 +5,7 @@ import { listProfiles } from "../../profile.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
@@ -39,7 +40,8 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         ended:processes.ended,
         sessions:async at => (await sessions.list(at.project)).sessions.flatMap(s => s.source === "ccc" && s.state === "running" && s.refs.environment === "docker"
             && s.refs.cwdRef === at.checkout && s.refs.profile === at.profile ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid}] : []),
-        once:(id,meaning,write,reconcile) => operations.run(id,meaning,write,reconcile),
+        // Checked before anything is recorded. Reading asks for it in the worker.
+        once:(id,meaning,write,reconcile) => operations.run(id,meaning,async () => { await requireHelper("environment"); return write(); },reconcile),
         refuse:(code,message,details) => new ServerError(code,message,details),
         changed:({project,checkout,profile,action,state}) => events.publish({type:"environment.changed",project,data:{checkout,profile,action,state}}),
         report,now:Date.now,

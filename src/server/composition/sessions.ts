@@ -12,6 +12,7 @@ import { ProjectError } from "../../project/domain/registry.js";
 import type { OwnerClient, OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { TerminalError } from "../../terminal/domain/session.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { executable, preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
@@ -205,6 +206,8 @@ export function createSessions(ports: SessionPorts) {
         if (request.account && environment === "local") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
         // `ccc` would look for a container of the subfolder, which nobody can prepare.
         if (environment === "docker" && cwd !== checkout.path) throw new ServerError("unsupported","Docker 에이전트는 연결한 폴더에서만 시작합니다. 하위 폴더에서 시작하려면 그 폴더를 프로젝트에 연결하고 컨테이너를 준비하세요.");
+        // Agents in Docker are started by the installed `ccc` command.
+        if (environment === "docker") await requireHelper("session");
         // Asked before anything is registered. `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
         const prepared = environment === "docker" ? agentContainer({provider:runtime,cwd,profile},ports.container) : undefined;
         const host = await ports.host(project.id);
@@ -227,7 +230,7 @@ export function createSessions(ports: SessionPorts) {
             if (error instanceof TerminalError && error.code === "unconfirmed") {
                 host.watch(id);
                 if (account) { const {started,failed} = account; void settleStart(owner,project.id,id,pid => pid === undefined ? failed() : started(pid)); }
-            } else { host.coordinator.close(id); account?.failed(); }
+            } else { host.coordinator.close(id,false); account?.failed(); }
             throw error;
         }
     }

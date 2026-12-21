@@ -1,12 +1,13 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { coordinator } from "../../agent/adapters/server.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient } from "../../terminal/adapters/owner-client.js";
+import { requireHelper } from "../../system/adapters/helpers.js";
 import { serverProcess } from "../../system/adapters/installation.js";
 import { replaceServer } from "../../system/adapters/supervisor.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
@@ -56,7 +57,10 @@ async function become(entry: string, folder?: string) {
                 const {checkout} = projects.resolve(project,from?.cwdRef);
                 const others = (from?.checkouts ?? []).filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
                 const environment = from?.environment ?? "docker", profile = from?.profile ?? (process.env.CCC_PROFILE || "default");
-                if (environment === "docker") account = await context.services.accounts?.assign({session,profile,runtime:provider});
+                if (environment === "docker") {
+                    await requireHelper("session");
+                    account = await context.services.accounts?.assign({session,profile,runtime:provider});
+                }
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const container = environment === "docker" && from ? agentContainer({provider,cwd:checkout.path,profile,account}) : undefined;
                 return {size:{cols:80,rows:24},label:"Task",refs:{checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,environment,profile,runtime:provider,...(parent ? {parent} : {})},
@@ -225,6 +229,8 @@ const homeNote = "The home folder itself is not added. Run ccc agent serve in a 
 /** `ccc agent serve`: adds this folder to the user's server, or becomes that server. The login item names no folder.
  *  `parent`: the process that starts the next server when this one is replaced. */
 export async function serveUser(entry: string, folder?: string, parent?: number) {
+    // The shell that started an earlier server may have had a temporary folder of its own, which is gone by now.
+    for (const name of ["TMPDIR","TMP","TEMP"]) if (process.env[name] && !existsSync(process.env[name])) delete process.env[name];
     // New terminals open in the home folder. Asking for the address there must not make all of it a project.
     const project = folder === realpathSync(homedir()) ? undefined : folder;
     preparePrivateDirectory(agentsDirectory());

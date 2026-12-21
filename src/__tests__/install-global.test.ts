@@ -300,6 +300,15 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
         expect(readdirSync(f.installDir).sort()).toEqual(["ccc", "ccc-dist"]);
     });
 
+    it("leaves no file of the previous payload behind", () => {
+        const f = previousRunnableInstall();
+        writeFileSync(join(f.payload, "stale-install-marker"), "stale");
+        const result = f.run(["--skip-image"]);
+        expect(result.status, result.stderr).toBe(0);
+        expect(existsSync(join(f.payload, "stale-install-marker"))).toBe(false);
+        expect(readFileSync(join(f.payload, "dist/index.js"), "utf8")).toContain("replacement runnable CLI");
+    });
+
     it("retains the exact old backup and reports its path when restoration fails", () => {
         const f = previousRunnableInstall(), fault = publicationPreload(f);
         const result = f.run(["--skip-image"], { FIXTURE_PUBLICATION_FAULT: "restore-payload" satisfies PublicationFault }, ["--import", pathToFileURL(fault.preload).href]);

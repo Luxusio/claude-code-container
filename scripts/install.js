@@ -315,18 +315,6 @@ function recoverSourceBuildOwnership(uid, gid) {
     }
 }
 
-/** npm unpacks this program of node-pty without its executable bit. Without it no terminal opens.
- *  An installation that belongs to another user, such as root, can only be corrected here.
- *  @param {string} modules */
-function makeTerminalHelperRunnable(modules) {
-    if (process.platform !== "darwin") return;
-    const helper = join(modules, "node-pty", "prebuilds", `darwin-${process.arch}`, "spawn-helper");
-    try {
-        const stat = lstatSync(helper);
-        if (stat.isFile() && stat.nlink === 1 && (stat.mode & 0o111) !== 0o111) chmodSync(helper, (stat.mode & 0o777) | 0o111);
-    } catch (cause) { if (errorCode(cause) !== "ENOENT") throw cause; } // the server reports it when a terminal opens
-}
-
 /** @param {string} from @param {string} name @returns {{path:string, modules:string} | undefined} */
 function installedPackage(from, name) {
     for (let directory = from; ; directory = dirname(directory)) {
@@ -364,7 +352,6 @@ function copyRuntimePackages(sourceRoot, targetDir) {
         }
     }
     copyDependencies(root, targetDir);
-    makeTerminalHelperRunnable(join(targetDir, "node_modules"));
 }
 
 /** @param {string} installDir */
@@ -573,8 +560,6 @@ if (directEntry) {
             throw new Error(`CCC installation requires Node.js >=20.19.0 (current: ${process.versions.node}). Run the installer with a supported Node.js version, for example: mise exec node@22 -- npm run install:global.`);
         }
         if (args.includes("--postinstall")) {
-            const terminal = installedPackage(projectRoot, "node-pty");
-            if (terminal) makeTerminalHelperRunnable(terminal.modules);
             installerApplication().postinstall();
         } else {
             installerApplication().install({ skipImage: args.includes("--skip-image") });

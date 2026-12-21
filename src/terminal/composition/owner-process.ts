@@ -1,10 +1,10 @@
 // The process that owns every PTY of one OS user. Web servers come and go around it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
@@ -12,7 +12,7 @@ import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { ownerStatus } from "../adapters/owner-client.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
-import { journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
+import { helperFile, journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
     removeStaleSockets, showLife, endLife, withdrawDescriptor, writeJournal } from "../adapters/state.js";
 
 const emptyMs = 5000;           // nothing to keep
@@ -62,6 +62,8 @@ async function main() {
         if (!identity) throw new Error("Unable to identify the terminal owner process.");
         publishDescriptor(directory,{version:1,id,key,socket,identity});
         self = identity;
+        // Loading can take seconds on the first start. That was not idle time.
+        lastUse = Date.now();
         showLife("terminals",identity);
         server?.close();
         server = next;
@@ -70,7 +72,7 @@ async function main() {
     const won = await withSharedMutationLockAsync(lockFile(directory),async () => {
         if ((await ownerStatus(directory)).kind !== "absent") return false;
         removeStaleSockets(directory);
-        const host = await nativeTerminalHost(journal);
+        const host = nativeTerminalHost(journal,directory);
         sessions = terminalSessions(host,earlier(directory));
         await listen(sessions);
         return true;
@@ -91,6 +93,7 @@ async function main() {
                 if (manager.size()) journal();
                 else rmSync(journalFile(directory),{force:true});
             }
+            rmSync(helperFile(directory),{force:true});
             withdrawDescriptor(directory,id);
             endLife("terminals",process.pid);
         },{waitMs:15000}).catch(error => console.error("Last state not saved: " + (error as Error).message));
@@ -134,11 +137,15 @@ async function main() {
 
 /** Opens one terminal and ends. Before an update this proves that the PTY library and its helper work. */
 async function check() {
-    const host = await nativeTerminalHost(() => {});
-    const code = await new Promise<number | undefined>(done => {
-        host.open({mode:"pty",file:process.execPath,args:["-e",""],cwd:realpathSync(homedir()),env:process.env as Record<string,string>},{cols:80,rows:24},() => {},done);
-    });
-    if (code !== 0) throw new Error("No terminal can be opened.");
+    // The temporary folder that a server was started with may be gone, so its own place is used. Without a server nothing is created there.
+    const place = ownerDirectory() + "-check", directory = existsSync(dirname(place)) ? place : mkdtempSync(join(tmpdir(),"ccc-check-"));
+    try {
+        const host = nativeTerminalHost(() => {},directory);
+        const code = await new Promise<number | undefined>(done => {
+            host.open({mode:"pty",file:process.execPath,args:["-e",""],cwd:realpathSync(homedir()),env:process.env as Record<string,string>},{cols:80,rows:24},() => {},done);
+        });
+        if (code !== 0) throw new Error("No terminal can be opened.");
+    } finally { rmSync(directory,{recursive:true,force:true}); }
     process.exit(0);
 }
 
