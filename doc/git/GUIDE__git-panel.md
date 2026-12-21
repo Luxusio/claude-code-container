@@ -36,7 +36,14 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   and skip of a rebase, those of the operation itself in abort and skip of a merge, cherry-pick or revert. The folder of
   a submodule stays through all of this, except for a file of the same name.
 - With several commits in a cherry-pick or revert, abort is checked against the commit before the first one, and continue
-  and skip against the commits that are still to come.
+  and skip against the commits that are still to come. A list that an older series left behind says nothing about a merge.
+- Between two of these commits Git only has its list in `.git/sequencer`: after a commit by hand, or when the next commit
+  could not begin because of a local edit. The panel then shows the series with `waiting` and its next commit, and the
+  sheets name what follows. A plain `git cherry-pick --continue` would leave out the commit that could not begin, so
+  the panel applies that one first. It does not do so if the series was started with options, such as `-x`. After a
+  commit by hand Git takes the stopped commit as done, and abort only drops the rest of the list.
+- While there are conflicts, the status is read without the search for renames. Git would take a deleted file for the
+  source of a similar file with a conflict, and list the deletion nowhere.
 - Switch, continue, abort and skip never enter a submodule, also if the user has set `submodule.recurse`. Git would reset
   uncommitted files in there, which the panel does not show. The submodule then stays at its commit and is listed as changed.
 - One side of a conflict in a submodule sets only the recorded commit. Its folder stays as it is.

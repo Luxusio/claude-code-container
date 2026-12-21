@@ -36,8 +36,8 @@ export async function brought(repo: Repository, stash: string, fresh: string): P
     return all.filter(path => !known.has(path)).map(path => ({path,rule:"fresh"}));
 }
 /** Tracked files that a folder or another file may have replaced on disk. A reset writes them all again. */
-export const displaced = (now: Snapshot): Target[] => now.all.filter(row => row.layer === "conflict" || row.layer === "unstaged" && "DT".includes(row.code))
-    .map(({path,layer,entry:{modes}}) => ({path,link:layer === "conflict" ? modes.slice(0,3).includes(gitlink) : modes[1] === gitlink,rule:"reset"}));
+export const displaced = (now: Snapshot): Target[] => now.all.filter(row => row.layer === "conflict" || row.layer === "unstaged" && "DTR".includes(row.code))
+    .map(({path,from,layer,entry:{modes}}) => ({path:from ?? path,link:layer === "conflict" ? modes.slice(0,3).includes(gitlink) : modes[1] === gitlink,rule:"reset"}));
 
 /**
  * Files on disk that would be replaced although Git has no copy of them. Git refuses this for new files, but not for

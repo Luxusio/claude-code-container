@@ -297,7 +297,7 @@ class GitPanel implements Panel {
         if (s.untrusted) return this.operation.replaceChildren(el("b",{},"확인 필요"),el("span",{},"이 저장소의 설정이 이 컴퓨터에서 명령을 실행하려고 합니다. 허용하기 전에는 보기만 할 수 있고, 변경 표시가 실제와 다를 수 있습니다."),button("명령 보기…",() => void this.trust()));
         // Going on or back while Git still works would start a second one on the same files.
         if (s.running) return this.operation.replaceChildren(el("b",{},"Git 실행 중"),el("span",{},(o ? kinds[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다."));
-        const text = !o ? "" : [o.branch,o.kind === "rebase" ? "→ " + short(o.other) + " 위로" : "← " + short(o.other),o.steps ? `${o.step}/${o.steps}` : "",o.current ? `${short(o.current.sha)} ${o.current.subject}` : ""].filter(Boolean).join(" · ");
+        const text = !o ? "" : [o.branch,o.kind === "rebase" ? "→ " + short(o.other) + " 위로" : o.other ? "← " + short(o.other) : "",o.steps ? `${o.step}/${o.steps}` : "",o.waiting ? o.current ? "다음 커밋" : "남은 커밋 없음" : "",o.current ? `${short(o.current.sha)} ${o.current.subject}` : ""].filter(Boolean).join(" · ");
         const act = (kind: "continue" | "skip" | "abort", title: string, danger = false) => this.sheet({title:kinds[o!.kind] + " " + title,action:title,danger,request:() => ({kind}),shown:{ids:{index:s.index,head:s.head}}});
         this.operation.replaceChildren(el("b",{},o ? kinds[o.kind] + " 진행 중" : "충돌"),el("span",{},text + (s.conflicts ? `${text ? " · " : ""}충돌 ${s.conflicts}개` : o ? " · 충돌 없음" : "")),
             ...(o ? [button("계속",() => act("continue","계속"),{class:"primary",disabled:s.conflicts > 0}),...(o.kind === "merge" ? [] : [button("건너뛰기",() => act("skip","건너뛰기",true))]),button("중단",() => act("abort","중단",true))] : []));

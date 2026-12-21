@@ -56,7 +56,7 @@ function facts(request: Request, preview: Preview): Node[] {
     if (drawing) rows.push(drawing);
     if (f.lost?.length) { const lost = list(request.kind === "switch" || request.kind === "branch-create" ? "브랜치 없이 남는 커밋" : "사라지는 커밋",f.lost.map(c => el("span",{},c.sha.slice(0,8) + "  " + c.subject)),f.lost.length); lost.open = true; lost.classList.add("bad"); rows.push(lost); }
     if (f.conflicts) rows.push(f.conflicts.length ? el("p",{class:"bad"},"충돌이 예상되는 파일: " + f.conflicts.slice(0,10).join(", ")) : el("p",{class:"good"},"예상되는 충돌이 없습니다."));
-    if (f.commits?.length) rows.push(list(request.kind === "push" ? "보낼 커밋" : request.kind === "rebase" ? "다시 적용할 커밋" : "커밋",f.commits.map(c => el("span",{},c.sha.slice(0,8) + "  " + c.subject)),f.commitCount));
+    if (f.commits?.length) rows.push(list(request.kind === "push" ? "보낼 커밋" : request.kind === "rebase" ? "다시 적용할 커밋" : request.kind === "continue" || request.kind === "skip" ? "이어서 처리할 커밋" : "커밋",f.commits.map(c => el("span",{},c.sha.slice(0,8) + "  " + c.subject)),f.commitCount));
     if (f.files?.length) { const files = list(request.kind === "commit" || request.kind === "continue" ? "커밋할 파일" : request.kind === "stash" ? "stash에 넣을 변경" : request.kind === "abort" || request.kind === "skip" ? "되돌아가는 파일" : "바뀌는 파일",f.files.slice(0,shownFiles).map(x => el("span",{},fileText(x))),f.fileCount ?? f.files.length); files.open = request.kind === "commit" || request.kind === "stash" || request.kind === "abort" || request.kind === "skip"; rows.push(files);
         const more = (f.fileCount ?? f.files.length) - Math.min(f.files.length,shownFiles);
         if (more > 0) rows.push(el("p",{class:"warn"},`목록이 길어 ${more}개는 표시하지 않습니다. 표시하지 않은 파일도 모두 포함됩니다.`)); }

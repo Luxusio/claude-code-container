@@ -150,6 +150,79 @@ it("knows the first and the remaining commits of a cherry-pick or revert of seve
     box.put("gone","MINE"); expect(await blocked(skip)).toMatchObject({code:"overwrites",message:expect.stringMatching(": gone$")}); expect(await blocked(abort)).toBeUndefined(); await f.go(abort); expect(box.get("gone")).toBe("MINE");
 });
 
+it("sees a folder in the place of a file that is like the one with a conflict", async () => {
+    // Git's search for renames pairs the deleted file with the conflict and lists neither.
+    const same = Array.from({length:40},(_,i) => "key" + i + " = " + i + "\n").join(""); save("api/config.ini",same); save("web/config.ini",same); box.git("switch","-qc","side"); save("web/config.ini",same + "side\n"); save("more","1\n");
+    box.git("switch","-q","main"); save("web/config.ini",same + "main\n"); box.git("switch","-q","side"); expect((await f.go(onto("main"))).state).toBe("conflict");
+    const own = "api/config.ini/notes.txt", gone = () => rmSync(join(box.root,"api/config.ini"),{recursive:true});
+    for (const ignored of ["","notes.txt\n"]) {
+        box.put(".git/info/exclude",ignored); gone(); box.put(own,"MINE"); expect((await f.rows("api/config.ini")).map(r => [r.layer,r.code])).toEqual([["unstaged","D"]]);
+        for (const request of [abort,skip]) { expect(await blocked(request)).toMatchObject({code:"overwrites",message:expect.stringMatching(": " + own + "$")}); expect(await code(f.go(request))).toBe("overwrites"); }
+        expect(box.get(own)).toBe("MINE");
+    }
+    // Without the conflict, a new file that was only announced (add -N) hides the deleted one in the same way.
+    await settle(); box.put("api/new.ini",same); box.git("add","-N","api/new.ini"); expect((await f.rows("api/new.ini"))[0]).toMatchObject({code:"R",from:"api/config.ini"});
+    for (const request of [abort,skip]) expect(await blocked(request)).toMatchObject({code:"overwrites",message:expect.stringContaining(own)});
+    gone(); expect((await f.go(abort)).state).toBe("done"); expect(box.get("api/config.ini")).toBe(same);
+});
+
+/** main and side change f. The other commits of side, b and c, each write a file of that name. */
+const series = (...options: string[]) => {
+    save("f","1\n"); save("b","1\n"); box.git("switch","-qc","side"); for (const name of ["f","b","c"]) save(name,"side\n"); box.git("switch","-q","main"); const head = save("f","main\n");
+    expect(() => box.git("cherry-pick",...options,"main..side")).toThrow(); return head;
+};
+const subjects = () => box.git("log","--format=%s").split("\n"), next: Request = {kind:"continue"};
+const record = (message: string) => f.go({kind:"commit",message});
+
+it("keeps a series open after a commit in the middle of it", async () => {
+    const start = series(); await settle(); expect((await f.preview({kind:"commit",message:"x"})).warnings.join()).toContain("2개 더 남아");
+    const {head} = await record("f by hand"); const {operation} = await f.status(); expect(operation).toMatchObject({kind:"cherry-pick",waiting:true,current:{subject:"b"}});
+    for (const request of [to("side"),merge("side"),keep]) expect((await blocked(request))?.code).toBe("unfinished"); expect((await blocked(skip))?.code).toBe("invalid");
+    // Git leaves HEAD where it is now, and touches no file.
+    box.put("b","MINE"); await f.stage(await f.rows("b")); expect((await blocked(next))?.code).toBe("staged"); const look = await f.preview(abort); expect([look.facts.files,look.warnings.join()]).toEqual([[],expect.stringContaining("그대로")]);
+    await f.go(abort); expect([box.get("b"),box.git("rev-parse","HEAD"),(await f.status()).operation]).toEqual(["MINE",head,undefined]);
+    box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); await record("f by hand");
+    expect((await f.preview(next)).facts.commits?.map(c => c.subject)).toEqual(["b","c"]); box.put(".git/info/exclude","c\n"); box.put("c","MINE"); expect(await blocked(next)).toMatchObject({message:expect.stringMatching(": c$")}); rmSync(join(box.root,"c"));
+    expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","f by hand","f"]); expect((await f.status()).operation).toBeUndefined(); await f.go(to("side"));
+});
+
+it.each(["continue","skip"] as const)("does not leave out the next commit of a series that Git could not begin on %s", async kind => {
+    const start = series(); await settle(); box.put("b","MINE"); expect(await code(f.go({kind}))).toBe("stopped"); const done = kind === "continue" ? ["f"] : [];
+    expect((await f.status()).operation).toMatchObject({kind:"cherry-pick",waiting:true,current:{subject:"b"}}); expect((await blocked(to("side")))?.code).toBe("unfinished"); expect(box.get("b")).toBe("MINE");
+    expect((await f.preview(next)).facts.commits?.map(c => c.subject)).toEqual(["b","c"]); expect((await f.preview(skip)).facts.commits?.map(c => c.subject)).toEqual(["c"]);
+    // Still in the way, so it stays the next one.
+    expect(await code(f.go(next))).toBe("stopped"); expect((await f.status()).operation?.current?.subject).toBe("b");
+    box.git("checkout","-q","b"); expect((await f.go(next)).state).toBe("done"); expect(subjects()).toEqual(["c","b",...done,"f","b","f"]); expect((await f.status()).operation).toBeUndefined();
+    box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick","main..side")).toThrow(); await settle(); box.put("b","MINE"); expect(await code(f.go({kind}))).toBe("stopped");
+    if (kind === "skip") { box.git("checkout","-q","b"); expect((await f.go(skip)).state).toBe("done"); expect(subjects().slice(0,2)).toEqual(["c","f"]); return; }
+    expect((await f.preview(abort)).facts.lost?.map(c => c.subject)).toEqual(["f"]); expect((await f.go(abort)).state).toBe("done"); expect([box.get("b"),box.git("rev-parse","HEAD")]).toEqual(["MINE",start]);
+});
+
+it("stops at a conflict of the commit that it applies again, and names what an own commit or an option changes", async () => {
+    series(); box.git("cherry-pick","--abort"); save("b","main\n","own b"); expect(() => box.git("cherry-pick","main..side")).toThrow(); box.put("b","MINE\n"); expect(await code(f.go(skip))).toBe("stopped"); await f.stage(await f.rows("b"));
+    expect((await f.preview({kind:"commit",message:"x"})).warnings.join()).toMatch(/이미 처리한 것으로.*: [0-9a-f]{8} b/); box.git("reset","-q"); box.git("checkout","-q","b");
+    expect((await f.go(next)).state).toBe("conflict"); const {operation} = await f.status(); expect(operation).toMatchObject({current:{subject:"b"}}); expect(operation?.waiting).toBeUndefined();
+    await settle(); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,3)).toEqual(["c","b","own b"]);
+    box.git("switch","-q","-C","main","side~3"); save("f","main\n"); expect(() => box.git("cherry-pick","-x","main..side")).toThrow(); await settle("ours"); box.put("b","MINE\n"); expect(await code(f.go(skip))).toBe("stopped"); box.git("checkout","-q","b");
+    expect((await blocked(next))?.code).toBe("options"); expect((await f.go(skip)).state).toBe("done");
+});
+
+it("keeps a series of reverts open as well", async () => {
+    save("f","1\n"); save("b","1\n"); save("b","2\n","two"); save("f","2\n","change"); save("f","3\n","last"); expect(() => box.git("revert","HEAD~1","HEAD~2")).toThrow();
+    await settle("ours"); box.put("f","3, by hand\n"); await f.stage(await f.rows("f")); await record("by hand"); expect((await f.status()).operation).toMatchObject({kind:"revert",waiting:true,current:{subject:"two"}});
+    expect((await f.go(next)).state).toBe("done"); expect([box.get("b"),box.get("f")]).toEqual(["1\n","3, by hand\n"]);
+});
+
+it("does not measure a merge by a series that was left open", async () => {
+    series(); await settle(); await record("f by hand"); save("conf","team\n"); const copy = join(box.home,"copy"); box.git("worktree","add","-q","-b","drop",copy);
+    writeFileSync(join(copy,"f"),"drop\n"); box.git("-C",copy,"rm","-q","conf"); box.git("-C",copy,"commit","-qam","drop"); const head = save("f","main again\n");
+    const stop = () => expect(() => box.git("merge","drop")).toThrow(); stop(); expect((await f.status()).operation?.kind).toBe("merge");
+    box.put(".git/info/exclude","conf\nc\n"); box.put("conf","MINE"); expect(await blocked(abort)).toMatchObject({code:"overwrites",message:expect.stringMatching(": conf$")}); expect(await code(f.go(abort))).toBe("overwrites"); expect(box.get("conf")).toBe("MINE");
+    // The rest of the series has nothing to do with going on, and is still there afterwards.
+    rmSync(join(box.root,"conf")); await settle(); box.put("c","MINE"); expect(await blocked(next)).toBeUndefined(); expect((await f.go(next)).state).toBe("done"); expect((await f.status()).operation).toMatchObject({kind:"cherry-pick",waiting:true});
+    box.git("reset","-q","--hard",head); stop(); expect((await f.go(abort)).state).toBe("done"); expect([box.git("rev-parse","HEAD"),box.get("conf"),box.get("c")]).toEqual([head,"team\n","MINE"]);
+});
+
 it("stays out of submodules, also with submodule.recurse", async () => {
     const lib = join(box.home,"lib"), inLib = (...args: string[]) => execFileSync("git",args,{cwd:lib}); mkdirSync(lib); inLib("init","-q");
     const release = (...names: string[]) => { for (const name of names) writeFileSync(join(lib,name),"team " + names.length + "\n"); inLib("add","-A"); inLib("commit","-qm","r"); };

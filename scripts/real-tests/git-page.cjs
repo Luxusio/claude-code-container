@@ -62,6 +62,24 @@ sandbox(async t => {
         await button("중단").click(); await sheet.getByText("되돌아가는 파일 1").waitFor(); await fits("abort sheet"); await sheet.getByRole("button",{name:"중단"}).click(); await sheet.waitFor({state:"detached"}); assert.equal(git("rev-parse","HEAD"),head); assert(!existsSync(join(root,".git/MERGE_HEAD"))); };
     await conflict("side-conflict"); console.log("PASS conflict and abort in the side panel");
 
+    // A series that somebody else started: a commit in the middle leaves the rest of it in view, and a file in the way leaves out nothing.
+    const other = join(t.home,"series"), there = (...args) => execFileSync("git",args,{cwd:other,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}); git("worktree","add","-q","-b","series",other);
+    for (const [name,text] of [["notes.md","series\n"],["main0","series\n"],["main1","series\n"]]) { writeFileSync(join(other,name),text); there("commit","-qam","연속 " + name); }
+    put("notes.md","3\n"); git("commit","-qam","메모 3"); const begin = git("rev-parse","HEAD"), pick = () => { try { git("cherry-pick","main..series"); assert.fail("no conflict"); } catch (error) { if (error.code === "ERR_ASSERTION") throw error; } };
+    const op = panel.locator(".git-op"), run = async name => { await sheet.getByRole("button",{name,exact:true}).click(); };
+    pick(); await panel.getByText("Cherry-pick 진행 중").waitFor(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
+    await panel.locator(".git-commit textarea").fill("직접 해결"); await button("커밋…").click(); await sheet.getByText("2개 더 남아 있습니다").waitFor(); await fits("commit in a series"); await shot("side-series-commit"); await run("커밋"); await sheet.waitFor({state:"detached"});
+    await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); await fits("series"); await shot("side-series"); put("main0","MINE\n"); await row("main0").waitFor();
+    await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await fits("continue sheet"); await shot("side-series-continue"); await run("계속"); await sheet.locator(".git-message",{hasText:"main0"}).waitFor(); await fits("stopped series"); await shot("side-series-stopped"); await sheet.getByRole("button",{name:"닫기"}).click();
+    await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); assert.equal(readFileSync(join(root,"main0"),"utf8"),"MINE\n"); git("checkout","-q","main0"); await row("main0").waitFor({state:"detached"});
+    await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await run("계속"); await sheet.waitFor({state:"detached"}); await op.waitFor({state:"hidden"}); assert.equal(git("log","--format=%s",begin + ".."),"연속 main1\n연속 main0\n직접 해결"); git("reset","-q","--hard",begin);
+    // A folder in the place of a file that is like the one with the conflict.
+    const same = lines.join("\n") + "\n"; put("api/config.ini",same); put("web/config.ini",same); git("add","."); git("commit","-qm","설정"); git("switch","-qc","topic"); put("web/config.ini",same + "topic\n"); git("commit","-qam","topic"); git("switch","-q","main"); put("web/config.ini",same + "main\n"); git("commit","-qam","main"); git("switch","-q","topic");
+    try { git("rebase","main"); } catch { /* conflict */ } rmSync(join(root,"api/config.ini")); put("api/config.ini/notes.txt","MINE"); await panel.getByText("Rebase 진행 중").waitFor(); await row("notes.txt").waitFor();
+    for (const name of ["건너뛰기","중단"]) { await button(name).click(); await sheet.getByText(/덮어쓰게 됩니다.*: api\/config\.ini\/notes\.txt$/).waitFor(); assert(await sheet.getByRole("button",{name,exact:true}).isDisabled()); await fits("refused " + name); await shot("side-like-" + (name === "중단" ? "abort" : "skip")); await page.keyboard.press("Escape"); await sheet.waitFor({state:"detached"}); }
+    assert.equal(readFileSync(join(root,"api/config.ini/notes.txt"),"utf8"),"MINE"); rmSync(join(root,"api/config.ini"),{recursive:true}); git("rebase","--abort"); git("switch","-q","main"); git("reset","-q","--hard",begin); await op.waitFor({state:"hidden"});
+    console.log("PASS a series of commits and a folder in the place of a similar file");
+
     // As a tab of the middle, over the whole width.
     const tab = await box(l('.dv-default-tab[data-tab="git"]')), middle = await box(l(center)); await drag([tab.x + 12,tab.y + 12],[middle.x + middle.width / 2,middle.y + middle.height / 2]);
     await t.until(async () => (await box(panel))?.width > 1000,"wide tab"); await panel.locator(".git-graph .subject",{hasText:"값 바꿈"}).waitFor(); await fits("wide"); await shot("wide"); await conflict("wide-conflict");
