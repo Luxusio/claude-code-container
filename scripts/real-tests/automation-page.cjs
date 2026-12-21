@@ -20,6 +20,7 @@ sandbox(async t => {
     await server.api("automationActivate",{rule:asking.id,revision:asking.revision});
     await server.api("automationStart",{rule:asking.id,requestId:crypto.randomUUID()});
     await server.api("automationStart",{rule:asking.id,requestId:crypto.randomUUID()});
+    const timed = await make("시간 제한",{trigger:{type:"manual",settings:{}},limit:1,steps:[step("job","session.delegate",{runtime:"codex",environment:"local",prompt:"오래 걸리는 일",minutes:1})]});
     const hook = await make("외부 알림",{trigger:{type:"webhook",settings:{}},limit:3,steps:[step("note","transform",{text:"{{text}}"})]});
     await server.api("automationActivate",{rule:hook.id,revision:hook.revision});
     const {url:old,secret} = await server.api("automationWebhook",{rule:hook.id});
@@ -166,6 +167,17 @@ sandbox(async t => {
     await main.locator("pre",{hasText:/^답: 정리해 주세요 <img/}).first().waitFor();
     assert.equal(await main.locator("img").count(),0);
     await shot("job-done"); await fits("finished job");
+
+    // The panel says that the time limit ended the job.
+    await server.api("automationActivate",{rule:timed.id,revision:timed.revision});
+    require("node:fs").rmSync(join(t.home,"go"));
+    await server.api("automationStart",{rule:timed.id,requestId:crypto.randomUUID()});
+    await rule("시간 제한");
+    await tab("실행 기록");
+    await page.locator(".auto-runs button").first().click();
+    await main.getByText("맡긴 작업이 끝나기를 기다립니다.").waitFor();
+    await main.getByText("최대 시간 1분이 지나 맡긴 작업을 끝냈습니다.",{exact:false}).first().waitFor({timeout:80000});
+    await shot("job-late"); await fits("job over its time");
 
     for (const [name,width,height] of [["narrow",420,800],["middle",860,700]]) {
         await page.setViewportSize({width,height});

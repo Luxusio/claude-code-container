@@ -90,7 +90,7 @@ export function createEngine(ports: EnginePorts) {
             || ports.operation(a.operation,before.revisions)?.effect === "read");
         const wait = {reason,key:String(given.key).slice(0,200),...(question ? {question:String(question).slice(0,4000)} : {}),
             ...(choices?.length ? {choices:choices.slice(0,20).map(c => ({id:String(c.id),label:String(c.label).slice(0,200)}))} : {}),...(until === undefined ? {} : {until}),
-            ...(cause ? {cause} : {}),...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(cause === "setup" && changedNothing ? {yields:true} : {})};
+            ...(cause ? {cause} : {}),...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),...(cause === "setup" && changedNothing ? {yields:true} : {})};
         const run = change(id,r => [{type:"waiting",path,wait:{...wait,id:path + "#" + (r.activities[path].waits + 1)}}]);
         const a = run.activities[path], earlier = before.activities[path]?.limited;
         announce(run,a);
@@ -149,8 +149,8 @@ export function createEngine(ports: EnginePorts) {
         finally { signal.removeEventListener("abort",stop); }
     }
     function call(run: Run, path: string, operation: Operation, requestId: string, signal: AbortSignal, answer?: Activity["answer"]): StepCall {
-        const {session,requestId:current} = run.activities[path] ?? {};
-        return {run:run.id,step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(answer ? {answer} : {}),...(session && current === requestId ? {session} : {}),
+        const {session,late,requestId:current} = run.activities[path] ?? {}, same = current === requestId;
+        return {run:run.id,step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(answer ? {answer} : {}),...(same && session ? {session} : {}),...(same && late ? {late} : {}),
             // A step works alone. Combining operations is what rules and code steps are for.
             call:() => Promise.reject(new AutomationError("not-allowed","이 단계는 다른 작업을 실행할 수 없습니다."))};
     }

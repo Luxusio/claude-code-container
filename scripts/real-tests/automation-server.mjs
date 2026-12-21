@@ -94,9 +94,9 @@ async function enable(server, project, name, draft) {
     return server.api("automationActivate",{rule:rule.id,revision:rule.revision});
 }
 const hook = (server, rule, delivery, body, headers) => fetch(server.origin + "/hooks/automation/" + rule,{method:"POST",body,headers:{"X-CCC-Delivery":delivery,...headers}});
-async function settled(server, run, wanted) {
+async function settled(server, run, wanted, timeout) {
     let value;
-    return until(async () => { value = await server.api("automationRun",{run}); return wanted.includes(value.status) && value; },"run state " + wanted)
+    return until(async () => { value = await server.api("automationRun",{run}); return wanted.includes(value.status) && value; },"run state " + wanted,timeout)
         .catch(error => { throw new Error(error.message + " " + JSON.stringify([value.status,value.wait,value.steps.map(s => [s.id,s.activity?.state,s.activity?.error])])); });
 }
 
@@ -322,6 +322,11 @@ if (name) setInterval(() => { if (fs.existsSync(process.env.HOME + "/go-" + name
     await delay(300);
     assert.deepEqual([jobs().length,(await server.api("sessionList",{project})).sessions.length],[0,0],"a preview starts nothing");
 
+    // Its time ends while the server is killed again and again.
+    const limited = await enable(server,project,"최대 시간",{trigger:{type:"manual",settings:{}},limit:3,steps:[step("work","session.delegate",job("hold t1",{minutes:1}))]}), begun = Date.now();
+    const {run:timed} = await start("x",undefined,limited);
+    await until(() => jobs("t1").length,"process with a time limit");
+
     const folder = join(home,".ccc/server/automation-runs"), ways = [];
     const files = () => existsSync(folder) ? readdirSync(folder).filter(f => /^[a-f0-9-]{36}\.json$/.test(f)) : [];
     const spin = async check => { for (const end = Date.now() + 10000; Date.now() < end && !check(); await new Promise(setImmediate)); };
@@ -358,6 +363,11 @@ if (name) setInterval(() => { if (fs.existsSync(process.env.HOME + "/go-" + name
     assert(alive(jobs("c1")[0].pid),"a pause leaves the job alone");
     await server.api("automationCancel",{run:first});
     await until(() => !alive(jobs("c1")[0].pid),"end of the cancelled job");
+
+    const over = at(await settled(server,timed,["failed"],90000));
+    assert.deepEqual([over.error.code,typeof over.error.details.session,alive(jobs("t1")[0].pid),jobs("t1").length],["time-limit","string",false,1]);
+    assert.match(over.error.message,/최대 시간 1분/);
+    console.log("  the job with a limit of 1 minute failed " + Math.round((over.attempts.at(-1).endedAt - begun) / 1000) + " s after its start: " + over.error.message);
 
     // The end of the terminal owner takes the outcome with it.
     const {run:lost} = await start("u1");

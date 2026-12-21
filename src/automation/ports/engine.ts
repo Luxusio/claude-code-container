@@ -13,6 +13,8 @@ export interface StepCall {
     answer?: Answer;
     /** Session that the step waited for under this request ID. */
     session?: string;
+    /** A wait under this request ID said that its time is over. */
+    late?: boolean;
     call(operation: string, input: unknown): Promise<unknown>;
 }
 export type StepOutcome = {output: unknown} | {wait: Omit<Wait,"id" | "reason"> & {reason: Exclude<Wait["reason"],"unconfirmed">}};

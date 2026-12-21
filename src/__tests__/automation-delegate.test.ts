@@ -45,7 +45,7 @@ beforeEach(() => {
         find:async (_p,requestId) => jobs.find(j => j.work.requestId === requestId)?.id,outcome:(...args) => lookup(...args),wait:() => Promise.reject(new Error("A run must not hold a wait.")),
         async cancel(_p,id) { cancelled.push(id); const job = jobs.find(j => j.id === id)!; if (job.outcome.state === "running") end(job,{state:"cancelled"}); }};
     context = {projects,owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
-        sessions:{list:async () => ({sessions:jobs.map(j => ({id:j.id,project,state:j.outcome.state === "running" ? "running" : "exited",createdAt:j.at,refs:{runtime:j.work.runtime,cwdRef:j.work.checkout ?? checkout,checkouts:[j.work.checkout ?? checkout]}}))}),start:async () => { throw refused(refusal!.code,refusal!.details); }} as never,
+        sessions:{list:async () => ({sessions:jobs.map(j => ({id:j.id,project,...(j.outcome.state === "running" ? {state:"running",createdAt:j.at} : {state:"exited"}),refs:{runtime:j.work.runtime,cwdRef:j.work.checkout ?? checkout,checkouts:[j.work.checkout ?? checkout]}}))}),start:async () => { throw refused(refusal!.code,refusal!.details); }} as never,
         services:{extensions:localRegistry(),delegation,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer() { /* not needed */ }}}};
 });
 afterEach(async () => {
@@ -171,6 +171,28 @@ it("fails with the reason of the job, and a retry starts a new one", async () =>
     await later(s,60000);
     expect(cancelled).toEqual([jobs[1].id]);
     expect(s.run(run).activities.job).toMatchObject({state:"failed",error:{code:"time-limit",message:expect.stringContaining("30분")}});
+});
+it("names the time limit only if it ended the job, also in a later server", async () => {
+    let s = await serve();
+    const [run,mine] = [await start(s,manual([job({minutes:30})])),await start(s,manual([job({minutes:30})]))];
+    // The user ended the second one himself. Nobody looks before the time is over.
+    jobs[1].outcome = {state:"cancelled"};
+    const cancel = vi.spyOn(context.services.delegation!,"cancel").mockImplementationOnce(async (_p,id) => {
+        // The run must know the reason before the job ends.
+        expect(s.run(run).activities.job.late).toBe(true);
+        jobs.find(j => j.id === id)!.outcome = {state:"cancelled"};
+        throw refused("unanswered");
+    });
+    await later(s,30 * 60000);
+    expect(report).toHaveBeenCalledOnce(); report.mockReset();
+    s.stop();
+    s = await serve();
+    expect(cancel.mock.calls.map(c => c[1])).toEqual([jobs[0].id]);
+    expect([run,mine].map(r => s.run(r).activities.job.error)).toMatchObject([{code:"time-limit",message:expect.stringContaining("30분")},{code:"cancelled",message:"맡긴 작업이 취소됐습니다."}]);
+    // A new attempt has its own time.
+    s.engine.retry(run,"job",1);
+    await s.engine.idle();
+    expect(s.run(run).activities.job).toMatchObject({state:"waiting",late:undefined});
 });
 
 it("waits with the reason while there is no container, login, limit or room, for a job and for a terminal", async () => {

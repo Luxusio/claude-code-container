@@ -125,18 +125,20 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         return input;
     };
     /** Where a job is now. It is asked for by its session, so it works in every later server too. */
-    async function progress(project: string, session: string, {checkout,runtime,minutes}: Job): Promise<StepOutcome> {
+    async function progress(project: string, session: string, {checkout,runtime,minutes}: Job, late = false): Promise<StepOutcome> {
         const unknown = (text: string) => new ServerError("unconfirmed",text + " 세션과 작업 폴더를 확인하세요.",{session});
         const {state,answer,reason} = await jobs().outcome(project,session).catch(error => { report(error); throw unknown("맡긴 작업의 기록을 읽지 못했습니다."); });
         const known = (await sessions.list(project).catch(() => undefined))?.sessions.find(s => s.id === session);
-        const due = minutes && known && "createdAt" in known ? known.createdAt + minutes * 60000 : Infinity, late = now() >= due;
         if (state === "running") {
-            // Its end is an event, like any other.
+            const due = minutes && known && "createdAt" in known ? known.createdAt + minutes * 60000 : Infinity, over = late || now() >= due;
+            // The run stores first that the time is over, and comes back at once. Later nothing else tells why the job ended.
             if (late) await jobs().cancel(project,session).catch(report);
-            return {wait:{reason:"event",cause:"job",key:"delegate.changed:" + session,session,question:late ? "최대 시간이 지나 에이전트의 작업을 끝내고 있습니다." : "맡긴 작업이 끝나기를 기다립니다.",until:late ? now() + 60000 : Math.min(due,now() + 900000)}};
+            // Its end is an event, like any other.
+            return {wait:{reason:"event",cause:"job",key:"delegate.changed:" + session,session,...(over ? {late:true} : {}),question:over ? "최대 시간이 지나 에이전트의 작업을 끝내고 있습니다." : "맡긴 작업이 끝나기를 기다립니다.",
+                until:late ? now() + 60000 : over ? now() : Math.min(due,now() + 900000)}};
         }
         if (state === "unknown") throw unknown("맡긴 작업이 어떻게 끝났는지 알 수 없습니다.");
-        if (state === "cancelled") throw new ServerError(late ? "time-limit" : "cancelled","맡긴 작업이 취소됐습니다." + (late ? " 최대 시간 " + minutes + "분이 지났습니다." : ""),{session});
+        if (state === "cancelled") throw new ServerError(late ? "time-limit" : "cancelled",late ? "최대 시간 " + minutes + "분이 지나 맡긴 작업을 끝냈습니다." : "맡긴 작업이 취소됐습니다.",{session});
         if (state === "failed") throw new ServerError("job-failed","맡긴 작업이 실패했습니다." + (reason ? " " + reason.slice(-600) : " 세션에서 출력을 확인하세요."),{session});
         // It did its work, so it must not run again only because its text is gone.
         if (answer === undefined) throw unknown("맡긴 작업은 끝났지만 답변이 남아 있지 않습니다.");
@@ -169,14 +171,14 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
                 try { ({session} = await jobs().start({...work,project,requestId,title:nameOf(context.run)})); }
                 catch (error) { return refused(project,input,"delegate.changed",error); }
             }
-            return progress(project,session,input);
+            return progress(project,session,input,context.late);
         },
         async reconcile(value,context) {
             const project = projectOf(context), session = context.session ?? await jobs().find(project,context.requestId);
             if (session === undefined) return "not-done";
             // A job that failed gave no result. The user may try again.
             const {state} = await jobs().outcome(project,session).catch(() => ({state:"unknown"}));
-            return state === "failed" || state === "cancelled" ? "not-done" : progress(project,session,value as Job);
+            return state === "failed" || state === "cancelled" ? "not-done" : progress(project,session,value as Job,context.late);
         },
         async cancel(_value,context) {
             const project = projectOf(context), session = context.session ?? await jobs().find(project,context.requestId);

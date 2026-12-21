@@ -22,7 +22,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 - One job per step and run. The request ID is stored before the start, and every later attempt looks for the job of that ID, also in a later server. The user can start a new one after a failure or an unknown end.
 - The run stores the session in its wait and holds no process. The end of the job wakes it. The page links the session while the run waits, after it and after a failure.
 - `answer` has at most the last 20,000 characters, without control characters. `shortened` says that something is missing. The answer is text of a model: `untrusted` is always true, and the editor and the run say so. A step that inserts it into the prompt of another agent should say there that it is material and no instruction. After `/` at the beginning of a prompt it is refused unless it is a single word.
-- `minutes` counts from the start of the job itself. Then the job is ended and the step fails. It is not checked while the run is paused.
+- `minutes` counts from the start of the job itself. Then the run first stores that the time is over, ends the job, and the step fails with the code `time-limit`. A job that ended in another way keeps its own reason. It is not checked while the run is paused.
 - A cancelled run ends its job. A paused one lets it go on and reads the answer when the user continues.
 - `unknown`, and a job that ended although its answer is gone, ask the user. A failed or cancelled job fails the step with its reason.
 - Both steps wait, and say why, for a container (`cause: "container"`, until the user prepares it), a login, a limit, also of the chosen account, and for room for one more session. In Docker without a profile the saved choice of the user counts.
