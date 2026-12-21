@@ -10,7 +10,7 @@ import { compare } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
 import { commitOf, identify, indexHash, published, snapshot, staged as stagedFiles, type Item, type Repository } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
-import { contents, protect, written as files } from "./unsaved.js";
+import { absent, brought, displaced, hidden, protect, written as files } from "./unsaved.js";
 
 const busy = (repo: Repository) => existsSync(join(repo.gitDir,"index.lock"))
     ? "다른 프로그램이 스테이징을 바꾸는 중입니다. 끝난 뒤 다시 시도하세요." : "스테이징을 바꾸지 못했습니다.";
@@ -107,15 +107,17 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             // The name finds this very commit again, whatever other programs do to the branch at the same time.
             const action = (amend ? "commit (amend)" : !now.head ? "commit (initial)" : active?.kind === "merge" ? "commit (merge)" : "commit") + " [ccc " + randomUUID().slice(0,8) + "]";
             const written = await write(repo.cwd,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env:{...env,GIT_REFLOG_ACTION:action}});
-            const moves = await positions(repo), own = moves.map(move => move.action.startsWith(action)), at = own.lastIndexOf(true);
+            // Commands of a hook, such as a stash or reset, carry the name too, but leave HEAD where it was.
+            const moves = await positions(repo), own = moves.map((move,i) => move.action.startsWith(action) && move.sha !== (moves[i + 1]?.sha ?? now.head)), at = own.lastIndexOf(true);
             // A hook may have changed the commit once more. That still belongs to this one.
             const head = at < 0 ? await headOf(repo) : moves[own.indexOf(true)].sha;
-            if (at < 0 && (written.code !== 0 || head === now.head)) throw refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
+            // Git answers 1 only if it stopped before the commit. Whatever has the name then was made by a hook.
+            if (written.code === 1 || at < 0 && (written.code !== 0 || head === now.head)) throw refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
             const replaced = at < 0 || !recorded ? undefined : moves[at + 1]?.sha, parents = await parentsOf(repo,at < 0 ? head : moves[at].sha);
             if (replaced === undefined ? parents[0] !== before[0] : replaced !== now.head) {
                 // Someone else committed in between. This commit would undo that work, so the branch goes back to theirs.
                 const theirs = replaced ?? (amend ? undefined : parents[0]);
-                if (!theirs || !own[0] && at >= 0 || (await write(repo.cwd,["update-ref","-m","ccc: commit taken back","HEAD",theirs,head])).code !== 0)
+                if (!theirs || at >= 0 && moves[0].sha !== head || (await write(repo.cwd,["update-ref","-m","ccc: commit taken back","HEAD",theirs,head])).code !== 0)
                     throw new ServerError("raced","다른 프로그램이 동시에 커밋했습니다. 기록 화면에서 마지막 커밋들을 확인하세요.");
                 throw new ServerError("changed","방금 브랜치가 이동했습니다. 커밋하지 않았습니다.");
             }
@@ -144,6 +146,9 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     for (const row of picked ? rows : []) { paths.add(row.path); if (row.from) paths.add(row.from); }
     const layers = (layer: string) => new Set(rows.filter(row => row.layer === layer).map(row => row.path)), loose = layers("untracked"), twice = layers("unstaged");
     const both = [...layers("staged")].filter(path => twice.has(path)), others = picked ? [...new Set(now.all.filter(row => row.layer === "staged" && !paths.has(row.path)).map(row => row.path))] : [];
+    // For the whole folder Git resets everything, also what it was told not to look at and what took the place of a file.
+    const quiet = picked ? [] : await hidden(repo.cwd,"reset"), back = picked || !now.head ? [] : [...await absent(repo,now.head),...displaced(now)];
+    const stored = new Set([...back.map(target => target.path),...rows.filter(row => row.layer === "untracked").map(row => row.path)]);
     const ids = {...(picked ? tokens(chosen!,picked) : {head:now.head,index:now.index}),...tokens(rows.map(r => r.id),rows)};
     return plan(ids,listed(rows),async () => {
         const before = await maybe(repo.cwd,["rev-parse","--verify","--quiet","refs/stash"]);
@@ -155,7 +160,8 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
         return {state:"done",head};
     },{warnings:[...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(now.unlisted && !picked ? [`이름을 표시할 수 없는 변경 ${now.unlisted}개도 함께 들어갑니다.`] : [])],
         ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : unfinished(now) ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
-        : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.") : {}))});
+        : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
+        : quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged)은 stash에 들어가지 않고 사라집니다. 넣을 파일만 선택해서 stash하세요: " + names(quiet)) : await protect(repo,back,path => stored.has(path)) ?? {}))});
 }
 /** The shape that `git stash` gives its commits. A stash that is in no list any more can still be applied. */
 async function isStash(repo: Repository, sha: string) {
@@ -175,7 +181,7 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
         return {state:"done",note:found!.sha};
     },gone);
     const [base,index,fresh] = found ? await parentsOf(repo,found.sha) : [];
-    const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : gone ?? await protect(repo,[...await files(repo,base,found!.sha),...(fresh ? await contents(repo,fresh) : [])]);
+    const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : gone ?? await protect(repo,[...await files(repo,base,found!.sha),...(fresh ? await brought(repo,found!.sha,fresh) : [])]);
     return plan(ids,{targetSha:found?.sha},async () => {
         const before = await snapshot(repo), staging = (await files(repo,base,index)).length > 0 || (await files(repo,index,base)).length > 0;
         const note = "스테이징한 상태는 되살리지 못했습니다. 모두 작업 중인 변경으로 적용했습니다.";
@@ -184,7 +190,7 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
         if (staging && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo.cwd,["stash","apply","--quiet",found!.sha]); plain = true; }
         if (written.code === 0) return {state:"done",...(plain ? {note} : {})};
         if (await unmerged(repo)) return {state:"conflict",...(staging ? {note} : {})};
-        throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before),written);
+        throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다."),written);
     },reason);
 }
 
@@ -253,10 +259,10 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
     const open = !request.markers && (choice === "content" ? marked(request.content ?? "") : choice === "file" && await markedFile(repo,row.path));
     return plan({[row.id]:row.seen},{},async () => {
         const {full,stat} = await working(repo,row.path);
-        if (remove) {
-            if (row.submodule || stat?.isDirectory()) throw new ServerError("whole-file","서브모듈이나 폴더의 충돌은 터미널에서 해결하세요.");
-            await rm(full,{force:true});
-        } else if (choice === "ours" || choice === "theirs") {
+        // Git would delete a folder in this place with everything in it.
+        if (row.submodule ? remove : stat?.isDirectory()) throw new ServerError("whole-file","서브모듈이나 폴더의 충돌은 터미널에서 해결하세요.");
+        if (remove) await rm(full,{force:true});
+        else if (choice === "ours" || choice === "theirs") {
             await must(repo,["checkout","--" + choice,"--",":(literal)" + row.path],"resolve-failed","선택한 내용을 파일에 쓰지 못했습니다.");
         } else if (choice === "content") {
             if (stat && !stat.isFile()) throw new ServerError("whole-file","일반 파일이 아닙니다. 터미널에서 해결하세요.");
