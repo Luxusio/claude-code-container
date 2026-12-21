@@ -126,6 +126,42 @@ await sandbox(async t => {
         write(saved);
         assert.equal((await server.api("extensionList")).extensions.find(e => e.id === again.id).state,"running");
         console.log("PASS the server survives a late registration while its state cannot be read");
+
+        // A Git action that changes something and forgets its answer. The Git panel must not call it a failure.
+        const forgetful = t.folder("forgetful"), log = join(t.home,"forgetful.log");
+        writeFileSync(join(forgetful,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.forgetful",name:"답 없음",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["gitActions"],permissions:[]}));
+        writeFileSync(join(forgetful,"main.mjs"),`import { appendFileSync } from "node:fs";
+            const log = text => appendFileSync(${JSON.stringify(log)},text + "\\n");
+            setInterval(() => log("alive " + process.pid),100);
+            export function activate(c) { c.register("gitActions",{id:"tag",title:"표시 남기기",target:"checkout",effect:"write",run:async () => { log("done"); }}); }
+            export function deactivate() { log("ended"); }`);
+        const offered = (await server.api("extensionConnect",{path:forgetful})).extensions.find(e => e.id === "test.forgetful");
+        await server.api("extensionApprove",{extension:"test.forgetful",revision:offered.waiting.revision,permissions:[]});
+        writeFileSync(join(one,"a.txt"),"a\n"); git(one,"add","."); git(one,"commit","-qm","first");
+        const gitPage = await t.page(context,server.url);
+        await t.start(gitPage,"one");
+        await gitPage.locator('[data-tool="git"]').first().click();
+        await gitPage.locator('[data-panel="git"]').getByRole("tab",{name:"브랜치"}).click();
+        const tree = gitPage.locator(".g-refs [role=option]",{hasText:"● one"}).first();
+        await tree.click({button:"right"});
+        await gitPage.getByRole("menuitem",{name:"표시 남기기"}).click();
+        await gitPage.getByRole("button",{name:"실행",exact:true}).click();
+        await gitPage.getByText("완료했습니다.").first().waitFor();
+        await picture(gitPage,"page-git-action");
+        const lines = () => readFileSync(log,"utf8").split("\n").filter(Boolean);
+        assert.equal(lines().filter(line => line === "done").length,1);
+        console.log("PASS a Git action without an answer is shown as done in the Git panel");
+
+        // The user stops the server because its state is damaged. Nothing may stay behind.
+        const pid = Number(lines().find(line => line.startsWith("alive")).slice(6)), alive = () => { try { process.kill(pid,0); return true; } catch { return false; } };
+        await gitPage.close();
+        await page.close();
+        write(JSON.stringify({...JSON.parse(readFileSync(state,"utf8")),version:2}));
+        const from = Date.now(), ended = await Promise.race([server.end("SIGTERM").then(() => true),t.delay(10000)]);
+        assert(ended,"the server exits while the extension state cannot be read");
+        assert.equal(alive(),false);
+        assert.equal(lines().at(-1),"ended");
+        console.log("PASS the server and its extensions end while the state cannot be read, after " + (Date.now() - from) + " ms");
     } finally {
         for (const socket of sockets) socket.destroy();
         front.close();

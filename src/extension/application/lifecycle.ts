@@ -94,6 +94,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             idle:() => void retire(id).catch(ports.report),
         });
         own.set(revision,host);
+        // Work that was under way when the server ended. A stopped host starts nothing.
+        if (ended) void host.stop().catch(ports.report);
         return host;
     }
     async function drop(id: string, revision: string) {
@@ -132,11 +134,12 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             problem(id,reserved(id),revision);
             throw reserved(id);
         }
-        const replaced = registry.has(id), earlier = {items:registry.of(id),host:serving.get(id)!};
         let host: Host | undefined;
         try {
             host = hostOf(id,version);
             const items = await host.start();
+            // Read only now: the earlier version may have changed its list, or ended, during the start.
+            const replaced = registry.has(id), earlier = {items:registry.of(id),host:serving.get(id)!};
             register(id,ports.bind(id,version,items,host),host);
             try {
                 change(id,e => {
@@ -154,9 +157,9 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             attach(id,host,items);
             host.resident(true);
         } catch (error) {
-            if (host && !(replaced && previous === revision)) await drop(id,revision);
             // A failing first version has nothing behind it. A failing later one leaves the earlier one untouched.
-            if (previous === revision) { registry.remove(id); await drop(id,revision); }
+            if (previous === revision) registry.remove(id);
+            if (host) await drop(id,revision);
             problem(id,error,revision);
             throw messageOf(error);
         }
@@ -368,10 +371,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 if (find(e.id)?.enabled) await load(e.id,find(e.id)!.active!);
             }).catch(() => undefined /* recorded as its problem */)));
         },
+        /** Asks no store, which may be unreadable: nothing may keep the server or an extension running. */
         async stop() {
             ended = true;
+            ports.unfollow();
             for (const reading of reads.values()) reading.abort(new ExtensionError("closing","CCC 서버가 종료되는 중입니다."));
-            for (const {id} of store.read().extensions) ports.follow(id,undefined);
             await Promise.all([...hosts.values()].flatMap(own => [...own.values()].map(host => host.stop())));
         },
         /** The exact version, for work that began with it. */

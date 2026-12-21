@@ -18,6 +18,8 @@ export interface LifecyclePorts {
     bind(extension: string, version: Version, items: Described[], host: Host): Registration[];
     /** Follow a connected folder. Undefined stops it. */
     follow(extension: string, path: string | undefined): void;
+    /** Ends all of them for good. */
+    unfollow(): void;
     now(): number;
     changed(extension: string): void;
     report(error: unknown): void;

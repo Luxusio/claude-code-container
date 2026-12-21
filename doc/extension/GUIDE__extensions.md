@@ -14,7 +14,7 @@ An extension is a folder with `ccc-extension.json` and an ES module. [examples/e
 - Do not write next to your own code. The copy then no longer matches its hash and is refused at the next start.
 - React to `signal`. It is the last argument, or a field of the context argument. Code that ignores a cancelled call for 4 seconds is ended.
 - A session listener has 10 seconds per event. After that its signal is aborted and the next event follows. The process is not ended for it.
-- A write step or action whose result cannot be sent, for example because it is larger than 1 MB, counts as unconfirmed: the work was done. Return a short result.
+- A write step or action whose result cannot be sent, for example because it is larger than 1 MB, counts as unconfirmed: the work was done. Return a short result. A write step or action that returns nothing counts as done, with an empty output or the text "완료했습니다.".
 - Limits: 1 MB for one input or answer, 100 characters for an operation name, 1 to 300 characters for the ID of a trigger event. A trigger event that breaks a limit is skipped and reported.
 - Changes of what is registered are sent at most four times per second. More than 220 changes or problems in a minute end the process.
 - A saved setting is used only if it fits the current definition, otherwise the default. A saved secret is never used for a setting of another type. This also holds during `activate`: `context.settings` contains a setting as soon as it is registered, not before.
@@ -33,6 +33,7 @@ An extension is a folder with `ccc-extension.json` and an ES module. [examples/e
 | A Git server does not answer | The running version stays, and it can be turned off or removed at once. |
 | A copy differs from its hash | It is not run. |
 | The process crashes, floods or hangs | It is ended and restarted up to three times in ten minutes. After that it stays off, and waiting events are dropped. |
+| CCC stops | Every process and folder watch ends, also if the saved state cannot be read. Work under way starts nothing more. |
 | A built-in module has the same ID | The built-in module is used. The extension stays off with a message. |
 
 A process boundary contains errors. It does not limit what the code may access: it runs with the rights of the user. The hash of a package proves that it is undamaged, not who made it. Pages cannot load or send anything by script or navigation, but their own extension code can use the network.
