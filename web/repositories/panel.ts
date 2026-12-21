@@ -78,6 +78,7 @@ const messages: Record<string,string> = {
     "unknown-provider":"이 저장소 서비스는 지금 사용할 수 없습니다.",
     "state-unreadable":"CCC의 저장된 상태를 읽을 수 없습니다. 파일은 그대로 두었습니다.",
     "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
+    failed:"요청을 끝내지 못했습니다. 다시 시도하세요.",
     invalid:"요청을 처리하지 못했습니다. 입력을 확인하고 다시 시도하세요.",
     unconfirmed:"완료 여부를 확인할 수 없습니다. 목록을 새로고침해 상태를 확인하세요.",
     "provider-failed":"저장소 서비스가 응답하지 않습니다. 설정에서 연결을 확인하세요.",

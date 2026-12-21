@@ -105,7 +105,7 @@ export function createSharedMutationLock(ports) {
         if (pending.size >= 128) { cacheStatus(key,'unavailable'); return 'unavailable'; }
         const promise = (async () => {
             const current = await slot(() => { wait?.check(); return ports.identityAsync(lock.pid); });
-            const status = current ? (ports.matches(lock.processIdentity,current) ? 'match' : 'mismatch') : (ports.alive(lock.pid) ? 'unavailable' : 'exited');
+            const status = current ? (await (wait?.timed ? ports.compare(lock.processIdentity,current,wait.remaining) : ports.compare(lock.processIdentity,current))) : (ports.alive(lock.pid) ? 'unavailable' : 'exited');
             cacheStatus(key,status); return status;
         })().finally(() => { if (pending.get(key) === promise) pending.delete(key); });
         pending.set(key,promise); return promise;

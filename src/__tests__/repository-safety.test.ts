@@ -93,7 +93,8 @@ describe("the base of new work", () => {
         const {checkouts:[fork]} = await prepare(repositories,p,{repository:managed,mode:"fork",base:"develop",branch:"job"});
         renameSync(bare,at("away"));
         const wish = {repository:managed,mode:"fork" as const,base:"develop",branch:"next"};
-        const lost = await refusal(prepare(repositories,p,wish));
+        const requested = {requestId:id(),project:p,repositories:[wish]}, lost = await refusal(repositories.prepare(requested));
+        expect((await refusal(repositories.prepare(requested))).code).toBe("remote-unreachable");
         expect([lost.code,lost.details]).toEqual(["remote-unreachable",{known:{ref:"refs/remotes/origin/develop",sha:fork.base}}]);
         expect((await refusal(prepare(repositories,p,{...wish,base:"nope"}))).details).toBeUndefined();
         expect((await repositories.prepare({requestId:id(),project:p,repositories:[wish],offline:true})).checkouts[0].base).toBe(fork.base);

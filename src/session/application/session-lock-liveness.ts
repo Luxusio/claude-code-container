@@ -44,7 +44,8 @@ export function createSessionLockLiveness(
         if (!record) return "unknown";
         if (!record.startToken) return legacyProcessLiveness(record.pid, observed);
 
-        const observation = observationFor(record.pid, observed);
+        const observation = record.startToken.startsWith("utc:")
+            ? ports.observeProcessStart(record.pid, true) : observationFor(record.pid, observed);
         if (observation.status === "missing") return "stale";
         if (observation.status === "found") {
             return observation.token === record.startToken ? "active" : "stale";

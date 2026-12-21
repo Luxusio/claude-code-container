@@ -402,7 +402,7 @@ it.each([false, true])("native prepared command preserves literal arguments and 
     const ports = createNativeContainerExecPorts({ ensureDirectories: () => {}, ensureProjectTools: async () => {}, assetDirectory: "/fixture/assets", trustedCliPath: "/fixture/ccc" });
     const argumentsToCommand = ["printf", "argument with spaces", "$(never executed)", "a'\";`literal`"];
     const environment: Array<[string, string]> = [["DUPLICATE", "first"], ["DUPLICATE", "last"]];
-    const prepared = ports.prepareCommand({ runtime: "podman", target: f.finalId, workdir: "/project/repo-id", environment, command: { kind: "command", arguments: argumentsToCommand } });
+    const prepared = await ports.prepareCommand({ runtime: "podman", target: f.finalId, workdir: "/project/repo-id", environment, command: { kind: "command", arguments: argumentsToCommand } });
     f.command.mockImplementation(async () => 17);
     try {
         expect(await ports.launchCommand(prepared, { interactive: true, terminal })).toBe(17);

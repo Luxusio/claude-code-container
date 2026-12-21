@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
-import { exclusive, nativeStore } from "../adapters/store.js";
+import { exclusive, guard, nativeStore } from "../adapters/store.js";
 import { outsideUsers } from "../adapters/users.js";
 import { createRepositories } from "../application/repositories.js";
 import { parseRemote, RepositoryError } from "../domain/index.js";
@@ -15,7 +15,9 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
     catch (error) { throw error instanceof RepositoryError ? new ServerError(error.code,error.message,error.details) : error; }
 }
 export function nativeRepositories({projects,sessions,events,operations}: Pick<FeatureContext,"projects" | "sessions" | "events" | "operations">, users = outsideUsers) {
-    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,operations,outsideUsers:users,clock:{id:randomUUID,now:Date.now},
+    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,clock:{id:randomUUID,now:Date.now},
+        // The outcome is stored inside, so a repeated request needs the known kind of error there.
+        operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
         async busy(project) {
             return (await sessions.list(project)).sessions.flatMap(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs ? s.refs.checkouts : []);
         },

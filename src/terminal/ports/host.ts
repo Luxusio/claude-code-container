@@ -2,6 +2,13 @@ import type { SessionRecord } from "../domain/session.js";
 
 export interface TerminalSize { cols: number; rows: number }
 
+export interface Cleanup {
+    file: string;
+    args: string[];
+    /** Prints nothing if no process of the session can be left, for example because its container is gone. */
+    remains?: string[];
+}
+
 export interface Command {
     file: string;
     args: string[];
@@ -9,7 +16,7 @@ export interface Command {
     env: Record<string, string>;
     mode: "pty" | "pipe";
     /** Ends what the direct child leaves behind, such as a process in a container. */
-    cleanup?: { file: string; args: string[] };
+    cleanup?: Cleanup;
 }
 
 export interface Shell {

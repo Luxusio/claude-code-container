@@ -35,11 +35,15 @@ export function checkoutOf(project: Project, id?: string) {
     if (!checkout) throw new ProjectError("unknown-checkout","Select a folder connected to this project.");
     return checkout;
 }
-export function locate(registry: Registry, path: string) {
-    for (const project of registry.projects) {
-        const checkout = project.checkouts.find(c => c.path === path);
-        if (checkout) return {project,checkout};
-    }
+/** A path can be recorded twice after folders were exchanged. The one that is really there counts. */
+export function locate(registry: Registry, path: string, observe: Observe) {
+    const all = registry.projects.flatMap(project => project.checkouts.filter(c => c.path === path).map(checkout => ({project,checkout})));
+    return all.find(({checkout}) => checkoutState(checkout,observe) === "ready") ?? all[0];
+}
+/** The directory decides, then the path: a known folder may have taken the place of another one. */
+function recognise(registry: Registry, folder: Folder, observe: Observe) {
+    const here = locate(registry,folder.path,observe);
+    return here && checkoutState(here.checkout,observe) === "ready" ? here : moved(registry,folder) ?? here;
 }
 /** The same directory under another path: it was moved, or its name was once written in another letter case or Unicode form. */
 function moved(registry: Registry, folder: Folder) {
@@ -48,8 +52,8 @@ function moved(registry: Registry, folder: Folder) {
 }
 
 /** The user opened this folder. Reuse its project or create one. Mutates the registry. */
-export function open(registry: Registry, folder: Folder, id: () => string, now: number) {
-    const known = locate(registry,folder.path) ?? moved(registry,folder);
+export function open(registry: Registry, folder: Folder, observe: Observe, id: () => string, now: number) {
+    const known = recognise(registry,folder,observe);
     if (known) {
         known.checkout.path = folder.path;
         known.checkout.identity = folder.identity;
@@ -63,9 +67,9 @@ export function open(registry: Registry, folder: Folder, id: () => string, now: 
 }
 
 /** Connect one more folder. A folder belongs to one project at a time. */
-export function connect(registry: Registry, projectId: string, folder: Folder, id: () => string) {
+export function connect(registry: Registry, projectId: string, folder: Folder, observe: Observe, id: () => string) {
     const project = projectOf(registry,projectId);
-    const known = locate(registry,folder.path) ?? moved(registry,folder);
+    const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw new ProjectError("folder-taken","This folder is connected to the project " + known.project.name + ".");
     if (known) {
         known.checkout.path = folder.path;
@@ -78,9 +82,9 @@ export function connect(registry: Registry, projectId: string, folder: Folder, i
 }
 
 /** Point an existing checkout at another folder, after a move CCC could not detect. */
-export function relink(registry: Registry, projectId: string, checkoutId: string, folder: Folder) {
+export function relink(registry: Registry, projectId: string, checkoutId: string, folder: Folder, observe: Observe) {
     const checkout = checkoutOf(projectOf(registry,projectId),checkoutId);
-    const known = locate(registry,folder.path);
+    const known = recognise(registry,folder,observe);
     if (known && known.checkout !== checkout) throw new ProjectError("folder-taken","This folder is already connected.");
     checkout.path = folder.path;
     checkout.identity = folder.identity;

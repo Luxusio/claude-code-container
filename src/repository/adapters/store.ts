@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
+import { withRepositoryLock } from "../../git/adapters/lock.js";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
 import type { Records } from "../domain/index.js";
 import { RepositoryError } from "../domain/index.js";
@@ -14,13 +15,16 @@ export const nativeStore = () => jsonStore<Records>({file:"repositories/records.
     members:z.record(z.string(),z.object({repository:z.uuid(),head:text.optional()})),
 })});
 
+const waitMs = 35 * 60000;
+const busy = () => new RepositoryError("busy","Another CCC process still works on this repository. Try again later.");
+export const guard = <T>(common: string, work: () => Promise<T>) => withRepositoryLock(common,work,busy,waitMs);
 /** One holder per name on this computer. A lock of a process that ended is taken over. */
 export async function exclusive<T>(name: string, work: () => Promise<T>): Promise<T> {
     let started = false;
     try {
-        return await withSharedMutationLockAsync(join(featureDirectory("repositories"),name + ".lock"),() => { started = true; return work(); },{waitMs:35 * 60000});
+        return await withSharedMutationLockAsync(join(featureDirectory("repositories"),name + ".lock"),() => { started = true; return work(); },{waitMs});
     } catch (error) {
-        if (!started && (error as {code?: string}).code === "shared-mutation-lock-timeout") throw new RepositoryError("busy","Another CCC process still works on this repository. Try again later.");
+        if (!started && (error as {code?: string}).code === "shared-mutation-lock-timeout") throw busy();
         throw error;
     }
 }

@@ -1,49 +1,27 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, profileClaudeDir, profileClaudeJsonFile, profileCodexDir, runDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
 import { discoverAccounts } from "../application/account-routing.js";
-import { leastBusyAccount } from "../domain/account-routing.js";
+import { leastBusyAccount, type AccountCandidate } from "../domain/account-routing.js";
+import type { Tool } from "./login.js";
+import { ownedDirectory, readProfileJson } from "./private-file.js";
 
-type Tool = "claude" | "codex" | "agy";
-type MacReader = () => { identity: string; expiresAt: number } | undefined;
+type Mac = { identity: string; expiresAt: number } | undefined;
 
 function digest(value: string): string {
     return createHash("sha256").update(value).digest("hex");
-}
-
-function ownedDirectory(path: string): boolean {
-    const info = lstatSync(path);
-    return info.isDirectory() && (!process.getuid || info.uid === process.getuid());
-}
-
-export function readProfileJson(file: string) {
-    if (!ownedDirectory(cccHome())) return undefined;
-    for (let parent = dirname(file); parent !== cccHome(); parent = dirname(parent)) {
-        if (parent === dirname(parent) || !ownedDirectory(parent)) return undefined;
-    }
-    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-        const info = fstatSync(fd);
-        if (!info.isFile() || info.nlink !== 1 || info.size > 2 ** 20 || (process.getuid && info.uid !== process.getuid())) return undefined;
-        return JSON.parse(readFileSync(fd, "utf8"));
-    } finally {
-        closeSync(fd);
-    }
 }
 
 function present(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
 }
 
-function identify(tool: Tool, name: string, readMac: MacReader): string | undefined {
+/** Undefined unless this login can start a session. `stable` is false if the account behind it is not recorded yet. */
+export function profileLogin(tool: Tool, name: string): {identity: string; stable: boolean; expiresAt: number} | undefined {
     try {
-        if (name === "mac") {
-            const mac = readMac();
-            return mac && mac.expiresAt > Date.now() && /^[a-f0-9]{64}$/.test(mac.identity) ? mac.identity : undefined;
-        }
         if (tool === "agy") return;
         if (tool === "claude") {
             const login = readProfileJson(join(profileClaudeDir(name), ".credentials.json"))?.claudeAiOauth;
@@ -51,10 +29,10 @@ function identify(tool: Tool, name: string, readMac: MacReader): string | undefi
                 || (login.expiresAt <= Date.now() && !present(login.refreshToken))) return;
             // A missing account record is possible before the first interactive run.
             let account;
-            try { account = readProfileJson(profileClaudeJsonFile(name))?.oauthAccount; }
+            try { account = readProfileJson(profileClaudeJsonFile(name), 2 ** 24)?.oauthAccount; }
             catch { /* Group exact copies of the credential instead. */ }
-            return present(account?.accountUuid) && present(account.organizationUuid)
-                ? digest(account.accountUuid + ":" + account.organizationUuid) : digest(login.accessToken);
+            const stable = present(account?.accountUuid) && present(account.organizationUuid);
+            return {stable,expiresAt:login.expiresAt,identity:digest(stable ? account.accountUuid + ":" + account.organizationUuid : login.accessToken)};
         }
         const login = readProfileJson(join(profileCodexDir(name), "auth.json"));
         const tokens = login?.tokens;
@@ -66,7 +44,8 @@ function identify(tool: Tool, name: string, readMac: MacReader): string | undefi
         const auth = claims["https://api.openai.com/auth"];
         if (!Number.isFinite(claims.exp) || (claims.exp * 1000 <= Date.now() && !present(tokens.refresh_token))
             || (auth?.chatgpt_account_id && auth.chatgpt_account_id !== tokens.account_id)) return;
-        return present(auth?.chatgpt_user_id) ? digest(tokens.account_id + ":" + auth.chatgpt_user_id) : digest(tokens.access_token);
+        const stable = present(auth?.chatgpt_user_id);
+        return {stable,expiresAt:claims.exp * 1000,identity:digest(stable ? tokens.account_id + ":" + auth.chatgpt_user_id : tokens.access_token)};
     } catch {
         // Do not surface credential contents through JSON errors or Keychain diagnostics.
         return undefined;
@@ -92,29 +71,46 @@ function activeAccounts(directory: string): string[] {
     return active;
 }
 
-export function reserveAccount(tool: Tool, pool: string, readMac: MacReader): {
-    name: string; macIdentity?: string; dispose(): void;
-} {
-    // Keychain reads and host renewal can block. Keep them outside the short selection lock.
-    const candidates = discoverAccounts(pool, validateProfileName, name => identify(tool, name, readMac));
+function routingDirectory(tool: Tool) {
     const directory = join(runDir(), "accounts-" + tool);
     for (const path of [cccHome(), runDir(), directory]) {
         try { mkdirSync(path, { mode: 0o700 }); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
         if (!ownedDirectory(path)) throw new Error("Unsafe CCC account state directory.");
     }
-    const lock = join(directory, "routing.lock");
-    return withSharedMutationLock(lock, () => {
-        const selected = leastBusyAccount(candidates, activeAccounts(directory));
-        const file = join(directory, process.pid + "-" + selected.identity + "-" + randomUUID() + ".lease");
-        writeFileSync(file, "", { flag: "wx", mode: 0o600 });
-        return {
-            name: selected.name,
-            ...(selected.name === "mac" ? { macIdentity: selected.identity } : {}),
-            dispose() {
-                try { unlinkSync(file); }
-                catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-            },
-        };
-    }, { waitMs: 5000 });
+    return directory;
+}
+export interface AccountLease { identity: string; dispose(): void }
+function lease(directory: string, identity: string, pid: number): AccountLease {
+    const file = join(directory, pid + "-" + identity + "-" + randomUUID() + ".lease");
+    writeFileSync(file, "", { flag: "wx", mode: 0o600 });
+    return { identity, dispose() {
+        try { unlinkSync(file); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    } };
+}
+/** Counts a session until its process ends, whoever started it. */
+export const leaseAccount = (tool: Tool, identity: string, pid: number) => lease(routingDirectory(tool), identity, pid);
+/** Identities of live sessions. One entry per session. */
+export const accountsInUse = (tool: Tool) => activeAccounts(routingDirectory(tool));
+
+/** Chooses and counts in one step, so sessions that start together do not pick the same account. */
+export function reserveIdentity(tool: Tool, choose: (active: string[]) => string): AccountLease {
+    const directory = routingDirectory(tool);
+    return withSharedMutationLock(join(directory, "routing.lock"),
+        () => lease(directory, choose(activeAccounts(directory)), process.pid), { waitMs: 5000 });
+}
+
+export async function reserveAccount(tool: Tool, pool: string, readMac: () => Promise<Mac>): Promise<{
+    name: string; macIdentity?: string; dispose(): void;
+}> {
+    // Keychain reads and host renewal can block. Keep them outside the short selection lock.
+    let mac: Mac;
+    const names = pool.split(",").map(name => name.trim());
+    if (names.includes("mac") && names.every(validateProfileName)) mac = await readMac().catch(() => undefined);
+    const candidates = discoverAccounts(pool, validateProfileName, name => name !== "mac" ? profileLogin(tool, name)?.identity
+        : mac && mac.expiresAt > Date.now() && /^[a-f0-9]{64}$/.test(mac.identity) ? mac.identity : undefined);
+    let selected!: AccountCandidate;
+    const { dispose } = reserveIdentity(tool, active => (selected = leastBusyAccount(candidates, active)).identity);
+    return { name: selected.name, ...(selected.name === "mac" ? { macIdentity: selected.identity } : {}), dispose };
 }

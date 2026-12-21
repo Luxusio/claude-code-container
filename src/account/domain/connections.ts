@@ -1,0 +1,62 @@
+export type Runtime = "claude" | "codex" | "antigravity";
+/** One real login. Several places on this computer can hold the same one. */
+export interface Account {
+    id: string;
+    runtime: Runtime;
+    alias: string;
+    /** Hash of the provider's account ID. Never shown. */
+    identity: string;
+    /** "mac" or profile names. */
+    sources: string[];
+}
+export interface Profile {
+    name: string;
+    /** Account IDs in the order the user prefers. */
+    accounts: string[];
+    /** Own plugins, skills and MCP servers instead of those of the user's home folder. */
+    separate: boolean;
+}
+export interface Connections { accounts: Account[]; profiles: Profile[] }
+
+export type Change =
+    | {kind: "connect"; profile: string; runtime: Runtime; source: string; alias: string}
+    | {kind: "disconnect"; profile: string; account: string}
+    | {kind: "order"; profile: string; accounts: string[]}
+    | {kind: "rename"; account: string; alias: string}
+    | {kind: "separate"; profile: string; separate: boolean}
+    | {kind: "create"; profile: string};
+
+/** Where a login can be renewed. `cli`: only by the CLI inside the profile's own container. */
+export type Renewal = "host" | "cli";
+
+export const profileOf = (state: Connections, name: string): Profile =>
+    state.profiles.find(p => p.name === name) ?? {name,accounts:[],separate:false};
+export const accountsOf = (state: Connections, profile: string, runtime: Runtime): Account[] =>
+    profileOf(state,profile).accounts.map(id => state.accounts.find(a => a.id === id)).filter(a => a !== undefined).filter(a => a.runtime === runtime);
+
+function editable(state: Connections, name: string) {
+    let profile = state.profiles.find(p => p.name === name);
+    if (!profile) state.profiles.push(profile = {name,accounts:[],separate:false});
+    return profile;
+}
+
+/** Changes connections only. Logins, settings and running sessions stay as they are. */
+export function applyChange(state: Connections, change: Change, login?: {id: string; identity: string}) {
+    if (change.kind === "connect") {
+        if (!login) throw new Error("A connection needs a login.");
+        let account = state.accounts.find(a => a.runtime === change.runtime && a.identity === login.identity);
+        if (!account) state.accounts.push(account = {id:login.id,runtime:change.runtime,alias:change.alias,identity:login.identity,sources:[]});
+        // A place holds one login at a time. It no longer belongs to the account that was there before.
+        for (const other of state.accounts) if (other.runtime === change.runtime) other.sources = other.sources.filter(s => s !== change.source);
+        account.sources.push(change.source);
+        const profile = editable(state,change.profile);
+        if (!profile.accounts.includes(account.id)) profile.accounts.push(account.id);
+    } else if (change.kind === "disconnect") {
+        const profile = editable(state,change.profile);
+        profile.accounts = profile.accounts.filter(id => id !== change.account);
+        state.accounts = state.accounts.filter(a => state.profiles.some(p => p.accounts.includes(a.id)));
+    } else if (change.kind === "order") editable(state,change.profile).accounts = [...change.accounts];
+    else if (change.kind === "rename") { for (const account of state.accounts) if (account.id === change.account) account.alias = change.alias; }
+    else if (change.kind === "separate") editable(state,change.profile).separate = change.separate;
+    else editable(state,change.profile).separate = true;
+}
