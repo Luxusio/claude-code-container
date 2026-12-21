@@ -4,6 +4,7 @@ import type { Host, HostEvents } from "./host.js";
 export interface Copies {
     /** Stores a private copy named by its content. */
     save(extension: string, files: SourceFile[]): Promise<string>;
+    /** Without a revision: all copies and the data of the extension. */
     remove(extension: string, revision?: string): Promise<void>;
 }
 export interface Registration { kind: string; id: string; value: unknown }

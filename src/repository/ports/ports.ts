@@ -10,27 +10,45 @@ export interface Status {
     /** Changes other than files that are merely absent. */
     edits: number;
 }
-export interface Leftovers { unpushed: number; commits: {sha: string; subject: string}[]; ignored: string[]; submodules: boolean; submoduleWork: string[] }
-/** Real Git state. Nothing here repairs links, prunes registrations or touches the folder of a user. */
+export interface Leftovers {
+    unpushed: number;
+    commits: {sha: string; subject: string}[];
+    ignored: string[];
+    submodules: boolean;
+    submoduleWork: string[];
+    /** Edited files that Git was told to skip. */
+    hidden: number;
+    /** Repositories in ignored directories that hold work of their own. */
+    nested: string[];
+}
+/** Real Git state. Nothing here repairs links, prunes registrations, touches the folder of a user or runs a program that a repository names. */
 export interface Git {
     link(path: string): GitLink;
+    /** The working tree that this folder without a Git marker lies in. */
+    enclosing(path: string): string | undefined;
     status(path: string): Promise<Status>;
     /** Submodules without files, as Git leaves them in a new worktree. */
     emptySubmodules(path: string): Promise<number>;
     operation(directory: string): string | undefined;
     locked(directory: string): boolean;
-    /** What would be lost with this folder. `branch` is the copy's own branch and does not count as another place. */
+    /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
     leftovers(path: string, branch?: string): Promise<Leftovers>;
+    /** Files that are not part of `start`. Also answers for a checkout that broke off. */
+    strangers(path: string, start: string): Promise<string[]>;
     contains(path: string, commit: string): Promise<boolean>;
     /** Clones into a new folder. Answers `false` for the branch if the remote has no commits. */
     clone(url: string, directory: string): Promise<{defaultBranch?: string}>;
     origin(common: string): Promise<{url?: string; defaultBranch?: string}>;
-    refresh(common: string): Promise<void>;
+    /** Fetches from this address, whatever the settings of the repository say now. */
+    refresh(common: string, url: string): Promise<{defaultBranch?: string}>;
     /** Every ref or commit that a name can stand for. */
     candidates(common: string, name: string): Promise<Base[]>;
+    /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */
+    followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
     worktrees(common: string): Promise<{path: string; branch?: string}[]>;
-    createBranch(common: string, name: string, start: string, upstream?: string): Promise<void>;
+    createBranch(common: string, name: string, start: string): Promise<void>;
+    follow(common: string, name: string, upstream: string): Promise<void>;
     /** Only if the branch still points at `at`. */
     deleteBranch(common: string, name: string, at: string): Promise<boolean>;
     addWorktree(common: string, path: string, branch: string): Promise<void>;
@@ -43,6 +61,8 @@ export interface Places {
     exists(path: string): boolean;
     canonical(path: string): string;
     identity(path: string): FolderIdentity | undefined;
+    /** Whether `path` lies below `folder`. Not true for the folder itself. */
+    below(folder: string, path: string): boolean;
     /** Folder for a new worktree, beside its source. */
     beside(common: string, branch: string): string;
     branchName(name: string): string;

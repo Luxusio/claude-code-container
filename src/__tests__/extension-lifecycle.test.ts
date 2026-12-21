@@ -65,14 +65,22 @@ it("the sample adds a screen, settings, a step and a session event, and disablin
     expect(await query("summary")).toMatchObject({status:409,code:"extension-stopped"});
     await s.call("extensionEnable",{extension:"example.session-notes",enabled:true});
     expect(s.service.list("steps")).toHaveLength(1);
-    expect((await query("summary")).value).toMatchObject({prefix:"메모",ended:[]});
+    expect((await query("summary")).value).toMatchObject({prefix:"메모",count:1,ended:[{session:"one"}]});
 
     await s.call("extensionEnable",{extension:"example.session-notes",enabled:false});
     edit(join(folder,"main.mjs"),t => t.replace('+ ": "','+ " - "'));
     expect(await s.call("extensionReload",{extension:"example.session-notes"})).toMatchObject({status:409,code:"disabled"});
     await s.call("extensionEnable",{extension:"example.session-notes",enabled:true});
     await until(async () => (await s.service.get("steps","example.session-notes/sentence")!.preview!({text:"x"},context()) as {text: string}).text === "메모 - x","change made while off");
+    // Kept by the sample outside its process: an earlier version hears the end, the new one shows it.
+    s.events.publish({type:"session.started",project:project.id,session:"two"});
+    edit(join(folder,"ccc-extension.json"),t => t.replace("1.0.0","1.1.0"));
+    await until(async () => ((await query("summary")).value as {version: string}).version === "1.1.0","new version");
+    s.events.publish({type:"session.ended",project:project.id,session:"two"});
+    await until(async () => ((await query("summary")).value as {count: number}).count === 2,"end of a session of the earlier version");
+    expect(readdirSync(join(home,".ccc/server/extensions/data"))).toEqual(["example.session-notes"]);
     await s.call("extensionRemove",{extension:"example.session-notes"});
+    expect(readdirSync(join(home,".ccc/server/extensions/data"))).toEqual([]);
     expect(await s.list()).toEqual([]);
     expect(readFileSync(secrets,"utf8")).not.toContain("very-secret-value");
     expect(existsSync(join(home,".ccc/server/extensions/copies/example.session-notes"))).toBe(false);

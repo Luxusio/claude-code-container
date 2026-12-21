@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AutomationStep, AutomationTrigger } from "@ccc/extension-sdk";
-import { github, jira } from "../../scripts/real-tests/integration-standins.mjs";
+import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { createIntegrationFeature } from "../integration/presentation/feature.js";
 import { localRegistry } from "../integration/presentation/contributions.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -67,7 +68,7 @@ async function tracker(issues: object[]) {
 }
 async function connected(w: ReturnType<typeof world>, url: string, map: object | undefined = mapping()) {
     const {id} = await w.call("ConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:url});
-    await w.call("TokenSet",{id,token});
+    await w.call("TokenSet",{id,token,baseUrl:url});
     if (map) await w.call("MappingSave",{mapping:map,revision:0});
     return id as string;
 }
@@ -237,7 +238,7 @@ it("waits for the account and reports a failed start without repeating it", asyn
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"waiting",reason:"account"});
     room = {available:true};
     w.start.mockRejectedValueOnce(Object.assign(new Error("Start this project's container first."),{code:"environment-not-ready"}));
-    expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"failed",text:expect.stringContaining("container")});
+    expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"failed",text:expect.stringContaining("컨테이너")});
     await new Promise(next => setTimeout(next,150));
     expect(w.start).toHaveBeenCalledTimes(1);
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"started"});
@@ -252,9 +253,9 @@ it("links and creates a merge request for the branch of the connected folder", a
     const {id} = await w.call("IssueStart",{connection,key:"AB-1"});
     expect((await w.call("MergeRequests",{id})).repositories).toMatchObject([{checkout,note:expect.stringContaining("연결이 없습니다")}]);
     const c = await w.call("ConnectionSave",{kind:"github",name:"Hub",baseUrl:hub.url});
-    await w.call("TokenSet",{id:c.id,token});
+    await w.call("TokenSet",{id:c.id,token,baseUrl:hub.url});
     expect((await w.call("MergeRequests",{id})).repositories).toMatchObject([{repository:"team/app",source:"feature/AB-1",target:"develop",requests:[]}]);
-    const input = {id,checkout,source:"feature/AB-1",target:"develop",title:"AB-1 <b>",body:"",requestId:randomUUID()};
+    const input = {id,checkout,connection:c.id,repository:"team/app",source:"feature/AB-1",target:"develop",title:"AB-1 <b>",body:"",requestId:randomUUID()};
     hub.faults.push({match:"POST",lose:true});
     const made = await w.call("MergeCreate",input);
     expect(await w.call("MergeCreate",input)).toEqual(made);
@@ -262,4 +263,104 @@ it("links and creates a merge request for the branch of the connected folder", a
     expect(hub.merges).toHaveLength(1);
     expect((await w.call("MergeRequests",{id})).repositories[0].requests).toEqual([made]);
     await expect(w.call("MergeCreate",{...input,source:"other",requestId:randomUUID()})).rejects.toMatchObject({code:"changed"});
+});
+it("never sends a token to another address than the one it was entered for", async () => {
+    const w = world(), old = await gitlab("OLD"), next = await gitlab("NEW");
+    cleanup.push(old.close,next.close);
+    const seen: string[] = [];
+    old.server.prependListener("request",(req: IncomingMessage) => { seen.push(req.headers["private-token"] as string); });
+    old.issues.push(...[1,2,3,4,5,6].map(iid => ({iid,title:"t",state:"opened",references:{full:"a/b#" + iid}})));
+    const {id} = await w.call("ConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:old.url});
+    await w.call("TokenSet",{id,token:"OLD",baseUrl:old.url});
+    old.faults.push({match:"/issues",delay:100});
+    const search = w.call("Issues",{connection:id,query:""}).catch(e => e);
+    await until(() => seen.length === 1);
+    await w.call("ConnectionSave",{id,kind:"gitlab",name:"Lab",baseUrl:next.url});
+    // A second page of the browser still shows the old address.
+    await expect(w.call("TokenSet",{id,token:"OLD-2",baseUrl:old.url})).rejects.toMatchObject({code:"changed"});
+    await w.call("TokenSet",{id,token:"NEW",baseUrl:next.url + "/"});
+    expect(await search).toMatchObject({code:"changed"});
+    await new Promise(done => setTimeout(done,150));
+    expect(seen).toEqual(["OLD"]);
+    expect(await w.call("ConnectionTest",{id})).toEqual({account:"Me"});
+    // A refused change keeps the working token.
+    await w.call("ConnectionSave",{kind:"gitlab",name:"Other",baseUrl:old.url});
+    await expect(w.call("ConnectionSave",{id,kind:"gitlab",name:"Other",baseUrl:old.url})).rejects.toMatchObject({code:"invalid"});
+    expect(await w.call("ConnectionTest",{id})).toEqual({account:"Me"});
+});
+it("uses a new token at once, although the watch would pause for long after its failures", async () => {
+    const w = world(), s = await tracker([tmf(1)]);
+    const connection = await connected(w,s.url);
+    await w.call("TokenSet",{id:connection,token:"expired",baseUrl:s.url});
+    // About two minutes in this test.
+    await w.call("WatchSave",{connection,query:"x",everySeconds:60000,enabled:true,autoStart:false});
+    const status = async () => (await w.call("State")).watches[0].status;
+    await until(async () => (await status())?.error);
+    await w.call("TokenSet",{id:connection,token,baseUrl:s.url});
+    expect(await until(async () => { const now = await status(); return now?.count === 1 && now; })).not.toHaveProperty("error");
+});
+it("closes the notice of an issue that leaves the queue, and raises one for all that wait for the same thing", async () => {
+    const open = new Map<string,string>(), raised: string[] = [];
+    const w = world({inbox:{raise:n => { open.set(n.key,n.text!); raised.push(n.key); return "1"; },close:key => { open.delete(key); },onAnswer() {}}});
+    await w.feature.start!();
+    const s = await tracker([{key:"AB-1",versions:["Unknown"]}]), connection = await connected(w,s.url);
+    const {id} = await w.call("WatchSave",{connection,query:"x",everySeconds:30,enabled:true,autoStart:true});
+    await until(() => open.size === 1);
+    const polls = () => s.requests.filter((r: any) => r.path.endsWith("/search")).length, from = polls();
+    await until(() => polls() > from + 5);
+    expect(raised).toHaveLength(1);
+    const events = w.events.since(0).sequence;
+    s.issues = [];
+    await until(() => open.size === 0);
+    expect(w.events.since(events).events.map(e => e.type)).toContain("integration.changed");
+    w.start.mockRejectedValue(Object.assign(new Error("Start this project's container first."),{code:"environment-not-ready"}));
+    s.issues = [1,2,3,4,5].map(n => tmf(n));
+    await until(async () => (await w.call("State")).records.filter((r: any) => r.reason === "environment").length === 5);
+    expect([...open]).toEqual([["integration:environment:" + project,expect.stringContaining("컨테이너")]]);
+    await w.call("WatchRemove",{id});
+    expect((await w.call("State")).records).toEqual([]);
+    expect(open.size).toBe(0);
+});
+it("publishes its address without waiting for a silent service", async () => {
+    const w = world(), s = await tracker([1,2,3,4].map(n => tmf(n))), connection = await connected(w,s.url);
+    await w.call("LimitSave",{limit:1});
+    for (const n of [1,2,3,4]) await w.call("IssueStart",{connection,key:"AB-" + n});
+    w.feature.stop!();
+    w.list[0].state = "exited";
+    s.faults.push(...[2,3,4].map(n => ({match:"AB-" + n,delay:2000})));
+    const from = Date.now(), next = w.create();
+    await next.feature.start!();
+    expect(Date.now() - from).toBeLessThan(400);
+});
+it("reads other fields for a connection that names them differently", async () => {
+    const w = world(), s = await tracker([tmf(1)]), hub = await github(token);
+    cleanup.push(hub.close);
+    hub.issues.push({number:1,title:"t",repository:"team/app",milestone:{title:"TMF 9"},labels:[{name:"정기"}]});
+    const connection = await connected(w,s.url);
+    const {id} = await w.call("ConnectionSave",{kind:"github",name:"Hub",baseUrl:hub.url});
+    await w.call("TokenSet",{id,token,baseUrl:hub.url});
+    const decided = async (c: string) => (await w.call("Issues",{connection:c,query:"x"})).issues[0].decision;
+    expect(await decided(id)).toMatchObject({state:"waiting",about:"solution"});
+    await w.call("MappingSave",{mapping:{...mapping(),fields:[{connection:id,solutionField:"milestone",cycleField:"labels"}]},revision:1});
+    expect(await decided(id)).toMatchObject({state:"ready",plan:{repositories:[{base:"develop"}]}});
+    expect(await decided(connection)).toMatchObject({state:"ready"});
+    expect(await w.call("IssueStart",{connection:id,key:"team/app#1"})).toMatchObject({state:"started"});
+});
+it("offers one repository search per connection and says why one is not possible", async () => {
+    const w = world(), lab = await gitlab(token), hub = await gitlab(token);
+    cleanup.push(lab.close,hub.close);
+    const all = () => w.registry.list("repositoryProviders").filter(p => p.id.startsWith("gitlab")), signal = new AbortController().signal;
+    expect(all().map(p => p.id)).toEqual(["gitlab"]);
+    await expect(all()[0].search({},"",signal)).rejects.toMatchObject({name:"ServerError",code:"not-configured",message:expect.stringContaining("먼저 연결")});
+    const ids = [];
+    for (const [name,url] of [["하나",lab.url],["둘",hub.url]]) {
+        const {id} = await w.call("ConnectionSave",{kind:"gitlab",name,baseUrl:url});
+        await w.call("TokenSet",{id,token,baseUrl:url});
+        ids.push(id);
+    }
+    expect(all().map(p => p.title)).toEqual(["GitLab (하나)","GitLab (둘)"]);
+    expect((await Promise.all(all().map(p => p.search({},"",signal)))).map(r => r[0].cloneUrl)).toEqual([lab.url,hub.url].map(url => url + "/group/sub/app.git"));
+    await w.call("ConnectionRemove",{id:ids[0]});
+    expect(all().map(p => p.id)).toEqual(["gitlab"]);
+    expect(await all()[0].search({},"",signal)).toHaveLength(1);
 });

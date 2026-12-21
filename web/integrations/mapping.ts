@@ -1,5 +1,5 @@
 import { button, field, h, input, select } from "./dom";
-import type { Decision, Found, Mapping, Place, Project, Repositories, RepositoryRule, Runtime, Solution, State } from "./model";
+import { fieldsOf, type Decision, Found, Mapping, Place, Project, Repositories, RepositoryRule, Runtime, Solution, State } from "./model";
 import type { Host, View } from "./panel";
 
 const runtimes: [Runtime,string][] = [["claude","Claude"],["codex","Codex"],["antigravity","Antigravity"],["shell","셸"]];
@@ -30,7 +30,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         const set = <K extends "runtime" | "profile" | "environment" | "prompt">(key: K, value: Mapping[K] | "") => { if (value === "" && inherit) delete target[key]; else target[key] = value as Mapping[K]; };
         return h("div",{className:"grid"},
             field("CLI",select<Runtime>(target.runtime ?? "",[...none,...runtimes],v => set("runtime",v))),
-            field("실행 위치",select<Place>(target.environment ?? "",[...none,...places],v => set("environment",v))),
+            field("실행 위치",select<Place>(target.environment ?? "",[...none,...places],v => set("environment",v)),"이 컴퓨터에서 실행하면 CCC가 격리하지 않습니다. CLI가 내 파일과 로그인을 그대로 사용합니다."),
             field("프로필",input(target.profile ?? "",v => set("profile",v.trim()),{placeholder:inherit ? "기본값 사용" : "default"}),"이 컴퓨터에서 실행하면 default만 사용합니다."),
             field("시작 명령 (선택)",input(target.prompt ?? "",v => set("prompt",v),{placeholder:inherit ? "기본값 사용" : "예: /talos:develop {{issue.key}}"}),"{{issue.key}}와 {{issue.url}}을 쓸 수 있습니다. Claude와 Codex에 첫 입력으로 전달합니다."));
     }
@@ -39,9 +39,9 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         const remove = (list: unknown[], item: unknown) => { list.splice(list.indexOf(item),1); draw(); };
         return h("div",{className:"card"},h("div",{className:"grid"},
             field("저장소",select(rule.repository,[["","선택"],...(known?.repositories ?? []).map((r): [string,string] => [r.id,r.name])],v => { rule.repository = v; })),
-            field("작업 폴더",select(rule.mode,[["fork","이슈마다 따로 만들기"],["shared","연결된 폴더 그대로 사용"]],v => { rule.mode = v as RepositoryRule["mode"]; }),
+            field("작업 폴더",select(rule.mode,[["fork","이슈마다 따로 만들기"],["shared","연결된 폴더 그대로 사용"]],v => { rule.mode = v as RepositoryRule["mode"]; draw(); }),
                 known && !known.fork ? "이 CCC에서는 폴더를 따로 만들 수 없어 연결된 폴더를 그대로 사용합니다." : undefined)),
-        h("small",{},(draft!.cycleField || "주기") + " 값별 기준 브랜치. 값을 비우면 나머지 모든 값에 적용합니다."),
+        h("small",{},(draft!.cycleField || "주기") + " 값별 기준 브랜치. 값을 비우면 나머지 모든 값에 적용합니다." + (rule.mode === "shared" ? " 연결된 폴더의 브랜치는 바꾸지 않고 병합 대상으로만 씁니다." : "")),
         ...rule.bases.map(base => h("div",{className:"base"},
             input(base.cycle ?? "",v => { if (v.trim()) base.cycle = v; else delete base.cycle; },{placeholder:"값 (예: 정기)",ariaLabel:"주기 값"}),
             input(base.branch,v => { base.branch = v.trim(); },{placeholder:"브랜치 (예: develop)",ariaLabel:"기준 브랜치"}),
@@ -62,7 +62,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     }
     /** Says what is unfinished in the user's words, before the server refuses it. */
     function unfinished(m: Mapping) {
-        if (!m.solutionField.trim() || !m.cycleField.trim() || !m.profile) return "필드 이름과 기본 프로필을 입력하세요.";
+        if ([m,...m.fields ?? []].some(f => !f.solutionField.trim() || !f.cycleField.trim()) || !m.profile) return "필드 이름과 기본 프로필을 입력하세요.";
         for (const s of m.solutions) {
             if (!s.name.trim() || !s.match.length || !s.project) return "솔루션마다 이름, 값, 프로젝트를 정하세요.";
             if (s.repositories.some(r => !r.repository || r.bases.some(b => !b.branch))) return s.name + "의 저장소와 기준 브랜치를 모두 정하세요.";
@@ -72,7 +72,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         if (decision.state === "waiting") return h("div",{className:"wide"},h("b",{className:"wait"},"대기 · "),decision.explanation.join(" / "));
         const {plan,prompt,explanation} = decision;
         return h("div",{className:"wide"},h("b",{className:"good"},(draft!.solutions.find(s => s.id === plan.solution)?.name ?? "") + " · " + (project(plan.project)?.name ?? "없어진 프로젝트")),
-            " · " + plan.repositories.map(r => repositoryName(plan.project,r.repository) + (r.base ? " ← " + r.base : "")).join(", ") + " · " + runtimes.find(([id]) => id === plan.runtime)![1]
+            " · " + plan.repositories.map(r => repositoryName(plan.project,r.repository) + (r.base ? (r.mode === "fork" ? " ← " : " (연결된 폴더) → ") + r.base : r.mode === "shared" ? " (연결된 폴더)" : "")).join(", ") + " · " + runtimes.find(([id]) => id === plan.runtime)![1]
             + " · " + places.find(([id]) => id === plan.environment)![1] + (prompt ? " · " + prompt : ""),h("p",{},explanation.join(" / ")));
     }
     async function preview(source: HTMLButtonElement, real: boolean) {
@@ -85,6 +85,20 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         const rows = [...answer.samples.map(s => ({title:s.solution.join(", ") + " · " + (s.cycle.join(", ") || "주기 없음"),decision:s.decision})),
             ...answer.issues.map(i => ({title:i.key + " " + i.title,decision:i.decision}))];
         result.replaceChildren(...rows.length ? rows.map(r => h("div",{className:"item"},h("div",{className:"title"},r.title),outcome(r.decision))) : [h("p",{},real ? "조건에 맞는 이슈가 없습니다." : "확인할 값을 입력하세요.")]);
+    }
+    /** Jira and Git services name their fields differently, so each connection may have its own. */
+    function connectionFields(m: Mapping) {
+        const all = state?.connections ?? [];
+        const own = all.flatMap(c => { const fields = m.fields?.find(f => f.connection === c.id); return fields ? [{c,fields}] : []; }), rest = all.filter(c => !own.some(o => o.c === c));
+        const remove = (connection: string) => { m.fields = m.fields!.filter(f => f.connection !== connection); if (!m.fields.length) delete m.fields; draw(); };
+        return [...own.map(({c,fields}) => h("div",{className:"base"},
+            input(fields.solutionField,v => { fields.solutionField = v; },{ariaLabel:c.name + " 솔루션 필드",title:c.name + "의 솔루션을 정하는 필드"}),
+            input(fields.cycleField,v => { fields.cycleField = v; },{ariaLabel:c.name + " 기준 브랜치 필드",title:c.name + "의 기준 브랜치를 정하는 필드"}),
+            button(c.name + "만의 필드 삭제",() => remove(c.id),"quiet"))),
+        ...(own.length || all.length > 1) && rest.length ? [h("div",{className:"row"},h("small",{},"필드 이름이 다른 연결:"),...rest.map(c => button(c.name + " 따로 정하기",() => {
+            (m.fields ??= []).push(c.kind === "github" || c.kind === "gitlab" ? {connection:c.id,solutionField:"milestone",cycleField:"labels"} : {connection:c.id,...fieldsOf(m,c.id)});
+            draw();
+        })))] : []];
     }
     function drawSamples() {
         sampleList.replaceChildren(...samples.map(s => h("div",{className:"base"},
@@ -114,6 +128,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         element.replaceChildren(h("p",{},"이슈의 값으로 프로젝트, 저장소, 기준 브랜치를 정합니다. 직접 시작과 자동 시작이 같은 매핑을 씁니다. 하나로 정할 수 없으면 시작하지 않고 기다립니다."),
             h("div",{className:"grid"},field("솔루션을 정하는 필드",input(m.solutionField,v => { m.solutionField = v; }),"Jira 수정 버전은 fixVersions, GitHub와 GitLab은 milestone, labels, repository"),
                 field("기준 브랜치를 정하는 필드",input(m.cycleField,v => { m.cycleField = v; }),"Jira 화면에 보이는 필드 이름")),
+            ...connectionFields(m),
             h("h3",{},"기본 실행 방법"),choices(m,false),
             h("h3",{},"솔루션"),...m.solutions.map(solutionCard),
             h("div",{className:"row"},button("솔루션 추가",() => { m.solutions.push({id:crypto.randomUUID(),name:"",match:[],project:"",repositories:[]}); draw(); }),saveButton,
@@ -125,7 +140,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     return {
         element,dirty,
         update(next) {
-            const names = JSON.stringify(host.projects().map(p => [p.id,p.name])), watched = !!state?.watches.length !== !!next.watches.length;
+            const names = JSON.stringify([host.projects().map(p => [p.id,p.name]),next.connections.map(c => [c.id,c.name])]), watched = !!state?.watches.length !== !!next.watches.length;
             const first = !draft, keep = dirty();
             state = next;
             if (names !== projectNames) connected.clear();

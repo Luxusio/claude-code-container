@@ -101,3 +101,33 @@ it.each(["github","gitlab"] as const)("creates one merge request on %s, also aft
     if (kind === "github") await expect(ensureMergeRequest(forge,{...request,source:"not-pushed"},wait)).rejects.toMatchObject({code:"exists",message:expect.stringContaining("head is invalid")});
     await expect(ensureMergeRequest(forge,{...request,source:"main"},wait)).rejects.toMatchObject({code:"invalid"});
 });
+it("stops reading when a service announces pages without end", async () => {
+    const lab = await gitlab(token), counted = (s: {requests: unknown[]}) => s.requests.length;
+    open.push(lab);
+    lab.endless = true;
+    expect(await connect("gitlab",lab.url).search("",[],200)).toEqual({issues:[],complete:false});
+    expect(counted(lab)).toBe(1);
+    lab.fresh = true;
+    expect((await connect("gitlab",lab.url).search("",[],200)).complete).toBe(false);
+    expect(counted(lab)).toBeLessThanOrEqual(21);
+    for (const cloud of [false,true]) {
+        const s = await jira(token,[{key:"AB-1"}],cloud);
+        open.push(s);
+        s.endless = true;
+        expect(await connect(cloud ? "jira-cloud" : "jira-server",s.url).search("x",[],200)).toMatchObject({issues:[{key:"AB-1"}],complete:false});
+        expect(counted(s)).toBe(2);
+    }
+    const slow = await gitlab(token);
+    open.push(slow);
+    slow.fresh = slow.endless = true;
+    slow.faults.push(...Array.from({length:20},() => ({match:"/issues",delay:60})));
+    const from = Date.now();
+    await expect(service({id:"1",kind:"gitlab",name:"느림",baseUrl:slow.url},() => token,{searchMs:200}).search("",[],200)).rejects.toMatchObject({code:"unreachable",message:expect.stringContaining("늦어")});
+    expect(Date.now() - from).toBeLessThan(1000);
+});
+it("reads issues of managed Enterprise users and leaves out only an entry it cannot read", async () => {
+    const hub = await github(token);
+    open.push(hub);
+    hub.issues.push({number:1,title:"a",repository:"team/app"},{number:2,title:"b",repository:"mona_acme/notes"},{number:3,title:"c",repository:"-odd/x y"});
+    expect((await connect("github",hub.url).search("x",[],200)).issues.map(i => i.key)).toEqual(["team/app#1","mona_acme/notes#2"]);
+});

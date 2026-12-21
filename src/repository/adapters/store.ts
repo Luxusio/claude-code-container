@@ -10,8 +10,8 @@ const text = z.string().min(1).max(8192);
 const identity = z.object({device:text,inode:text,born:text});
 export const nativeStore = () => jsonStore<Records>({file:"repositories/records.json",version:1,initial:() => ({repositories:[],copies:[],members:{}}),schema:z.object({
     repositories:z.array(z.object({id:z.uuid(),kind:z.enum(["folder","managed"]),name:text,common:text,key:text.optional(),url:text.optional(),defaultBranch:text.optional()})),
-    copies:z.array(z.object({id:z.uuid(),request:text,project:z.uuid(),repository:z.uuid(),path:text,branch:text,start:text,base:z.object({ref:text,sha:text}),newBranch:z.boolean(),
-        upstream:text.optional(),state:z.enum(["planned","ready","removing"]),checkout:z.uuid().optional(),last:text.optional(),identity:identity.optional(),at:z.number()})),
+    copies:z.array(z.object({id:z.uuid(),request:text,project:z.uuid(),repository:z.uuid(),path:text,branch:text,start:text,base:z.object({ref:text,sha:text}),newBranch:z.boolean(),shared:z.boolean().optional(),
+        upstream:text.optional(),state:z.enum(["planned","ready","removing"]),checkout:z.uuid().optional(),last:text.optional(),identity:identity.optional(),registration:identity.optional(),at:z.number()})),
     members:z.record(z.string(),z.object({repository:z.uuid(),head:text.optional()})),
 })});
 

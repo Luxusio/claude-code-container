@@ -13,9 +13,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild-wasm";
 import { gitlab, jira } from "./integration-standins.mjs";
 
-const home = realpathSync(mkdtempSync("/tmp/ccc-i-")), bin = join(home,"bin"), app = join(home,"app");
+const home = realpathSync(mkdtempSync("/tmp/ccc-i-")), bin = join(home,"bin"), app = join(home,"app"), lib = join(home,"lib");
 const token = "tok-SECRET-" + randomUUID();
-const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"};
+const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",
+    GIT_AUTHOR_NAME:"T",GIT_AUTHOR_EMAIL:"t@example.invalid",GIT_COMMITTER_NAME:"T",GIT_COMMITTER_EMAIL:"t@example.invalid"};
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 async function until(check, what, timeout = 20000) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(50)) { const value = await check(); if (value) return value; }
@@ -23,7 +24,7 @@ async function until(check, what, timeout = 20000) {
 }
 let server, log = "";
 async function serve() {
-    const child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd:app,env,stdio:["ignore","pipe","pipe"]});
+    const from = Date.now(), child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd:app,env,stdio:["ignore","pipe","pipe"]});
     let text = "";
     for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; log += chunk; });
     const url = await until(() => { if (child.exitCode !== null) throw new Error("Server failed: " + text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },"server address");
@@ -31,7 +32,7 @@ async function serve() {
         const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
         return {status:response.status,value:await response.json()};
     };
-    server = {child,url,post,async api(action,params) {
+    server = {child,url,post,took:Date.now() - from,async api(action,params) {
         const {status,value} = await post(action,params);
         if (status !== 200) throw Object.assign(new Error(action + ": " + JSON.stringify(value)),{code:value.code});
         return value;
@@ -42,11 +43,17 @@ const issue = (n, more = {}) => ({key:"AB-" + n,title:"이슈 " + n,versions:["T
 const tracker = await jira(token,[]), lab = await gitlab(token);
 try {
     mkdirSync(bin); mkdirSync(app);
-    // Prints its last argument, then stays open like the real CLI.
-    writeFileSync(join(bin,"claude"),"#!/bin/sh\nfor last; do :; done\nprintf 'first input: [%s]\\n' \"$last\"\nexec /bin/cat\n",{mode:0o755});
-    const git = (...args) => execFileSync("git",args,{cwd:app,env});
-    git("init","-q","-b","work/ab-1");
-    git("remote","add","origin",lab.url + "/group/sub/app.git");
+    // Prints its folders and its last argument, then stays open like the real CLI.
+    writeFileSync(join(bin,"claude"),"#!/bin/sh\nfor last; do case \"$last\" in --add-dir=*) echo \"also [$last]\";; esac; done\necho \"in [$PWD]\"\nprintf 'first input: [%s]\\n' \"$last\"\nexec /bin/cat\n",{mode:0o755});
+    const git = (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8"}).trim();
+    for (const [folder,bases,now] of [[app,["develop","hotfix"],"work/ab-1"],[lib,["release/1"],"main"]]) {
+        mkdirSync(folder,{recursive:true});
+        git(folder,"init","-q","-b","main");
+        git(folder,"commit","-q","--allow-empty","-m","main");
+        for (const base of bases) { git(folder,"switch","-q","-c",base,"main"); git(folder,"commit","-q","--allow-empty","-m",base); }
+        git(folder,"switch","-q",...(now === "main" ? [now] : ["-c",now,"develop"]));
+    }
+    git(app,"remote","add","origin",lab.url + "/group/sub/app.git");
 
     await serve();
     const [project] = (await server.api("projectList")).projects, checkout = project.checkouts[0].id, client = randomUUID();
@@ -57,10 +64,13 @@ try {
     pass("projects and sessions work with no integration configured");
 
     const {id:connection} = await server.api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});
-    await server.api("integrationTokenSet",{id:connection,token});
+    await server.api("integrationTokenSet",{id:connection,token,baseUrl:tracker.url});
     assert.equal((await server.api("integrationConnectionTest",{id:connection})).account,"Me");
+    await server.api("checkoutConnect",{project:project.id,path:lib});
+    const known = Object.fromEntries((await server.api("integrationRepositories",{project:project.id})).repositories.map(r => [r.name,r.id]));
     const mapping = {solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
-        solutions:[{id:randomUUID(),name:"TMF",match:["TMF *"],project:project.id,repositories:[{repository:checkout,mode:"shared",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]}]}]};
+        solutions:[{id:randomUUID(),name:"TMF",match:["TMF *"],project:project.id,repositories:[{repository:known.app,mode:"shared",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]}]},
+        {id:randomUUID(),name:"BOTH",match:["BOTH"],project:project.id,repositories:[{repository:known.app,mode:"fork",bases:[{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}]},{repository:known.lib,mode:"fork",bases:[{branch:"release/1"}]}]}]};
     await server.api("integrationMappingSave",{mapping,revision:0});
     const records = async () => Object.fromEntries((await server.api("integrationState")).records.map(r => [r.key,r]));
     const claudes = async () => (await server.api("sessionList",{project:project.id})).sessions.filter(s => s.refs.runtime === "claude" && s.state !== "exited");
@@ -71,7 +81,7 @@ try {
     tracker.issues = [1,2,3,4,5].map(n => issue(n));
     await server.api("integrationWatchSave",{connection,query:"assignee = currentUser()",everySeconds:30,enabled:true,autoStart:true});
     const manual = await server.api("integrationIssueStart",{connection,key:"AB-1"});
-    const seen = await until(async () => { const r = await records(); return r["AB-5"] && r["AB-3"]?.state === "started" && r; },"first round");
+    const seen = await until(async () => { const r = await records(); return r["AB-5"] && [1,2,3].every(n => r["AB-" + n]?.state === "started") && r; },"first round");
     assert.deepEqual([1,2,3,4,5].map(n => seen["AB-" + n].state),["started","started","started","waiting","waiting"]);
     assert.equal(seen["AB-4"].reason,"limit");
     assert.equal(seen["AB-1"].session,manual.session);
@@ -100,15 +110,18 @@ try {
     }
     pass("issues without a clear mapping wait");
 
-    // The server dies at different moments of a start.
+    // The server dies, or is stopped by the user, at different moments of a start with new working copies.
     await server.api("integrationLimitSave",{limit:50});
-    for (const [n,pause] of [[11,0],[12,10],[13,25],[14,60]]) {
-        tracker.issues.push(issue(n));
+    for (const [n,pause,signal] of [[11,0,"SIGKILL"],[12,10,"SIGKILL"],[13,60,"SIGKILL"],[14,300,"SIGKILL"],...[0,30,100,200,300,450,600,800].map((pause,i) => [51 + i,pause,"SIGTERM"])]) {
+        tracker.issues.push(issue(n,{versions:["BOTH"]}));
         const lost = server.post("integrationIssueStart",{connection,key:"AB-" + n}).catch(() => undefined);
         await delay(pause);
-        await server.end("SIGKILL");
+        await server.end(signal);
         await lost;
+        const left = JSON.parse(readFileSync(join(home,".ccc/server/integration/issues.json"),"utf8")).content.find(r => r.key === "AB-" + n);
+        assert(!left || ["starting","started"].includes(left.state),signal + " after " + pause + " ms left " + JSON.stringify(left));
         await serve();
+        await until(async () => (await records())["AB-" + n]?.state !== "starting","recovery of AB-" + n);
         const {session} = await server.api("integrationIssueStart",{connection,key:"AB-" + n});
         const r = (await records())["AB-" + n];
         assert.deepEqual([r.state,r.session],["started",session]);
@@ -116,11 +129,48 @@ try {
         assert(open.every(s => known.has(s.id)),"no session without its issue");
         await close(session);
     }
-    pass("a start that the server's death interrupted continues without a second session");
+    pass("a start that the server's death or a normal stop interrupted continues without a second session");
+
+    tracker.issues.push(issue(31,{versions:["BOTH"]}));
+    const both = await server.api("integrationIssueStart",{connection,key:"AB-31"});
+    const copies = async () => (await server.api("repositoryList",{project:project.id})).folders.filter(f => both.checkouts.some(c => c.checkout === f.checkout));
+    assert.deepEqual((await copies()).map(f => [f.path.slice(home.length),f.branch,f.sessions]).sort(),[["/app--feature-AB-31","feature/AB-31",1],["/lib--feature-AB-31","feature/AB-31",1]]);
+    assert.deepEqual([git(join(home,"app--feature-AB-31"),"log","-1","--format=%s"),git(join(home,"lib--feature-AB-31"),"log","-1","--format=%s")],["develop","release/1"]);
+    const shown = (await until(async () => { const {data} = await server.api("sessionRead",{project:project.id,id:both.session,client,after:0,wait:200}); return data.includes("first input") && data; },"Claude in two folders")).replace(/\r?\n/g,"");
+    assert(shown.includes("in [" + join(home,"app--feature-AB-31") + "]") && shown.includes("--add-dir=" + join(home,"lib--feature-AB-31") + "]"),shown);
+    await close(both.session);
+    await until(async () => (await records())["AB-31"].main === "ended","end of AB-31");
+    for (const f of await copies()) await server.api("repositoryClean",{project:project.id,copy:f.copy,head:f.head,requestId:randomUUID()});
+    const again = await server.api("integrationIssueStart",{connection,key:"AB-31"});
+    assert.equal(again.state,"started",again.text);
+    await close(again.session);
+    tracker.issues.find(i => i.key === "AB-31").cycle = "비정기";
+    await until(async () => (await records())["AB-31"].main === "ended","second end of AB-31");
+    const asked = await server.api("integrationIssueStart",{connection,key:"AB-31"});
+    assert.deepEqual([asked.state,asked.reason],["waiting","copy"]);
+    await server.api("integrationIssueCancel",{id:asked.id});
+    pass("one session works in both repositories, starts again after its copies were removed, and asks when the base changed");
+
+    // Jira accepts connections but never answers. The page must not wait for it.
+    await server.api("integrationLimitSave",{limit:1});
+    for (const n of [41,42,43,44]) { tracker.issues.push(issue(n)); await server.api("integrationIssueStart",{connection,key:"AB-" + n}); }
+    const queued = Object.values(await records()).filter(r => r.main === "running");
+    for (const r of queued) await close(r.session);
+    await server.end("SIGTERM");
+    tracker.faults.push(...Array.from({length:50},() => ({match:"/rest/",delay:20000})));
+    await serve();
+    assert(server.took < 10000,"address after " + server.took + " ms");
+    await server.end("SIGTERM");
+    tracker.faults.length = 0;
+    await serve();
+    await server.api("integrationLimitSave",{limit:50});
+    await until(async () => { const r = await records(); return [41,42,43,44].every(n => r["AB-" + n].state === "started"); },"queue after the silence");
+    for (const n of [41,42,43,44]) await close((await records())["AB-" + n].session);
+    pass("a silent issue service does not delay the page, and its queue continues later (" + server.took + " ms)");
 
     const hub = await server.api("integrationConnectionSave",{kind:"gitlab",name:"GitLab",baseUrl:lab.url});
-    await server.api("integrationTokenSet",{id:hub.id,token});
-    const id = next["AB-1"].id, merge = {id,checkout,source:"work/ab-1",target:"develop",title:"AB-1 <img onerror=1>",body:"",requestId:randomUUID()};
+    await server.api("integrationTokenSet",{id:hub.id,token,baseUrl:lab.url});
+    const id = next["AB-1"].id, merge = {id,checkout,connection:hub.id,repository:"group/sub/app",source:"work/ab-1",target:"develop",title:"AB-1 <img onerror=1>",body:"",requestId:randomUUID()};
     // GitLab creates it, but the server dies before the answer.
     const calls = () => lab.requests.filter(r => r.method === "POST").length;
     lab.faults.push({match:"POST",lose:true});
@@ -139,10 +189,15 @@ try {
     assert(!log.includes(token) && !JSON.stringify(await server.api("integrationState")).includes(token));
     pass("the token is only in its private file");
 
-    if (process.env.PW) await page({connection,project,checkout,mapping});
+    if (process.env.PW) {
+        // The clone of the user is behind its remote.
+        git(app,"update-ref","refs/remotes/origin/develop",git(app,"commit-tree","-p","develop","-m","newer","develop^{tree}"));
+        await page({connection});
+        assert.equal(git(join(home,"app--feature-AB-23"),"log","-1","--format=%s"),"newer");
+    }
 } finally {
     if (server && server.child.exitCode === null) server.child.kill("SIGKILL");
-    const file = join(home,".ccc/run/pty/owner.json"), pid = existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined;
+    const file = join(home,".ccc/server/pty/owner.json"), pid = existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined;
     if (pid && alive(pid)) { process.kill(pid,"SIGTERM"); await until(() => !alive(pid),"owner exit").catch(() => process.kill(pid,"SIGKILL")); }
     tracker.close(); lab.close();
     rmSync(home,{recursive:true,force:true});
@@ -192,9 +247,10 @@ async function page({connection}) {
         p.on("console",m => { if (m.type() === "error" && !/409|502/.test(m.text())) errors.push(m.text()); });
         const shot = name => process.env.SHOTS ? p.screenshot({path:join(process.env.SHOTS,"integration-" + name + ".png")}) : undefined;
         const item = text => p.locator("section:not([hidden]) .item").filter({hasText:text}).first();
-        tracker.issues.push(issue(21,{title:"<img src=x onerror=window.hacked=1><b>굵게</b>"}),issue(22,{versions:["QMS 2"],title:"QMS 이슈"}));
+        tracker.issues.push(issue(21,{title:"<img src=x onerror=window.hacked=1><b>굵게</b>"}),issue(22,{versions:["QMS 2"],title:"QMS 이슈"}),issue(23,{versions:["BOTH"]}));
         await p.goto("http://127.0.0.1:" + shell.address().port);
-        await item("AB-21").waitFor();
+        // Before the first search a queued issue shows only its key.
+        await item("AB-21").getByText("굵게").waitFor();
         assert.equal(await item("AB-21").locator("img,b").count(),0);
         assert.equal(await p.evaluate(() => window.hacked),undefined);
         await shot("issues");
@@ -223,6 +279,20 @@ async function page({connection}) {
         await p.getByRole("tab",{name:"이슈",exact:true}).click();
         await item("AB-22").getByRole("button",{name:/세션 열기|시작/}).first().click();
         await until(() => p.evaluate(() => window.log.selected.length),"selected session");
+        const select = async () => { const before = await p.evaluate(() => window.log.selected.length); return () => until(() => p.evaluate(n => window.log.selected.length > n,before),"selected session"); };
+        await item("AB-23").getByRole("button",{name:/시작|다시 확인/}).or(item("AB-23").getByRole("button",{name:"origin/develop 사용"})).first().click();
+        await item("AB-23").getByText(/develop.*서로 다른 커밋/).waitFor();
+        await shot("base");
+        await item("AB-23").getByRole("button",{name:"origin/develop 사용"}).click();
+        await item("AB-23").getByText("app--feature-AB-23 · feature/AB-23 → develop").waitFor();
+        await item("AB-23").getByText("lib--feature-AB-23 · feature/AB-23 → release/1").waitFor();
+        await item("AB-31").getByRole("button",{name:"시작",exact:true}).click();
+        await item("AB-31").getByText(/develop에서 시작했고 지금 매핑은 hotfix/).waitFor();
+        await shot("copy");
+        const opened = await select();
+        await item("AB-31").getByRole("button",{name:"새 사본 만들기"}).click();
+        await opened();
+        await item("AB-31").getByText("app--feature-AB-31-2 · feature/AB-31-2 → hotfix").waitFor();
         await item("AB-1 ").getByRole("button",{name:"병합 요청"}).click();
         await p.getByRole("link",{name:"MR !1"}).waitFor();
         assert((await p.getByRole("link",{name:"MR !1"}).getAttribute("href")).startsWith(lab.url + "/group/sub/app/-/merge_requests/1"));
@@ -245,6 +315,10 @@ async function page({connection}) {
             const [inner,outer] = await p.evaluate(() => { const e = document.querySelector(".ccc-integrations"); return [e.scrollWidth,e.clientWidth]; });
             assert(inner <= outer,tab + " fits a narrow panel: " + inner + " > " + outer);
         }
+        await p.getByRole("tab",{name:"솔루션 매핑"}).click();
+        await p.getByRole("button",{name:"GitLab 따로 정하기"}).click();
+        assert.equal(await p.getByLabel("GitLab 솔루션 필드").inputValue(),"milestone");
+        await shot("fields");
         await p.getByRole("tab",{name:"이슈",exact:true}).click();
         await shot("narrow");
         const text = await p.evaluate(() => document.body.innerHTML);
