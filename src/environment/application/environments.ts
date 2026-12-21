@@ -69,11 +69,13 @@ export function createEnvironments(ports: EnvironmentPorts) {
     function run(action: Action, at: Place, requestId: string, consent?: Consent) {
         const meaning = JSON.stringify(["environment",action,at.container,at.project,consent?.container ?? null,[...consent?.accepted ?? []].sort()]);
         return ports.once(requestId,meaning,async () => {
+            let accepted: string[] = [];
             if (consent) {
                 const now = await review(at,false);
                 if (now.container.state === "unavailable") throw ports.refuse("engine-unavailable","Docker is not available. Start it, then try again.");
                 if (now.container.id !== consent.container || unseen(now.sessions,consent.accepted).length)
                     throw ports.refuse("changed","The container or its sessions changed. Check again what is affected.",now);
+                accepted = now.sessions.flatMap(s => s.claims);
             }
             const known = latest(at.container);
             if (known && active(known)) await settle(known.id);
@@ -81,7 +83,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
                 if (active(all.find(o => o.container === at.container))) throw ports.refuse("busy","Another operation of this container is still running.");
                 record(all,{id:requestId,container:at.container,project:at.project,checkout:at.checkout,profile:at.profile,root:at.root,action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
             });
-            ports.launch({id:requestId,action,root:at.root,profile:at.profile,container:at.container,...(at.left ? {left:true} : {}),...(consent ? {expected:consent.container} : {}),accepted:consent?.accepted ?? []});
+            ports.launch({id:requestId,action,root:at.root,profile:at.profile,container:at.container,...(at.left ? {left:true} : {}),...(consent ? {expected:consent.container} : {}),accepted});
             watch(requestId);
             return {operation:requestId};
         },async () => ports.operations.read().some(o => o.id === requestId) ? {result:{operation:requestId}} : "not-done");
