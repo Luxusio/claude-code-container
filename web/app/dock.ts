@@ -19,6 +19,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     /** A panel opened for a certain folder keeps it until the user moves to another project or session. */
     const own = new Map<string,Scope>();
     const parts = new Map<string,{root: HTMLElement; host: Host}>();
+    /** Closed by the user while the window is narrow, where the wide arrangement is only kept. */
+    const closed = new Set<string>();
     let active = false, narrow = false, changing = false, scope: Scope = {};
 
     function part(id: string) {
@@ -31,6 +33,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     async function close(id: string) {
         if (parts.get(id)?.host.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다.",action:"변경을 버리고 닫기",danger:true})) return;
+        if (narrow) closed.add(id);
         remove(id);
     }
     function remove(id: string) {
@@ -76,18 +79,20 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     // Activating attaches the panel again, which would take the focus from a terminal inside.
     function activate(panel: NonNullable<ReturnType<typeof dock.getPanel>>) { if (dock.activePanel !== panel) panel.api.setActive(); }
-    function open(id: string, at?: Scope) {
+    function open(id: string, at?: Scope, inactive = false) {
         if (!known.has(id)) return;
+        closed.delete(id);
         if (at) own.set(id,at); else own.delete(id);
         const existing = dock.getPanel(id);
         if (existing) { activate(existing); return settle(); }
         const target = position(id);
-        dock.addPanel({id,component:id,title:known.get(id)!.title,position:target,
+        dock.addPanel({id,component:id,title:known.get(id)!.title,position:target,inactive,
             initialWidth:target?.direction === "right" ? Math.min(460,Math.round(root.clientWidth * .4)) : undefined,
             initialHeight:target?.direction === "below" ? Math.round(root.clientHeight * .4) : undefined});
     }
     /** Closes the arrangement, not the panels: unsaved input stays until its panel is opened again. */
     function reset() {
+        if (narrow) for (const id of kept()) closed.add(id);
         dock.clear();
         open(sessionPanel.id);
     }
@@ -97,6 +102,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         focus(dock.activePanel?.id ?? "");
     }
     let desktop: ReturnType<typeof dock.toJSON> | undefined, shown = "";
+    const kept = () => Object.keys(desktop?.panels ?? {});
     const wide = () => (narrow && desktop ? desktop : dock.toJSON()) as unknown as DockState;
     reset();
     const arrangement = connectArrangement(app,{
@@ -106,7 +112,19 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         /** From the server: another window, the code editor or an imported file. Panels that disappear keep unsaved input. */
         apply(state) {
             const next = state as unknown as ReturnType<typeof dock.toJSON>;
-            if (narrow) { desktop = next; return; }
+            if (narrow) {
+                // The tab strip follows, except for what the user opened or closed in it.
+                const before = kept();
+                desktop = next;
+                shown = shape(fromDock(wide()));
+                changing = true;
+                try {
+                    for (const id of before) { const panel = kept().includes(id) ? undefined : dock.getPanel(id); if (panel && id !== sessionPanel.id) dock.removePanel(panel); }
+                    for (const id of kept()) if (!closed.has(id) && !dock.getPanel(id)) open(id,own.get(id),true);
+                } finally { changing = false; }
+                settle();
+                return;
+            }
             changing = true;
             try { load(next); } catch { dock.clear(); } finally { changing = false; }
             open(sessionPanel.id);
@@ -123,13 +141,13 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (narrow !== next) {
             // Keep the wide arrangement while the same panels share one tab strip.
             const ids = dock.panels.map(p => p.id), selected = dock.activePanel?.id;
-            if (next) desktop = dock.toJSON();
+            if (next) { desktop = dock.toJSON(); closed.clear(); }
             narrow = next;
             changing = true;
             try {
                 dock.clear();
                 if (!narrow && desktop) load(desktop);
-                for (const panel of [...dock.panels]) if (!ids.includes(panel.id)) dock.removePanel(panel);
+                for (const panel of [...dock.panels]) if (closed.has(panel.id)) dock.removePanel(panel);
                 open(sessionPanel.id);
                 for (const id of ids) if (!dock.getPanel(id)) open(id,own.get(id));
                 if (selected) open(selected,own.get(selected));
