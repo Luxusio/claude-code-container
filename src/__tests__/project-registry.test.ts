@@ -53,6 +53,16 @@ it("follows a moved folder and never mistakes a new one for it", () => {
     expect(() => projects.resolve(project.id)).toThrow(expect.objectContaining({code:"folder-missing"}));
 });
 
+it("recognises a folder on a volume that was mounted under another device number", () => {
+    const projects = nativeProjects();
+    const {project} = projects.open(folder("volume/app"));
+    const state = JSON.parse(readFileSync(file,"utf8"));
+    state.projects[0].checkouts[0].identity.device = "999999";
+    writeFileSync(file,JSON.stringify(state));
+    expect(projects.list()[0].checkouts[0].state).toBe("ready");
+    expect(projects.resolve(project.id).cwd).toBe(join(home,"volume/app"));
+});
+
 it("connects several folders to one project, each to one project only", () => {
     const projects = nativeProjects();
     const a = projects.open(folder("a")).project, b = projects.open(folder("b")).project;

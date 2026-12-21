@@ -19,6 +19,9 @@
 - JSON에는 주석을 쓸 수 없고 같은 항목을 두 번 쓸 수 없다. 메모는 임의의 항목에 남긴다.
 - `web/dashboard/arrangement.ts`는 Dockview와 화면 배치 문서를 연결한다. 탭을 끌면 0.6초 뒤 저장하고, 문서를 바꾸면 화면에 적용한다.
 
+- Extension 위젯은 `<extension>/<id>`로 저장한다. `source.query`는 `extensionQuery`로 읽어 글자로만 표시하고, `source.page`는 격리된 프레임에 연다. 페이지는 `ccc.onRefresh` 안에서 `ccc.settings`를 읽어야 한다. 첫 실행 때는 설정이 아직 비어 있다.
+- 이슈 위젯은 토큰을 저장한 연결이 있을 때만 추가할 수 있다. 연결과 조건을 비우면 연동 설정에서 켜 둔 첫 조건을 사용한다.
+
 ## 설정 파일
 
 `version: 2`는 기본 도구, Inbox 표시, 갱신 주기, 잔여량 경고에 `dashboards`와 `layouts`를 더한다. 모든 항목은 선택 사항이다. `version: 1`도 읽는다. 내보낼 때 토큰, 환경 변수, 로컬 경로로 보이는 값을 빼고 빠진 위치를 알린다. 형태로 판별하므로 임의의 이름에 적은 비밀번호까지 찾아내지는 못한다. 가져오기는 검토한 `revision`이 그대로일 때 한 번에 적용한다. Extension 설치와 자동화 실행은 하지 않는다.
@@ -53,4 +56,4 @@ npx vitest run src/__tests__/inbox-delivery.test.ts src/__tests__/dashboard-docu
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-panels.mjs
 ```
 
-브라우저 검사는 임시 HOME의 실제 서버, 터미널, Git 폴더와 실제 Chromium을 사용한다. 페이지 틀, Claude CLI, 자동화 기능, 세션 200개는 대역이다.
+브라우저 검사는 임시 HOME의 실제 서버, 터미널, Git 폴더와 실제 Chromium을 사용한다. 페이지 틀, Claude CLI, Jira, 자동화 기능, 세션 200개는 대역이다.

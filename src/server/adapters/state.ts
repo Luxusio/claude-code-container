@@ -6,10 +6,11 @@ import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab
 import { inspectDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { endpoint } from "../../agent/adapters/endpoint.js";
 import { parseCoordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
-import { runDir } from "../../home-layout.js";
+import { cccHome, runDir } from "../../home-layout.js";
 import { ServerError } from "./errors.js";
 
-export const serverDirectory = () => join(runDir(),"server");
+// Not in run/: that folder may be deleted while this server works, and must not hide it.
+export const serverDirectory = () => join(cccHome(),"server","state");
 export const agentsDirectory = () => join(runDir(),"agents");
 const file = () => join(serverDirectory(),"server.json");
 export const serverLock = () => join(serverDirectory(),"server.lock");
@@ -19,7 +20,7 @@ const savedFile = (project: string) => join(serverDirectory(),"coordinator-" + p
 
 const descriptor = z.object({version:z.literal(1),id:z.uuid(),port:z.int().min(1).max(65535),key:z.string().regex(/^[a-f0-9]{64}$/),
     url:z.string().regex(/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}$/),release:z.string(),
-    identity:z.object({pid:z.int().positive(),startToken:z.string(),commandHash:z.string()})});
+    identity:z.object({pid:z.int().positive(),startToken:z.string(),commandHash:z.string(),stable:z.string().optional()})});
 export type ServerDescriptor = z.infer<typeof descriptor>;
 
 function readPrivate(path: string): unknown {
@@ -97,6 +98,9 @@ export async function folderIsServed(path: string) {
     catch { return false; } // none, or damaged beyond use by any client
     return inUse(owner);
 }
+export const coordinatorIsPublished = (path: string, admin: string) => {
+    try { return endpoint(coordinatorFile(path)).admin === admin; } catch { return false; }
+};
 /** Replaces only the descriptor that was found unused. */
 export function publishCoordinator(path: string, value: {port: number; admin: string}) {
     const target = coordinatorFile(path);

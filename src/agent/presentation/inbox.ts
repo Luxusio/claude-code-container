@@ -95,7 +95,7 @@ export async function startInbox(source = inboxSource(), load = collectQuota, di
         res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
         res.setHeader("Referrer-Policy", "no-referrer");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        res.setHeader("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; frame-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         if (!host || req.headers.host !== host) return void res.writeHead(404).end();
         if (req.method === "GET" && req.url?.startsWith(path + "/")) {
             const name = req.url.slice(path.length + 1);

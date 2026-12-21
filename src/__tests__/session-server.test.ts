@@ -8,6 +8,7 @@ import type { Finish } from "../agent/ports/host.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { createRegistry } from "../agent/application/registry.js";
 import { createEvents } from "../server/application/events.js";
 import { agentCommand, createSessions, type HostedProject } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
@@ -82,6 +83,22 @@ it("the next coordinator continues keys, relations and jobs without storing any 
     expect((await post(port,"inbox",a.key)).status).toBe(403);
 });
 
+it("makes room for new agent sessions and does not call finished work lost", () => {
+    const registry = createRegistry({id:randomUUID,now:() => 1,notify:vi.fn(),launch:() => vi.fn()});
+    const parent = registry.open("claude");
+    const child = registry.spawn(parent,"codex","work");
+    registry.close(parent);
+    for (let i=0;i<300;i++) registry.close(registry.open("claude"));
+    // The finished parent of running work is kept, so the tree stays whole.
+    expect(registry.list().map(s => s.id)).toEqual(expect.arrayContaining([parent,child]));
+    expect(registry.list()).toHaveLength(256);
+
+    const saved = {id:randomUUID(),provider:"codex" as const,phase:"completed" as const,retrieved:0,peers:[],job:true};
+    const next = createRegistry({id:randomUUID,now:() => 1,notify:vi.fn(),launch:() => vi.fn(),
+        resume:(_id,_provider,finish) => { finish(undefined,"CCC lost track"); return vi.fn(); }},[saved]);
+    expect(next.result(undefined,saved.id)).toMatchObject({phase:"completed",result:"The result text is no longer available."});
+});
+
 it("builds commands from existing adapters and refuses unclear accounts and containers", () => {
     mkdirSync(join(home,"bin"));
     writeFileSync(join(home,"bin/codex"),"",{mode:0o755});
@@ -94,6 +111,11 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     const box = agentCommand({...base,environment:"docker",profile:"work",task:"go"});
     expect(box).toMatchObject({file:process.execPath,mode:"pipe",env:{CCC_PROFILE:"work"}});
     expect(box.args).toEqual(expect.arrayContaining(["/ccc/index.js","codex","exec","--json"]));
+
+    const several = agentCommand({...base,environment:"local",folders:["/a b","/c"],prompt:"시작"});
+    expect(several.args.slice(0,2)).toEqual(["--add-dir=/a b","--add-dir=/c"]);
+    expect(several.args.at(-1)).toBe("시작");
+    expect(() => agentCommand({...base,environment:"docker",folders:["/c"]})).toThrow(expect.objectContaining({code:"unsupported"}));
 
     const selectors = {} as PreparedDocker["invocation"]["selectors"];
     const invocation = {version:1,runtime:"podman",executable:"/x",transport:{},selectors} as unknown as PreparedDocker["invocation"];
@@ -119,12 +141,22 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect(parent).toMatchObject({status:200,project:a.id,refs:{checkouts:[a.checkouts[0].id],environment:"local",profile:"default",runtime:"shell"}});
     expect((await call("sessionStart",{...base,project:a.id,requestId})).id).toBe(parent.id);
     expect(await call("sessionStart",{...base,project:a.id,requestId,runtime:"codex"})).toMatchObject({status:409,code:"conflict"});
+    expect(await call("sessionStart",{...base,project:a.id,requestId,profile:"work"})).toMatchObject({code:"conflict"});
+    expect(await call("sessionStart",{...base,project:a.id,requestId,folder:"."})).toMatchObject({code:"conflict"});
     const child = await call("sessionStart",{...base,project:a.id,parent:parent.id,requestId:randomUUID()});
     expect(await call("sessionStart",{...base,project:b.id,parent:parent.id,requestId:randomUUID()})).toMatchObject({status:409,code:"invalid"});
     expect(await call("sessionStart",{...base,project:a.id,runtime:"claude",requestId:randomUUID()})).toMatchObject({code:"older-server"});
     expect((await call("sessionStart",{...base,project:a.id,environment:"docker",requestId:randomUUID()})).status).toBe(409);
     expect(await call("sessionStart",{...base,project:a.id,argv:["sh"],requestId:randomUUID()})).toMatchObject({code:"invalid"});
     expect(await call("sessionList",{project:randomUUID()})).toMatchObject({code:"unknown-project"});
+
+    // One session may work in several folders of its project, never in one of another project.
+    mkdirSync(join(home,"lib"));
+    const lib = projects.connect(a.id,join(home,"lib")).checkouts[1].id;
+    const wide = await call("sessionStart",{...base,project:a.id,checkouts:[lib],requestId:randomUUID()});
+    expect(wide).toMatchObject({cwd:join(home,"a"),refs:{checkouts:[a.checkouts[0].id,lib]}});
+    expect(await call("sessionStart",{...base,project:a.id,checkouts:[b.checkouts[0].id],requestId:randomUUID()})).toMatchObject({code:"unknown-checkout"});
+    expect((await call("sessionStop",{project:a.id,id:wide.id,client})).status).toBe(200);
 
     const at = (id: string) => ({project:a.id,id,client});
     expect(await call("sessionComplete",{project:a.id,id:child.id,completed:true})).toMatchObject({completed:true,state:"running"});

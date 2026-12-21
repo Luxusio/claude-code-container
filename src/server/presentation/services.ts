@@ -8,14 +8,19 @@ export interface Services {
     git?: GitService;
     inbox?: InboxService;
     automations?: AutomationService;
-    issues?: IssueService;
 }
 
 /** src/extension */
 export interface ExtensionService {
     /** Active contributions of one kind, built-in and external alike. */
     list<K extends keyof Contributions>(kind: K): Contributed<Contributions[K]>[];
-    get<K extends keyof Contributions>(kind: K, id: string): Contributed<Contributions[K]> | undefined;
+    /** With the `revision` of an earlier answer: that exact copy, also after the extension was updated. Undefined once it is disabled or removed. */
+    get<K extends keyof Contributions>(kind: K, id: string, revision?: string): Contributed<Contributions[K]> | undefined;
+    /** Keeps a copy for work that still needs it, such as a waiting run. One copy per holder and extension. Survives a restart. */
+    hold(holder: string, extension: string, revision: string): void;
+    release(holder: string): void;
+    /** Saved settings of one extension or built-in module, with defaults and secrets. For server code only, never for an answer to the page. */
+    settings(extension: string): Readonly<Record<string, unknown>>;
     /** Built-in modules use the same registration as external ones. Returns the removal. */
     registerBuiltin(id: string, version: string, contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>): () => void;
     changed(listener: () => void): () => void;
@@ -76,14 +81,6 @@ export interface InboxService {
      *  reply the user decides whether to send the answer again. `confirm` records the delivery before `handle` ends. */
     onAnswer(feature: string, handle: (answer: InboxAnswer, confirm: () => void) => Promise<void> | void,
         reconcile?: (answer: InboxAnswer) => Promise<"done" | "not-done" | undefined> | "done" | "not-done" | undefined): void;
-}
-
-/** src/integration */
-export interface IssueService {
-    /** False until the user connected a tracker. The issue widget is not offered then. */
-    connected(): boolean;
-    /** Issues of the saved connections. External text: data only. */
-    recent(limit: number, project?: string): Promise<{key: string; title: string; url: string; status: string}[]>;
 }
 
 /** src/automation */

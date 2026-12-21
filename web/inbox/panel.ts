@@ -58,6 +58,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
                 n.answerable && send,
                 n.state === "unconfirmed" && button("다시 보내기",() => void app.confirm({title:"답변을 다시 보낼까요?",text:"이미 전달됐다면 같은 답변을 두 번 받게 됩니다.",action:"다시 보내기"}).then(yes => { if (yes) void act(n.id,() => app.request("inboxRedeliver",{id:n.id})); })),
                 n.project && n.session && button("세션 열기",() => app.select({project:n.project,session:n.session})),
+                n.feature === "integration" && n.state === "open" && button("연동 설정 열기",() => app.open("integrations")),
+                n.feature === "automation" && button("자동화 열기",() => app.open("automation")),
                 n.feature === "agent" && (n.kind === "completed" || n.kind === "failed") && button("결과 보기",() => void app.request<{result: string}>("inboxResult",{id:n.id}).then(r => { result.textContent = r.result || "남긴 내용이 없습니다."; result.hidden = false; },error => app.say(message(error),"error"))),
                 n.attention && !n.answerable && n.state !== "unconfirmed" && button("확인",() => void act(n.id,() => app.request("inboxRead",{ids:[n.id]}))),
                 (n.answerable || n.state === "unconfirmed") && button("답변하지 않고 닫기",() => void act(n.id,() => app.request("inboxDismiss",{id:n.id})).then(done => { if (done) drafts.delete(n.id); }))));

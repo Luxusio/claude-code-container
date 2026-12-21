@@ -1,0 +1,12 @@
+{
+  "manifest": 1,
+  "id": "example.session-notes",
+  "name": "세션 기록 예제",
+  "description": "끝난 세션을 세어 화면에 보여주고, 자동화에서 쓸 문장 단계를 추가합니다.",
+  "version": "1.0.0",
+  "sdk": "1.0",
+  "main": "main.mjs",
+  "capabilities": ["settings", "panels", "widgets", "queries", "steps", "sessionListeners"],
+  "permissions": ["session.events", "project.read"],
+  "queries": ["projects.list"]
+}

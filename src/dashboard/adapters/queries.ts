@@ -81,10 +81,6 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             case "automationRuns":
                 if (!services.automations?.runs) throw missing("자동화 기능을 사용할 수 없습니다.");
                 return {rows:services.automations.runs(limit,project)};
-            case "issues":
-                if (!services.issues?.connected()) throw missing("연결된 이슈 서비스가 없습니다.");
-                return {rows:await services.issues.recent(limit,project)};
-            case "attention": throw missing("Inbox에서 읽는 항목입니다."); // the page asks the inbox itself
         }
     };
 }

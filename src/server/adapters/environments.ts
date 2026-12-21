@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { accessSync, constants, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, isAbsolute, join, posix, relative, sep } from "node:path";
 import { getRuntimeInvocation } from "../../container-runtime.js";
 import { getContainerName, getManagedProjectContainerIdentity } from "../../docker.js";
@@ -23,11 +22,13 @@ export function preparedContainer(root: string, cwd: string, profile?: string): 
 
 /** Another ccc command stops the container once no session claims it. The claim
  *  names the docker client, so it goes stale by itself when that process ends. */
-export async function claimContainer(root: string, profile: string | undefined, pid: number) {
+export async function claimContainer(root: string, profile: string | undefined, pid: number, session: string) {
     const prefix = sessionClaimPrefix(getProjectId(root),profile);
     await withContainerLifecycleLockAsync(prefix,() => {
         mkdirSync(locksDir(),{recursive:true,mode:0o700});
-        writeFileSync(join(locksDir(),sessionClaimName(prefix,randomUUID())),encodeSessionClaim(pid,readDeviceRuntimeProcessStartToken(pid)),{mode:0o600,flag:"wx"});
+        const claim = join(locksDir(),sessionClaimName(prefix,session));
+        if (existsSync(claim)) return;
+        writeFileSync(claim,encodeSessionClaim(pid,readDeviceRuntimeProcessStartToken(pid)),{mode:0o600,flag:"wx"});
     });
 }
 

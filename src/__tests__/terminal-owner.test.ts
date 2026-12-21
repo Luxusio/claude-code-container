@@ -37,7 +37,7 @@ const descriptor = () => JSON.parse(readFileSync(join(directory,"owner.json"),"u
 
 beforeEach(() => {
     home = temporaryHome();
-    directory = join(home,".ccc/run/pty");
+    directory = join(home,".ccc/server/pty");
     clients = [];
     vi.stubEnv("HOME",home);
     vi.stubEnv("SHELL","/bin/sh");
@@ -134,7 +134,7 @@ local("accepts one writer, refuses late input and never types a retry twice", as
 
     // A repeated stop is acknowledged. It cannot reach the next session.
     const next = await start(client);
-    await client.call("stop",{project:"a",id,client:me,lease,settle:true});
+    await client.call("stop",{project:"a",id,client:me,lease});
     await client.call("stop",{project:"a",id,client:me,lease});
     expect(await gone(first.pid)).toBe(true);
     expect(alive(next.pid)).toBe(true);
@@ -197,7 +197,7 @@ local("reports sessions of a killed owner and never starts them again", async ()
     await expect(client.call("input",{project:"a",id:stubborn.id,client:me,data:"x"})).rejects.toMatchObject({code:"not-owner"});
     await client.call("claim",{project:"a",id:stubborn.id,client:me});
     await expect(type(client,stubborn.id,"x")).rejects.toMatchObject({code:"exited"});
-    await client.call("stop",{project:"a",id:stubborn.id,client:me,settle:true});
+    await client.call("stop",{project:"a",id:stubborn.id,client:me});
     expect(await gone(stubborn.pid)).toBe(true);
 });
 
@@ -231,18 +231,94 @@ local("ends a foreground program that ignores hangup, and exits when nothing is 
     await type(client,id,"/bin/sh -c 'trap \"\" HUP; echo child:$$:; sleep 300; :'\r");
     const child = Number(/child:(\d+):/.exec((await until(client,id,":\r\n")).output)?.[1]);
     expect(child).toBeGreaterThan(1);
-    await client.call("stop",{project:"a",id,client:me,settle:true});
+    await client.call("stop",{project:"a",id,client:me});
     expect(await gone(pid,500)).toBe(true);
     expect(await gone(child,500)).toBe(true);
     expect(await gone(ownerPid(home)!,9000)).toBe(true);
     expect(readdirSync(directory).filter(f => f !== "owner.log")).toEqual([]);
 });
 
-local("becomes reachable again after run/ was deleted and refuses a linked state folder", async () => {
+local("tells the same process apart from others in any locale and time zone", async () => {
+    const client = connect();
+    const {pid} = await start(client);
+    const owner = ownerPid(home)!;
+    process.kill(owner,"SIGSTOP");
+    try {
+        for (const [LC_ALL,TZ] of [["ko_KR.UTF-8","Asia/Seoul"],["C","America/New_York"]]) {
+            vi.stubEnv("LC_ALL",LC_ALL);
+            vi.stubEnv("TZ",TZ);
+            await expect(start(connect())).rejects.toMatchObject({code:"owner-unresponsive"});
+        }
+    } finally { process.kill(owner,"SIGCONT"); }
+    expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{pid}]);
+});
+
+local("elects one owner across locales", async () => {
+    const started = [];
+    for (const [LC_ALL,TZ] of [["C","UTC"],["ko_KR.UTF-8","Asia/Seoul"],["en_US.UTF-8","America/New_York"]]) {
+        vi.stubEnv("LC_ALL",LC_ALL);
+        vi.stubEnv("TZ",TZ);
+        started.push(start(connect()));
+        await new Promise(next => setTimeout(next,5));
+    }
+    await Promise.all(started);
+    expect((await clients[0].call("list",{project:"a"})).sessions).toHaveLength(3);
+});
+
+local("hands over the journal while an owner is still ending its shells", async () => {
+    const client = connect();
+    const {id} = await start(client);
+    await type(client,id,"trap '' HUP; echo ready; while :; do sleep 1; done\r");
+    await until(client,id,"ready\r\n");
+    const first = ownerPid(home)!;
+    process.kill(first,"SIGTERM");
+    await new Promise(next => setTimeout(next,60));
+    const next = await start(connect());
+    expect(ownerPid(home)).not.toBe(first);
+    expect(await gone(first)).toBe(true);
+    process.kill(ownerPid(home)!,"SIGKILL");
+    await gone(ownerPid(home)!);
+    expect(client.leftovers("a").map(s => s.id).sort()).toEqual([id,next.id].sort());
+});
+
+local("keeps a session whose end was not confirmed, and notices when a survivor ends", async () => {
+    const client = connect();
+    const {id,pid} = await start(client,"a",{command:{...localShell(home),cleanup:{file:"/usr/bin/false",args:[]}}});
+    await expect(client.call("stop",{project:"a",id,client:me})).rejects.toMatchObject({code:"unconfirmed"});
+    expect(alive(pid)).toBe(false);
+    expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{id,state:"unknown"}]);
+
+    const other = await start(client);
+    await type(client,other.id,"trap '' HUP; echo ready; exec sleep 300\r");
+    await until(client,other.id,"ready\r\n");
+    process.kill(ownerPid(home)!,"SIGKILL");
+    await gone(ownerPid(home)!);
+    await start(client);
+    const state = async () => (await client.call("list",{project:"a"})).sessions.find(s => s.id === other.id)?.state;
+    expect(await state()).toBe("unknown");
+    process.kill(other.pid,"SIGKILL");
+    await gone(other.pid);
+    expect(await state()).toBe("lost");
+});
+
+local("repairs a damaged address without a second owner, and survives the deletion of run/", async () => {
     const client = connect();
     const {id} = await start(client);
     const owner = ownerPid(home);
-    rmSync(join(home,".ccc/run"),{recursive:true});
+    writeFileSync(join(directory,"owner.json"),"{",{mode:0o600});
+    await expect(start(connect())).rejects.toMatchObject({code:"owner-unresponsive"});
+    await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{timeout:5000,interval:50});
+    rmSync(join(home,".ccc/run"),{recursive:true,force:true});
+    await start(connect());
+    expect(ownerPid(home)).toBe(owner);
+    expect((await client.call("list",{project:"a"})).sessions.map(s => s.id)).toContain(id);
+});
+
+local("becomes reachable again after its state was deleted and refuses a linked state folder", async () => {
+    const client = connect();
+    const {id} = await start(client);
+    const owner = ownerPid(home);
+    rmSync(directory,{recursive:true});
     await vi.waitFor(() => expect(ownerPid(home)).toBe(owner),{timeout:5000,interval:50});
     expect((await connect().call("list",{project:"a"})).sessions).toMatchObject([{id}]);
 

@@ -18,16 +18,18 @@ export interface Shell {
     started?: string;
     write(data: string): void;
     resize(cols: number, rows: number): void;
-    /** Resolves once the process and its foreground job are gone. */
-    kill(): Promise<void>;
+    /** True once the process, its foreground job and its cleanup are known to be done. */
+    kill(): Promise<boolean>;
 }
 
 export interface TerminalHost {
     id(): string;
     now(): number;
     open(command: Command, size: TerminalSize, data: (chunk: string) => void, exit: (code?: number) => void): Shell;
-    /** End a survivor of an earlier owner. Does nothing unless its identity still matches. */
-    reclaim(record: SessionRecord): Promise<void>;
+    /** End a survivor of an earlier owner. False if its identity or end cannot be confirmed. */
+    reclaim(record: SessionRecord): Promise<boolean>;
+    /** Look again at a process that no terminal is attached to. */
+    survivor(record: SessionRecord): "alive" | "gone" | "unverifiable";
     timeout(wake: () => void, milliseconds: number): () => void;
     /** Session metadata changed and should be journaled. */
     changed(): void;

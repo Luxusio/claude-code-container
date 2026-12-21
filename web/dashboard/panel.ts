@@ -6,7 +6,7 @@ import { area, button, dialog, h, message } from "./dom";
 import { createGrid, type Grid } from "./grid";
 import { changeList, exportFile, importFile, problemList } from "./review";
 import { createScheme } from "./scheme";
-import type { Catalog } from "./widgets";
+import { issuesConnected, type Catalog } from "./widgets";
 
 type Doc = DashboardDocument | LayoutDocument;
 interface Item { id: string; revision: number; builtin: boolean; doc: Doc }
@@ -252,6 +252,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 again = false;
                 const wanted = kind;
                 const [next,about] = await Promise.all([app.request<Listing>("dashboardList",{kind:wanted}),app.request<Catalog>("dashboardCatalog")]);
+                const issues = about.widgets.find(w => w.id === "ccc.issues");
+                if (issues?.available) issues.available = await issuesConnected(app);
                 if (wanted !== kind) { again = true; continue; }
                 listing = next;
                 catalog = about;

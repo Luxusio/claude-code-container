@@ -20,7 +20,15 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
         return target;
     }
     function create(provider: string, phase: "open" | "running", parent?: string) {
-        if (!isProvider(provider) || sessions.length >= 256) throw new Error("Invalid provider or session capacity reached");
+        if (!isProvider(provider)) throw new Error("Invalid provider");
+        const active = (s: Session) => s.phase === "open" || s.phase === "running" || s.phase === "cancelling";
+        if (sessions.length >= 256) {
+            // Forget the oldest finished session that nothing active still belongs to.
+            const old = sessions.findIndex(s => !active(s) && !sessions.some(child => child.parent === s.id && active(child)));
+            if (old < 0) throw new Error("Session capacity reached");
+            const [gone] = sessions.splice(old, 1);
+            for (let i = notices.length; i--;) if (notices[i].session === gone.id) notices.splice(i, 1);
+        }
         const session: Session = {id: host.id(), provider, parent, phase, inbox: [], retrieved: 0, peers: []};
         sessions.push(session);
         return session;
@@ -54,7 +62,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = []) {
             // The cancellation was requested, but its outcome was not seen.
             if (s.phase === "cancelling") jobs.at(-1)!.cancel();
         // Only the text was not stored. The outcome is already known.
-        } else host.resume(s.id,s.provider,(_ok,result) => { s.result = result.slice(-32768); });
+        } else host.resume(s.id,s.provider,(ok,result) => { s.result = ok === undefined ? "The result text is no longer available." : result.slice(-32768); });
     }
     return {
         saved: (): SavedSession[] => sessions.map(({id,parent,provider,phase,retrieved,peers,job,lost,inbox}) =>

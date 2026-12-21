@@ -1,5 +1,5 @@
 import { TerminalReplay } from "../domain/replay.js";
-import { TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
+import { recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 
 const maxRunning = 8;
@@ -48,7 +48,7 @@ function active(s: Session) {
 export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = []) {
     const sessions = new Map<string,Session>();
     const stopped = new Map<string,string>();
-    const closing = new Set<Promise<void>>();
+    const closing = new Set<Promise<unknown>>();
     let disposed = false;
 
     for (const record of earlier) sessions.set(record.id,{record, owner:"", lease:0, sequence:0,
@@ -65,14 +65,31 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         const shell = s.shell;
         s.shell = undefined;
         if (s.record.state === "running") s.record.state = "exited";
-        const ending = shell ? shell.kill() : s.record.state === "unknown" ? host.reclaim(s.record) : undefined;
-        if (ending) {
-            const settled: Promise<void> = ending.catch(() => undefined).then(() => { closing.delete(settled); });
-            closing.add(settled);
-        }
+        const ending = shell ? shell.kill() : s.record.state === "unknown" ? host.reclaim(s.record) : Promise.resolve(true);
+        const settled = ending.catch(() => false).then(confirmed => {
+            closing.delete(settled);
+            if (confirmed) return;
+            // Do not lose sight of something that may still run.
+            s.record.state = "unknown";
+            sessions.set(s.record.id,s);
+            stopped.delete(s.record.id);
+            host.changed();
+            throw new TerminalError("unconfirmed","CCC could not confirm that this session ended. It stays in the list.");
+        });
+        closing.add(settled);
+        settled.catch(() => undefined); // not every caller waits for the end
         wake(s);
         host.changed();
-        return ending;
+        return settled;
+    }
+    /** A process without a terminal can end by itself. Containers cannot be judged from here. */
+    function recheck(project: string) {
+        for (const s of sessions.values()) if (s.record.project === project && s.record.state === "unknown" && !s.record.cleanup) {
+            const now = recovered(s.record,host.survivor(s.record));
+            if (now.state === "unknown") continue;
+            s.record = now;
+            host.changed();
+        }
     }
     async function pause(s: Session, milliseconds: number) {
         if (s.readers.size >= 32) throw new TerminalError("limit","Too many readers.");
@@ -87,7 +104,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         });
     }
     return {
-        list: (project: string) => ({sessions: [...sessions.values()].filter(s => s.record.project === project).map(describe)}),
+        list: (project: string) => { recheck(project); return {sessions: [...sessions.values()].filter(s => s.record.project === project).map(describe)}; },
         records: () => Array.from(sessions.values(), s => s.record),
         /** Keeps the owner alive: running shells and shells that are still being ended. */
         busy: () => closing.size > 0 || [...sessions.values()].some(s => s.shell),
@@ -96,13 +113,14 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             if (disposed) throw new TerminalError("closing","The server is closing.");
             const {project, client, size, command, refs} = request;
             const meaning = (r: Pick<SessionRecord,"project" | "refs" | "cwd">) => JSON.stringify([r.project,r.cwd,r.refs.cwdRef,r.refs.environment,
-                r.refs.profile,r.refs.runtime,r.refs.parent]);
+                r.refs.profile,r.refs.runtime,r.refs.parent,r.refs.folder]);
             const repeated = request.requestId && [...sessions.values()].find(s => s.record.requestId === request.requestId);
             if (repeated) {
                 if (meaning(repeated.record) !== meaning({project,refs,cwd:command.cwd})) throw new TerminalError("conflict","This request ID already started a different session.");
                 return describe(repeated);
             }
             if (request.id && sessions.has(request.id)) throw new TerminalError("conflict","The session already exists.");
+            recheck(project);
             const all = [...sessions.values()];
             const own = all.filter(s => s.record.project === project && s.record.mode === command.mode);
             if (own.filter(s => s.shell).length >= maxRunning || all.filter(s => s.shell).length >= maxTotal)
@@ -129,7 +147,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             s.shell = shell;
             s.record.pid = shell.pid;
             if (shell.started) s.record.started = shell.started;
-            if (evicted) remove(evicted);
+            if (evicted) void remove(evicted);
             sessions.set(s.record.id,s);
             host.changed();
             return describe(s);
@@ -195,7 +213,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 if (stopped.size <= 64) break;
                 stopped.delete(old);
             }
-            return remove(s) ?? Promise.resolve();
+            return remove(s);
         },
         /** The user's judgement about the work. Independent of the process. */
         complete(project: string, id: string, completed: boolean) {
@@ -211,7 +229,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 const ending = s.shell?.kill();
                 if (ending) closing.add(ending.catch(() => undefined));
             }
-            await Promise.all(closing);
+            await Promise.allSettled(closing);
         },
     };
 }

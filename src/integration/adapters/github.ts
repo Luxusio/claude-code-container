@@ -1,0 +1,74 @@
+import { IntegrationError, issueKey, issueUrl, validRepository, type Connection, type Issue, type MergeRequest } from "../domain/index.js";
+import { httpClient, plain, type HttpOptions } from "./http.js";
+import type { Service } from "./service.js";
+
+interface RawIssue { number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; assignees?: {login?: unknown}[]; pull_request?: unknown }
+interface RawPull { number?: unknown; state?: unknown; merged_at?: unknown; head?: {ref?: unknown}; base?: {ref?: unknown} }
+interface RawRepository { id?: unknown; full_name?: unknown; default_branch?: unknown }
+const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
+const texts = (all: unknown[]) => all.map(v => plain(v,200)).filter(Boolean);
+
+export function github(connection: Connection, token: () => string, options?: HttpOptions): Service {
+    const {baseUrl} = connection;
+    const call = httpClient(connection,baseUrl === "https://github.com" ? "https://api.github.com" : baseUrl + "/api/v3",
+        () => ({Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",Authorization:"Bearer " + token()}),options);
+    function issue(raw: RawIssue, repository?: string): Issue {
+        const name = repository ?? plain(raw?.repository_url).split("/").slice(-2).join("/");
+        const key = issueKey("github",name + "#" + raw?.number);
+        return {key,url:issueUrl(connection,key),title:plain(raw.title),status:plain(raw.state,100),fields:{repository:[name],
+            labels:texts(list<{name?: unknown} | string>(raw.labels).map(l => typeof l === "string" ? l : l?.name)),
+            milestone:texts([raw.milestone?.title]),assignee:texts(list<{login?: unknown}>(raw.assignees).map(a => a?.login))}};
+    }
+    const at = (repository: string) => {
+        if (!validRepository("github",repository)) throw new IntegrationError("invalid","저장소는 소유자/이름 형식입니다.");
+        return repository.split("/");
+    };
+    function pull(repository: string, raw: RawPull): MergeRequest {
+        if (typeof raw?.number !== "number") throw new IntegrationError("unconfirmed","만든 결과를 읽지 못했습니다.");
+        return {id:String(raw.number),url:baseUrl + "/" + repository + "/pull/" + raw.number,state:raw.merged_at ? "merged" : raw.state === "open" ? "open" : "closed",
+            source:plain(raw.head?.ref),target:plain(raw.base?.ref)};
+    }
+    return {
+        async me(signal) {
+            const [login] = texts([((await call({path:"/user",signal})).value as {login?: unknown})?.login]);
+            if (!login) throw new IntegrationError("refused","GitHub 계정을 확인할 수 없습니다.");
+            return {id:login,name:login};
+        },
+        async search(query, _fields, max, signal) {
+            const q = /(^|\s)(is|type):(issue|pr|pull-request)(\s|$)/i.test(query) ? query : (query + " is:issue").trim();
+            const issues = new Map<string,Issue>();
+            for (let page = 1;; page++) {
+                const {value} = await call({path:"/search/issues",query:{q,per_page:"100",page:String(page)},signal});
+                const answer = value as {items?: unknown; total_count?: unknown; incomplete_results?: unknown}, items = list<RawIssue>(answer?.items);
+                for (const raw of items) if (!raw?.pull_request) { const i = issue(raw); issues.set(i.key,i); }
+                const more = items.length > 0 && page * 100 < Number(answer?.total_count ?? 0);
+                if (!more || issues.size >= max || page >= 10) return {issues:[...issues.values()].slice(0,max),
+                    complete:!more && issues.size <= max && answer?.incomplete_results !== true};
+            }
+        },
+        async get(key, _fields, signal) {
+            const [repository,number] = issueKey("github",key).split("#");
+            return issue((await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],signal})).value as RawIssue,repository);
+        },
+        async repositories(query, signal) {
+            const {value} = await call(query.trim() ? {path:"/search/repositories",query:{q:query,per_page:"100"},signal} : {path:"/user/repos",query:{sort:"updated",per_page:"100"},signal});
+            const items = query.trim() ? list<RawRepository>((value as {items?: unknown})?.items) : list<RawRepository>(value);
+            return items.flatMap(r => {
+                const name = plain(r?.full_name);
+                return validRepository("github",name) ? [{id:String(r.id),name,cloneUrl:baseUrl + "/" + name + ".git",defaultBranch:plain(r.default_branch),url:baseUrl + "/" + name}] : [];
+            });
+        },
+        mergeRequests:signal => ({
+            async list(repository, source, target) {
+                const [owner,name] = at(repository);
+                const {value} = await call({path:"/repos/{0}/{1}/pulls",segments:[owner,name],query:{head:owner + ":" + source,base:target,state:"all",sort:"created",direction:"desc",per_page:"100"},signal});
+                // Some servers ignore a filter they do not understand.
+                return list<RawPull>(value).map(raw => pull(repository,raw)).filter(p => p.source === source && (target === undefined || p.target === target));
+            },
+            async create({repository,source,target,title,body}) {
+                const [owner,name] = at(repository);
+                return pull(repository,(await call({path:"/repos/{0}/{1}/pulls",segments:[owner,name],body:{title,body,head:source,base:target},write:true,signal})).value as RawPull);
+            },
+        }),
+    };
+}

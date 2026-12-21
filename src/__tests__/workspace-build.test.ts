@@ -11,13 +11,16 @@ const repository = fileURLToPath(new URL("../../", import.meta.url));
 const linkType = process.platform === "win32" ? "junction" : "dir";
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
+// Built and embedded like the larger packages, but without assets of their own.
+const smallPackages = ["extension-sdk", "environment-local", "runtime-shell"];
+
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "ccc workspace build "));
     roots.push(root);
     const modules = join(root, "node_modules");
     mkdirSync(modules);
     symlinkSync(realpathSync(join(repository, "node_modules", "typescript")), join(modules, "typescript"), linkType);
-    for (const name of ["hyper-v", "device-lab"]) {
+    for (const name of ["hyper-v", "device-lab", ...smallPackages]) {
         const pkg = join(root, "packages", name);
         mkdirSync(join(pkg, "src"), { recursive: true });
         writeFileSync(join(pkg, "package.json"), JSON.stringify({
@@ -35,6 +38,7 @@ function fixture() {
         mkdirSync(dirname(source), { recursive: true });
         writeFileSync(source, `export const value = ${value};\n`);
     }
+    for (const name of smallPackages) writeFileSync(join(root, "packages", name, "src", "index.ts"), "export const ready = true;\n");
     writeFileSync(join(root, "packages", "device-lab", "src", "index.ts"), [
         'import {value as a} from "@ccc/hyper-v/index.js";',
         'import {value as b} from "@ccc/hyper-v/lifecycle/index.js";',

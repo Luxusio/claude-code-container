@@ -177,6 +177,22 @@ it("finished jobs and lost sessions become one notice each, and a helper is show
     expect(host.registry.list().find(x => x.id === agent)).toMatchObject({subagents:[{state:"ended"}]});
 });
 
+it("the integration's own notices: one per issue, told again only when the reason changes, closed without an answer", async () => {
+    const s = await server(), notice = (text: string) => ({key:"integration:r1",kind:"question" as const,title:"AB-1 시작 대기",text,source:{feature:"integration",id:"r1"},project});
+    const id = s.inbox.raise(notice("매핑이 없습니다."));
+    s.inbox.raise(notice("매핑이 없습니다."));
+    expect(await s.list()).toMatchObject([{id,revision:1,answerable:false,attention:true}]);
+    await expect(s.reply((await s.list())[0],{text:"x"})).rejects.toMatchObject({code:"invalid"});
+    await s.call("inboxRead",{ids:[id]});
+    s.inbox.raise(notice("매핑이 없습니다."));
+    expect((await s.list())[0].attention).toBe(false);
+    s.inbox.raise(notice("매핑이 여러 개입니다."));
+    expect(await s.list()).toMatchObject([{id,revision:2,read:false,attention:true}]);
+    s.inbox.close("integration:r1"); s.inbox.close("integration:r1");
+    expect(await s.list()).toMatchObject([{state:"closed"}]);
+    expect(file()).not.toContain("매핑이");
+});
+
 it.runIf(process.platform !== "win32")("the helper hook of Claude reports only what the CLI announced", async () => {
     const host = coordinator(() => () => {});
     await server(undefined,host);

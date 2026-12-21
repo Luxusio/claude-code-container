@@ -176,10 +176,9 @@ it("settings travel in one file: v1 is still read, a review changes nothing and 
 
 it("a query of an extension widget is never a request of the dashboard, and the issue widget needs a tracker", async () => {
     const added = [{id:"acme.a",title:"A",minimum:[1,1],settings:[],source:{query:"usage"},extension:{id:"acme",version:"1"}},{id:"acme.b",title:"B",minimum:[1,1],settings:[],source:{query:"sessionStop"},extension:{id:"acme",version:"1"}}];
-    const {call} = feature({extensions:{registerBuiltin:() => () => {},list:() => added} as never});
+    const {call} = feature({extensions:{registerBuiltin:() => () => {},list:(kind: string) => kind === "widgets" ? added : []} as never});
     const {widgets} = await call("dashboardCatalog");
     const available = Object.fromEntries(widgets.map((w: any) => [w.id,w.available]));
     expect(available).toMatchObject({"acme.a":true,"acme.b":true,"ccc.issues":false,"ccc.action":false,"ccc.usage":true});
-    await expect(call("dashboardQuery",{query:"issues"})).rejects.toMatchObject({code:"unavailable"});
     await expect(call("dashboardQuery",{query:"sessionStop"})).rejects.toThrow();
 });

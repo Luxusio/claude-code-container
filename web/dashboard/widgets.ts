@@ -1,5 +1,5 @@
 import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
-import type { App, Panel, Scope } from "../app/contract";
+import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { drawGraph, runtimes, stateOf } from "../graph/draw";
 import { button, h, message, when } from "./dom";
 
@@ -48,6 +48,19 @@ const views: Record<string,(answer: Answer, app: App) => Node[]> = {
         return url ? h("a",{class:"g-row",href:url,target:"_blank",rel:"noopener noreferrer"},...content) : h("div",{class:"g-row"},...content);
     }),"표시할 이슈가 없습니다."),
 };
+interface Trackers { connections: {id: string; name: string; token: boolean}[]; watches: {connection: string; query: string; enabled: boolean}[] }
+/** The issue widget exists only for users who connected a tracker. */
+export const issuesConnected = (app: App) => app.request<Trackers>("integrationState").then(s => s.connections.some(c => c.token),() => false);
+async function readIssues(app: App, entry: WidgetEntry, signal: AbortSignal): Promise<Answer> {
+    const {connections,watches} = await app.request<Trackers>("integrationState",{},signal), usable = connections.filter(c => c.token);
+    const settings = (entry.settings ?? {}) as {connection?: unknown; query?: unknown}, watch = watches.find(w => w.enabled && usable.some(c => c.id === w.connection));
+    const named = settings.connection ? usable.find(c => c.id === settings.connection || c.name === settings.connection) : usable.find(c => c.id === watch?.connection) ?? usable[0];
+    if (!named) throw new RequestError("not-configured",settings.connection ? "이름이 같은 이슈 연결이 없습니다. 연동 설정을 확인하세요." : "연동 설정에서 이슈 서비스를 연결하세요.");
+    const query = typeof settings.query === "string" && settings.query.trim() || (watches.find(w => w.enabled && w.connection === named.id)?.query ?? "");
+    if (!query) throw new RequestError("not-configured","위젯 설정에서 이슈 조건을 입력하세요.");
+    const {issues} = await app.request<{issues: Row[]}>("integrationIssues",{connection:named.id,query},signal);
+    return {rows:issues.slice(0,Number(entry.limit) || 20).map(({key,title,url,status}) => ({key,title,url,status}))};
+}
 /** What an extension returns has no fixed form. Lists become rows, everything else plain text. */
 function general(value: unknown): Node[] {
     const rows = Array.isArray(value) ? value : Array.isArray((value as {rows?: unknown[]} | null)?.rows) ? (value as {rows: unknown[]}).rows : undefined;
@@ -68,7 +81,7 @@ const samples: Record<string,Answer> = {
     automationRuns:{rows:[{title:"예시 자동화",state:"succeeded",at:0}]},
     issues:{rows:[{key:"EX-1",title:"예시 이슈",status:"진행 중"}]},
 };
-const events: Record<string,string[]> = {recentSessions:["session.*","project.*"],attention:["inbox.changed"],graph:["session.*","project.*"],changedRepositories:["git.*","repository.*","project.*","session.ended"],automationRuns:["automation.*"],usage:[],issues:[]};
+const events: Record<string,string[]> = {recentSessions:["session.*","project.*"],attention:["inbox.changed"],graph:["session.*","project.*"],changedRepositories:["git.*","repository.*","project.*","session.ended"],automationRuns:["automation.*"],usage:[],issues:["integration.changed"]};
 const intervals: Record<string,number> = {recentSessions:15000,graph:8000,changedRepositories:30000,automationRuns:30000,usage:300000,issues:300000,attention:60000};
 
 export interface Content { setVisible(visible: boolean): void; setScope(scope: Scope): void; dispose(): void }
@@ -98,16 +111,13 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
     body.replaceChildren(h("div",{class:"g-row"},run,state));
     return still;
 }
-function extensionPage(body: HTMLElement, app: App, extension: string, page: string, scope: Scope, settings: unknown): Content {
+function extensionPage(body: HTMLElement, app: App, extension: string, page: string, scope: Scope, settings?: Record<string,unknown>): Content {
     let panel: Panel | undefined, visible = false, gone = false;
-    // The isolated frame belongs to another area and may be missing in this build.
-    // @ts-ignore -- resolved once web/extensions/frame.ts exists
-    import("../extensions/frame").then((frame: {mountExtensionPage?(root: HTMLElement, app: App, target: {extension: string; page: string; scope: Scope; settings?: unknown}): Panel | undefined}) => {
+    import("../extensions/frame").then(({mountExtensionPage}) => {
         if (gone) return;
         body.replaceChildren();
-        if (!frame.mountExtensionPage) throw new Error("No frame");
-        panel = frame.mountExtensionPage(body,app,{extension,page,scope,settings});
-        panel?.setVisible(visible);
+        panel = mountExtensionPage(body,app,{extension,page,scope,settings});
+        panel.setVisible(visible);
     }).catch(() => { if (!gone) notice(body,"Extension 화면을 표시할 수 없습니다."); });
     notice(body,"불러오는 중…");
     return {setVisible(next) { visible = next; panel?.setVisible(next); },setScope(next) { scope = next; panel?.setScope?.(next); },dispose() { gone = true; panel?.dispose(); body.replaceChildren(); }};
@@ -118,7 +128,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return notice(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
-    if ("page" in widget.source) return sample || !widget.extension ? notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.") : extensionPage(body,app,widget.extension,widget.source.page,scope,entry.settings);
+    if ("page" in widget.source) return sample || !widget.extension ? notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.") : extensionPage(body,app,widget.extension,widget.source.page,scope,entry.settings as Record<string,unknown> | undefined);
     const {query} = widget.source, own = widget.extension, view = own ? (answer: Answer) => general((answer as {value?: unknown}).value) : views[query];
     if (own && sample) return notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.");
     if (!view) return notice(body,"지원하지 않는 조회입니다: " + query);
@@ -134,7 +144,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
         const mine = abort = new AbortController(), at = project();
         try {
             const answer = own ? await app.request<Answer>("extensionQuery",{extension:own,revision:widget!.revision,query,parameters:{...(at ? {project:at} : {}),settings:entry.settings ?? {}}},mine.signal)
-                : query === "attention" ? await app.request<Answer>("inboxList",at ? {project:at} : {},mine.signal)
+                : query === "issues" ? await readIssues(app,entry,mine.signal) : query === "attention" ? await app.request<Answer>("inboxList",at ? {project:at} : {},mine.signal)
                 : await app.request<Answer>("dashboardQuery",{query,...(at ? {project:at} : {}),...(entry.limit ? {limit:entry.limit} : {})},mine.signal);
             if (mine.signal.aborted) return;
             const now = JSON.stringify(answer);
