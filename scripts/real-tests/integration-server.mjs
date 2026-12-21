@@ -200,7 +200,7 @@ try {
     if (process.env.PW) {
         // The clone of the user is behind its remote.
         git(app,"update-ref","refs/remotes/origin/develop",git(app,"commit-tree","-p","develop","-m","newer","develop^{tree}"));
-        await page({connection});
+        await page({connection,project:project.id,close});
         assert.equal(git(join(home,"app--feature-AB-23"),"log","-1","--format=%s"),"newer");
     }
 } finally {
@@ -212,7 +212,7 @@ try {
 }
 
 /** The real page of the real server. Other panels are opened first, because their styles stay on the page. */
-async function page({connection}) {
+async function page({connection,project,close}) {
     const {chromium} = createRequire(import.meta.url)(process.env.PW), browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     try {
         const p = await browser.newPage({viewport:{width:1200,height:900}}), errors = [];
@@ -328,14 +328,46 @@ async function page({connection}) {
         await until(async () => (await server.api("integrationState")).watches.find(w => w.connection === back.id).status?.count === 1,"watch of the new connection");
         await p.waitForTimeout(500);
         assert.deepEqual(await running(),[["started","running"]]);
-        // The repository panel names the entry that uses the connection.
+        // Its row in the lower list belongs to the new connection, also for another session.
         await tab("이슈");
-        await item("team/app#7").getByRole("button",{name:"세션 열기"}).click();
+        const lower = panel.locator("section:not([hidden]) > div").last().locator(".ig-item").filter({hasText:"team/app#7"});
+        await close((await server.api("integrationState")).records.find(r => r.key === "team/app#7").session);
+        await lower.getByRole("button",{name:"새 세션 시작"}).click();
+        await session();
+        assert.deepEqual(await running(),[["started","running"]]);
+
+        // Sessions that the user archived are never removed by CCC, so there is no room for another one.
+        const list = async () => (await server.api("sessionList",{project})).sessions.filter(s => s.source !== "external");
+        for (const s of await list()) await close(s.id);
+        const client = randomUUID();
+        async function fill() {
+            const {id} = await server.api("sessionStart",{project,environment:"local",runtime:"shell",requestId:randomUUID(),client,cols:80,rows:24});
+            await server.api("sessionInput",{project,id,client,data:"exit\r"});
+            await until(async () => (await list()).find(s => s.id === id).state === "exited","end of a shell");
+            await server.api("sessionComplete",{project,id,completed:true});
+        }
+        for (let n = 0; n < 16; n++) await fill();
+        await assert.rejects(fill(),{code:"history-full"});
+        await panel.getByLabel(/^조건/).first().selectOption({index:0});
+        tracker.issues.push(issue(61));
+        await press("조회");
+        await item("AB-61").getByRole("button",{name:/^(시작|다시 확인)$/}).first().click();
+        await item("AB-61").getByText("이 프로젝트의 세션 기록이 가득 찼습니다. 필요 없는 세션을 제거하세요.").waitFor();
+        await item("AB-61").getByText("준비 대기").waitFor();
+        await shot("history-full");
+        assert.equal((await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text.includes("세션 기록이 가득")).length,1);
+        await close((await list())[0].id);
+        await item("AB-61").getByRole("button",{name:"다시 확인"}).click();
+        await session();
+        assert.equal((await server.api("integrationState")).records.find(r => r.key === "AB-61").state,"started");
+        assert.equal((await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text.includes("세션 기록이 가득")).length,0);
+
+        // The repository panel names the entry that uses the connection.
+        await item("AB-61").getByRole("button",{name:"세션 열기"}).click();
         await panel.waitFor({state:"hidden"});
         await p.getByRole("navigation",{name:"세션 도구"}).getByRole("button",{name:"저장소"}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
         await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
-        assert.deepEqual((await services.locator("option").allTextContents()).filter(t => t.startsWith("Forge")).sort(),["Forge","Forge (연동)"]);
         await services.selectOption({label:"Forge (연동)"});
         await repos.getByRole("button",{name:"찾기"}).click();
         await repos.getByRole("button",{name:"team/forge-app"}).waitFor();

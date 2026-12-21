@@ -51,6 +51,10 @@ export function assignmentId(connection: Connection, issue: Issue, me: string | 
     return "issue-assigned:" + issueId(connection,issue.key) + ":" + who;
 }
 
+/** What only the user can repair at a connection. Anything else may pass. */
+export type Repair = "login" | "setup";
+export const repairOf = (code: IntegrationCode | undefined): Repair | undefined => code === "login" ? "login" : code === "not-configured" ? "setup" : undefined;
+
 /** Pause before the next look at a tracker. `random` is 0 to 1. */
 export function nextDelay(watch: {everySeconds: number}, failures: number, random: number, now: number, retryAt?: number) {
     const base = Math.min(watch.everySeconds * 1000 * 2 ** Math.min(failures,10),Math.max(30 * 60000,watch.everySeconds * 1000));
@@ -68,7 +72,7 @@ export interface IssueRecord {
     id: string;
     connection: string;
     key: string;
-    /** Keys that others may still use for it, because the issue was moved to another project. */
+    /** Other keys of the same issue, because it was moved to another project. Others may still use them. */
     earlier?: string[];
     /** Who put it into the queue. Looking again does not change that. */
     origin: "manual" | "auto";
@@ -82,6 +86,8 @@ export interface IssueRecord {
     reason?: WaitReason;
     text?: string;
     until?: number;
+    /** With reason `service`: the queue goes on only after the user repaired the connection. */
+    repair?: Repair;
     /** Same IDs on every retry, so neither a checkout nor a session appears twice. */
     prepareId?: string;
     startId?: string;
@@ -99,7 +105,7 @@ export interface IssueRecord {
     /** One mapped name that stands for several commits, and the exact names to choose from. */
     bases?: {base: string; choices: string[]};
     session?: string;
-    /** The automation that queued it was cancelled or paused. It is `dismissed` until an automation asks again. */
+    /** The automation that queued it was cancelled or paused. It is `dismissed` until an automation asks again. While it is `starting`, no session is opened any more. */
     withdrawn?: boolean;
 }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";

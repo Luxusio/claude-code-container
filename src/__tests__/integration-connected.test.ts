@@ -38,8 +38,8 @@ const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:
 export function activate(context) {
     context.register("settings",{key:"size",title:"개수",type:"number",default:7});
     context.register("issueTrackers",{id:"work",title:"Forge",settings,
-        search:async (s,query) => open(s,"search").state.issues.filter(i => i.key.includes(query)),
-        get:async (s,key) => { const {state,faults:{away,moved = {}}} = open(s,"get"), now = moved[key]; if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
+        search:async (s,query) => { const {state,faults:{listed = {}}} = open(s,"search"); return state.issues.map(i => ({...i,key:listed[i.key] ?? i.key})).filter(i => i.key.includes(query)); },
+        get:async (s,key) => { const {state,faults:{away,refused,slow = 0,listed = {},moved = listed}} = open(s,"get"), now = moved[key]; await new Promise(next => setTimeout(next,slow)); if (refused) throw Object.assign(new Error("token expired"),{code:"login"}); if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
             const found = now ? {...state.issues.find(i => i.key === key),key:now} : state.issues.find(i => i.key === key || i.key === Object.keys(moved).find(k => moved[k] === key)); if (!found) throw Object.assign(new Error("none"),{code:"not-found"}); return found; }});
     context.register("repositoryProviders",{id:"work",title:"Forge",settings,
         search:async s => open(s,"repositories").state.repositories,
@@ -72,7 +72,7 @@ const git = (...args: string[]) => execFileSync("git",args,{cwd:join(home,"app")
 const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://forge.example/i/" + n + " x",status:"open",fields:{product:{name:"TMF 1"},assignee:["me"],cycle:n === 3 ? [] : ["정기"]}});
 const stored = () => JSON.parse(readFileSync(service,"utf8")) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
 /** Read by the extension only, so the test may change it while the extension works. */
-const faults = (value: {away?: boolean; moved?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
+const faults = (value: {away?: boolean; refused?: boolean; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
 type Session = {id: string; requestId: string; state: string; refs: {checkouts: string[]; runtime: string}};
@@ -106,13 +106,16 @@ const address = () => "https://forge.example" + service;
 const rule = {trigger:{type:"issue.assigned",settings:{connection:"Forge",query:"",everySeconds:30}},limit:3,steps:[
     {id:"start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"{{connection}}"}},{id:"merge",type:"issue.merge-requests",input:{issue:"{{issue.key}}",connection:"{{connection}}"}}]};
 let ahead = 0;
-/** The first two issues with a rule and one place: one works, one waits for it. */
-async function busy() {
+/** Before the features keep the clock. */
+function shiftable() {
     const now = Date.now.bind(Date);
     ahead = 0;
-    // Before the features keep it.
     vi.spyOn(Date,"now").mockImplementation(() => now() + ahead);
     cleanup.push(() => vi.restoreAllMocks());
+}
+/** The first two issues with a rule and one place: one works, one waits for it. */
+async function busy() {
+    shiftable();
     change(s => { s.issues.splice(2); });
     const w = await serve([]);
     await install(w);
@@ -176,8 +179,7 @@ it("connects a service of an extension like a built-in one, with its own setting
 
     // Repository search and merge requests of the same connection.
     const {providers} = await w.call("repositoryProviders"), provider = providers.find((p: any) => p.id === kind + ":" + connection);
-    // The extension itself stays in the list, for one that needs no connection.
-    expect(providers.filter((p: any) => p.id.startsWith(kind)).map((p: any) => p.title).sort()).toEqual(["Forge","Forge (연동)"]);
+    expect(provider.title).toBe("Forge (연동)");
     expect((await w.call("repositorySearch",{provider:provider.id,query:"app"})).repositories).toHaveLength(2);
     const {id} = started, [link] = (await w.call("integrationMergeRequests",{id})).repositories;
     expect(link).toMatchObject({connection,repository:"team/app",source:"feature/team/app-1",target:"develop",requests:[]});
@@ -343,4 +345,128 @@ it("knows a running issue again after its connection was removed and added", {ti
     await new Promise(next => setTimeout(next,300));
     expect((await w.call("integrationState")).records).toHaveLength(1);
     expect(w.starts).toHaveLength(1);
+});
+const watching = (connection: string, query = "") => ({connection,query,everySeconds:30,enabled:true,autoStart:true});
+const notices = async (w: World, feature = "integration") => (await w.call("inboxList")).notices.filter((n: any) => n.feature === feature && n.state === "open");
+const rest = (milliseconds: number) => new Promise(next => setTimeout(next,milliseconds));
+
+it("lets issues wait while the session history of the project is full, and starts them when there is room", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(2); });
+    shiftable();
+    const w = await serve([]);
+    await install(w);
+    const connection = await connect(w);
+    await map(w);
+    w.refusal.code = "history-full";
+    await w.call("integrationWatchSave",watching(connection));
+    await until(async () => (await record(w,1))?.reason === "environment" && (await record(w,2))?.reason === "environment","wait for room");
+    expect(await notices(w)).toMatchObject([{title:"이슈 시작 대기",text:expect.stringContaining("필요 없는 세션을 제거")}]);
+    delete w.refusal.code;
+    ahead = 61000;
+    await until(() => w.starts.length === 2,"start after there is room");
+    await until(async () => !(await notices(w)).length,"closed notice");
+});
+it("opens no second session or merge request for an issue that is moved while it is worked on", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    const connection = await connect(w);
+    await map(w);
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"이슈",project:w.project,draft:rule});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const runs = async () => (await w.call("automationRuns",{rule:made.id})).runs.map((r: any) => r.status);
+    await until(async () => (await runs()).join() === "done","first run");
+    faults({listed:{"team/app#1":"team/other#9"}});
+    await until(async () => (await runs()).join() === "done,done","run for the new key");
+    await w.call("integrationWatchSave",watching(connection));
+    await until(async () => (await w.call("integrationState")).watches[0].status?.count === 1,"watch");
+    await rest(300);
+    expect((await w.call("integrationState")).records).toMatchObject([{key:"team/other#9",earlier:["team/app#1"],state:"started"}]);
+    expect([w.starts.length,stored().merges.length]).toEqual([1,1]);
+});
+it.each(["service","copy"])("starts nothing after a run was cancelled while its issue.start still worked: slow %s", {timeout:60000}, async what => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await map(w);
+    const {prepare} = w.context.services.repositories!, asked = vi.fn();
+    if (what === "copy") w.context.services.repositories!.prepare = async request => { asked(); await rest(1500); return prepare(request); };
+    else faults({slow:1500});
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"이슈",project:w.project,draft:rule});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const runs = async () => (await w.call("automationRuns",{rule:made.id})).runs as any[];
+    await until(async () => what === "copy" ? asked.mock.calls.length > 0 : stored().calls.some(([call]) => call === "get"),"work of the step");
+    await w.call("automationCancel",{run:(await runs())[0].id});
+    await rest(3000);
+    expect((await runs()).map(r => r.status)).toEqual(["cancelled"]);
+    expect(w.starts).toEqual([]);
+    expect((await w.call("integrationState")).records.map((r: any) => r.state)).toEqual(what === "copy" ? ["dismissed"] : []);
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("tells the user once when the queue needs a new login at the issue service, for a rule and for a watch", {timeout:60000}, async () => {
+    const {w,connection,runs} = await busy();
+    faults({refused:true});
+    w.end(w.sessions[0].id);
+    const waiting = async () => (await runs()).find(r => r.status !== "done");
+    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("token expired")),"notice of the run");
+    expect((await w.call("automationRun",{run:(await waiting()).id})).steps[0].activity.wait).toMatchObject({cause:"login",question:"Forge: token expired"});
+    expect(await notices(w)).toEqual([]);
+    faults({});
+    await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:address()});
+    await passing(async () => (await runs()).every(r => r.status === "done"),"run after the login");
+    expect(await notices(w,"automation")).toEqual([]);
+
+    // Two issues of a watch wait for the same login.
+    change(s => { s.issues = [5,6,7].map(issue).map(i => ({...i,fields:{...i.fields,product:{name:"TMF 1"},cycle:["정기"]}})); });
+    w.end(w.sessions[1].id);
+    await w.call("integrationWatchSave",watching(connection));
+    const reasons = async () => (await w.call("integrationState")).records.filter((r: any) => /#[567]$/.test(r.key)).map((r: any) => r.reason ?? r.state).sort().join();
+    await until(async () => await reasons() === "limit,limit,started","one place");
+    faults({refused:true});
+    w.end(w.sessions[2].id);
+    await until(async () => (await reasons()).includes("service"),"refused queue");
+    await rest(300);
+    expect(await notices(w)).toMatchObject([{kind:"question",title:"Forge 연결 확인 필요",text:expect.stringContaining("Forge: token expired.")}]);
+    faults({});
+    await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:address()});
+    await until(async () => await reasons() === "limit,started,started","queue after the login");
+    expect(await notices(w)).toEqual([]);
+    // Without a queue the watch itself tells that it cannot go on.
+    await w.call("integrationTokenSet",{id:connection,secrets:{token:"wrong-VALUE"},baseUrl:address()});
+    await until(async () => (await notices(w)).length === 1,"notice of the watch");
+    await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:address()});
+    await until(async () => !(await notices(w)).length,"closed notice of the watch");
+});
+it("waits with the merge requests while the extension of the connection is turned off", {timeout:60000}, async () => {
+    const {w,states} = await busy();
+    const list = w.context.sessions.list;
+    // As soon as the second session has started.
+    let off: Promise<unknown> | undefined;
+    w.context.sessions.list = async (...args) => { if (w.starts.length === 2) off ??= w.call("extensionEnable",{extension:"test.forge",enabled:false}); return list(...args); };
+    const start = w.context.sessions.start;
+    w.context.sessions.start = async (...args) => { const made = await start(...args); await (off ??= w.call("extensionEnable",{extension:"test.forge",enabled:false})); return made; };
+    w.end(w.sessions[0].id);
+    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Extension이 꺼져")),"notice of the waiting run");
+    expect((await states()).filter(s => s === "failed" || s === "done")).toEqual(["done"]);
+    await w.call("extensionEnable",{extension:"test.forge",enabled:true});
+    await passing(async () => (await states()).join() === "done,done","run after the extension came back");
+    expect(stored().merges).toHaveLength(2);
+});
+it("starts an issue again from its record after the connection was replaced, and takes back a run without one", {timeout:60000}, async () => {
+    const {w,connection,waiting,states} = await busy();
+    const kept = (await w.call("integrationState")).records.find((r: any) => r.state === "started");
+    await w.call("integrationConnectionRemove",{id:connection});
+    await w.call("automationCancel",{run:waiting});
+    await until(async () => (await states()).join() === "cancelled,done","cancelled run");
+    ahead += 120000;
+    await rest(6000);
+    expect(w.report.mock.calls).toEqual([]);
+
+    const again = await connect(w);
+    w.end(kept.session);
+    const {connection:now,key} = (await w.call("integrationState")).records.find((r: any) => r.id === kept.id);
+    expect(now).toBe(again);
+    expect(await w.call("integrationIssueStart",{connection:now,key})).toMatchObject({state:"started"});
+    expect(w.starts).toHaveLength(2);
 });

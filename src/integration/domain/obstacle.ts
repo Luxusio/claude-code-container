@@ -19,6 +19,7 @@ const environment: Record<string,string> = {
     "folder-missing":"연결된 폴더를 찾을 수 없습니다. 저장소 화면에서 새 위치를 연결하세요.",
     "links-broken":"연결된 폴더의 Git 연결이 경로와 맞지 않습니다. 저장소 화면에서 확인하세요.",
     "source-missing":"CCC가 관리하는 원본 저장소가 없습니다. 저장소 화면에서 확인하세요.",
+    "history-full":"이 프로젝트의 세션 기록이 가득 찼습니다. 필요 없는 세션을 제거하세요.",
     busy:"다른 작업이 이 저장소를 사용 중입니다.",
     "owner-absent":"터미널을 여는 프로그램이 시작되지 않았습니다.",
     undelivered:"터미널을 여는 프로그램에 연결할 수 없습니다.",

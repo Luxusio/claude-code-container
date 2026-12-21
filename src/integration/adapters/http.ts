@@ -20,6 +20,8 @@ export interface Call {
     body?: unknown;
     /** A lost answer to a write is `unconfirmed`. */
     write?: boolean;
+    /** Path of the same thing at another place. Only such a redirect is followed, once and within the configured address. */
+    moved?: RegExp;
     signal?: AbortSignal;
 }
 export interface HttpOptions { timeoutMs?: number; /** For all pages of one search. */ searchMs?: number; now?: () => number; shortWaitMs?: number; /** Ends all calls, also between two attempts. */ signal?: AbortSignal }
@@ -80,6 +82,11 @@ export function httpClient(connection: Connection, api: string, headers: () => R
     const {timeoutMs = 15000,now = Date.now,shortWaitMs = 5000} = options;
     const root = serviceAddress(api);
     let blockedUntil = 0;
+    /** Path of a redirect that stays within the configured address. */
+    function within(location: string | null, from: URL) {
+        const href = location && URL.canParse(location,from) ? new URL(location,from).href : "";
+        return href.startsWith(root + "/") ? href.slice(root.length) : undefined;
+    }
     async function once(call: Call): Promise<{value: unknown; headers: Headers}> {
         const {path,segments = [],query = {},body,write} = call;
         const signals = [call.signal,options.signal].filter(s => s !== undefined);
@@ -105,6 +112,8 @@ export function httpClient(connection: Connection, api: string, headers: () => R
             throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다.");
         }
         const {status} = response;
+        const next = status >= 300 && status < 400 && call.moved && !write ? within(response.headers.get("location"),url) : undefined;
+        if (next && call.moved!.test(next)) return once({...call,path:next,segments:[],moved:undefined});
         if (status >= 300 && status < 400) throw new IntegrationError("redirected",connection.name + "이 다른 주소로 이동시킵니다. 연결 주소를 확인하세요.");
         if (status === 429 || (status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")))) {
             blockedUntil = Math.min(Math.max(retryTime(response.headers,now()) ?? now() + 60000,now()),now() + 6 * 3600000);

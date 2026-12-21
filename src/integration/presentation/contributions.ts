@@ -3,7 +3,7 @@ import type { ExtensionService } from "../../server/presentation/services.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { silence } from "../application/index.js";
 import type { Integration } from "../composition/integration.js";
-import { IntegrationError, isExtension, issueKey, type Connection, type ConnectionKind, type Issue, type IssueRecord } from "../domain/index.js";
+import { IntegrationError, isExtension, issueKey, repairOf, type Connection, type ConnectionKind, type Issue, type IssueRecord, type Repair } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
 
 const version = "1.0.0";
@@ -82,9 +82,10 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
     function later(error: unknown, run: string, c: Connection) {
         if (!(error instanceof IntegrationError) || !silence.has(error.code)) throw error;
         // Only the user can end these, so they have to be told.
-        const cause = error.code === "login" ? "login" as const : error.code === "not-configured" ? "setup" as const : undefined;
-        return {wait:{reason:cause ? "limit" as const : "time" as const,...(cause ? {cause} : {}),key:"integration:" + run + ":" + c.id,question:error.message,until:Math.max(error.retryAt ?? 0,integration.now() + 60000)}};
+        return repair(run,c.id,error.message,repairOf(error.code),error.retryAt);
     }
+    const repair = (run: string, c: string, question: string, cause: Repair | undefined, until = 0) =>
+        ({wait:{reason:cause ? "limit" as const : "time" as const,...(cause ? {cause} : {}),key:"integration:" + run + ":" + c,question,until:Math.max(until,integration.now() + 60000)}});
     const start: AutomationStep = {id:"issue.start",title:"이슈 개발 시작",effect:"write",
         input:{type:"object",required:["issue"],properties:{issue:{...text,description:"이슈 키. 예: {{issue.key}}"},connection:text}},
         output:{type:"object",required:["issue","state","project","session"],properties:{issue:text,state:text,project:text,session:text,
@@ -94,11 +95,14 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             return integration.decide(await open(c).get(issueKey(c.kind,key),wanted(c.id)),c.id);
         },
         // Looks again on every attempt. The issue itself makes the repetition harmless.
-        async execute(input,{run}) {
+        async execute(input,{run,signal}) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);
             let record: IssueRecord;
-            try { record = await integration.starter.start(c.id,key,"auto"); } catch (error) { return later(error,run,c); }
+            try { record = await integration.starter.start(c.id,key,"auto",undefined,signal); } catch (error) { return later(error,run,c); }
             if (record.state === "started") return {output:started(record)};
+            // Another run gave it up. This one still wants it.
+            if (record.withdrawn) return repair(run,c.id,"이슈를 준비하고 있습니다.",undefined);
+            if (record.repair) return repair(run,c.id,record.text ?? "",record.repair,record.until);
             if (record.state === "failed" || record.state === "dismissed") throw new IntegrationError("refused",record.text ?? record.key + "의 시작을 취소했습니다.");
             const reason = record.reason === "limit" || record.reason === "account" ? "limit" as const : "time" as const;
             const cause = record.reason === "limit" ? "places" as const : record.reason === "account" ? "account" as const : record.reason === "mapping" || record.reason === "copy" ? "setup" as const : undefined;
@@ -108,9 +112,12 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         },
         /** Without this the queue would start the issue later, although the user stopped the run. */
         async cancel(input) {
-            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);
-            const record = integration.starter.find(c.id,issueKey(c.kind,key));
-            if (record) await integration.starter.withdraw(record.id);
+            const {issue:key,connection:name} = stepInput.parse(input), {starter} = integration;
+            let c: Connection | undefined;
+            try { c = choose(name,tracks); } catch (error) { if (!(error instanceof IntegrationError)) throw error; }
+            // The connection may be removed or renamed. Then the key alone tells what is still in the queue.
+            const queued = c ? [starter.find(c.id,issueKey(c.kind,key))] : starter.open(key);
+            for (const record of queued) if (record) await starter.withdraw(record.id);
         },
         async reconcile(input) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);

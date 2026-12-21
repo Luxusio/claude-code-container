@@ -13,7 +13,7 @@ function world() {
         sessions:[] as {id: string; requestId?: string; state: MainSession}[] | undefined,connected:new Set(["app-1","lib-1"])};
     const mapping: Mapping = {...emptyMapping(),solutions:[{id:"s",name:"TMF",match:["TMF"],project:"p",repositories:[{repository:"app",mode:"fork",bases:[{branch:"develop"}]}]}]};
     let count = 0;
-    const get = vi.fn(async (_c: string, key: string) => state.issues.get(key)!);
+    const get = vi.fn(async (_c: string, key: string) => state.issues.get(key) ?? [...state.issues.values()].find(i => i.key === key)!);
     const prepare = vi.fn(async (_id: string, plan: {repositories: {repository: string; base?: string}[]}, branch: string) => plan.repositories.map(r => {
         const checkout = r.repository + "-" + ++count;
         state.connected.add(checkout);
@@ -383,6 +383,78 @@ it("follows an issue that was moved to another Jira project", async () => {
     expect(w.starter.find("c1","AB-3")).toMatchObject({key:"CD-1"});
     expect(w.open).toHaveBeenCalledTimes(3);
 });
+it("knows an issue that was moved while its session runs, while it starts, or after its session ended", async () => {
+    const w = world(), moved = (n: number, key: string) => ({...w.state.issues.get("AB-" + n)!,key});
+    await w.offer([1,2].map(n => w.issue(n)));
+    w.state.sessions![1].state = "ended";
+    let prepared: (() => void) | undefined;
+    const prepare = w.prepare.getMockImplementation()!;
+    w.prepare.mockImplementationOnce(async (...args) => { await new Promise<void>(done => { prepared = done; }); return prepare(...args); });
+    const third = w.starter.start("c1","AB-" + w.issue(3).key.slice(3));
+    await w.settled();
+    // Nobody can tell now. Better later than twice.
+    const page = [moved(1,"XY-1"),moved(2,"XY-2"),moved(3,"XY-3")], get = w.get.getMockImplementation()!;
+    w.get.mockRejectedValue(new IntegrationError("unreachable","away"));
+    await expect(w.offer(page)).rejects.toMatchObject({code:"unreachable"});
+    expect(w.state.records).toHaveLength(3);
+    w.get.mockImplementation(get);
+    for (const [i,key] of ["AB-1","AB-2","AB-3"].entries()) w.state.issues.set(key,page[i]);
+    await w.offer(page);
+    prepared!();
+    await third;
+    expect(w.state.records.map(r => [r.key,r.earlier,r.state]).sort()).toEqual([["AB-3",["XY-3"],"started"],["XY-1",["AB-1"],"started"],["XY-2",["AB-2"],"started"]]);
+    w.get.mockClear();
+    await w.offer(page);
+    // Known now, so nothing is asked again.
+    expect(w.get).not.toHaveBeenCalled();
+    expect(w.state.records.map(r => r.key).sort()).toEqual(["XY-1","XY-2","XY-3"]);
+    expect(await w.starter.start("c1","XY-1","auto")).toMatchObject({state:"started",session:w.state.sessions![0].id});
+    expect(w.open).toHaveBeenCalledTimes(3);
+    // A new issue is still started, although an old one cannot be read any more.
+    w.get.mockImplementation(async (c,key) => { if (key === "XY-2") throw new IntegrationError("not-found","gone"); return get(c,key); });
+    await w.offer([...page.slice(0,1),w.issue(4)]);
+    expect(w.record(4)).toMatchObject({state:"started"});
+});
+it("opens no session for a start that its automation gave up, unless somebody wants it again", async () => {
+    const w = world(), prepare = w.prepare.getMockImplementation()!;
+    let go: (() => void)[] = [];
+    w.prepare.mockImplementation(async (...args) => { await new Promise<void>(done => { go.push(done); }); return prepare(...args); });
+    const run = async (n: number) => { w.issue(n); const stop = new AbortController(), task = w.starter.start("c1","AB-" + n,"auto",undefined,stop.signal); await w.settled(); return {stop,task}; };
+    const first = await run(1), second = await run(2);
+    first.stop.abort(); second.stop.abort();
+    await w.settled();
+    // The user presses start before the first attempt noticed anything.
+    const again = w.starter.start("c1","AB-2");
+    await w.settled();
+    go.forEach(done => done());
+    expect(await first.task).toMatchObject({state:"dismissed",withdrawn:true,checkouts:[{repository:"app"}]});
+    expect(await again).toMatchObject({state:"started",origin:"manual"});
+    expect(w.record(2)).not.toHaveProperty("withdrawn");
+    // The queue started it, not the run itself. Meanwhile the server is replaced.
+    go = [];
+    w.issue(3);
+    w.state.limit = 1;
+    expect(await w.starter.start("c1","AB-3","auto")).toMatchObject({reason:"limit"});
+    w.state.limit = 3;
+    await w.starter.pump();
+    await w.settled();
+    await w.starter.withdraw(w.record(3)!.id);
+    w.state.ended = true;
+    go.forEach(done => done());
+    await w.settled();
+    expect(w.record(3)).toMatchObject({state:"starting",withdrawn:true});
+    w.state.ended = false;
+    w.starter.recover();
+    await w.settled();
+    expect(w.record(3)).toMatchObject({state:"dismissed",withdrawn:true});
+    expect(w.open).toHaveBeenCalledTimes(1);
+    // Given up before the service answered: not even a record.
+    const early = new AbortController();
+    early.abort();
+    w.issue(4);
+    await expect(w.starter.start("c1","AB-4","auto",undefined,early.signal)).rejects.toThrow();
+    expect(w.record(4)).toBeUndefined();
+});
 it("does not let the missing container of one copy hold back the others", async () => {
     const w = world();
     w.state.limit = 2;
@@ -397,10 +469,10 @@ it("does not let the missing container of one copy hold back the others", async 
     expect(w.record(2)).toMatchObject({state:"started"});
     expect(w.record(1)!.text).toContain("/work/" + w.record(1)!.checkouts![0].checkout);
 });
-it.each([["default-missing","mapping","기본 브랜치"],["no-shared","mapping","원래 폴더"],["filter-local","environment","필터"],["busy","environment","사용 중"]])("waits with a clear text when the working copy cannot be prepared: %s", async (code,reason,text) => {
+it.each([["default-missing","mapping","기본 브랜치"],["no-shared","mapping","원래 폴더"],["filter-local","environment","필터"],["busy","environment","사용 중"],["history-full","environment","필요 없는 세션을 제거"]])("waits with a clear text when the working copy cannot be prepared: %s", async (code,reason,text) => {
     const w = world();
     w.issue(1);
     w.prepare.mockRejectedValueOnce(refused(code));
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason,text:expect.stringContaining(text)});
-    expect(w.record(1)!.until).toBe(w.state.now + (code === "busy" ? 60000 : 300000));
+    expect(w.record(1)!.until).toBe(w.state.now + (code === "busy" || code === "history-full" ? 60000 : 300000));
 });

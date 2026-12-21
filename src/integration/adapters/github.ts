@@ -48,7 +48,9 @@ export function github(connection: Connection, token: () => string, options?: Ht
         },
         async get(key, _fields, signal) {
             const [repository,number] = issueKey("github",key).split("#");
-            return issue((await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],signal})).value as RawIssue,repository);
+            const raw = (await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],moved:/^\/repositories\/\d+\/issues\/\d+$/,signal})).value as RawIssue;
+            // After a transfer or a new name of the repository the answer tells where the issue is now.
+            return issue(raw,raw?.repository_url ? undefined : repository);
         },
         async repositories(query, signal) {
             const {value} = await call(query.trim() ? {path:"/search/repositories",query:{q:query,per_page:"100"},signal} : {path:"/user/repos",query:{sort:"updated",per_page:"100"},signal});

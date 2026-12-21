@@ -8,8 +8,8 @@ import { addedKinds, addedService, readSettings } from "../adapters/extension.js
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repositoryAt, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
-    type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type StartPlan, type Watch } from "../domain/index.js";
+import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+    type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { RecordChange } from "../ports/index.js";
 
 export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
@@ -36,6 +36,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         if (!found) throw new IntegrationError("not-configured","연결이 없습니다. 연동 설정에서 확인하세요.");
         return found;
     }
+    const turnedOff = (c: Connection) => new IntegrationError("not-configured",c.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
+    const noToken = (c: Connection) => new IntegrationError("not-configured",c.name + "의 토큰을 저장하세요.");
     const added = (c: Connection) => addedKinds(services.extensions).find(k => k.kind === c.kind);
     /** A connection whose extension is turned off keeps its place, so nothing silently uses another one. */
     const tracks = (c: Connection) => { const kind = isExtension(c.kind) ? added(c) : undefined; return !kind || kind.tracker !== undefined; };
@@ -54,7 +56,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         if (known) return known;
         const made = service(c as Connection & {kind: BuiltinKind},() => {
             const token = secrets.read(c);
-            if (!token) throw new IntegrationError("not-configured",c.name + "의 토큰을 저장하세요.");
+            if (!token) throw noToken(c);
             return token;
         },{...options,signal:life(c.id)});
         cache.set(c.id,made);
@@ -94,13 +96,31 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     /** What the user was told last. A new attempt with the same result is no news. */
     const told = new Map<string,string>(), notReady = new Map<string,Set<string>>();
     const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]), limited = accountText("limit");
-    /** Issues of a project that wait for the same thing share a notice. An automation tells about the account of its own issues itself. */
-    const shared = (r: IssueRecord | undefined) => r?.plan && (r.reason === "environment" || r.reason === "account" && (r.origin === "manual" || r.watch))
-        ? "integration:" + r.reason + ":" + r.plan.project + ":" + (r.text ?? "").slice(0,300) : undefined;
+    const repairKey = (c: string, repair: Repair) => "integration:connection:" + c + ":" + repair;
+    /** Issues that wait for the same connection, or for the same thing in a project, share a notice. An automation tells about the account and connection of its own issues itself. */
+    function shared(r: IssueRecord | undefined) {
+        const own = r?.origin === "manual" || r?.watch !== undefined;
+        if (r?.reason === "service") return r.repair && own ? repairKey(r.connection,r.repair) : undefined;
+        return r?.plan && (r.reason === "environment" || r.reason === "account" && own) ? "integration:" + r.reason + ":" + r.plan.project + ":" + (r.text ?? "").slice(0,300) : undefined;
+    }
+    /** `id` waits for `name`, or for nothing any more. The first one that waits raises the notice, the last one closes it. */
+    function attend(id: string, name?: string, raise?: () => unknown) {
+        for (const [known,ids] of notReady) if (known !== name) {
+            ids.delete(id);
+            if (!ids.size) { notReady.delete(known); services.inbox?.close(known); }
+        }
+        if (name === undefined) return;
+        if (!notReady.has(name)) raise?.();
+        notReady.set(name,(notReady.get(name) ?? new Set()).add(id));
+    }
+    function askRepair(c: string, repair: Repair, text: string, id: string) {
+        const name = settings.read().connections.find(x => x.id === c)?.name ?? "이슈 서비스";
+        services.inbox?.raise({key:repairKey(c,repair),kind:"question",title:name + " 연결 확인 필요",text:text + (/[.!?]$/.test(text) ? "" : ".") + " 해결하면 이어서 진행합니다.",source:{feature:"integration",id}});
+    }
     function remember(r: IssueRecord) {
         if (needsUser(r)) told.set("integration:" + r.id,said(r));
         const common = shared(r);
-        if (common) notReady.set(common,(notReady.get(common) ?? new Set()).add(r.id));
+        if (common) attend(r.id,common);
     }
     function notify(changes: RecordChange[]) {
         changed();
@@ -114,12 +134,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                         text:(after.text ?? "") + " 설정의 연동에서 확인하세요.",source:{feature:"integration",id:after.id},...(project ? {project} : {})});
             } else if (told.delete(key) || needsUser(before) || before?.state === "starting") services.inbox?.close(key);
             const common = shared(after);
-            for (const [name,ids] of notReady) if (name !== common) {
-                ids.delete(r.id);
-                if (!ids.size) { notReady.delete(name); services.inbox?.close(name); }
-            }
-            if (after && common && !notReady.has(common))
-                services.inbox?.raise({key:common,kind:after.text === limited ? "limit" : "question",title:"이슈 시작 대기",text:after.text === limited ? limited : after.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after.id},project});
+            attend(r.id,common,() => after!.reason === "service" ? askRepair(after!.connection,after!.repair!,after!.text ?? "",after!.id)
+                : services.inbox?.raise({key:common!,kind:after!.text === limited ? "limit" : "question",title:"이슈 시작 대기",text:after!.text === limited ? limited : after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
             if (after) remember(after);
         } catch (error) { report(error); }
     }
@@ -168,20 +184,39 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             wait:milliseconds => pause(milliseconds,current),ended:() => signal.aborted,retryAt:error => error instanceof IntegrationError ? error.retryAt : undefined,now:Date.now,random:Math.random});
     }
     let contributed = () => undefined as void;
+    /** A watch that nobody can continue without the user is told like an issue that waits for the same connection. */
+    function watched(w: Watch, error?: unknown) {
+        try {
+            const id = "watch:" + w.id, repair = error instanceof IntegrationError ? repairOf(error.code) : undefined;
+            if (repair) return attend(id,repairKey(w.connection,repair),() => askRepair(w.connection,repair,(error as Error).message,w.id));
+            if (error !== undefined) return;
+            attend(id);
+            // An earlier server may have left its notice open.
+            if (status.get(w.id)?.count === undefined) for (const r of ["login","setup"] as const) if (!notReady.has(repairKey(w.connection,r))) services.inbox?.close(repairKey(w.connection,r));
+        } catch (failure) { report(failure); }
+    }
     const running = new Map<string,{meaning: string; end: AbortController}>();
     const status = new Map<string,{at: number; count?: number; complete?: boolean; error?: string; nextAt?: number}>();
     function watchAll() {
         const all = ending.signal.aborted ? [] : settings.read().watches.filter(w => w.enabled);
-        for (const [id,{meaning,end}] of running) if (!all.some(w => JSON.stringify(w) === meaning)) { end.abort(); running.delete(id); status.delete(id); }
+        for (const [id,{meaning,end}] of running) if (!all.some(w => JSON.stringify(w) === meaning)) {
+            end.abort();
+            running.delete(id);
+            status.delete(id);
+            // The next server goes on with the notices of this one.
+            if (!ending.signal.aborted) try { attend("watch:" + id); } catch (error) { report(error); }
+        }
         for (const w of all) if (!running.has(w.id)) {
             const end = new AbortController();
             running.set(w.id,{meaning:JSON.stringify(w),end});
             void watchIssues(w.connection,w.query,w.everySeconds,end.signal,async page => {
                 const before = status.get(w.id);
+                watched(w);
                 status.set(w.id,{at:Date.now(),count:page.issues.length,complete:page.complete});
                 if (before?.count !== page.issues.length || before.error) changed();
                 if (w.autoStart) await starter.offer(w.connection,w.id,page);
             },(error,nextAt) => {
+                watched(w,error);
                 status.set(w.id,{at:Date.now(),error:error instanceof IntegrationError ? error.message : "확인하지 못했습니다.",nextAt});
                 if (!(error instanceof IntegrationError)) report(error);
                 changed();
@@ -206,7 +241,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed();
     }
 
-    /** The configured service that hosts this folder, with the branch that is checked out. */
+    /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one. */
     async function hosted(project: string, checkout: string) {
         const {remote,branch} = await describeCheckout(projects.resolve(project,checkout).cwd), all = settings.read().connections;
         for (const c of all) {
@@ -219,7 +254,11 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const found = (await open(c).repositories!(remote!.replace(/\/+$/,"").replace(/\.git$/,"").split(/[/:]/).at(-1)!)).find(r => sameRepository(r.cloneUrl,remote!));
             if (found) return {branch,connection:c,repository:found.name};
         } catch (error) { failure ??= error; }
+        const locked = remote ? all.find(c => !secrets.has(c) && repositoryAt(c,remote)) : undefined;
+        if (locked) throw noToken(locked);
         if (failure) throw failure;
+        const off = remote ? all.find(c => isExtension(c.kind) && !added(c)) : undefined;
+        if (off) throw turnedOff(off);
         return {branch};
     }
     function recordOf(id: string) {
@@ -228,6 +267,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         return found;
     }
     const forge = (c: Connection, signal?: AbortSignal) => {
+        if (isExtension(c.kind) && !added(c)) throw turnedOff(c);
         const found = open(c).mergeRequests?.(signal);
         if (!found) throw new IntegrationError("unsupported",c.name + "에는 병합 요청이 없습니다.");
         return found;
@@ -268,7 +308,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 const at = s.connections.findIndex(c => c.id === next.id);
                 if (at < 0) s.connections.push(next); else s.connections[at] = next;
             });
-            if (before) await starter.move(before,next,commit); else commit();
+            if (before) await starter.move(before,next,commit); else { commit(); await starter.adopt([next]); }
             // The token of another address is of no use any more.
             if (!secrets.has(next)) secrets.remove(next.id);
             renew(next.id);
@@ -285,6 +325,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             watchAll();
             contributed();
             await starter.forget(id);
+            await starter.adopt(settings.read().connections);
             changed();
         },
         /** `address`: what the user saw next to the token field. Another page may have changed it since. */
