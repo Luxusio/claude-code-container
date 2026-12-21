@@ -90,7 +90,7 @@ export function createEngine(ports: EnginePorts) {
             || ports.operation(a.operation,before.revisions)?.effect === "read");
         const wait = {reason,key:String(given.key).slice(0,200),...(question ? {question:String(question).slice(0,4000)} : {}),
             ...(choices?.length ? {choices:choices.slice(0,20).map(c => ({id:String(c.id),label:String(c.label).slice(0,200)}))} : {}),...(until === undefined ? {} : {until}),
-            ...(cause ? {cause} : {}),...(cause === "setup" && changedNothing ? {yields:true} : {})};
+            ...(cause ? {cause} : {}),...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(cause === "setup" && changedNothing ? {yields:true} : {})};
         const run = change(id,r => [{type:"waiting",path,wait:{...wait,id:path + "#" + (r.activities[path].waits + 1)}}]);
         const a = run.activities[path], earlier = before.activities[path]?.limited;
         announce(run,a);
@@ -115,7 +115,7 @@ export function createEngine(ports: EnginePorts) {
                 // A pause keeps questions open. An answer may arrive meanwhile. A step that is at work finishes.
                 const waits = a.state === "waiting" ? !!run.ended || !asks(a.wait) : a.state === "ready" ? !!run.ended || a.waits > 0 && !a.answer : a.state === "started" && !!run.ended;
                 const operation = waits && !a.withdrawn && !isControl(a.operation) ? ports.operation(a.operation,run.revisions) : undefined;
-                if (!operation?.cancel) continue;
+                if (!operation?.cancel || !run.ended && operation.continues) continue;
                 await operation.cancel(a.input,call(run,a.path,operation,a.requestId,ports.aborter().signal));
                 // The other side may have stopped with this server. The next one asks again.
                 if (closing) return;
@@ -131,7 +131,7 @@ export function createEngine(ports: EnginePorts) {
             owedAt = ports.now() + noticeAgain;
         }
     }
-    const unclear = (id: string, path: string, about = "") => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",
+    const unclear = (id: string, path: string, {text:about,session}: {text: string; session?: string} = {text:""}) => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",...(session ? {session} : {}),
         question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + path + (about && ". " + about),
         choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
     function fail(id: string, path: string, error: unknown, operation: string) {
@@ -149,7 +149,8 @@ export function createEngine(ports: EnginePorts) {
         finally { signal.removeEventListener("abort",stop); }
     }
     function call(run: Run, path: string, operation: Operation, requestId: string, signal: AbortSignal, answer?: Activity["answer"]): StepCall {
-        return {run:run.id,step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(answer ? {answer} : {}),
+        const {session,requestId:current} = run.activities[path] ?? {};
+        return {run:run.id,step:path,requestId,project:run.project,settings:ports.settings(operation.id),signal,...(answer ? {answer} : {}),...(session && current === requestId ? {session} : {}),
             // A step works alone. Combining operations is what rules and code steps are for.
             call:() => Promise.reject(new AutomationError("not-allowed","이 단계는 다른 작업을 실행할 수 없습니다."))};
     }
@@ -182,15 +183,15 @@ export function createEngine(ports: EnginePorts) {
             return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing),a.operation);
         }
         /** What the step says about an outcome that nobody can tell. */
-        let about = "";
+        let about: {text: string; session?: string} | undefined;
         /** What really happened under a request ID. Undefined: nobody can tell. */
         const reality = async (requestId: string) => {
             if (!operation.reconcile) return undefined;
             for (let tries = 1;; tries++) try { return await interruptible(operation.reconcile(a.input,call(run,path,operation,requestId,signal,a.answer)),signal); }
             catch (error) {
                 if (error instanceof Suspended) throw error;
-                const {code,message} = described(error);
-                if (code === "unconfirmed") { about = message; return undefined; }
+                const {code,message,details} = described(error), session = isObject(details) ? details.session : undefined;
+                if (code === "unconfirmed") { about = {text:message,...(typeof session === "string" ? {session} : {})}; return undefined; }
                 if (interrupted(error) && tries < maxTries) continue;
                 ports.report(error);
                 return undefined;
@@ -476,6 +477,8 @@ export function createEngine(ports: EnginePorts) {
                 return facts;
             });
             ports.close(noticeKey(id,wait));
+            // What it started may still run.
+            if (runs.read(id)?.ended) void takeBack(id);
             void drive(id);
             return result;
         },

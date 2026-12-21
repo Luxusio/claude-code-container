@@ -2,6 +2,7 @@
 // Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures).
 const assert = require("node:assert/strict");
 const { createServer } = require("node:net");
+const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { once } = require("node:events");
 const { sandbox } = require("./web-support.cjs");
@@ -9,6 +10,8 @@ const { sandbox } = require("./web-support.cjs");
 const step = (id, type, input = {}, more = {}) => ({id,type,input,...more});
 sandbox(async t => {
     const root = t.folder("app");
+    // Stand-in for the CLI that takes the job. It answers as soon as the file exists.
+    t.program("codex",'const fs=require("node:fs");const w=setInterval(()=>{if(!fs.existsSync(process.env.HOME+"/go"))return;clearInterval(w);console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"답: "+process.argv.at(-1)}}));},50);');
     let server = await t.serve(root);
     const project = (await server.api("projectList")).projects[0].id;
     const make = async (name, draft) => { const {id,revision} = await server.api("automationCreate",{requestId:crypto.randomUUID(),name,project,draft}); return {id,revision}; };
@@ -47,6 +50,10 @@ sandbox(async t => {
         }).map(e => e.outerHTML.slice(0,120));
     }),[],what);
 
+    // Stand-in for connected accounts, which need a login. Everything else comes from the server.
+    const account = crypto.randomUUID();
+    await page.route("**/api",route => route.request().postDataJSON()?.action !== "accountList" ? route.fallback()
+        : route.fulfill({json:{accounts:[{id:account,runtime:"codex",alias:"회사",state:"ready"}],profiles:[{name:"work",accounts:[account]}]}}));
     await page.locator('[data-key="v:automation"]').click();
     await page.locator(".auto-rule").first().waitFor();
     await shot("list"); await fits("list");
@@ -115,6 +122,50 @@ sandbox(async t => {
     assert.match(await page.locator("dialog").evaluate(e => e.innerText),/\{\n {4}return \{n: 1\};\n\}/);
     await page.locator("dialog button[type=submit]").click();
     await main.getByText("적용한 버전 1").waitFor();
+
+    // A job for an agent: the form says how it differs from a terminal, both views edit the same document, and the run leads to its session.
+    await page.getByRole("button",{name:"새 자동화",exact:true}).click();
+    await main.getByText("적용한 버전",{exact:false}).waitFor({state:"detached"});
+    await page.getByLabel("자동화 이름").fill("작업 맡기기");
+    await main.getByLabel("프로젝트",{exact:true}).selectOption({index:1});
+    await page.getByLabel("단계 추가").selectOption("session.start");
+    await main.getByText("에이전트의 답변은 다음 단계로 넘어가지 않습니다",{exact:false}).waitFor();
+    await page.getByRole("button",{name:"session-start 삭제"}).click();
+    await page.getByLabel("단계 추가").selectOption("session.delegate");
+    await main.getByText("도중에 사용자가 대화할 수 없습니다",{exact:false}).waitFor();
+    await page.getByLabel("도구 *",{exact:true}).selectOption("codex");
+    await page.getByLabel("실행 환경 *",{exact:true}).selectOption("local");
+    await page.getByLabel("맡길 작업 *",{exact:true}).fill("정리해 주세요 <img src=x onerror=alert(1)>");
+    await page.getByLabel("최대 시간(분)",{exact:true}).fill("20");
+    assert.deepEqual(await page.getByLabel("계정",{exact:true}).locator("option").allTextContents(),["기본값","회사 · Codex · work"]);
+    await page.getByLabel("단계 추가").selectOption("transform");
+    await page.getByLabel("새 값 이름").fill("said"); await page.getByRole("button",{name:"값 추가"}).click();
+    assert((await page.getByLabel("said 연결").locator("option").allTextContents()).some(o => o.includes("답변 (에이전트가 쓴 글, 확인되지 않음)")));
+    await page.getByLabel("said 연결").selectOption("steps.session-delegate.answer");
+    await shot("job-form"); await fits("job form");
+    await tab("전체 코드"); await page.locator(".auto-code .cm-content").getByText("session.delegate",{exact:false}).waitFor();
+    const written = JSON.parse((await page.locator(".auto-code .cm-line").allTextContents()).join("\n"));
+    assert.deepEqual(written.steps[0],{id:"session-delegate",type:"session.delegate",input:{runtime:"codex",environment:"local",prompt:"정리해 주세요 <img src=x onerror=alert(1)>",minutes:20}});
+    await tab("화면 편집");
+    assert.equal(await page.getByLabel("최대 시간(분)",{exact:true}).inputValue(),"20");
+    await page.getByRole("button",{name:"적용하고 켜기"}).click();
+    await main.getByText("적용한 버전 1").waitFor();
+    await page.getByRole("button",{name:"직접 시작"}).click();
+    await page.locator("dialog button[type=submit]").click();
+    await page.locator(".auto-bar .auto-state",{hasText:"맡긴 작업 대기"}).waitFor();
+    await main.getByText("맡긴 작업이 끝나기를 기다립니다.").waitFor();
+    await shot("job-waits"); await fits("waiting job");
+    await page.getByRole("button",{name:"세션 열기"}).click();
+    await page.locator('[data-panel="session"]').waitFor();
+    await page.waitForTimeout(500);
+    await shot("job-session");
+    writeFileSync(join(t.home,"go"),"");
+    await page.locator('[data-key="v:automation"]').click();
+    await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+    await main.getByText("CCC가 확인하지 않은 글입니다",{exact:false}).waitFor();
+    await main.locator("pre",{hasText:/^답: 정리해 주세요 <img/}).first().waitFor();
+    assert.equal(await main.locator("img").count(),0);
+    await shot("job-done"); await fits("finished job");
 
     for (const [name,width,height] of [["narrow",420,800],["middle",860,700]]) {
         await page.setViewportSize({width,height});

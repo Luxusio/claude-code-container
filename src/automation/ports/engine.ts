@@ -11,6 +11,8 @@ export interface StepCall {
     settings: Readonly<Record<string,unknown>>;
     signal: AbortSignal;
     answer?: Answer;
+    /** Session that the step waited for under this request ID. */
+    session?: string;
     call(operation: string, input: unknown): Promise<unknown>;
 }
 export type StepOutcome = {output: unknown} | {wait: Omit<Wait,"id" | "reason"> & {reason: Exclude<Wait["reason"],"unconfirmed">}};
@@ -24,6 +26,8 @@ export interface Operation extends OperationInfo {
     reconcile?(input: unknown, context: StepCall): Promise<StepOutcome | "not-done" | undefined>;
     /** Takes back what a waiting step left queued. Called when the user cancels or pauses the run. Safe to repeat. */
     cancel?(input: unknown, context: StepCall): Promise<void>;
+    /** What it started goes on while the run is paused. Only the end of the run ends it. */
+    continues?: boolean;
     /** Folder and commit that the input names. Recorded before the step starts. */
     target?(input: unknown, context: StepCall): Promise<Target | undefined>;
     /** The same for a step whose folders only its result names. */

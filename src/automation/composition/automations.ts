@@ -5,7 +5,7 @@ import { hash, invalid, knownZone, stableUuid, zoned } from "../adapters/platfor
 import { fileRuns, type Kept } from "../adapters/run-store.js";
 import { sandbox } from "../adapters/sandbox.js";
 import { ruleStore, sessionStore, type OpenSession } from "../adapters/state.js";
-import { builtin, builtinSteps, inProject, localRegistry, outsideFolders } from "../adapters/steps.js";
+import { builtin, builtinSteps, continuing, inProject, localRegistry, outsideFolders } from "../adapters/steps.js";
 import { dropSecret, hasSecret, renewSecret, tellOrigin, toldOrigin, verifiedDelivery } from "../adapters/webhook.js";
 import { createEngine } from "../application/engine.js";
 import { preview } from "../application/preview.js";
@@ -43,7 +43,7 @@ const triggers: TriggerInfo[] = [
 export function createAutomations(context: FeatureContext, now: () => number = Date.now, {maxQueued = 500,kept}: {maxQueued?: number; kept?: Kept} = {}) {
     const {services,events,report} = context;
     const registry = services.extensions ?? localRegistry();
-    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context,id => { const run = runs.read(id); return run && [run.name,subject(run.event)?.key].filter(Boolean).join(" "); })});
+    const unregister = registry.registerBuiltin(builtin,"1.0.0",{steps:builtinSteps(context,id => { const run = runs.read(id); return run && [run.name,subject(run.event)?.key].filter(Boolean).join(" "); },now)});
 
     const extensionOf = (id: string) => registry.get("steps",id)?.extension.id;
     const settings = (operation: string) => { const extension = extensionOf(operation); return extension ? registry.settings(extension) : {}; };
@@ -57,7 +57,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         return {id,title:s.title,effect:s.effect,input:s.input as Schema,output:s.output as Schema,version:found.extension.version,...(revision ? {source:{extension:found.extension.id,revision}} : {}),
             ...(s.preview ? {preview:s.preview.bind(s)} : {}),
             execute:s.effect === "write" && !outsideFolders.has(id) ? (input,call) => watched(call,() => s.execute(input,call)) : s.execute.bind(s),...(s.reconcile ? {reconcile:s.reconcile.bind(s)} : {}),
-            ...(s.cancel ? {cancel:s.cancel.bind(s)} : {}),...(inProject.has(id) ? {project:true} : {}),
+            ...(s.cancel ? {cancel:s.cancel.bind(s)} : {}),...(inProject.has(id) ? {project:true} : {}),...(continuing.has(id) ? {continues:true} : {}),
             async target(input,{project}) {
                 const {checkout} = input as {checkout?: unknown};
                 // Without a `checkout` in its form, nobody knows where the step works until it says so.
@@ -152,6 +152,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (looked.has(session)) return [];
         looked.add(session);
         const run = runs.list().find(r => Object.values(r.activities).some(a => requestId !== undefined && (a.requestId === requestId || a.earlier === requestId)
+            || a.operation === "session.delegate" && a.session === session
             || a.operation !== "code" && a.operation !== "session.wait" && !isControl(a.operation) && (a.output as {session?: unknown} | null | undefined)?.session === session));
         if (run) return run.chain;
         const known = open.read().find(s => s.id === session);
@@ -306,7 +307,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             begin({id:e.type === "session.started" ? e.type + ":" + id : once,type:e.type,...(project ? {project} : {}),data:{...data,session:id}},() => chain);
         } else if (e.type === "git.changed" && project && text("checkout")) {
             if (follows(project)) void look(project,text("checkout")!,e.data?.outside ? undefined : {id:once,data:{...e.data}}).catch(report);
-        } else begin({id:once,type:e.type,...(project ? {project} : {}),data:{...e.data,...(id ? {session:id} : {})}},() => busy(project));
+        } else begin({id:once,type:e.type,...(project ? {project} : {}),data:{...e.data,...(id ? {session:id} : {})}},() => unique([...busy(project),...(id ? origin(id) : [])]));
     }
 
     const hookAddress = (rule: string, origin = context.origin()) => origin + "/hooks/automation/" + rule, movedKey = (rule: string) => "automation:webhook:" + rule;
