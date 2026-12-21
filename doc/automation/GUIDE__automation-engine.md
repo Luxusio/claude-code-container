@@ -37,11 +37,11 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | `git.changed` | the Git feature for its own actions. Other changes of commit, branch, clean or dirty state and unfinished merges are read every 30 seconds, in folders of projects with such a rule |
 | `repository.changed` | the repository feature |
 
-Changes in Git while no server runs start nothing. `integration.issue` (`{id, issue, state}`) says that the start of an issue succeeded, failed or was given up. It wakes runs that wait for that issue.
+Changes in Git while no server runs start nothing. `integration.issue` (`{id, issue, state}`) says that the start of an issue succeeded, failed or was given up, or that the issue has another key now (`moved`, sent for the old ID). It wakes runs that wait for that issue.
 
 A wait ends early when an event comes whose type is its `key`, optionally followed by `:` and the session, the project or the `id` in the data of the event.
 
-A rule never reacts to a session that it, or a rule before it in the same chain, started. This covers its start, its end, its completion, its children, and outside changes in the folders it works in, also those of the user while it runs there. The same goes for changes in Git that appear in the project while a write step of the rule works, so a rule that commits does not start itself. The folders are read right before and right after the step, so only a change of the user during the step is not told apart. Starting a session and creating merge requests do not count as such steps, because they change no folder. Another event without a session does not start the rules whose step is running at that moment in the same project. `automation.*` and `inbox.*` start nothing.
+A rule never reacts to a session that it, or a rule before it in the same chain, started. This covers its start, its end, its completion, its children, and outside changes in the folders it works in, also those of the user while it runs there. The same goes for changes in Git that appear in the project while a write step of the rule works, so a rule that commits does not start itself. The folders are read right before and right after the step, and a look that began before the end of the step does not count, so only a change of the user during the step is not told apart. A session is named after its rule, and after the issue if the event is about one. Starting a session and creating merge requests do not count as such steps, because they change no folder. Another event without a session does not start the rules whose step is running at that moment in the same project. `automation.*` and `inbox.*` start nothing.
 
 ## Inbox
 

@@ -476,3 +476,86 @@ it.each([["default-missing","mapping","기본 브랜치"],["no-shared","mapping"
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason,text:expect.stringContaining(text)});
     expect(w.record(1)!.until).toBe(w.state.now + (code === "busy" || code === "history-full" ? 60000 : 300000));
 });
+it("starts nothing under an unknown key while nobody can tell whether a known issue was moved there", async () => {
+    // Anything that is no clear answer about this one issue.
+    for (const code of ["failed","unreachable","redirected","invalid","unsupported"] as const) {
+        const w = world(), get = w.get.getMockImplementation()!;
+        w.issue(1);
+        await w.starter.start("c1","AB-1");
+        w.state.issues.set("XY-9",{...w.issue(2),key:"XY-9"});
+        const away = () => w.get.mockImplementation(async (c,key) => { if (key === "AB-1") throw new IntegrationError(code,"no answer"); return get(c,key); });
+        away();
+        for (const asked of ["manual","auto"] as const) await expect(w.starter.start("c1","XY-9",asked),code).rejects.toMatchObject({code,message:expect.stringContaining("AB-1")});
+        await expect(w.starter.offer("c1","w1",{issues:[w.state.issues.get("XY-9")!],complete:true})).rejects.toMatchObject({code});
+        expect([w.state.records.length,w.open.mock.calls.length],code).toEqual([1,1]);
+        // It is the same one after all.
+        w.get.mockImplementation(async (c,key) => ({...await get(c,key),key:"XY-9"}));
+        expect(await w.starter.start("c1","XY-9","auto")).toMatchObject({state:"started",key:"XY-9",earlier:["AB-1"]});
+        expect(w.open).toHaveBeenCalledTimes(1);
+    }
+    // The service said no for the old one. That must not stop the new one forever.
+    for (const code of ["not-found","refused"] as const) {
+        const w = world(), get = w.get.getMockImplementation()!;
+        w.issue(1); w.issue(2);
+        await w.starter.start("c1","AB-1");
+        w.get.mockImplementation(async (c,key) => { if (key === "AB-1") throw new IntegrationError(code,"no"); return get(c,key); });
+        expect(await w.starter.start("c1","AB-2")).toMatchObject({state:"started"});
+    }
+});
+it("knows a moved issue by what the service calls it when its new key is not told, and never starts the closed one", async () => {
+    const w = world();
+    w.state.issues.set("AB-1",{...w.issue(1),uid:"100"});
+    await w.starter.start("c1","AB-1");
+    w.state.issues.set("AB-1",{...w.issue(1),uid:"100",movedTo:"101"});
+    // Another issue is not held up by it.
+    w.state.issues.set("AB-2",{...w.issue(2),uid:"102"});
+    expect(await w.starter.start("c1","AB-2","auto")).toMatchObject({state:"started"});
+    w.state.issues.set("XY-9",{...w.issue(3),key:"XY-9",uid:"101"});
+    expect(await w.starter.start("c1","XY-9","auto")).toMatchObject({state:"started",earlier:["AB-1"]});
+    expect(w.open).toHaveBeenCalledTimes(2);
+    w.state.issues.set("AB-4",{...w.issue(4),movedTo:"200"});
+    await expect(w.starter.start("c1","AB-4")).rejects.toMatchObject({code:"not-found",message:expect.stringContaining("옮겨졌습니다")});
+    // It waited for a place while it was moved.
+    w.state.limit = 2;
+    w.issue(5);
+    await w.starter.start("c1","AB-5");
+    w.state.issues.set("AB-5",{...w.issue(5),movedTo:"201"});
+    w.state.sessions![0].state = "ended";
+    await w.starter.pump();
+    await w.settled();
+    expect(w.record(5)).toMatchObject({state:"failed",text:expect.stringContaining("옮겨졌습니다")});
+    expect(w.open).toHaveBeenCalledTimes(2);
+});
+it("keeps everything that others stored while a start was under way", async () => {
+    const w = world(), prepare = w.prepare.getMockImplementation()!;
+    let go = () => { /* set below */ };
+    w.prepare.mockImplementationOnce(async (...args) => { await new Promise<void>(done => { go = done; }); return prepare(...args); });
+    w.issue(1);
+    const first = w.starter.start("c1","AB-1","auto");
+    await w.settled();
+    // Moved, given up and wanted again by the user, all before the folders are ready.
+    const moved = {...w.state.issues.get("AB-1")!,key:"XY-1"};
+    w.state.issues.set("AB-1",moved); w.state.issues.set("XY-1",moved);
+    const again = async (asked: "manual" | "auto") => { const task = w.starter.start("c1","XY-1",asked); await w.settled(); return task; };
+    await w.starter.withdraw(w.record(1)!.id);
+    expect(w.record(1)).toMatchObject({state:"starting",withdrawn:true});
+    const auto = again("auto");
+    await w.settled();
+    expect(w.record(1)).not.toMatchObject({withdrawn:true});
+    await w.starter.withdraw(w.record(1)!.id);
+    const own = again("manual");
+    await w.settled();
+    // It is the user's now.
+    await w.starter.withdraw(w.record(1)!.id);
+    go();
+    for (const task of [first,auto,own]) expect(await task).toMatchObject({state:"started",origin:"manual",earlier:["XY-1"]});
+    expect(w.state.records).toHaveLength(1);
+    expect(w.state.records[0].withdrawn).toBeUndefined();
+    expect(w.open).toHaveBeenCalledTimes(1);
+});
+it("names the session after the issue", async () => {
+    const w = world();
+    w.state.issues.set("AB-1",{...w.issue(1),title:"로그인 오류"});
+    await w.starter.start("c1","AB-1");
+    expect((w.open.mock.calls[0] as unknown[])[4]).toBe("AB-1 로그인 오류");
+});

@@ -39,7 +39,7 @@ export function activate(context) {
     context.register("settings",{key:"size",title:"개수",type:"number",default:7});
     context.register("issueTrackers",{id:"work",title:"Forge",settings,
         search:async (s,query) => { const {state,faults:{listed = {}}} = open(s,"search"); return state.issues.map(i => ({...i,key:listed[i.key] ?? i.key})).filter(i => i.key.includes(query)); },
-        get:async (s,key) => { const {state,faults:{away,refused,slow = 0,listed = {},moved = listed}} = open(s,"get"), now = moved[key]; await new Promise(next => setTimeout(next,slow)); if (refused) throw Object.assign(new Error("token expired"),{code:"login"}); if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
+        get:async (s,key) => { const {state,faults:{away,refused,broken,slow = 0,listed = {},moved = listed}} = open(s,"get"), now = moved[key]; await new Promise(next => setTimeout(next,slow)); if (refused) throw Object.assign(new Error("token expired"),{code:"login"}); if (broken) throw new TypeError("fetch failed"); if (away) throw Object.assign(new Error("away"),{code:"unreachable"});
             const found = now ? {...state.issues.find(i => i.key === key),key:now} : state.issues.find(i => i.key === key || i.key === Object.keys(moved).find(k => moved[k] === key)); if (!found) throw Object.assign(new Error("none"),{code:"not-found"}); return found; }});
     context.register("repositoryProviders",{id:"work",title:"Forge",settings,
         search:async s => open(s,"repositories").state.repositories,
@@ -72,7 +72,7 @@ const git = (...args: string[]) => execFileSync("git",args,{cwd:join(home,"app")
 const issue = (n: number) => ({key:"team/app#" + n,title:"<b>" + n,url:"https://forge.example/i/" + n + " x",status:"open",fields:{product:{name:"TMF 1"},assignee:["me"],cycle:n === 3 ? [] : ["정기"]}});
 const stored = () => JSON.parse(readFileSync(service,"utf8")) as {calls: [string,Record<string,unknown>][]; merges: object[]; issues: {key: string}[]; crash?: boolean};
 /** Read by the extension only, so the test may change it while the extension works. */
-const faults = (value: {away?: boolean; refused?: boolean; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
+const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
 type Session = {id: string; requestId: string; state: string; refs: {checkouts: string[]; runtime: string}};
@@ -469,4 +469,112 @@ it("starts an issue again from its record after the connection was replaced, and
     expect(now).toBe(again);
     expect(await w.call("integrationIssueStart",{connection:now,key})).toMatchObject({state:"started"});
     expect(w.starts).toHaveLength(2);
+});
+/** A second folder whose remote belongs to no connection. */
+async function library(w: World) {
+    const at = join(home,"lib"), run = (...args: string[]) => execFileSync("git",args,{cwd:at,stdio:"pipe"});
+    mkdirSync(at);
+    run("init","-q"); run("commit","-q","--allow-empty","-m","main"); run("branch","develop"); run("remote","add","origin","git@bitbucket.example:x/lib.git");
+    w.projects.connect(w.project,at);
+    const both = w.context.services.repositories!.list(w.project).map(r => ({repository:r.id,mode:"fork",bases:[{branch:"develop"}]})).reverse();
+    expect(both).toHaveLength(2);
+    await w.call("integrationMappingSave",{revision:0,mapping:{solutionField:"product",cycleField:"cycle",runtime:"claude",profile:"default",environment:"local",prompt:"/talos:develop {{issue.key}}",
+        solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match:["TMF *"],project:w.project,repositories:both}]}});
+}
+/** Another extension with one connection. It is turned off afterwards. */
+async function turnedOff(w: World, provides: "issueTrackers" | "repositoryProviders", settings: object) {
+    const code = `export function activate(context) { context.register("${provides}",{id:"work",title:"Old",settings:[{key:"address",title:"주소",type:"text"}],search:async () => [],get:async () => { throw new Error("none"); }}); }`;
+    const {extensions} = await w.call("extensionConnect",{path:writeExtension(join(home,"old"),code,{id:"test.old",name:"Old",capabilities:[provides]})}), {waiting} = extensions.find((e: any) => e.id === "test.old");
+    await w.call("extensionApprove",{extension:"test.old",revision:waiting.revision,permissions:waiting.permissions});
+    const c = await w.call("integrationConnectionSave",{kind:"test.old/work",name:"Old",settings});
+    await w.call("extensionEnable",{extension:"test.old",enabled:false});
+    return c.id as string;
+}
+async function activated(w: World, draft: object = rule) {
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"이슈",project:w.project,draft});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    return async () => (await w.call("automationRuns",{rule:made.id})).runs as any[];
+}
+it.each(["issueTrackers","repositoryProviders"] as const)("makes the merge requests that it can, although an unrelated extension is turned off: %s", {timeout:60000}, async provides => {
+    change(s => { s.issues.splice(1); });
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await library(w);
+    await turnedOff(w,provides,{});
+    const runs = await activated(w);
+    await until(async () => (await runs())[0]?.status === "done","finished run");
+    const {requests,skipped} = (await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output;
+    expect([requests.length,skipped.length,stored().merges.length]).toEqual([1,1,1]);
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("makes the merge requests that it can, and waits for the extension that has the address of the other repository", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    shiftable();
+    const w = await serve([]);
+    await install(w);
+    await connect(w);
+    await library(w);
+    const old = await turnedOff(w,"repositoryProviders",{address:"https://bitbucket.example"}), runs = await activated(w);
+    await until(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Old 연결의 Extension이 꺼져")),"notice of the waiting run");
+    expect(stored().merges).toHaveLength(1);
+    await w.call("integrationConnectionRemove",{id:old});
+    await passing(async () => (await runs())[0].status === "done","run without the connection");
+    expect(stored().merges).toHaveLength(1);
+});
+it("starts no second session while the extension fails without a code, and lets the rule look again", {timeout:60000}, async () => {
+    change(s => { s.issues.splice(1); });
+    shiftable();
+    const w = await serve([]);
+    await install(w);
+    const connection = await connect(w);
+    await map(w);
+    const runs = await activated(w), states = async () => (await runs()).map(r => r.status).sort().join();
+    await until(async () => await states() === "done","first run");
+    // The list has the new key already. Whoever asks for the issue itself gets a plain error.
+    faults({listed:{"team/app#1":"team/other#9"},broken:true});
+    await until(async () => (await runs()).length === 2 && (await runs()).some(r => r.status === "time"),"run for the new key that waits");
+    await w.call("integrationWatchSave",watching(connection));
+    await until(async () => !!(await w.call("integrationState")).watches[0].status,"look of the watch");
+    await rest(300);
+    expect([w.starts.length,(await w.call("integrationState")).records.length]).toEqual([1,1]);
+    faults({listed:{"team/app#1":"team/other#9"}});
+    await passing(async () => await states() === "done,done","both runs");
+    expect((await w.call("integrationState")).records).toMatchObject([{key:"team/other#9",earlier:["team/app#1"],state:"started"}]);
+    expect([w.starts.length,stored().merges.length]).toEqual([1,1]);
+});
+it("takes the issue of a cancelled run back after its connection was replaced by another service", {timeout:60000}, async () => {
+    const {w,connection,waiting,states} = await busy();
+    await w.call("integrationConnectionRemove",{id:connection});
+    await w.call("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:"http://127.0.0.1:1"});
+    await w.call("automationCancel",{run:waiting});
+    await until(async () => (await w.call("automationRun",{run:waiting})).steps[0].activity.withdrawn === true,"withdrawn step");
+    for (let i = 0; i < 3; i++) { ahead += 61000; await rest(200); }
+    expect((await states())).toContain("cancelled");
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("follows an issue to its new key at once in a run that waits for a place", {timeout:60000}, async () => {
+    const {w,second,runs,waiting} = await busy(), {key} = await second();
+    faults({moved:{[key]:"team/other#9"}});
+    w.end(w.sessions[0].id);
+    // Without moving the clock.
+    await until(async () => (await runs()).find(r => r.id === waiting)?.status === "done","run of the moved issue");
+    expect(w.starts).toHaveLength(2);
+});
+it("offers a connected extension only with its connection, names its issues in the sessions and has a Korean title for every field", {timeout:60000}, async () => {
+    const w = await serve([]);
+    await install(w);
+    const offered = async () => (await w.call("repositoryProviders")).providers.map((p: any) => p.id);
+    expect(await offered()).toContain(kind);
+    const connection = await connect(w);
+    expect(await offered()).not.toContain(kind);
+    expect(await offered()).toContain(kind + ":" + connection);
+    await map(w);
+    await w.call("integrationIssueStart",{connection,key:"team/app#1"});
+    expect(w.starts[0].title).toBe("team/app#1 <b>1");
+    const {operations,triggers} = await w.call("automationCatalog"), without: string[] = [];
+    const walk = (schema: any, path: string) => { for (const [name,child] of Object.entries<any>(schema?.properties ?? {})) { if (!/[가-힣]/.test(child.title ?? "")) without.push(path + "." + name); walk(child,path + "." + name); } if (schema?.items) walk(schema.items,path + "[]"); };
+    for (const o of operations) if (/^(issue|merge-request)\./.test(o.id)) { walk(o.input,o.id + " in"); walk(o.output,o.id + " out"); }
+    walk(triggers.find((t: any) => t.id === "issue.assigned").output,"issue.assigned");
+    expect(without).toEqual([]);
 });

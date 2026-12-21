@@ -178,3 +178,15 @@ it("reads issues of managed Enterprise users and leaves out only an entry it can
     hub.issues.push({number:1,title:"a",repository:"team/app"},{number:2,title:"b",repository:"mona_acme/notes"},{number:3,title:"c",repository:"-odd/x y"});
     expect((await connect("github",hub.url).search("x",[],200)).issues.map(i => i.key)).toEqual(["team/app#1","mona_acme/notes#2"]);
 });
+it("tells where a moved GitLab issue went when only its ID is known, and lists no closed remains", async () => {
+    const lab = await gitlab(token), gl = connect("gitlab",lab.url), raw = (id: number, full: string, more = {}) => ({id,iid:Number(full.split("#")[1]),title:"제목 " + id,state:"opened",references:{full},...more});
+    open.push(lab);
+    // The title was changed after the move, so the search finds nothing.
+    lab.issues.push(raw(100,"group/app#1",{state:"closed",moved_to_id:101}),raw(101,"group/other#5"));
+    expect(await gl.get("group/app#1",[])).toMatchObject({key:"group/app#1",movedTo:"101"});
+    expect(await gl.get("group/other#5",[])).toMatchObject({key:"group/other#5",uid:"101"});
+    expect((await gl.search("state=all",[],10)).issues.map(i => i.key)).toEqual(["group/other#5"]);
+    // A search that fails tells nothing.
+    lab.faults.push({match:"GET /api/v4/issues",status:500});
+    await expect(gl.get("group/app#1",[])).rejects.toMatchObject({code:"failed"});
+});

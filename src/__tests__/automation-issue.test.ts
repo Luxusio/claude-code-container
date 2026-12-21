@@ -274,3 +274,42 @@ it("takes a waiting issue back when its connection has another name now, and has
     s.engine.cancel(four);
     await vi.waitFor(() => expect([two,four].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
 },60000);
+it("takes an issue back from the renamed connection although a new one has the old name, and leaves other connections alone",async () => {
+    await call("LimitSave",{limit:1});
+    const named = s.rules.create(randomUUID(),{name:"이름",draft:{trigger:{type:"manual",settings:{}},limit:5,steps:[{id:"start",type:"issue.start",input:{issue:"{{key}}",connection:"{{connection}}"}}]}});
+    s.rules.activate(named.id,1);
+    const ask = async (key: string, connection: string) => { const {run} = s.start(named.id,randomUUID(),{key,connection}); await s.engine.idle(); clock++; return run; };
+    await ask("AB-1","Jira");
+    const two = await ask("AB-2","Jira");
+    const [{id}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections, second = await jira(token,[{key:"AB-2",versions:["TMF 1"],cycle:"정기"}]);
+    try {
+        await call("ConnectionSave",{id,kind:"jira-server",name:"회사",baseUrl:tracker.url});
+        const {id:other} = await call("ConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:second.url});
+        await call("TokenSet",{id:other,token,baseUrl:second.url});
+        const same = await ask("AB-2",other), byId = await ask("AB-3",id);
+        // An ID names one connection for good.
+        s.engine.cancel(same);
+        const states = async () => ((await call("State",{})) as unknown as {records: {key: string; connection: string; state: string}[]}).records.map(r => [r.connection === id ? "old" : "new",r.key,r.state]);
+        await vi.waitFor(async () => expect(await states()).toEqual([["old","AB-1","started"],["old","AB-2","waiting"],["new","AB-2","dismissed"],["old","AB-3","waiting"]]));
+        s.engine.cancel(two); s.engine.cancel(byId);
+        await vi.waitFor(async () => expect((await states()).map(r => r[2])).toEqual(["started","dismissed","dismissed","dismissed"]));
+        await over(0);
+        await looks();
+        expect(opened()).toEqual(["AB-1"]);
+    } finally { second.close(); }
+},60000);
+
+it("follows its issue at once when a place is free or the mapping was added",async () => {
+    await call("LimitSave",{limit:1});
+    const rule = make(3,wait);
+    await begin(rule,"AB-1");
+    const place = await begin(rule,"AB-2"), mapping = await begin(rule,"AB-4");
+    expect([shown(place),shown(mapping)]).toEqual([["limit","places"],["time","setup"]]);
+    // The clock of the runs stands still, so nothing but the event can wake them.
+    await over(0);
+    await vi.waitFor(() => expect(shown(place)[0]).toBe("event"));
+    await call("LimitSave",{limit:3});
+    await map("TMF *","Other");
+    await vi.waitFor(() => expect(shown(mapping)[0]).toBe("event"));
+    expect(opened()).toEqual(["AB-1","AB-2","AB-4"]);
+},60000);

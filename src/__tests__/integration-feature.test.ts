@@ -366,3 +366,14 @@ it("offers one repository search per connection and says why one is not possible
     expect(all().map(p => p.id)).toEqual(["gitlab"]);
     expect(await all()[0].search({},"",signal)).toHaveLength(1);
 });
+it("starts no second session under the new key of an issue while Jira answers with a server error", async () => {
+    const s = await tracker([tmf(1)]), w = world();
+    const connection = await connected(w,s.url);
+    expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"started"});
+    expect(w.starts[0].title).toBe("AB-1 t1");
+    const [moved] = s.issues;
+    s.issues.push({...moved,key:"XY-9"});
+    s.faults.push({match:"/issue/AB-1",status:500});
+    await expect(w.call("IssueStart",{connection,key:"XY-9"})).rejects.toMatchObject({code:"failed",message:expect.stringContaining("AB-1")});
+    expect([w.list.length,(await w.call("State")).records.length]).toEqual([1,1]);
+});

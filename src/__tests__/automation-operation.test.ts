@@ -661,3 +661,48 @@ it("ends the oldest failed runs when a rule fails all the time",async () => {
     expect(runsOf(s,rule).filter(r => !r.ended)).toHaveLength(100);
     expect(notices.size).toBe(100);
 },30000);
+it("does not start a rule again through its commit in a later folder while an older look at that folder is on its way",async () => {
+    const heads: Record<string,number> = {[checkout]:1,[other]:1};
+    let blocked: (() => void) | undefined, block = false;
+    context.services.git = {async summary(_p,c) {
+        const head = String(heads[c]);
+        // Reads before the commit and answers after the step.
+        if (block && c === other) { block = false; await new Promise<void>(done => { blocked = done; }); }
+        return {head,branch:"main",dirty:false};
+    }};
+    const s = await serve(), rule = enable(s,on("git.changed",[step("format","fake/write")]));
+    await settled(s);
+    const look = async () => { clock += 30000; s.round(); await settled(s); };
+    await look();
+    execute.mockImplementation(async () => {
+        if (execute.mock.calls.length > 3) return {output:{}};
+        block = true; clock += 30000; s.round();
+        await vi.waitFor(() => expect(blocked).toBeDefined());
+        heads[other]++;
+        return {output:{}};
+    });
+    heads[checkout]++;
+    s.round(); clock += 30000; s.round();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+    // The look after the step is still busy with the first folder when the older one answers.
+    const slow = context.services.git.summary.bind(context.services.git);
+    let first: (() => void) | undefined;
+    context.services.git.summary = async (p,c) => { if (c === checkout && !first) await new Promise<void>(done => { first = done; }); return slow(p,c); };
+    await vi.waitFor(() => expect(blocked).toBeDefined());
+    await vi.waitFor(() => expect(first).toBeDefined());
+    blocked!();
+    await new Promise(done => setTimeout(done,20));
+    first!();
+    await settled(s);
+    for (let i = 0; i < 5; i++) await look();
+    expect([runsOf(s,rule).length,execute.mock.calls.length]).toEqual([1,1]);
+},60000);
+
+it("names a session after the rule that starts it, and a run after its issue",async () => {
+    const s = await serve(), begun = vi.spyOn(context.sessions,"start"), rule = enable(s,manual([shell()]),"매일 정리");
+    await start(s,rule);
+    await start(s,rule,{issue:{key:"AB-1",title:"제목"}});
+    expect(begun.mock.calls.map(([r]) => r.title)).toEqual(["매일 정리","매일 정리 AB-1"]);
+    const {actions} = createAutomationFeature(context), {input,run} = actions!.automationRuns;
+    expect((await run(input.parse({rule}) as never) as {runs: {subject?: object}[]}).runs.map(r => r.subject)).toEqual([{key:"AB-1",title:"제목"},undefined]);
+});
