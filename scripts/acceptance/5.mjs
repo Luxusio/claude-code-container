@@ -423,10 +423,10 @@ await sandbox(async t => {
         await other.close();
         await l("#settings").click();
         await l("[data-section=system]").click();
-        await l(".system").getByText("PID " + serverPid).waitFor();
-        await l(".system").getByRole("button",{name:"다시 시작",exact:true}).click();
+        await l(".sys-panel").getByText("PID " + serverPid).waitFor();
+        await l(".sys-panel").getByRole("button",{name:"다시 시작",exact:true}).click();
         await l("dialog button",{hasText:"다시 시작"}).last().click();
-        await l(".system [role=status]").getByText("서버를 다시 시작했습니다.").waitFor({timeout:30000});
+        await l(".sys-panel [role=status]").getByText("서버를 다시 시작했습니다.").waitFor({timeout:30000});
         const url = page.url().split("#")[0];
         server = {...server,url,api:async (action, params = {}) => {
             const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},body:JSON.stringify({action,...params})}), value = await response.json();

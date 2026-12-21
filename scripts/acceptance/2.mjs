@@ -322,12 +322,12 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         await l("#settings").click();
         await l("[data-section=system]").click();
         // Before the state of the server has arrived, this button does nothing and says nothing.
-        await l(".system").getByText("PID " + pid).waitFor();
-        await l(".system").getByRole("button",{name:"다시 시작",exact:true}).click();
+        await l(".sys-panel").getByText("PID " + pid).waitFor();
+        await l(".sys-panel").getByRole("button",{name:"다시 시작",exact:true}).click();
         await l("dialog").getByText(running ? "실행 중인 세션 " + running + "개는 계속됩니다." : "이 화면은 잠시 끊겼다가 다시 연결됩니다.").waitFor();
         await picture("restart-question");
         await l("dialog button",{hasText:"다시 시작"}).last().click();
-        await l(".system [role=status]").getByText("서버를 다시 시작했습니다.").waitFor({timeout:30000});
+        await l(".sys-panel [role=status]").getByText("서버를 다시 시작했습니다.").waitFor({timeout:30000});
         await picture("restarted");
         const url = page.url().split("#")[0];
         assert.equal(new URL(url).origin,origin);
