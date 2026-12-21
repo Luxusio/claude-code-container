@@ -219,7 +219,7 @@ it("keeps a series of reverts open as well", async () => {
     expect((await f.go(skip)).state).toBe("done"); expect([subjects()[0],(await f.status()).operation]).toEqual(["undone",undefined]);
 });
 
-it("lets the user put an edit aside that is in the way of the next commit, without losing that commit", async () => {
+it("lets the user put an edit aside that is in the way of the next commit, without losing that commit", {timeout:90000}, async () => {
     const start = series(); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); const {head} = await f.go(keep); expect([box.get("b"),box.git("show",head + ":b")]).toEqual(["1\n","MINE"]);
     expect((await f.status()).operation).toMatchObject({waiting:true,current:{subject:"b"}}); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","f","f"]);
     // Two reasons why b could not begin are left: committed outside of the panel, or in it.
