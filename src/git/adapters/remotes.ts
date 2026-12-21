@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
@@ -45,9 +46,14 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         const written = await write(repo.cwd,["push","--porcelain","--no-follow-tags","--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref]);
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
-            const now = await remoteCommit(repo,address,target).catch(() => undefined);
             // A clear refusal, or a hook on this computer that stopped the push before anything was sent.
             const clear = mark ? mark[0] === "!" && !mark.includes("[remote failure]") : written.code === 1;
+            // The remote may still be working on what it received. Asking again is safe, sending again is not.
+            let now: string | undefined;
+            for (let tries = 0; tries < (clear ? 1 : 4) && now !== here; tries++) {
+                if (tries) await delay(1000);
+                now = await remoteCommit(repo,address,target).catch(() => undefined);
+            }
             if (now !== here) throw clear ? refused("push-refused","push가 거절되었습니다. 원격은 그대로입니다.",written)
                 : new ServerError("unconfirmed","push 도중 연결이 끊겨 결과를 알 수 없습니다. 원격 상태를 확인한 뒤 다시 결정하세요.",{output:written.output,remote:now ?? null});
         }
