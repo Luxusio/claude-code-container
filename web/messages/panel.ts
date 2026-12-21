@@ -1,7 +1,7 @@
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import "./panel.css";
 
-type State = "queued" | "received" | "processed" | "failed" | "undeliverable";
+type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
 interface Create { enabled: boolean; depth: number; children: number; runtimes: string[]; environments: string[] }
 interface Known { id: string; title: string; runtime: string; state: string; phase?: string; mode?: "job" | "terminal"; receives: boolean }
 interface Other extends Known { linked: boolean; relation?: "parent" | "child" }
@@ -14,8 +14,9 @@ interface View {
 const runtimes: Record<string,string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity",shell:"Shell"};
 const agents = ["claude","codex","antigravity"];
 const places: Record<string,string> = {local:"이 컴퓨터",docker:"Docker"};
-const states: Record<State,string> = {queued:"대기 중",received:"도구가 받음",processed:"처리함",failed:"처리하지 못함",undeliverable:"전달되지 않음"};
+const states: Record<State,string> = {queued:"대기 중",received:"도구가 받음",processed:"처리함",failed:"처리하지 못함",undeliverable:"전달되지 않음",unconfirmed:"읽었는지 모름"};
 const reasons: Record<string,string> = {ended:"읽기 전에 세션이 끝났습니다.",unlinked:"읽기 전에 연결이 해제되었습니다.",expired:"3일 동안 읽지 않아 지웠습니다.",lost:"서버가 바뀔 때 본문을 읽지 못했습니다. 다시 보내세요."};
+const unsure: Record<string,string> = {ended:"확인하기 전에 세션이 끝났습니다.",unlinked:"확인하기 전에 연결이 해제되었습니다.",expired:"3일 동안 확인되지 않았습니다.",lost:"확인하기 전에 서버가 바뀌었습니다."};
 const phases: Record<string,string> = {open:"열려 있음",running:"작업 중",completed:"완료",failed:"실패",cancelling:"취소하는 중",cancelled:"취소됨",unknown:"결과 미확인"};
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string | false | undefined)[]): HTMLElementTagNameMap[K] {
@@ -24,7 +25,14 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEle
     for (const child of children) if (child) element.append(child);
     return element;
 }
-const button = (text: string, onclick: () => void, className = "") => h("button",{type:"button",className,onclick},text);
+/** Unavailable buttons keep the keyboard focus, so they are marked instead of disabled. */
+function button(text: string, run: () => void, className = "") {
+    const element = h("button",{type:"button",className,onclick() { if (element.ariaDisabled !== "true") run(); }},text);
+    return element;
+}
+const allow = (target: HTMLButtonElement, possible: boolean) => { target.ariaDisabled = String(!possible); };
+/** Finds a button again after its list was drawn anew. */
+const keyed = (target: HTMLButtonElement, id: string) => { target.dataset.row = id; return target; };
 const when = (at: number) => new Date(at).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
 const phaseOf = (s: Known) => s.mode === "terminal" && s.phase === "completed" ? "끝남" : s.phase ? phases[s.phase] : s.state === "running" ? "열려 있음" : s.state === "exited" ? "끝남" : "상태 미확인";
 
@@ -52,14 +60,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const peer = h("select",{ariaLabel:"연결할 세션",onchange:enable}), connect = button("연결",() => void link(peer.value,true));
     const linkForm = h("div",{className:"row"},peer,connect);
     const check = (name: string) => h("input",{type:"checkbox",name,onchange:touched});
-    const allowed = check("enabled"), depth = h("input",{type:"number",min:"0",max:"3",oninput:touched}), count = h("input",{type:"number",min:"0",max:"8",oninput:touched});
+    const allowed = check("enabled"), depth = h("input",{type:"number",required:true,min:"0",max:"3",oninput:touched}), count = h("input",{type:"number",required:true,min:"0",max:"8",oninput:touched});
     const runtimeBoxes = new Map(agents.map(id => [id,check(id)])), placeBoxes = new Map(Object.keys(places).map(id => [id,check(id)]));
     const save = button("권한 저장",() => void permit()), permitNote = h("p",{className:"quiet"},"이 세션은 스스로 다른 세션을 만들 수 없습니다. 위에서 직접 만들 수 있습니다.");
     const boxes = (map: Map<string,HTMLInputElement>, names: Record<string,string>) => [...map].map(([id,box]) => h("label",{},box,names[id]));
     const permitForm = h("fieldset",{},h("label",{},allowed,"다른 세션을 만들 수 있음"),
         h("div",{className:"row"},h("label",{},"아래로 ",depth,"단계"),h("label",{},"동시에 ",count,"개")),
         h("div",{className:"row"},...boxes(runtimeBoxes,runtimes)),h("div",{className:"row"},...boxes(placeBoxes,places)),
-        h("p",{className:"quiet"},"줄이면 이 세션의 자식에게도 바로 적용됩니다. 이미 실행 중인 세션은 계속됩니다."),h("div",{className:"row"},save));
+        h("p",{className:"quiet"},"줄이면 이 세션의 자식에게도 바로 적용됩니다. 이미 실행 중인 세션은 계속됩니다. 다시 늘려도 이미 있는 자식의 권한은 늘지 않습니다."),h("div",{className:"row"},save));
     const content = h("div",{className:"msg"},
         h("section",{},title,channel,compose),
         h("section",{},h("h3",{},"메시지"),messages,h("p",{className:"quiet"},"본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
@@ -74,17 +82,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const now = JSON.stringify(data);
         if (drawn.get(target) === now) return;
         drawn.set(target,now);
+        const focused = target.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
         target.replaceChildren(...build());
+        if (!focused) return;
+        // The same action of the same row, another one of that row, or at least this list.
+        const row = [...target.querySelectorAll<HTMLElement>("[data-row]")].filter(b => b.dataset.row === focused.dataset.row);
+        target.tabIndex = -1;
+        (row.find(b => b.textContent === focused.textContent) ?? row.at(-1) ?? target).focus({preventScroll:true});
     }
     function touched() { edited = true; enable(); }
     function enable() {
         const own = busy.has(key());
-        send.disabled = own || !message.value.trim();
+        allow(send,!own && !!message.value.trim());
         const interactive = mode.value === "terminal" && runtime.value === "antigravity";
         startNote.textContent = interactive ? "Antigravity는 한 번 실행만 할 수 있습니다." : "";
-        start.disabled = own || !task.value.trim() || interactive;
-        connect.disabled = own || !peer.value;
-        save.disabled = own || !edited || !depth.checkValidity() || !count.checkValidity();
+        allow(start,!own && !!task.value.trim() && !interactive);
+        allow(connect,!own && !!peer.value);
+        allow(save,!own && edited && depth.checkValidity() && count.checkValidity());
     }
     function draw() {
         if (!view) return;
@@ -99,21 +113,21 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const name = (id: string) => id === "operator" ? "나" : id === s.id ? "이 세션" : others.find(o => o.id === id)?.title ?? "제거된 세션";
         fill(messages,[view.messages,others.map(o => [o.id,o.title])],() => view!.messages.length ? view!.messages.map(m => h("div",{className:"item"},
             h("div",{className:"row"},h("span",{className:"name"},name(m.from) + " → " + name(m.to)),h("span",{className:"state " + m.state},states[m.state]),h("span",{className:"quiet"},when(m.at))),
-            m.reason && h("p",{className:"warn"},reasons[m.reason] ?? ""),
+            m.reason && h("p",{className:"warn"},m.state === "unconfirmed" ? "도구가 가져갔지만 읽었는지 알 수 없습니다. " + (unsure[m.reason] ?? "") : reasons[m.reason] ?? ""),
             m.text === undefined ? h("p",{className:"quiet"},"본문은 남아 있지 않습니다.") : h("div",{className:"body"},m.text))) : [h("p",{className:"quiet"},"주고받은 메시지가 없습니다.")]);
 
         const own = others.filter(o => o.relation === "child");
-        fill(children,[own,[...results],[...busy]],() => own.length ? own.map(c => h("div",{className:"item"},
+        fill(children,[own,[...results]],() => own.length ? own.map(c => h("div",{className:"item"},
             h("div",{className:"row"},h("span",{className:"name"},c.title + " · " + runtimes[c.runtime]),h("span",{className:"state " + (c.phase === "failed" ? "failed" : "")},phaseOf(c)),
-                button("열기",() => app.select({project:scope.project,session:c.id})),
-                c.mode === "job" && c.phase !== "running" && c.phase !== "cancelling" && button("결과",() => void result(c.id)),
-                c.mode === "job" && c.phase === "running" && button("취소",() => void cancel(c))),
+                keyed(button("열기",() => app.select({project:scope.project,session:c.id})),c.id),
+                c.mode === "job" && c.phase !== "running" && c.phase !== "cancelling" && keyed(button("결과",() => void result(c.id)),c.id),
+                c.mode === "job" && c.phase === "running" && keyed(button("취소",() => void cancel(c)),c.id)),
             results.has(c.id) && h("div",{className:"body"},results.get(c.id)!))) : [h("p",{className:"quiet"},"만든 세션이 없습니다.")]);
         fill(helpers,s.subagents ?? [],() => s.subagents?.length ? [h("p",{className:"quiet"},"도구가 알린 내부 에이전트"),...s.subagents.map(a => h("div",{className:"row"},h("span",{className:"name"},a.type || "이름 없음"),h("span",{className:"quiet"},a.state === "running" ? "실행 중" : "끝남")))] : []);
 
         const connected = others.filter(o => o.linked), family = {parent:"부모",child:"자식"};
         fill(links,[connected,s.receives],() => connected.length ? connected.map(o => h("div",{className:"row"},h("span",{className:"name"},o.title + (o.relation ? " · " + family[o.relation] : "")),
-            button("해제",() => void link(o.id,false)))) : [h("p",{className:"quiet"},s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다." : "이 세션은 연결할 수 없습니다.")]);
+            keyed(button("해제",() => void link(o.id,false)),o.id))) : [h("p",{className:"quiet"},s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다." : "이 세션은 연결할 수 없습니다.")]);
         const candidates = others.filter(o => o.receives && !o.linked);
         linkForm.hidden = !s.receives;
         if (document.activeElement !== peer) {
@@ -157,7 +171,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         busy.add(id);
         draw();
         try { return {value:await run({project:scope.project,session:scope.session})}; }
-        catch (error) { problem(error); return undefined; }
+        catch (error) {
+            // The user has been told that the first attempt is unclear. Pressing again is a new one.
+            if ((error as {code?: string}).code === "uncertain") requests.delete("task" + id);
+            problem(error);
+            return undefined;
+        }
         finally { busy.delete(id); draw(); void read(); }
     }
     function requestId(kind: string, meaning: string) {
@@ -199,7 +218,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function permit() {
         const chosen = (map: Map<string,HTMLInputElement>) => [...map].filter(([,box]) => box.checked).map(([id]) => id);
         const create: Create = {enabled:allowed.checked,depth:Number(depth.value),children:Number(count.value),runtimes:chosen(runtimeBoxes),environments:chosen(placeBoxes)};
-        const id = key(), escapes = view?.session.environment === "docker" && create.enabled && create.environments.includes("local") && !view.session.create?.environments.includes("local");
+        const id = key(), escapes = !!view && view.session.environment !== "local" && create.enabled && create.environments.includes("local") && !view.session.create?.environments.includes("local");
         if (escapes && !await app.confirm({title:"컨테이너 밖에서도 실행하게 할까요?",text:"이 세션이 만드는 자식은 컨테이너의 보호 없이 이 컴퓨터에서 바로 실행됩니다.",action:"허용",danger:true})) return;
         if (id !== key()) return;
         if (await act(target => app.request("delegatePermit",{...target,create})) && id === key()) { edited = false; void read(); }

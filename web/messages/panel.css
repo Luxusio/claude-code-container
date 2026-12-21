@@ -8,15 +8,15 @@
 .msg .warn{color:var(--yellow,#e6be61);font-size:12px}
 .msg textarea{width:100%;min-height:64px;resize:vertical;box-sizing:border-box;border:1px solid #ffffff24;background:#262627;border-radius:6px;padding:7px 8px;font:inherit;color:inherit}
 .msg button{border:1px solid #454548;border-radius:6px;padding:4px 9px;font:inherit;font-size:12px;background:none;color:inherit;cursor:pointer}
-.msg button:hover{background:#ffffff0e}.msg button:disabled{opacity:.5;cursor:default}
+.msg button:hover{background:#ffffff0e}.msg button[aria-disabled=true]{opacity:.5;cursor:default}
 .msg button.main{background:#e4e4e6;color:#151515;border-color:transparent;font-weight:550}
 .msg .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .msg .row>.name{flex:1;min-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.msg .list{display:grid;gap:6px}
+.msg .list{display:grid;gap:6px;outline:none}
 .msg .item{border:1px solid var(--border,#323234);border-radius:8px;padding:8px 10px;display:grid;gap:5px;min-width:0}
 .msg .body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
 .msg .state{border-radius:10px;padding:1px 8px;font-size:11px;background:#ffffff14;white-space:nowrap}
-.msg .state.queued{color:var(--yellow,#e6be61)}.msg .state.processed{color:var(--green,#7acda2)}
+.msg :is(.state.queued,.state.unconfirmed){color:var(--yellow,#e6be61)}.msg .state.processed{color:var(--green,#7acda2)}
 .msg .state.failed,.msg .state.undeliverable{color:var(--red,#ff9185)}
 .msg fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}
 .msg label{display:inline-flex;align-items:center;gap:5px}

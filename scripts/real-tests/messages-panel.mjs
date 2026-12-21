@@ -3,6 +3,7 @@
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild-wasm";
 import { sandbox, terminals, until } from "./messages-support.mjs";
@@ -11,7 +12,7 @@ const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-
 const built = await build({stdin:{contents:'export {mount} from "./web/messages/panel"',resolveDir:process.cwd()},bundle:true,format:"iife",globalName:"messages",write:false,outdir:"out",logLevel:"error"});
 const file = end => built.outputFiles.find(f => f.path.endsWith(end)).text;
 
-await sandbox(async ({serve}) => {
+await sandbox(async ({serve,home}) => {
     const server = await serve(), project = (await server.api("projectList")).projects[0].id;
     const {open} = terminals(() => server,project);
     const claude = await open("claude"), codex = await open("codex"), shell = await open("shell");
@@ -55,9 +56,13 @@ await sandbox(async ({serve}) => {
         await cdp.send("Input.insertText",{text:"안녕"});
         assert.equal(await box.inputValue(),"안녕");
         assert(await page.evaluate(() => window.panel.dirty()));
-        await page.getByRole("button",{name:"보내기"}).click();
+        const focused = () => page.evaluate(() => document.activeElement === document.body ? "body" : document.activeElement.textContent);
+        await page.getByRole("button",{name:"보내기"}).focus();
+        await page.keyboard.press("Enter");
         await until(async () => await box.inputValue() === "","sent message leaves the field");
         await shows("지금 2개가 기다립니다.");
+        assert.equal(await focused(),"보내기","sending keeps the keyboard focus");
+        await page.keyboard.press("Enter"); // nothing left to send
         assert.equal(await page.locator("#panel img").count(),0);
         await claude.line("다음");
         await shows("도구가 받음");
@@ -68,8 +73,13 @@ await sandbox(async ({serve}) => {
         await until(async () => await page.getByRole("button",{name:"해제"}).count() === 1,"link");
         await claude.tool("send_agent_message",{id:codex.id,message:"패널 확인"});
         await shows("대기 중");
+        const depth = page.getByLabel("아래로"), save = page.getByRole("button",{name:"권한 저장"});
+        await depth.fill("");
+        assert.equal(await save.getAttribute("aria-disabled"),"true","an empty number is not zero");
+        await save.click({force:true});
+        await depth.fill("3");
         await page.getByLabel("Claude",{exact:true}).uncheck();
-        await page.getByRole("button",{name:"권한 저장"}).click();
+        await save.click();
         await until(async () => !(await server.api("messageList",{project,session:claude.id})).session.create.runtimes.includes("claude"),"saved permission");
         await page.getByLabel("자식 세션이 할 일").fill("검토");
         await page.getByLabel("도구",{exact:true}).selectOption("codex");
@@ -78,6 +88,31 @@ await sandbox(async ({serve}) => {
         await page.getByRole("button",{name:"결과"}).click();
         await shows("done:검토");
         assert.equal(calls.filter(c => c === "delegateStart").length,1);
+        assert.equal(calls.filter(c => c === "delegatePermit").length,1);
+        assert.equal(calls.filter(c => c === "messageSend").length,1);
+
+        // A child that ends elsewhere redraws the list, not the place of the keyboard.
+        const job = () => server.api("delegateStart",{project,session:claude.id,requestId:randomUUID(),runtime:"codex",mode:"job",task:"wait"});
+        const jobs = [(await job()).id];
+        await shows("작업 중");
+        const open_ = page.getByRole("button",{name:"열기"}).first();
+        await open_.focus();
+        await page.evaluate(() => { window.old = document.activeElement; });
+        for (let i = 1; i < 8; i++) jobs.push((await job()).id);
+        await until(async () => await page.getByRole("button",{name:"취소"}).count() === 8,"eight running children");
+        assert.deepEqual([await focused(),await page.evaluate(() => window.old.isConnected)],["열기",false]);
+        // Full: refused. The same request works once there is room.
+        await page.getByLabel("자식 세션이 할 일").fill("다시 시도");
+        const start = page.getByRole("button",{name:"자식 만들기"});
+        await start.focus();
+        await page.keyboard.press("Enter");
+        await until(() => page.evaluate(() => window.said.length),"refusal");
+        assert.match((await page.evaluate(() => window.said.splice(0)))[0],/가득 찼습니다/);
+        assert.equal(await focused(),"자식 만들기");
+        writeFileSync(join(home,"go"),"");
+        await until(async () => await page.getByRole("button",{name:"취소"}).count() === 0,"children end");
+        await page.keyboard.press("Enter");
+        await until(async () => await page.getByLabel("자식 세션이 할 일").inputValue() === "","second attempt succeeds");
         if (process.argv[2]) await page.screenshot({path:join(process.argv[2],"messages-panel.png"),fullPage:true});
         await page.getByRole("button",{name:"해제"}).first().click();
         await shows("읽기 전에 연결이 해제되었습니다.");
