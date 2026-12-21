@@ -8,7 +8,7 @@ import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
 import { compare } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
-import { commitOf, identify, indexHash, published, series, snapshot, staged as stagedFiles, type Item, type Repository } from "./repository.js";
+import { commitOf, identify, indexHash, mark, published, series, snapshot, upcoming, staged as stagedFiles, type Item, type Repository } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { absent, brought, displaced, hidden, protect, written as files } from "./unsaved.js";
 
@@ -86,8 +86,9 @@ async function hooksOf(repo: Repository) {
 
 export async function commit({repo,now}: Context, request: Of<"commit">): Promise<Plan> {
     const {message,amend = false} = request, active = now.operation;
-    const [staged,hooks,identity,open] = await Promise.all([now.conflicts ? [] : stagedFiles(repo,now.head),hooksOf(repo),maybe(repo.cwd,["var","GIT_AUTHOR_IDENT"]),amend && now.head ? published(repo,now.head) : false]);
-    const queue = active?.kind === "cherry-pick" || active?.kind === "revert" ? await series(repo) : undefined, more = queue && queue.kind === active?.kind ? queue.todo.length - 1 : 0, next = active?.current;
+    const [staged,hooks,identity,shared] = await Promise.all([now.conflicts ? [] : stagedFiles(repo,now.head),hooksOf(repo),maybe(repo.cwd,["var","GIT_AUTHOR_IDENT"]),amend && now.head ? published(repo,now.head) : false]);
+    const queue = active?.kind === "cherry-pick" || active?.kind === "revert" ? await series(repo) : undefined, more = queue && queue.kind === active?.kind ? queue.todo.length - 1 : 0;
+    const open = queue && active?.waiting && (await upcoming(repo,queue)).at === 0 ? active.current : undefined;
     const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? ""};
     const facts = {branch:now.branch,head:now.head,author:identity?.replace(/ \d+ [+-]\d+$/,""),...listed(staged),...(hooks.length ? {hooks} : {})};
     const reason = now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.")
@@ -106,7 +107,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const recorded = now.head !== "" && (await positions(repo))[0]?.sha === now.head;
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
             // The name finds this very commit again, whatever other programs do to the branch at the same time.
-            const action = (amend ? "commit (amend)" : !now.head ? "commit (initial)" : active?.kind === "merge" ? "commit (merge)" : "commit") + " [ccc " + randomUUID().slice(0,8) + "]";
+            const action = (amend ? "commit (amend)" : !now.head ? "commit (initial)" : active?.kind === "merge" ? "commit (merge)" : "commit") + mark(randomUUID().slice(0,8),queue && !active?.waiting ? active?.current?.sha : undefined);
             const written = await write(repo.cwd,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env:{...env,GIT_REFLOG_ACTION:action}});
             // Commands of a hook, such as a stash or reset, carry the name too, but leave HEAD where it was.
             const moves = await positions(repo), own = moves.map((move,i) => move.action.startsWith(action) && move.sha !== (moves[i + 1]?.sha ?? now.head)), at = own.lastIndexOf(true);
@@ -127,8 +128,8 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const kept = await indexHash(repo,env) !== now.index && !await installIndex(repo,copy,now.index);
             return {state:"done",head,...(altered ? {altered} : {}),...(kept ? {indexKept:true} : {})};
         } finally { await rm(copy,{force:true}); await rm(copy + ".lock",{force:true}); }
-    },{...reason,warnings:queue && active?.waiting && !queue.moved ? [`Git은 이 커밋을 만들면 다음 커밋을 이미 처리한 것으로 봅니다. '계속'을 눌러도 적용하지 않습니다: ${next?.sha.slice(0,8)} ${next?.subject}`]
-        : more ? [`${active!.kind}할 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(open ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
+    },{...reason,warnings:open ? [`이 커밋은 남은 ${active!.kind}에 속하지 않습니다. 커밋한 뒤 이 패널의 '계속'을 누르세요. 터미널에서 git ${active!.kind} --continue를 실행하면 Git이 다음 커밋을 빼고 넘어갑니다: ${open.sha.slice(0,8)} ${open.subject}`]
+        : more ? [`${active!.kind}할 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(shared ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
 }
 /** After a lost answer: is HEAD exactly the commit that was asked for? */
 export async function committed(repo: Repository, {message,amend}: Of<"commit">, seen: Record<string,string>): Promise<Outcome | undefined> {
@@ -150,6 +151,8 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     const both = [...layers("staged")].filter(path => twice.has(path)), others = picked ? [...new Set(now.all.filter(row => row.layer === "staged" && !paths.has(row.path)).map(row => row.path))] : [];
     // For the whole folder Git resets everything, also what it was told not to look at and what took the place of a file.
     const quiet = picked ? [] : await hidden(repo.cwd,"reset"), back = picked || !now.head ? [] : [...await absent(repo,now.head),...displaced(now)];
+    // Between two commits of a series nothing is being applied, and Git keeps its list. A local edit may be all that is in the way.
+    const active = now.operation?.waiting ? undefined : unfinished(now);
     const stored = new Set([...back.map(target => target.path),...rows.filter(row => row.layer === "untracked").map(row => row.path)]);
     const ids = {...(picked ? tokens(chosen!,picked) : {head:now.head,index:now.index}),...tokens(rows.map(r => r.id),rows)};
     return plan(ids,listed(rows),async () => {
@@ -161,7 +164,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
         if (written.code !== 0) throw refused("stash-partial","변경은 stash에 넣었지만 작업 폴더를 정리하지 못했습니다. 변경 목록을 확인하세요.",written);
         return {state:"done",head};
     },{warnings:[...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(now.unlisted && !picked ? [`이름을 표시할 수 없는 변경 ${now.unlisted}개도 함께 들어갑니다.`] : [])],
-        ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : unfinished(now) ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
+        ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
         : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
         : quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged)은 stash에 들어가지 않고 사라집니다. 넣을 파일만 선택해서 stash하세요: " + names(quiet)) : await protect(repo,back,path => stored.has(path)) ?? {}))});
 }

@@ -51,12 +51,15 @@ export async function must(repo: Repository, args: string[], code: string, messa
 }
 export const headOf = async (repo: Repository) => await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"]) ?? "";
 export const unmerged = async (repo: Repository) => (await text(repo.cwd,["ls-files","-u","-z"],{limit:16 * 1024 * 1024})) !== "";
-/** Merge, rebase and the like: the state of the repository decides, not the exit code. */
-export async function settle(repo: Repository, written: Written): Promise<Outcome> {
+/** Merge, rebase and the like: the state of the repository decides, not the exit code. `before`: HEAD until then, if the
+ *  only thing left to do was a commit. */
+export async function settle(repo: Repository, written: Written, before?: string): Promise<Outcome> {
     const [active,open,head] = await Promise.all([operation(repo,""),unmerged(repo),headOf(repo)]);
     if (open) return {state:"conflict",head};
     // An older series may still be open after another operation has ended.
     if (active && !(active.waiting && written.code === 0)) throw new ServerError("stopped","Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
+    // Git makes the last commit of a cherry-pick and may then complain about the index, for example after `git add -N`.
+    if (written.code !== 0 && before !== undefined && !active && head !== before) return {state:"done",head,note:"마지막 커밋까지 만들었습니다. 그 뒤 Git이 마무리하다 오류를 알렸습니다. 변경 목록을 확인하세요."};
     if (written.code !== 0) throw refused("git-refused","Git이 실행하지 못했습니다.",written);
     return {state:"done",head};
 }

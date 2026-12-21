@@ -179,5 +179,5 @@ export async function reflog(repo: Repository, ref = "HEAD"): Promise<ReflogEntr
     const shas = [...new Set(rows.map(r => r[0]))];
     const stashes = (await stashList(repo)).map(entry => entry.sha);
     const lost = new Set(shas.length ? (await text(repo.cwd,["rev-list","--stdin","--not","--branches","--remotes","--tags",...stashes],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024})).split("\n") : []);
-    return rows.map(([sha,action,when,at,subject],i) => ({sha,name:ref.replace(/^refs\/heads\//,"") + "@{" + i + "}",action:action.replace(/ \[ccc [0-9a-f]{8}\]/,""),at:Number(/\{(\d+)/.exec(when)?.[1] ?? at),subject,lost:lost.has(sha)}));
+    return rows.map(([sha,action,when,at,subject],i) => ({sha,name:ref.replace(/^refs\/heads\//,"") + "@{" + i + "}",action:action.replace(/ \[ccc [0-9a-f]{8}(?: [0-9a-f]+)?\]/,""),at:Number(/\{(\d+)/.exec(when)?.[1] ?? at),subject,lost:lost.has(sha)}));
 }
