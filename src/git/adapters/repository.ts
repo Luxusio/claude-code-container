@@ -126,9 +126,10 @@ export async function staged(repo: Repository, head: string): Promise<FileChange
 }
 
 export async function snapshot(repo: Repository): Promise<Snapshot> {
-    const [raw,refs,index] = await Promise.all([
+    const [raw,refs,config,index] = await Promise.all([
         read(repo.cwd,["status","--porcelain=v2","-z","--branch","--find-renames","--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024}),
         read(repo.cwd,["for-each-ref","--format=%(refname) %(objectname)"],{limit:32 * 1024 * 1024}),
+        fileState(repo.commonDir,"config"), // a new remote has no refs yet
         indexHash(repo),
     ]);
     const status = parseStatus2(raw.out.toString("utf8"),raw.truncated);
@@ -150,7 +151,7 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
     }
     const changes = await identify(repo,rows), running = surviving(repo.commonDir)?.cwd === repo.cwd, {untrusted} = repo;
     const active = await operation(repo,status.branch);
-    const refsHash = digest(refs.out,status.head,status.branch);
+    const refsHash = digest(refs.out,config,status.head,status.branch);
     return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,ahead:status.ahead,behind:status.behind,
         changes,all,unlisted:status.unlisted,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
         stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted]),...changes.map(c => c.seen))};

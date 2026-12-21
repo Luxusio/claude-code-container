@@ -10,6 +10,8 @@ const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<st
 };
 function lanes(row: GraphRow, height: number, width: number, highlighted: boolean) {
     const x = (lane: number) => 9 + lane * wide, middle = height / 2, node = svg("svg",{width,height,"aria-hidden":"true"});
+    // The page gives every other drawing the size of an icon.
+    node.style.width = width + "px"; node.style.height = height + "px";
     const path = (d: string, lane: number) => node.append(svg("path",{d,stroke:colors[lane % colors.length],"stroke-width":1.7,fill:"none"}));
     const visible = (lane: number) => x(lane) < width + wide;
     for (const lane of row.through) if (visible(lane)) path(`M${x(lane)} 0V${height}`,lane);

@@ -27,12 +27,17 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - A commit is made from a private copy of the index whose hash was compared. What others stage from then on, even during
   a hook, is not in it. The tree of the finished commit is compared as well, and files changed by a hook are named.
   If another program commits at the same moment, the branch goes back to the commit of that program. The commit is found
-  by a mark in the reflog.
+  by a mark in the reflog. A stash or reset inside a hook leaves the same mark without moving HEAD, and does not count.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
   file whose content changed is named with its present diff before the button works again.
-- Switch, merge, rebase, abort and stash apply are refused when they would write over a file that Git has no copy of.
-  Git itself protects new files, but replaces ignored ones such as `.env` without a word.
-- After a failure the state is read again before the answer says that files are unchanged.
+- Switch, merge, rebase, abort, skip, stash and stash apply are refused, with the names, when they would write over a file
+  that Git has no copy of. Git itself protects new files, but replaces ignored ones such as `.env` without a word. When it
+  resets everything (stash of the whole folder, abort and skip of a rebase), it also deletes what took the place of a
+  tracked file. The folder of a submodule stays through all of this, except for a file of the same name.
+- Edits hidden with assume-unchanged are lost when Git refuses a merge, stashes the whole folder, or aborts or skips in a
+  rebase. The merge and stash are refused with the names, abort and skip need an extra confirmation.
+- A stash is applied completely or not at all: any file in the place of one of its new files stops it, also a committed one.
+- After a failure the state is read again before the answer says that files are unchanged. Otherwise it names those that differ.
 - Single lines are applied with a patch made here from the bytes of the current diff. The diff is identified by the
   object IDs of both sides. Binary files, links, submodules and renames are staged as a whole.
 - A push names the commit it expects on the remote. After a broken connection the remote is read. If it cannot be read,
@@ -65,9 +70,11 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
 ```
 
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
-page around the panel is a stand-in.
+page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
+All styles are inside of `.git-panel2`, and the names starting with `g-` belong to this panel.

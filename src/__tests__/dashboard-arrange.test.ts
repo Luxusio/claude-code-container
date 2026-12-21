@@ -88,7 +88,8 @@ function arranged() {
         drag(first: number) { screen = toDock(layout(first),titles,1000,800)!; link.changed(); },
         first: () => (item.doc.root as {sizes: number[]}).sizes[0], shown: () => Math.round(((fromDock(screen) as {sizes: number[]}).sizes[0]) * 10) / 10,
         /** Another window saves. */
-        other(first: number) { item.doc.root = layout(first); item.revision++; }};
+        other(first: number) { item.doc.root = layout(first); item.revision++; },
+        renamed(title: string) { Object.assign(item.doc,{title}); item.revision++; }};
 }
 beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("window",globalThis); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -104,6 +105,14 @@ it("after a conflict during a drag the arrangement is still saved", async () => 
     expect(a.said).toEqual(["다른 창에서 화면 배치를 먼저 바꿔서 그 배치를 불러왔습니다."]);
     a.drag(.4); await vi.advanceTimersByTimeAsync(2000);
     expect([a.asked.at(-1),a.first()]).toEqual(["saved",.4]);
+});
+
+it("a drag is kept when the other window changed only the name", async () => {
+    const a = arranged();
+    await a.link.load();
+    a.renamed("작업"); a.drag(.3); await vi.advanceTimersByTimeAsync(2000);
+    expect([a.asked,a.shown(),a.first(),a.said]).toEqual([["refused","saved"],.3,.3,[]]);
+    expect(a.item.doc).toHaveProperty("title","작업");
 });
 
 it("a server that is away during a conflict or at the start does not end the saving", async () => {
