@@ -28,7 +28,7 @@ async function sandbox(run) {
         home, problems, until, delay,
         folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
         program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + source); chmodSync(join(bin,name),0o755); },
-        ownerPid() { const file = join(home,".ccc/run/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
+        ownerPid() { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
         async serve(cwd) {
             const child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env,stdio:["ignore","pipe","pipe"]});
             servers.add(child);

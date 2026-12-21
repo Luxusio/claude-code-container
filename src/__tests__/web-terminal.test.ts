@@ -20,11 +20,11 @@ it("bounds replay, preserves Unicode packet boundaries and reports history loss"
 });
 
 it("limits open and retained sessions and wakes blocked readers during shutdown", async () => {
-    const close = vi.fn(async () => undefined);
+    const close = vi.fn(async () => true);
     const exits: Array<() => void> = [];
     const cancel = vi.fn();
     const manager = terminalSessions({
-        id:randomUUID, now:()=>1, changed:vi.fn(), reclaim:vi.fn(async () => undefined),
+        id:randomUUID, now:()=>1, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone",
         open(_command,_size,_output,exit) {
             exits.push(exit);
             return {pid:exits.length,write:vi.fn(),resize:vi.fn(),kill:close};

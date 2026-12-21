@@ -12,6 +12,7 @@ export const pastedImage = (projects: Projects, sessions: Pick<Sessions,"list">,
         const session = (await sessions.list(project)).sessions.find(s => s.id === id);
         if (!session || session.source !== "ccc" || session.mode !== "pty" || session.state !== "running") throw new ServerError("not-found","Refresh the session list.");
         const {environment,profile,cwdRef} = session.refs;
+        if (environment.includes("/")) throw new ServerError("unsupported","이 실행 환경에는 이미지를 전달할 수 없습니다. 파일로 저장한 뒤 경로를 입력하세요.");
         if (environment !== "docker") return {status:200,body:{path:keepImage(bytes)}};
         const root = projects.resolve(project,cwdRef).checkout.path;
         return {status:200,body:{path:await keepImageInContainer(container(root,root,profile === "default" ? undefined : profile),bytes)}};

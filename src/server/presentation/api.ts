@@ -15,6 +15,8 @@ const checkout = {...project,checkout:z.uuid()};
 const path = {path:z.string().min(1).max(4096)};
 const session = {...project,id:z.uuid()};
 const holder = {...session,client:z.uuid()};
+/** `<extension>/<id>` of an installed extension. */
+const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/) as z.ZodType<`${string}/${string}`>;
 const lease = {lease:z.int().positive().optional()};
 const schemas = {
     projectList:z.strictObject({archived:z.boolean().optional()}),
@@ -28,8 +30,8 @@ const schemas = {
     gitStatus:z.strictObject({...project,checkout:z.uuid().optional()}),
     gitDiff:z.strictObject({...project,checkout:z.uuid().optional(),id:z.string()}),
     sessionList:z.strictObject(project),
-    sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),folder:z.string().min(1).max(4096).optional(),environment:z.enum(["local","docker"]),
-        runtime:z.enum(["shell","claude","codex","antigravity"]),profile:z.string().optional(),parent:z.uuid().optional(),
+    sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     sessionClaim:z.strictObject(holder),

@@ -36,7 +36,7 @@ it("serves one private address: known files, own origin, strict policy", async (
         page.serve({api,rpc,image} satisfies PageRoutes);
         expect((await fetch(page.origin)).status).toBe(404);
         const html = await fetch(page.url), policy = html.headers.get("content-security-policy")!;
-        for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","'strict-dynamic'"]) expect(policy).toContain(rule);
+        for (const rule of ["default-src 'none'","frame-ancestors 'none'","base-uri 'none'","form-action 'none'","frame-src data:;","'strict-dynamic'"]) expect(policy).toContain(rule);
         expect(policy).not.toMatch(/script-src[^;]*unsafe/);
         const nonce = /'nonce-(\w+)'/.exec(policy)![1], text = await html.text();
         expect(text).toContain(`nonce="${nonce}"`);
@@ -113,7 +113,7 @@ exec /bin/sh -c "$script" "$7" "$8"
     const path = (r: {body: unknown}) => (r.body as {path: string}).path;
 
     const one = await deliver(project,local,png);
-    expect(path(one)).toMatch(/\.ccc\/run\/server\/images\/[a-f0-9-]{36}\.png$/);
+    expect(path(one)).toMatch(/\.ccc\/server\/images\/[a-f0-9-]{36}\.png$/);
     expect(readFileSync(path(one))).toEqual(png);
     if (process.platform !== "win32") expect(statSync(path(one)).mode & 0o777).toBe(0o600);
     expect((await deliver(project,local,Buffer.from("<svg onload=x>"))).body).toMatchObject({code:"image-type"});

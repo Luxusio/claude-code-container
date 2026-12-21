@@ -5,6 +5,8 @@ export type TerminalState = "running" | "exited" | "lost" | "unknown";
 export interface SessionReferences {
     checkouts: string[];
     cwdRef: string;
+    /** Folder inside the checkout, if not its root. */
+    folder?: string;
     environment: string;
     profile: string;
     runtime: string;

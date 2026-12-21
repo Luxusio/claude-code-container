@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
-import { runDir } from "../../home-layout.js";
 import { ServerError } from "../../server/adapters/errors.js";
+import { featureDirectory } from "../../server/adapters/json-store.js";
 
 export const maxImageBytes = 20 * 1024 * 1024;
 const kept = 24 * 60 * 60 * 1000;
@@ -22,11 +22,7 @@ function extension(bytes: Buffer) {
 /** A private file per pasted image. The CLI gets its path the way a terminal hands over a dropped file. */
 export function keepImage(bytes: Buffer) {
     const name = randomUUID() + extension(bytes);
-    const directory = join(runDir(),"server","images");
-    mkdirSync(directory,{recursive:true,mode:0o700});
-    const stat = lstatSync(directory);
-    if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) throw new ServerError("state-unreadable","Expected a private directory: " + directory);
-    if (process.platform !== "win32") chmodSync(directory,0o700);
+    const directory = featureDirectory("images");
     for (const old of readdirSync(directory)) try {
         if (Date.now() - lstatSync(join(directory,old)).mtimeMs > kept) unlinkSync(join(directory,old));
     } catch { /* removed by another server */ }

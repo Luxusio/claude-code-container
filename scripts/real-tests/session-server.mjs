@@ -29,8 +29,8 @@ async function sandbox(name, run) {
     const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0"};
     const folder = path => { mkdirSync(join(home,path),{recursive:true}); return join(home,path); };
     /** Resolves with the printed address, and whether the process stays as the server. */
-    async function serve(cwd) {
-        const child = spawn(process.execPath,[join(dist,"index.js"),"agent","serve"],{cwd,env,stdio:["ignore","pipe","pipe"]});
+    async function serve(cwd,extra = {}) {
+        const child = spawn(process.execPath,[join(dist,"index.js"),"agent","serve"],{cwd,env:{...env,...extra},stdio:["ignore","pipe","pipe"]});
         servers.add(child);
         let text = "";
         child.stdout.on("data",chunk => { text += chunk; });
@@ -53,7 +53,7 @@ async function sandbox(name, run) {
         return {child,url,text:() => text,stays:child.exitCode === null,post,api:need("/api"),page:need(""),
             async end(signal) { const closed = once(child,"exit"); child.kill(signal); await closed; }};
     }
-    const owner = () => { const file = join(home,".ccc/run/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; };
+    const owner = () => { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; };
     try {
         await run({home,bin,env,folder,serve,owner});
         console.log("PASS " + name);
@@ -78,7 +78,8 @@ async function read(server, target, text, after = 0, limit = 15000) {
 const replacement = () => sandbox("two same-named projects, three shells, server stop, crash and replacement",async ({home,folder,serve,owner}) => {
     const roots = [folder("one/app"),folder("two/app")];
     // Both start at the same moment. One becomes the server, the other joins it.
-    const pair = await Promise.all(roots.map(serve));
+    // Different locales and time zones must not hide them from each other.
+    const pair = await Promise.all([serve(roots[0],{LC_ALL:"en_US.UTF-8",TZ:"UTC"}),serve(roots[1],{LC_ALL:"ko_KR.UTF-8",TZ:"Asia/Seoul"})]);
     assert.equal(pair.filter(s => s.stays).length,1);
     assert.equal(pair[0].url,pair[1].url);
     let server = pair.find(s => s.stays);
@@ -87,6 +88,10 @@ const replacement = () => sandbox("two same-named projects, three shells, server
     assert.deepEqual(projects.map(p => p.checkouts[0].path).sort(),roots);
     assert.equal(new Set(projects.map(p => p.id)).size,2);
     assert.equal(owner(),undefined,"no owner before the first shell");
+    // run/ holds disposable files. Deleting it must not allow a second server.
+    rmSync(join(home,".ccc/run"),{recursive:true,force:true});
+    const joined = await serve(roots[1],{TZ:"America/New_York"});
+    assert.deepEqual([joined.stays,joined.url],[false,server.url]);
     const project = root => projects.find(p => p.checkouts[0].path === root).id;
 
     const client = randomUUID();
@@ -172,7 +177,7 @@ const replacement = () => sandbox("two same-named projects, three shells, server
     assert.equal((await server.post("/api","sessionInput",{...c.target,data:"x"})).value.code,"owner-absent");
     await delay(300);
     assert(!alive(owner()),"no owner was started by looking");
-    const state = readFileSync(join(home,".ccc/run/pty/sessions.json"),"utf8");
+    const state = readFileSync(join(home,".ccc/server/pty/sessions.json"),"utf8");
     assert(!state.includes("한글") && !state.includes("LANG"),"neither output nor environment is stored");
 });
 
@@ -220,7 +225,7 @@ setTimeout(()=>console.log(JSON.stringify({type:"item.completed",item:{type:"age
     const {rows} = await server.page("list");
     assert.deepEqual(rows.map(r => [r.session,r.kind]),[[child,"completed"]]);
     assert.equal((await server.page("result",{key:rows[0].key,id:child})).result,"작업 끝");
-    assert(!readFileSync(join(home,".ccc/run/server/coordinator-" + project + ".json"),"utf8").includes("작업"));
+    assert(!readFileSync(join(home,".ccc/server/state/coordinator-" + project + ".json"),"utf8").includes("작업"));
 });
 
 const terminal = () => sandbox("ccc agent open keeps its identity across a server change; an earlier server is left alone",async ({home,env,folder,serve}) => {

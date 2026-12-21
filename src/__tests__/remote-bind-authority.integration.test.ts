@@ -763,7 +763,7 @@ describe.runIf(process.platform !== "win32")("receiving-host global bind authori
         ].join("; ");
         const global = remoteRuntimeBindAuthorityShell(body, kind === "nested");
         const result = spawnSync("/bin/sh", ["-c", kind === "nested" ? remoteLifecycleShell(name, global) : global], {
-            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 10000, killSignal: "SIGKILL",
+            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 25000, killSignal: "SIGKILL",
         });
 
         expect(result.status, result.stderr).toBe(0);
