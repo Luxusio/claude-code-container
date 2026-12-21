@@ -4,7 +4,7 @@ import { AutomationError, type Json } from "../domain/json.js";
 import type { CodeRequest, CodeRunner } from "../ports/engine.js";
 
 export interface SandboxLimits { ownTime: number; memory: number; output: number; cpu: number }
-const defaults: SandboxLimits = {ownTime:10000,memory:64,output:1048576,cpu:30};
+const defaults: SandboxLimits = {ownTime:10000,memory:64,output:1048576,cpu:15};
 
 /** Runs in the child. The code gets its own global object without process, network, timers or modules.
  *  Only text crosses the border, so no object of this process can be reached from the code. */
