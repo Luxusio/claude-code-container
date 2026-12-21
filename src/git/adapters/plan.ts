@@ -31,7 +31,13 @@ const listLimit = 5000;
 export const listed = (rows: FileChange[]) => ({files:rows.slice(0,listLimit).map(({id,seen,path,from,code}) => ({id,seen,path,code,...(from ? {from} : {})})),fileCount:rows.length});
 export const names = (all: string[]) => all.slice(0,5).join(", ") + (all.length > 5 ? ` 외 ${all.length - 5}개` : "");
 /** What to say about the files after Git failed. Only a new look can tell. */
-export const aftermath = async (repo: Repository, before: Snapshot) => (await snapshot(repo)).stamp === before.stamp ? "파일은 그대로입니다." : "그 사이 저장소 상태가 바뀌었습니다. 변경 목록을 확인하세요.";
+export async function aftermath(repo: Repository, before: Snapshot, otherwise = "그 사이 저장소 상태가 바뀌었습니다.") {
+    const now = await snapshot(repo);
+    if (now.stamp === before.stamp) return "파일은 그대로입니다.";
+    const other = (rows: Item[], than: Item[]) => { const known = new Set(than.map(row => row.id + row.seen)); return rows.filter(row => !known.has(row.id + row.seen)).map(row => row.path); };
+    const files = [...new Set([...other(now.changes,before.changes),...other(before.changes,now.changes)])].sort();
+    return otherwise + (files.length ? " 달라진 파일: " + names(files) + "." : "") + " 변경 목록을 확인하세요.";
+}
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
 export const refused = (code: string, message: string, {output,timedOut}: Written) =>

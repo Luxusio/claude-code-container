@@ -11,41 +11,42 @@ type Answer = {rows?: Row[]; at?: number; checked?: number; failed?: number; not
 
 const text = (value: unknown) => value === undefined ? "" : String(value);
 const row = (dot: string, title: string, detail: string, open?: () => void) => {
-    const content = [h("i",{class:"g-dot " + dot}),h("span",{class:"g-clip"},title),h("span",{class:"g-quiet"},detail)];
-    return open ? h("button",{type:"button",class:"g-row",onclick:open},...content) : h("div",{class:"g-row"},...content);
+    const content = [h("i",{class:"dash-dot " + dot}),h("span",{class:"dash-clip"},title),h("span",{class:"dash-quiet"},detail)];
+    return open ? h("button",{type:"button",class:"dash-row",onclick:open},...content) : h("div",{class:"dash-row"},...content);
 };
 const quota: Record<string,string> = {login:"로그인을 확인하세요",failed:"조회 실패",unsupported:"사용량을 제공하지 않음",limited:"조회가 잠시 제한됨"};
 const operations: Record<string,string> = {merge:"병합 중",rebase:"리베이스 중","cherry-pick":"체리픽 중",revert:"되돌리는 중"};
-const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [h("p",{class:"g-empty"},none)];
+const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [h("p",{class:"dash-empty"},none)];
 
-const views: Record<string,(answer: Answer, app: App) => Node[]> = {
+const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[]> = {
     recentSessions:({rows = []},app) => list(rows.map(r => {
         const state = stateOf(r as never);
         return row(state.tone,text(r.title) + " · " + text(r.projectName),state.label + (r.createdAt ? " · " + when(Number(r.createdAt)) : ""),() => app.select({project:text(r.project),session:text(r.id)}));
     }),"아직 세션이 없습니다."),
     attention:({notices = []},app) => list(notices.filter(n => n.attention).map(n => row(text(n.kind),text(n.title),when(Number(n.at)),() => app.open("inbox"))),"확인할 알림이 없습니다."),
-    graph:(answer,app) => {
-        const {svg,drawing,layer} = drawGraph(answer as Graph,{kinds:new Set(["created","talks"]),hideEnded:true,search:"",projects:new Map()});
+    graph:(answer,app,{projects}) => {
+        const {svg,drawing,layer} = drawGraph(answer as Graph,{kinds:new Set(["created","talks"]),hideEnded:true,search:"",projects:new Map(projects.map(p => [p.id,p.name]))});
         if (!drawing.nodes.length) return list([],"실행 중인 세션이 없습니다.");
-        svg.setAttribute("width",String(Math.max(280,drawing.width * .8)));
+        svg.style.width = Math.max(280,drawing.width * .8) + "px";
+        svg.style.height = "auto";
         for (const e of layer.querySelectorAll(".node")) e.setAttribute("tabindex","0");
         const open = (event: Event) => {
             const id = (event.target as Element).closest<SVGGElement>(".node")?.dataset.id, s = answer.sessions?.find(v => v.id === id);
             if (s && !s.external) app.select({project:s.project,session:s.id});
         };
-        return [h("div",{class:"g-canvas",onclick:open,onkeydown:e => { if (e.key === "Enter") open(e); }},svg as unknown as Node),button("그래프 전체 보기",() => app.open("graph"))];
+        return [h("div",{class:"dash-canvas",onclick:open,onkeydown:e => { if (e.key === "Enter") open(e); }},svg as unknown as Node),button("그래프 전체 보기",() => app.open("graph"))];
     },
     usage:({rows = [],at}) => [...list((rows as unknown as {provider: string; profile: string; state: string; windows: {label: string; remaining: number; reset?: number}[]}[]).map(r =>
-        h("section",{},h("div",{class:"g-row"},h("b",{},r.provider === "agy" ? "Antigravity" : runtimes[r.provider] ?? r.provider),h("span",{class:"g-quiet"},r.profile)),
-            ...(r.windows.length ? r.windows.map(w => h("div",{class:"g-meter",title:w.reset ? when(w.reset) + " 초기화" : ""},h("span",{class:"g-clip"},w.label),h("meter",{min:0,max:100,low:20,optimum:100,value:w.remaining}),h("span",{},w.remaining + "%")))
-                : [h("p",{class:"g-empty"},quota[r.state] ?? "잔여량 미제공")]))),"조회할 계정이 없습니다."),h("p",{class:"g-empty"},at ? when(at) + " 기준" : "")],
+        h("section",{},h("div",{class:"dash-row"},h("b",{},r.provider === "agy" ? "Antigravity" : runtimes[r.provider] ?? r.provider),h("span",{class:"dash-quiet"},r.profile)),
+            ...(r.windows.length ? r.windows.map(w => h("div",{class:"dash-meter",title:w.reset ? when(w.reset) + " 초기화" : ""},h("span",{class:"dash-clip"},w.label),h("meter",{min:0,max:100,low:20,optimum:100,value:w.remaining}),h("span",{},w.remaining + "%")))
+                : [h("p",{class:"dash-empty"},quota[r.state] ?? "잔여량 미제공")]))),"조회할 계정이 없습니다."),h("p",{class:"dash-empty"},at ? when(at) + " 기준" : "")],
     changedRepositories:({rows = [],checked = 0,failed = 0},app) => [...list(rows.map(r => row(r.operation ? "conflict" : "waiting",text(r.name) + (r.folder && r.folder !== r.name ? " (" + text(r.folder) + ")" : ""),
         (r.branch ? text(r.branch) : "분리된 HEAD") + " · " + (r.operation ? operations[text(r.operation)] ?? text(r.operation) : "변경 있음"),() => app.open("git",{project:text(r.project),checkout:text(r.checkout)}))),
-        checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),failed ? h("p",{class:"g-empty g-warning"},"작업 사본 " + failed + "개는 확인하지 못했습니다.") : ""].filter((n): n is HTMLElement => n !== ""),
+        checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),failed ? h("p",{class:"dash-empty dash-warning"},"작업 사본 " + failed + "개는 확인하지 못했습니다.") : ""].filter((n): n is HTMLElement => n !== ""),
     automationRuns:({rows = []},app) => list(rows.map(r => row(text(r.state),text(r.title),((states as Record<string,string>)[text(r.state)] ?? text(r.state)) + " · " + when(Number(r.at)),() => app.open("automation"))),"실행한 기록이 없습니다."),
     issues:({rows = []}) => list(rows.map(r => {
-        const url = /^https?:\/\//i.test(text(r.url)) ? text(r.url) : undefined, content = [h("b",{},text(r.key)),h("span",{class:"g-clip"},text(r.title)),h("span",{class:"g-quiet"},text(r.status))];
-        return url ? h("a",{class:"g-row",href:url,target:"_blank",rel:"noopener noreferrer"},...content) : h("div",{class:"g-row"},...content);
+        const url = /^https?:\/\//i.test(text(r.url)) ? text(r.url) : undefined, content = [h("b",{},text(r.key)),h("span",{class:"dash-clip"},text(r.title)),h("span",{class:"dash-quiet"},text(r.status))];
+        return url ? h("a",{class:"dash-row",href:url,target:"_blank",rel:"noopener noreferrer"},...content) : h("div",{class:"dash-row"},...content);
     }),"표시할 이슈가 없습니다."),
 };
 interface Trackers { connections: {id: string; name: string; token: boolean}[]; watches: {connection: string; query: string; enabled: boolean}[] }
@@ -64,10 +65,10 @@ async function readIssues(app: App, entry: WidgetEntry, signal: AbortSignal): Pr
 /** What an extension returns has no fixed form. Lists become rows, everything else plain text. */
 function general(value: unknown): Node[] {
     const rows = Array.isArray(value) ? value : Array.isArray((value as {rows?: unknown[]} | null)?.rows) ? (value as {rows: unknown[]}).rows : undefined;
-    if (!rows) return [h("p",{class:"g-empty"},typeof value === "object" && value ? JSON.stringify(value,null,2).slice(0,4000) : text(value ?? "표시할 내용이 없습니다."))];
+    if (!rows) return [h("p",{class:"dash-empty"},typeof value === "object" && value ? JSON.stringify(value,null,2).slice(0,4000) : text(value ?? "표시할 내용이 없습니다."))];
     return list(rows.slice(0,100).map(r => {
         const [first,...rest] = typeof r === "object" && r ? Object.values(r).filter(v => ["string","number","boolean"].includes(typeof v)).map(String) : [String(r)];
-        return h("div",{class:"g-row"},h("span",{class:"g-clip"},(first ?? "").slice(0,300)),h("span",{class:"g-quiet"},rest.join(" · ").slice(0,300)));
+        return h("div",{class:"dash-row"},h("span",{class:"dash-clip"},(first ?? "").slice(0,300)),h("span",{class:"dash-quiet"},rest.join(" · ").slice(0,300)));
     }),"표시할 내용이 없습니다.");
 }
 /** Shown while editing and in previews. No request is sent for them. */
@@ -86,12 +87,12 @@ const intervals: Record<string,number> = {recentSessions:15000,graph:8000,change
 
 export interface Content { setVisible(visible: boolean): void; setScope(scope: Scope): void; dispose(): void }
 const still: Content = {setVisible() {},setScope() {},dispose() {}};
-const notice = (body: HTMLElement, value: string) => { body.replaceChildren(h("p",{class:"g-empty"},value)); return still; };
+const notice = (body: HTMLElement, value: string) => { body.replaceChildren(h("p",{class:"dash-empty"},value)); return still; };
 
 function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, sample: boolean): Content {
     const id = typeof entry.automationId === "string" ? entry.automationId : undefined, rule = catalog.automations.find(a => a.id === id);
     let request = "";
-    const state = h("span",{class:"g-quiet",attrs:{role:"status"}});
+    const state = h("span",{class:"dash-quiet",attrs:{role:"status"}});
     const run = button(rule?.title ?? "실행",() => void (async () => {
         run.disabled = true;
         state.textContent = "시작하는 중…";
@@ -103,12 +104,12 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
             state.textContent = message(error);
             if (code && !["offline","aborted","network","unconfirmed"].includes(code)) request = "";
         } finally { run.disabled = false; }
-    })(),"g-button main");
+    })(),"dash-button main");
     run.disabled = sample || !id || rule?.enabled === false || !rule && catalog.automations.length > 0;
     if (!id) state.textContent = "편집에서 실행할 자동화를 고르세요.";
     else if (!rule) state.textContent = "이 컴퓨터에 없는 자동화입니다.";
     else if (!rule.enabled) state.textContent = "꺼져 있는 자동화입니다.";
-    body.replaceChildren(h("div",{class:"g-row"},run,state));
+    body.replaceChildren(h("div",{class:"dash-row"},run,state));
     return still;
 }
 function extensionPage(body: HTMLElement, app: App, extension: string, page: string, scope: Scope, settings?: Record<string,unknown>): Content {
@@ -132,7 +133,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     const {query} = widget.source, own = widget.extension, view = own ? (answer: Answer) => general((answer as {value?: unknown}).value) : views[query];
     if (own && sample) return notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.");
     if (!view) return notice(body,"지원하지 않는 조회입니다: " + query);
-    if (sample) { body.replaceChildren(...view(samples[query] ?? {},app)); return still; }
+    if (sample) { body.replaceChildren(...view(samples[query] ?? {},app,catalog)); return still; }
     if (!widget.available) return notice(body,query === "issues" ? "연동 설정에서 이슈 서비스를 연결하면 표시됩니다." : "지금은 사용할 수 없습니다.");
 
     let visible = false, timer = 0, soon = 0, last = "", abort: AbortController | undefined, current = scope;
@@ -148,11 +149,11 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
                 : await app.request<Answer>("dashboardQuery",{query,...(at ? {project:at} : {}),...(entry.limit ? {limit:entry.limit} : {})},mine.signal);
             if (mine.signal.aborted) return;
             const now = JSON.stringify(answer);
-            if (now !== last) { const top = body.scrollTop; last = now; body.replaceChildren(...view(answer,app)); body.scrollTop = top; }
+            if (now !== last) { const top = body.scrollTop; last = now; body.replaceChildren(...view(answer,app,catalog)); body.scrollTop = top; }
         } catch (error) {
             if (mine.signal.aborted) return;
             last = "";
-            body.replaceChildren(h("p",{class:"g-empty"},message(error)),button("다시 시도",() => void read()));
+            body.replaceChildren(h("p",{class:"dash-empty"},message(error)),button("다시 시도",() => void read()));
         }
         if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),own ? 60000 : intervals[query]);
     }
