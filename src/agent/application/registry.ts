@@ -49,7 +49,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     function lookup(caller: string | undefined, id: string) {
         const target = find(id);
-        if (!target || !visible(caller, target, sessions)) throw new AgentError("unknown-session","Unknown session. Use list_askedagents.");
+        if (!target || !visible(caller, target, sessions)) throw new AgentError("unknown-session","Unknown session. Use list_child_agents.");
         return target;
     }
     const changed = (id: string) => { host.changed?.(); host.fact?.({kind:"session",id}); };
