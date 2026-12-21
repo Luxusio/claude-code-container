@@ -32,7 +32,9 @@ symlinkSync(process.execPath,join(bin,"node"));
 const npm = realpathSync(execFileSync("which",["npm"],{encoding:"utf8"}).trim());
 const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",
     // Without it the usage display reads the login of this Mac from the keychain, whatever HOME says.
-    CCC_PROFILE:"default"};
+    CCC_PROFILE:"default",
+    // No container of this computer is ever asked.
+    DOCKER_HOST:"unix:///nonexistent"};
 
 /** Every package version of node_modules, except this repository's own workspaces. */
 function installedPackages() {
@@ -55,7 +57,7 @@ const packing = new Map();
 async function packDependency(name, version) {
     const folder = at("packs",name.replace("/","+") + "-" + version), path = packages.get(name).get(version);
     cpSync(path,join(folder,"package"),{recursive:true,filter:file => !file.slice(path.length).split("/").includes("node_modules")});
-    // The published node-pty lacks this bit.
+    // The published node-pty lacks this bit. Nothing may depend on it.
     if (name === "node-pty") for (const arch of ["arm64","x64"]) chmodSync(join(folder,"package/prebuilds/darwin-" + arch + "/spawn-helper"),0o644);
     await run("tar",["-czf",folder + ".tgz","-C",folder,"package"]);
     return folder + ".tgz";
@@ -113,6 +115,7 @@ try {
     /** Another terminal protocol, and a project list that earlier versions cannot read. */
     const later = edit => {
         edit("dist/terminal/adapters/state.js","export const protocol = 1;","export const protocol = 2;");
+        for (const helper of ["extension","environment","session"]) edit("dist/system/domain/helpers.js",helper + ": 1",helper + ": 2");
         edit("dist/project/adapters/store.js","value = JSON.parse(source);","value = JSON.parse(source); if (value.version === 2) value.version = 1;");
         edit("dist/project/adapters/store.js","writeJsonFileAtomically(file, value)","writeJsonFileAtomically(file, { ...value, version: 2 })");
     };
@@ -121,7 +124,8 @@ try {
     const installed = join(app,"node_modules/claude-code-container");
     assert.deepEqual(readdirSync(home),[],"the installation leaves the home folder alone");
     assert(!lstatSync(installed).isSymbolicLink());
-    if (process.platform === "darwin") assert(lstatSync(join(app,"node_modules/node-pty/prebuilds/darwin-" + process.arch + "/spawn-helper")).mode & 0o100,"terminal helper can run");
+    const native = join(app,"node_modules/node-pty/prebuilds/darwin-" + process.arch);
+    if (process.platform === "darwin") assert.equal(lstatSync(join(native,"spawn-helper")).mode & 0o111,0,"as npm unpacks it");
     assert(!existsSync(join(app,"node_modules/typescript")) && !existsSync(join(app,"node_modules/@ccc")),"no development packages");
     step("packed copy installed without network, " + readdirSync(join(app,"node_modules")).length + " entries");
 
@@ -193,7 +197,55 @@ try {
         assert.equal((await need("systemState")).release,expected);
         return took;
     }
+    const begin = () => ask("sessionStart",{project:folder,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
+    /** Opens one more terminal in the owner that runs already. */
+    async function another() {
+        const before = owner(), {status,value} = await begin();
+        assert.equal(status,200,JSON.stringify(value));
+        await delay(300);
+        assert(alive(value.pid) && owner() === before);
+        await need("sessionStop",{project:folder,id:value.id,client});
+    }
     const announced = async version => until(async () => (await need("systemState")).update?.version === version,"update to " + version);
+
+    // An extension that tells its process, and an automation with a step in code.
+    const extension = at("extension");
+    mkdirSync(extension);
+    writeFileSync(join(extension,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.who",name:"Who",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}));
+    writeFileSync(join(extension,"main.mjs"),'export function activate(context) { context.register("queries",{id:"who",run:async () => ({pid:process.pid})}); }');
+    const offered = (await need("extensionConnect",{path:extension})).extensions.find(e => e.id === "test.who");
+    if (offered.waiting) await need("extensionApprove",{extension:"test.who",revision:offered.waiting.revision,permissions:[]});
+    let automation = await need("automationCreate",{requestId:randomUUID(),name:"code",project:folder,
+        draft:{trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"code",type:"code",input:{},code:"export default async () => ({answer:6 * 7})",grants:[]}]}});
+    const rule = automation.id;
+    if (automation.unread.length) automation = await need("automationReview",{rule,hashes:automation.unread.map(u => u.hash)});
+    await need("automationActivate",{rule,revision:automation.revision});
+    const who = () => ask("extensionQuery",{extension:"test.who",query:"who"});
+    const known = async () => (await need("extensionList")).extensions.find(e => e.id === "test.who").problem;
+    /** Ends the extension process and uses every program that the server starts from the installed files. */
+    async function helpers(fits) {
+        const before = (await who()).value.value.pid;
+        process.kill(before,"SIGKILL");
+        await until(() => !alive(before),"end of the extension");
+        await until(async () => (await known())?.code === (fits ? "crashed" : "restart-needed"),"reason");
+        const {status,value} = await who();
+        assert.deepEqual([status,value.code],fits ? [200,undefined] : [409,"restart-needed"]);
+        if (fits) assert(value.value.pid !== before && alive(value.value.pid));
+        const container = await ask("environmentState",{project:folder});
+        assert.deepEqual([container.status,container.value.code ?? container.value.container.state],fits ? [200,"unavailable"] : [409,"restart-needed"]);
+        if (!fits) {
+            const count = async () => (await need("sessionList",{project:folder})).sessions.length, sessions = await count();
+            for (const [action,params] of [["environmentPrepare",{}],["sessionStart",{environment:"docker",runtime:"claude",client,cols:80,rows:24}]]) {
+                const refused = await ask(action,{project:folder,...params,requestId:randomUUID()});
+                assert.deepEqual([refused.status,refused.value.code],[409,"restart-needed"],action);
+                assert.match(refused.value.message,/서버를 다시 시작/);
+            }
+            assert.equal(await count(),sessions,"no session is left behind");
+        }
+        const {run: code} = await need("automationStart",{rule,requestId:randomUUID()});
+        const done = await until(async () => { const r = await need("automationRun",{run:code}); return ["done","failed"].includes(r.status) && r; },"code step");
+        assert.deepEqual([done.status,done.steps[0].activity.output],["done",{answer:42}]);
+    }
 
     await install(versions["9.0.2"]);
     await announced("9.0.2");
@@ -203,7 +255,7 @@ try {
         const settings = async tab => {
             await tab.locator("#settings").click();
             await tab.locator("[data-section=system]").click();
-            await tab.locator(".system").getByText("CCC 9.0.2 설치됨").waitFor({timeout:8000});
+            await tab.locator(".sys-panel").getByText("CCC 9.0.2 설치됨").waitFor({timeout:8000});
         };
         await settings(page);
         const tab = await browser.newPage();
@@ -213,6 +265,19 @@ try {
     }
     step("before the restart an open tab and a new tab still show the page of the running server");
     await read(one,3);
+    await helpers(true);
+    step("programs of a compatible update start before the restart: extension, container check, code step");
+    await another();
+    if (process.platform === "darwin") {
+        const moved = join(app,"node_modules/node-pty/build/Release");
+        renameSync(join(app,"node_modules/node-pty"),at("aside"));
+        await another();
+        renameSync(at("aside"),join(app,"node_modules/node-pty"));
+        mkdirSync(join(moved,".."));
+        renameSync(native,moved);
+        await another();
+    }
+    step("the running owner opens terminals while node-pty is replaced, missing or moved");
     const address = server().url, took = await restart("9.0.2");
     assert.equal(server().identity.pid === first.pid,false);
     assert(first.exitCode === null,"the process in the user's terminal stays");
@@ -220,6 +285,7 @@ try {
     assert.deepEqual([owner(),state.owner.release,state.update,state.sessions.map(s => s.id)],[holder,"9.0.1",undefined,[one.id]]);
     await read(one,10);
     assert(alive(one.pid));
+    await another();
     step("updated 9.0.1 to 9.0.2 in " + took + " ms, same shell, same owner, no output lost, " + (server().url === address ? "same address" : "new address"));
 
     const finished = await shell("echo IMPORTANT-$((40+2)); exit\r");
@@ -240,6 +306,25 @@ try {
     await read(one,3);
     assert.deepEqual([server().id,owner()],[id,holder]);
     step("an update that cannot reach the shell waits and names it");
+    await helpers(false);
+    // Confirmed now, so it has to run after the restart without another question.
+    const {encodePackage} = await import(join(source,"dist/extension/adapters/copies.js")), upload = randomUUID();
+    await need("extensionUpload",{upload,index:0,data:encodePackage(Object.entries({
+        "ccc-extension.json":JSON.stringify({manifest:1,id:"test.late",name:"Late",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}),
+        "main.mjs":'export function activate(context) { context.register("queries",{id:"late",run:async () => 42}); }'}).map(([path,text]) => ({path,bytes:Buffer.from(text)})))});
+    const late = () => need("extensionList").then(l => l.extensions.find(e => e.id === "test.late"));
+    await need("extensionInstallFile",{upload,name:"late.cccext"});
+    const early = await ask("extensionApprove",{extension:"test.late",revision:(await late()).waiting.revision,permissions:[]});
+    assert.deepEqual([early.status,early.value.code,(await late()).state],[409,"restart-needed","failed"]);
+    if (page) {
+        await page.locator("#settings").click();
+        await page.locator("[data-section=extensions]").click();
+        const card = page.locator(".ext article").filter({hasText:"Late"});
+        await card.getByText("서버를 다시 시작한 뒤").waitFor({timeout:8000});
+        await card.getByRole("button",{name:"켜기"}).click();
+        await until(async () => await card.getByText("처리 중…").count() === 0 && await card.getByRole("button",{name:"켜기"}).isEnabled(),"another try");
+    }
+    step("programs of an incompatible update ask for the restart, code steps go on");
     await need("sessionStop",{project:folder,id:one.id,client});
     await until(() => !alive(one.pid),"shell end");
     await restart("9.0.3");
@@ -248,7 +333,10 @@ try {
     await read(one,3);
     state = await need("systemState");
     assert.deepEqual([state.owner.release,state.owner.protocol],["9.0.3",2]);
-    step("after the shell ended the update and a new owner took over");
+    await helpers(true);
+    await until(async () => (await late()).state === "running","extension confirmed before the restart");
+    assert.deepEqual([(await late()).problem,(await ask("extensionQuery",{extension:"test.late",query:"late"})).value.value],[undefined,42]);
+    step("after the shell ended the update and a new owner took over, and the extension works again");
 
     await install(versions["9.0.4"]);
     await announced("9.0.4");
@@ -297,10 +385,25 @@ try {
 
     process.kill(owner(),"SIGTERM"); // It holds nothing, but an open page keeps it.
     await until(() => !owner(),"end of the empty owner");
+    for (const part of ["dist","dist/terminal/composition/owner-process.js"]) {
+        renameSync(join(installed,part),at("aside"));
+        const {status,value} = await begin();
+        assert.deepEqual([status,value.code],[409,"restart-needed"],part);
+        if (page) {
+            await page.keyboard.press("Escape");
+            await page.getByLabel("에 새 세션").first().click();
+            await page.locator("dialog select[name=runtime]").selectOption("shell");
+            await page.locator("dialog button[type=submit]").click();
+            await page.locator("dialog").getByText("서버를 다시 시작해야 합니다").waitFor({timeout:8000});
+            await page.keyboard.press("Escape");
+        }
+        renameSync(at("aside"),join(installed,part));
+    }
+    step("while the installed files are missing a first shell asks for the restart");
     await install(versions["9.0.3"]);
     await announced("9.0.3");
     for (let i = 0; i < 2; i++) {
-        const {status,value} = await ask("sessionStart",{project:folder,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
+        const {status,value} = await begin();
         assert.deepEqual([status,value.code],[409,"restart-needed"]);
     }
     assert.equal((await need("systemState")).owner.state,"incompatible");

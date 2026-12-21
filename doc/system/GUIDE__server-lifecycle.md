@@ -12,20 +12,33 @@ Three processes have separate lives.
 
 `systemRestart` runs these steps. Any refusal leaves the running server as it is.
 
-1. The installed files are started with `server-process.js check`. The new code tries everything that could stop its start and changes nothing: it loads completely, reads the page files, opens and ends one terminal through its own `owner-process.js check`, reads the project list and the records of requests, and says hello to the running owner. The answer does not depend on what the old version knows.
+1. The installed files are started with `server-process.js check`. The new code tries everything that could stop its start and changes nothing: it loads completely, reads the page files, opens and ends one terminal through its own `owner-process.js check` (its files are in `~/.ccc/server/pty-check` for that moment, because the temporary folder that the server was started with may be gone), reads the project list and the records of requests, and says hello to the running owner. The answer does not depend on what the old version knows.
 2. The page is told why the restart waits: `broken` (the installation does not start or cannot open a terminal), `state-newer` or `state-unreadable` (it cannot read the saved data, for example after going back), `sessions` (it cannot reach the sessions that run, with their list) or `owner-silent` (nobody can tell what the owner holds).
 3. An idle owner of another version is asked to `retire`. The owner decides, so a shell that starts at the same moment wins. While it still keeps the output of ended sessions it stays, unless the new version speaks another protocol. The page and the Inbox say beforehand that this output may be lost.
 4. The server ends and exits with code 75. Its parent starts the installed `server-process.js serve <pid>`. The first server becomes this parent on its first restart, so the terminal or launchd keeps one process to stop. The server looks at that moment whether its parent still lives. If not, it takes that role itself. A stop that arrives after the restart was accepted wins: nothing is started.
 
-The server reads all page files into memory when it starts, so until the restart every tab gets the complete page of the running version. Processes that it starts later come from the replaced files. A terminal owner with another protocol is therefore refused with `restart-needed`.
+The server reads all page files into memory when it starts, so until the restart every tab gets the complete page of the running version. Programs that it starts later come from the replaced files:
 
-The page keeps its address through `src/web`. If the port was taken meanwhile, the page explains how to get the new link.
+| Program | Agreed in | If it does not fit |
+| --- | --- | --- |
+| Terminal owner | `protocol` in `src/terminal/adapters/state.ts`, asked with `hello` | A new session is refused. Running ones continue. |
+| `spawn-helper` of node-pty, macOS only. The owner starts every terminal through it. | Nothing: the owner runs a private copy of the one it was started with | It goes on, also if the installed one moved, is missing or has no executable bit. |
+| Extension process | `extension` in `src/system/domain/helpers.ts` | A running one continues. One that ended is not started again. A version that the user confirms or returns to now runs after the restart. After such a return the folder of the extension is no longer followed. |
+| Container check and preparation | `environment`, same file | Nothing is started or recorded. |
+| `ccc` command of an agent in Docker | `session`, same file | Refused before a session exists. |
+| Code step of an automation | Nothing: its program is in the memory of the server | It goes on. |
+
+Every refusal has the code `restart-needed` and asks for the restart. `requireHelper` reads the installed copy of `helpers.js` and compares only the number of that program, so a compatible update disturbs nothing. The same answer is given while the files are missing, and if an update of Node.js removed the program that runs the server. `owner-not-started` means that the program of this very version does not start. Its reason is in `~/.ccc/server/pty/owner.log`. Issues that a watch starts wait for the restart like for any other missing environment and do not fail.
+
+If the process of a new owner ends without leaving an owner, the server starts it again, at most three times in all. It waits up to 45 seconds for one that still lives, because macOS examines a newly installed library when it is loaded first. The owner counts idle time from the moment it can be reached.
+
+The next server takes the same port with a new private path. An open page finds it by itself through `src/web`, an old link does not. If the port was taken meanwhile, the page explains how to get the new link.
 
 An update is noticed by the identity of `package.json` and `dist/index.js`, not by the version alone, once two looks five seconds apart agree. If the files of the running version are put back, the notice in the Inbox is closed.
 
 Other saved data than the two files above may also come from a newer version. Then only the feature that owns it refuses to work, and the server still starts.
 
-**Kept between versions:** the path `dist/system/composition/server-process.js`, its modes `check` and `serve`, the answer of `check`, exit code 75, and the owner requests `hello`, `list` and `retire`. Raise `protocol` in `src/terminal/adapters/state.ts` when a server of the new version cannot use an owner of the old one.
+**Kept between versions:** the path `dist/system/composition/server-process.js`, its modes `check` and `serve`, the answer of `check`, exit code 75, and the owner requests `hello`, `list` and `retire`. Also the path of `dist/system/domain/helpers.js` and its export `helperProtocols`. Raise `protocol` in `src/terminal/adapters/state.ts` when a server of the new version cannot use an owner of the old one, and a number in `helpers.ts` when a server of the old version cannot use that program of the new one.
 
 ## Start at login
 
@@ -43,14 +56,15 @@ The login item serves the projects that are already connected and adds no folder
 
 - The package contains all of `dist`. A helper process or page file needs no list entry.
 - `npm run install:global` also copies the run-time dependencies of `package.json`, because `/usr/local/bin/ccc-dist` has no `node_modules` of its own.
-- The npm postinstall step only makes `spawn-helper` of node-pty executable. It starts nothing and does not use the home folder.
+- Nothing depends on the npm lifecycle scripts. npm unpacks `spawn-helper` of node-pty without its executable bit, and the terminal owner makes its own copy executable in `~/.ccc/server/pty`.
 
 ## Checks
 
 | Command | Real | Stand-in |
 | --- | --- | --- |
-| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged installations, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
-| `node scripts/real-tests/system-panel.mjs` | page, Chromium, server, owner, shell, keyboard focus | the update is an edited copy of `dist`; the answer of the login switch |
+| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged, missing and moved files, extension and container programs of other versions, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
+| `node scripts/real-tests/system-panel.mjs` | page, Chromium, server, owner, shell, keyboard focus, looks after every other panel was open | the update is an edited copy of `dist`; the answer of the login switch |
+| `node scripts/real-tests/system-waiting.mjs` | page, Chromium, server, owner, extension process, a watch that starts issues, a removed temporary folder | Jira, `claude`; the update is an edited copy of `dist` |
 | `npx vitest run src/__tests__/system-*.test.ts` | owner, shell, supervised processes, `plutil` | launchctl, the answer of the installed version |
 
 Start by the real launchd at login has not been tested.

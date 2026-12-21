@@ -1,35 +1,41 @@
-import { execFile, spawn as spawnProcess } from "node:child_process";
+import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, openSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
+import { helperFile, preparePrivateDirectory } from "./state.js";
 
 const graceMs = 1000;
+/** One loader, so that the helper is changed in the same library that opens the terminals. */
+const load = createRequire(import.meta.url);
 const windows = process.platform === "win32";
 
-// npm may unpack the Darwin prebuilt helper without its executable bit.
-// Never chmod an arbitrary path, a linked helper or a file owned by another user.
-function ensureDarwinHelper() {
+/** On macOS node-pty starts every terminal through a program in its own folder. An update replaces or moves that folder
+ *  while the owner still runs, and npm may unpack the program without its executable bit. So the owner keeps the program
+ *  that belongs to its loaded library and runs a private copy. */
+function keepDarwinHelper(directory: string) {
     if (process.platform !== "darwin") return;
-    const entry = createRequire(import.meta.url).resolve("node-pty");
-    const helper = resolve(dirname(entry), "..", "prebuilds", "darwin-" + process.arch, "spawn-helper");
-    try {
-        if (realpathSync(helper) !== helper) throw new Error("Unsafe PTY helper path.");
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return; // native build
-        throw error;
-    }
-    const fd = openSync(helper,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-        const file = fstatSync(fd);
-        if (!file.isFile() || file.nlink !== 1) throw new Error("Unsafe PTY helper.");
-        if (file.mode & 0o100) return;
-        if (file.uid !== process.getuid?.() || (file.mode & 0o7022)) throw new Error("Reinstall node-pty for this user.");
-        fchmodSync(fd,(file.mode & 0o777) | 0o100);
-    } finally { closeSync(fd); }
+    const utils = load.resolve("node-pty/lib/utils.js");
+    const {dir,module} = (load(utils) as {loadNativeModule(name: string): {dir: string; module: {fork(...args: unknown[]): unknown}}}).loadNativeModule("pty");
+    const original = resolve(dirname(utils),dir,"spawn-helper"), program = readFileSync(original), copy = helperFile(directory), {fork} = module;
+    const runnable = () => {
+        try {
+            const stat = lstatSync(copy);
+            if (stat.isFile() && (stat.mode & 0o7777) === 0o700 && readFileSync(copy).equals(program)) return copy;
+        } catch { /* The user may have deleted the state. */ }
+        preparePrivateDirectory(directory);
+        rmSync(copy,{force:true});
+        writeFileSync(copy,program,{mode:0o700,flag:"wx"});
+        // macOS examines a new program when it runs first. If the owner died in that moment, the first session would wait
+        // forever for its terminal.
+        if (spawnSync(copy,["/","/usr/bin/true"],{stdio:"ignore",timeout:20000}).status !== 0) throw new Error("The terminal helper does not run.");
+        return copy;
+    };
+    runnable(); // A problem is noticed here and not when a terminal opens.
+    module.fork = (...args) => fork(...args.map(value => value === original ? runnable() : value));
 }
 
 function signal(pid: number, name: NodeJS.Signals) {
@@ -97,10 +103,10 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
     };
 }
 
-/** Loads the native PTY library, so only the terminal owner calls this. */
-export async function nativeTerminalHost(changed: () => void): Promise<TerminalHost> {
-    ensureDarwinHelper();
-    const {spawn} = await import("node-pty");
+/** Loads the native PTY library, so only the terminal owner calls this. `directory` is private to the caller. */
+export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
+    keepDarwinHelper(directory);
+    const {spawn} = load("node-pty") as typeof import("node-pty");
     return {
         id:randomUUID,
         now:Date.now,

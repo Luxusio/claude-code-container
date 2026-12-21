@@ -1,6 +1,6 @@
 // Runs the synchronous container code of CCC outside the server. `run` outlives the server
 // and, once a container is prepared, stays until that container ends. `shell` stays as long as one shell of the page.
-import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
+import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { containerFiles, observeContainer } from "../adapters/container.js";
 import { operationStore } from "../adapters/state.js";
 import type { Job, Operation } from "../domain/environment.js";
@@ -21,7 +21,7 @@ async function run(job: Job) {
         Object.assign(own,change,{updated:Date.now()});
         return true;
     });
-    const identity = readDeviceRuntimeProcessIdentity(process.pid);
+    const identity = ownProcessRecord();
     if (!identity) throw new Error("Unable to identify this process.");
     const {pid,startToken,commandHash,stable} = identity;
     if (!update({process:{pid,startToken,commandHash,...(stable ? {stable} : {})}})) return;

@@ -18,13 +18,13 @@ export const time = (seconds: number) => seconds ? new Date(seconds * 1000).toLo
 
 /** Shows only the rows in view. Every row has the same height. */
 export class VirtualList {
-    private readonly sizer = el("div",{class:"g-sizer"});
+    private readonly sizer = el("div",{class:"git-sizer"});
     private readonly rows = new Map<number,HTMLElement>();
     private readonly observer = new ResizeObserver(() => this.draw());
     private frame = 0;
     count = 0;
     constructor(readonly host: HTMLElement, readonly height: number, private readonly render: (i: number) => HTMLElement, private readonly seen?: (from: number, to: number) => void) {
-        host.classList.add("g-list");
+        host.classList.add("git-list");
         host.append(this.sizer);
         host.addEventListener("scroll",this.later,{passive:true});
         this.observer.observe(host);
@@ -46,7 +46,7 @@ export class VirtualList {
         for (const [i,row] of this.rows) if (i < from || i >= to) { row.remove(); this.rows.delete(i); }
         for (let i = from; i < to; i++) if (!this.rows.has(i)) {
             const row = this.render(i);
-            row.classList.add("g-row");
+            row.classList.add("git-row");
             row.style.top = i * this.height + "px"; row.style.height = this.height + "px";
             this.rows.set(i,row);
             this.sizer.append(row);
@@ -72,8 +72,8 @@ export function move(key: string, at: number, list: VirtualList) {
 
 export interface MenuItem { text: string; run(): void; danger?: boolean }
 export function openMenu(root: HTMLElement, at: HTMLElement, items: MenuItem[]) {
-    root.querySelector(".g-menu")?.dispatchEvent(new Event("close"));
-    const menu = el("div",{class:"g-menu",role:"menu"});
+    root.querySelector(".git-menu")?.dispatchEvent(new Event("close"));
+    const menu = el("div",{class:"git-menu",role:"menu"});
     const close = () => { menu.remove(); document.removeEventListener("pointerdown",outside,true); };
     const outside = (e: Event) => { if (!menu.contains(e.target as Node)) close(); };
     for (const item of items) menu.append(button(item.text,() => { close(); item.run(); },{role:"menuitem",class:item.danger ? "danger" : ""}));

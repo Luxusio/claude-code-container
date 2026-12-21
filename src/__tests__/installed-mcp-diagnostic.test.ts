@@ -374,6 +374,8 @@ describe("installed MCP production diagnostic", () => {
             // The installer also carries scripts for other commands. Remove the
             // development smoke and helpers to prove this route is independent.
             rmSync(join(payload, "scripts", "real-tests"), { recursive: true, force: true });
+            // So are the packages of the web server, which this route must not need either.
+            rmSync(join(payload, "node_modules"), { recursive: true, force: true });
             for (const path of ["src", "scripts/real-tests", "device-lab-mcp/src", "node_modules"]) {
                 expect(existsSync(join(payload, path)), path).toBe(false);
             }

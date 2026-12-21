@@ -65,30 +65,40 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         const result = end.exitCode === 0 ? await output(id).then(text => finalText(provider,text),() => undefined) : undefined;
         finish(result !== undefined,result ?? missing);
     }
+    /** Ends the process. Throws if its end is not confirmed. */
+    async function stop(id: string) {
+        const lost = () => owner.leftovers(project).find(s => s.id === id);
+        try {
+            await owner.call("claim",{project,id,client},lost()?.state === "unknown");
+            await owner.call("stop",{project,id,client});
+        } catch (error) {
+            // Only a session whose end was confirmed is ever removed.
+            if (code(error) !== "not-found" && (code(error) !== "owner-absent" || lost())) throw error;
+        }
+    }
     function handle(id: string, ready: Promise<unknown>): Handle {
         let outcome: Promise<boolean | undefined> | undefined;
         return {cancelled:() => outcome, cancel() {
-            outcome ??= ready.then(async () => {
-                await owner.call("claim",{project,id,client},owner.leftovers(project).some(s => s.id === id && s.state === "unknown"));
-                await owner.call("stop",{project,id,client});
-                return true;
-            }).catch(error => {
-                if (code(error) === "closing") return undefined;
-                // Only a session whose end was confirmed is ever removed.
-                return code(error) === "not-found" || (code(error) === "owner-absent" && !owner.leftovers(project).some(s => s.id === id));
-            });
+            outcome ??= ready.then(() => stop(id)).then(() => true,error => code(error) === "closing" ? undefined : false);
         }};
     }
     return {
         launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
-            /** Gets the process, or nothing if none was started. Called later if that is unknown at first. */
-            opened?: (pid?: number) => void) {
-            const started = prepare().then(request => owner.call("start",{...request,project,client,id},true));
+            /** Gets the process, or nothing but the reason if none was started. Called later if that is unknown at first. */
+            opened?: (pid?: number, error?: Error) => void) {
+            const unclear = (error: unknown) => ["unconfirmed","closing"].includes(code(error) ?? "");
+            const started = prepare().then(request => owner.call("start",{...request,project,client,id},true)).then(({pid}) => pid,async error => {
+                if (!unclear(error)) throw error;
+                // The process may exist all the same. Then it is followed and can be stopped like any other.
+                let found: number | undefined;
+                await settleStart(owner,project,id,pid => { found = pid; if (pid === undefined) opened?.(); });
+                if (found === undefined) throw error;
+                return found;
+            });
             const job = handle(id,started);
-            void started.then(({pid}) => { opened?.(pid); return follow(id,provider,finish,job); },error => {
-                const unclear = ["unconfirmed","closing"].includes(code(error) ?? "");
-                if (!unclear) opened?.(); else if (opened) void settleStart(owner,project,id,opened);
-                finish(unclear ? undefined : false,(error as Error).message);
+            void started.then(pid => { opened?.(pid); return follow(id,provider,finish,job); },error => {
+                if (!unclear(error)) opened?.(undefined,error as Error);
+                finish(unclear(error) ? undefined : false,(error as Error).message);
             });
             return job.cancel;
         },
@@ -97,6 +107,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             void follow(id,provider,finish,job);
             return job.cancel;
         },
+        stop,
         /** Resolves when a hosted terminal ends. Undefined while its fate is not known here. */
         ended,
     };

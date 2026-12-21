@@ -165,7 +165,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return {checkouts,existing};
         },
         open:async (requestId,plan,[checkout,...others],prompt) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
-            profile:plan.profile,client,cols:120,rows:32,requestId,...(prompt === undefined ? {} : {prompt})}).catch((error: unknown) => {
+            profile:plan.profile,client,cols:120,rows:32,requestId,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
                 throw Object.assign(new Error((error as Error).message),{code:"environment-not-ready",details:{path:folder(plan.project,checkout)}});
             })).id,

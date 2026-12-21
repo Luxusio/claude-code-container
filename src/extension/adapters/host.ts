@@ -77,6 +77,8 @@ export function extensionHost(options: HostOptions): Host {
     function crashed(code: string, message: string) {
         current = undefined;
         if (stopped) return;
+        // Trying again helps only after the server was restarted.
+        if (code === "restart-needed") return events.problem(code,message);
         const now = Date.now();
         crashes = [...crashes.filter(at => now - at < 600000),now];
         const delay = restartDelay(crashes,now,options.limits.restart);

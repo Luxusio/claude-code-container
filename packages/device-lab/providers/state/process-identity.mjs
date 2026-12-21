@@ -185,12 +185,13 @@ function stableProcessFacts(pid, remainingMs) {
 
 // Read again until it succeeds: a record without it cannot be recognised from another locale.
 let ownFacts;
-function withOwnFacts(identity, remainingMs) {
+/** Adds `stable` to the identity of this process. Others stay as they are. */
+export function withOwnFacts(identity, remainingMs = () => 5000) {
     if (!identity || identity.pid !== process.pid) return identity;
     ownFacts ??= stableProcessFacts(process.pid, remainingMs);
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
-async function withOwnFactsAsync(identity, remainingMs) {
+export async function withOwnFactsAsync(identity, remainingMs = () => 5000) {
     if (!identity || identity.pid !== process.pid || process.platform !== "darwin") return identity;
     ownFacts ??= factsHash(await execFileText("/bin/ps", stableArguments(process.pid), remainingMs, stableEnvironment));
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
@@ -212,7 +213,7 @@ export async function compareProcess(expected, current, remainingMs = () => 5000
 
 export function readProcessIdentity(pid, options = {}) {
     const remainingMs = captureRemainingMs(10_000, options);
-    const identity = withOwnFacts(readNativeProcessIdentity(pid, remainingMs), remainingMs);
+    const identity = readNativeProcessIdentity(pid, remainingMs);
     return identity && remainingMs() >= 1 ? identity : null;
 }
 
@@ -222,8 +223,7 @@ export async function readProcessIdentityAsync(pid, options = {}) {
     const identity = process.platform === "win32" ? await windowsProcessIdentityAsync(pid, remainingMs)
         : process.platform === "linux" ? linuxProcessIdentity(pid, remainingMs)
             : await psProcessIdentityAsync(pid, remainingMs);
-    const complete = await withOwnFactsAsync(identity, remainingMs);
-    return complete && remainingMs() >= 1 ? complete : null;
+    return identity && remainingMs() >= 1 ? identity : null;
 }
 
 export async function waitForProcessIdentity(pid, timeoutMs = 1000, options = {}) {

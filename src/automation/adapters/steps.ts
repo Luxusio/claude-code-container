@@ -49,7 +49,8 @@ export function builtinSteps({projects,sessions,services}: FeatureContext, now: 
                 if (!room.available) return {wait:{reason:"limit",cause:room.reason === "login" ? "login" : "account",key:"account:" + input.runtime,question:room.reason === "login" ? "로그인이 필요합니다." : "계정 한도가 풀리기를 기다립니다.",
                     ...(room.retryAt ? {until:room.retryAt} : {})}};
             }
-            const session = await sessions.start({...input,project,client,cols:120,rows:32,requestId:context.requestId});
+            const {prompt,...choice} = input;
+            const session = await sessions.start({...choice,project,client,cols:120,rows:32,requestId:context.requestId,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
             return {output:result(session,input)};
         },
         /** The terminal owner keeps the request ID with the session, also when the server or its answer was lost. */

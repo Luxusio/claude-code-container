@@ -171,7 +171,7 @@ it("connects a service of an extension like a built-in one, with its own setting
     expect(found.issues.map((i: any) => [i.key,i.url,i.decision.state])).toEqual([["team/app#1","https://forge.example/i/1%20x","ready"],["team/app#2","https://forge.example/i/2%20x","ready"],["team/app#3","https://forge.example/i/3%20x","waiting"]]);
     const started = await w.call("integrationIssueStart",{connection,key:"team/app#1"});
     expect(started).toMatchObject({state:"started",checkouts:[{branch:"feature/team/app-1",base:"develop"}]});
-    expect(w.starts[0].prompt).toBe("/talos:develop team/app#1 https://forge.example/i/1%20x");
+    expect(w.starts[0].prompt).toEqual({text:"/talos:develop team/app#1 https://forge.example/i/1%20x",mode:"terminal"});
     await expect(w.call("integrationIssueStart",{connection,key:"--help"})).rejects.toMatchObject({code:"invalid"});
     await expect(w.call("integrationIssueStart",{connection,key:"team/app#99"})).rejects.toMatchObject({code:"not-found"});
     await w.call("integrationWatchSave",{connection,query:"#2",everySeconds:30,enabled:true,autoStart:true});
@@ -230,7 +230,7 @@ it("runs an issue from its assignment to its merge request with the real engine,
     expect([w.starts.length,stored().merges.length]).toEqual([1,1]);
     w.end(w.sessions[0].id);
     await until(() => w.starts.length === 2,"second issue");
-    expect(w.starts.map(s => s.prompt!.split(" ")[1]).sort()).toEqual(["team/app#1","team/app#2"]);
+    expect(w.starts.map(s => s.prompt!.text.split(" ")[1]).sort()).toEqual(["team/app#1","team/app#2"]);
     await new Promise(next => setTimeout(next,300));
     expect(w.starts).toHaveLength(2);
 });

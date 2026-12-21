@@ -26,6 +26,8 @@ export interface Installed {
     follow: boolean;
     active?: string;
     waiting?: string;
+    /** Confirmed, but this server could not run it before a restart. The next one loads it. */
+    wanted?: string;
     /** The user did not want this one. Only an explicit reload offers it again. */
     declined?: string;
     versions: Version[];
@@ -56,7 +58,7 @@ export const needsReview = (extension: Installed, manifest: Manifest) =>
 
 /** Copies nobody needs. Five versions that worked stay available for a return. */
 export function disposable(extension: Installed, held: readonly string[]): string[] {
-    const free = extension.versions.filter(v => ![extension.active,extension.waiting,...held].includes(v.revision)).sort((a,b) => b.at - a.at);
+    const free = extension.versions.filter(v => ![extension.active,extension.waiting,extension.wanted,...held].includes(v.revision)).sort((a,b) => b.at - a.at);
     return [...free.filter(v => v.ran).slice(5),...free.filter(v => !v.ran).slice(1)].map(v => v.revision);
 }
 
