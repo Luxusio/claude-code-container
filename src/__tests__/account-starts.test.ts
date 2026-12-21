@@ -55,7 +55,9 @@ async function connect() {
 }
 function start(extra: Partial<StartSession> = {}) {
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
-    return createSessions({projects:context.projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts})
+    return createSessions({projects:context.projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,
+        // Docker agents join a container that the user prepared before.
+        container:(_root,cwd) => ({invocation:{} as never,containerId:"a".repeat(64),cwd})})
         .start({project,environment:"docker",runtime:"codex",profile:"work",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...extra});
 }
 

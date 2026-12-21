@@ -1,3 +1,4 @@
+import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import type { App, PanelEntry, Scope } from "./contract";
 import { confirm } from "./dialogs";
@@ -6,7 +7,7 @@ import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
 import { runtimes, sessionState } from "./labels";
-import { setPage } from "./page";
+import { load, setPage } from "./page";
 import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
 import { createStore } from "./store";
@@ -14,7 +15,10 @@ import { createUsage } from "./usage";
 import { workspacePanels } from "./workspace";
 
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
-const connection = createConnection(location.pathname,document.documentElement.dataset.build ?? "");
+const client = await tabClient();
+const {key = "",build = ""} = document.documentElement.dataset;
+delete document.documentElement.dataset.key;
+const connection = createConnection({key,build});
 const events = createEvents(connection);
 const store = createStore(connection,events,error => { if (connection.online()) app.say((error as Error).message,"error"); });
 
@@ -48,10 +52,10 @@ const app: App = {
     confirm,
 };
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
-const creating = () => import("../sessions/create");
+const creating = () => load(() => import("../sessions/create"));
 const failed = (error: unknown) => app.say(error instanceof Error ? error.message : "화면을 불러오지 못했습니다.","error");
 const newSession = (project: string, like?: Parameters<Awaited<ReturnType<typeof creating>>["createSession"]>[2]) => void creating().then(m => m.createSession(app,project,like)).catch(failed);
-setPage({store,connection,terminal:{request:connection.request,image:connection.image,client:crypto.randomUUID(),ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
+setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
 
 const sidebar = createSidebar(store,{newProject:() => void creating().then(m => m.createProject(app)).catch(failed),newSession});
 const usage = createUsage(app);
@@ -65,7 +69,7 @@ more.popoverTargetElement = extra;
 more.hidden = true;
 let external: PanelEntry[] = [];
 async function loadExternal() {
-    external = await import("./extensions").then(m => m.extensionPanels(app));
+    external = await load(() => import("./extensions")).then(m => m.extensionPanels(app));
     more.hidden = !external.length;
     extra.replaceChildren(...external.map(p => h("button",{type:"button",data:{extension:p.id},onclick:() => { extra.hidePopover(); openTool(p.id); }},p.title)));
     dock?.setEntries([...tools,...external]);
@@ -74,9 +78,11 @@ const toolbar = h("nav",{class:"tools",ariaLabel:"세션 도구",hidden:true},..
 const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true}), welcome = h("div",{class:"empty",hidden:true});
 const state = h("i",{class:"dot unknown"}), link = h("span",{class:"clip"},"연결하는 중");
 const reload = h("button",{type:"button",class:"plain",hidden:true,onclick:() => location.reload()},"새 버전으로 새로고침");
+const gone = h("div",{hidden:true},"이 주소에서 CCC 서버를 찾을 수 없습니다. 서버가 꺼졌거나 다른 주소에서 실행 중일 수 있습니다. 터미널에서 ccc agent serve를 실행하면 현재 링크가 나옵니다. 저장하지 않은 편집은 이 페이지를 닫기 전에 복사해 두세요.");
+gone.setAttribute("role","alert");
 document.body.append(sidebar.root,h("main",{},
     h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place,toolbar),
-    alert,h("div",{class:"content"},welcome,pageRoot,dockRoot)),
+    h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,pageRoot,dockRoot)),
     h("footer",{},h("span",{class:"line clip"},state,link),reload,message,...usage.nodes));
 
 /** Pages stay loaded after the first visit, hidden and silent. */
@@ -90,7 +96,7 @@ function openTool(id: string, scope?: Scope) {
 }
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
-    loadingDock ??= Promise.all([import("./dock"),loadExternal().catch(() => undefined)]).then(async ([module]) => {
+    loadingDock ??= Promise.all([load(() => import("./dock")),loadExternal().catch(() => undefined)]).then(async ([module]) => {
         const made = module.mountDock(dockRoot,app,[...tools,...external],id => { for (const [tool,button] of buttons) button.setAttribute("aria-pressed",String(tool === id)); });
         // The saved arrangement comes before the first drawing. Without it the default is used.
         await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
@@ -143,12 +149,14 @@ const readAttention = () => void app.request<{attention: number}>("inboxList").t
 events.on(["inbox.changed"],readAttention);
 events.on(["extension.changed"],() => { if (dock) void loadExternal().catch(() => undefined); });
 document.addEventListener("visibilitychange",draw);
-connection.onChange(({online,replaced,outdated}) => {
+connection.onChange(({online,replaced,outdated,missing}) => {
     state.className = "dot " + (online ? "running" : "failed");
     setText(link,online ? "연결됨" : "서버 연결 끊김 · 다시 연결하는 중");
+    gone.hidden = !missing;
     reload.hidden = !outdated;
     if (!online) return;
-    if (!store.ready() || replaced) { void store.load(); readAttention(); }
+    if (!dock) draw(); // it could not be loaded without the server
+    if (!store.ready() || replaced) { void store.load(); void store.loadOptions().catch(() => undefined); readAttention(); }
     if (replaced) app.say("CCC 서버에 다시 연결했습니다.");
 });
 document.addEventListener("keydown",event => {
@@ -162,4 +170,3 @@ window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages
 draw();
 await connection.start();
 events.start();
-await store.loadOptions().catch(() => undefined);

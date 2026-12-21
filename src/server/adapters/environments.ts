@@ -13,7 +13,7 @@ import { ServerError } from "./errors.js";
 /** The project's own container, only if it already runs. Creates and starts nothing. */
 export function preparedContainer(root: string, cwd: string, profile?: string): PreparedDocker {
     const identity = getManagedProjectContainerIdentity(getContainerName(root,profile),root);
-    if (!identity?.running) throw new ServerError("environment-not-ready","Start this project's container first. CCC did not create or start one.");
+    if (!identity?.running) throw new ServerError("environment-not-ready","This project's container is not running. Prepare it under execution environments first.");
     const invocation = getRuntimeInvocation();
     if (invocation.runtime !== "docker") throw new ServerError("environment-not-ready","Web terminals support Docker containers only.");
     const path = relative(root,cwd).split(sep).join("/");

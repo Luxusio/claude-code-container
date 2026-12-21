@@ -54,7 +54,8 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             if (done) app.say(done);
             return true;
         } catch (error) {
-            if (!disposed) app.say((error as Error).message,"error");
+            // Turning off, returning or removing ends a check for updates. The user did that.
+            if (!disposed && (error as {code?: string}).code !== "cancelled") app.say((error as Error).message,"error");
             return false;
         } finally {
             busy.delete(key);
@@ -146,7 +147,8 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
         } catch (error) { app.say((error as Error).message,"error"); }
     }
     function card(e: Extension) {
-        const {id} = e, off = busy.has(id), current = e.versions.find(v => v.revision === e.active);
+        const {id} = e, off = busy.has(id), reload = id + "/reload", reading = busy.has(reload), current = e.versions.find(v => v.revision === e.active);
+        const offers = e.contributions.filter(c => !["settings","queries"].includes(c.kind));
         const versions = e.versions.map(v => h("li",{},h("span",{},v.version + " · " + time(v.at) + " · " + v.revision.slice(0,8)),
             v.revision === e.active ? h("em",{},"사용 중") : v.ran && h("button",{disabled:off,onclick:() => void act(id,"extensionRestore",{extension:id,revision:v.revision},"이 버전으로 되돌렸습니다.")},"되돌리기"),
             v.ran && h("button",{disabled:off,onclick:() => void save(e,v)},"파일로 저장")));
@@ -155,16 +157,16 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             if (await app.confirm({title:e.name + " 제거",text:used + "설정, 저장된 버전과 이 Extension이 CCC 안에 저장한 데이터를 지웁니다. 연결한 폴더의 파일은 그대로 둡니다.",action:"제거",danger:true})) void act(id,"extensionRemove",{extension:id},"제거했습니다.");
         };
         return h("article",{},
-            h("header",{},h("b",{},e.name),current && h("span",{},current.version),h("span",{className:"ext-state ext-" + e.state},off ? "처리 중…" : stateText[e.state])),
+            h("header",{},h("b",{},e.name),current && h("span",{},current.version),h("span",{className:"ext-state ext-" + e.state},off ? "처리 중…" : reading ? "확인 중…" : stateText[e.state])),
             e.description && h("p",{},e.description),
             h("small",{title:sourceText(e)},sourceText(e)),
             e.source.type === "folder" && !e.follow && e.state !== "disabled" && h("p",{className:"ext-note"},"되돌린 버전을 사용 중입니다. 폴더가 바뀌어도 다시 불러오기를 누를 때까지 그대로 둡니다."),
             e.waiting && review(e,e.waiting),
             e.problem && h("div",{className:"ext-problem",role:"alert"},h("b",{},e.state === "running" ? (e.problem.revision !== e.active ? "새 버전을 불러오지 못해 이전 버전을 계속 사용합니다" : "문제가 있었습니다") : "실행하지 못했습니다"),h("span",{},e.problem.message),h("small",{},time(e.problem.at))),
-            e.contributions.length ? h("small",{},"제공 기능: " + e.contributions.filter(c => !["settings","queries"].includes(c.kind)).map(c => (kindText[c.kind] ?? c.kind) + " " + c.title).join(", ")) : undefined,
+            offers.length ? h("small",{},"제공 기능: " + offers.map(c => (kindText[c.kind] ?? c.kind) + " " + c.title).join(", ")) : undefined,
             e.settings.length ? settings(id,e.settings) : undefined,
             h("div",{className:"ext-row"},
-                e.source.type !== "file" && e.state !== "disabled" && h("button",{disabled:off,onclick:() => void act(id,"extensionReload",{extension:id})},e.source.type === "git" ? "업데이트 확인" : "다시 불러오기"),
+                e.source.type !== "file" && e.state !== "disabled" && h("button",{disabled:off || reading,onclick:() => void act(reload,"extensionReload",{extension:id})},e.source.type === "git" ? "업데이트 확인" : "다시 불러오기"),
                 (e.active || e.state === "disabled") && h("button",{disabled:off,onclick:() => void act(id,"extensionEnable",{extension:id,enabled:e.state !== "running"})},e.state === "running" ? "끄기" : "켜기"),
                 h("button",{disabled:off,onclick:() => void remove()},"제거")),
             h("details",{},h("summary",{},"버전 " + e.versions.length + "개"),h("ul",{className:"ext-versions"},...versions)),

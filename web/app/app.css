@@ -44,7 +44,7 @@ main{display:grid;grid-template-rows:45px auto minmax(0,1fr);grid-template-colum
 header{display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);min-width:0}
 header strong{font-weight:550}header .icon{color:#c6c6cc}header [title="사이드바"]{display:none}
 .tools{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}.tools [aria-pressed=true]{color:#fff;background:#ffffff17}
-#alert{grid-row:2;padding:7px 14px;background:#3a2624;color:#ffc9c2;border-bottom:1px solid #573a36}
+.alerts{grid-row:2}.alerts>div{padding:7px 14px;background:#3a2624;color:#ffc9c2;border-bottom:1px solid #573a36}
 .content{grid-row:3;min-height:0;min-width:0;position:relative}
 .pages,.page,.panel-body,.dock-panel{height:100%;min-width:0;overflow:auto}
 .empty{padding:26px 18px;color:var(--muted)}.empty button{margin-top:10px}.empty h2{color:#e4e4e8;margin-bottom:6px}

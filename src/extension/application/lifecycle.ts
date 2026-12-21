@@ -1,7 +1,7 @@
 import { addedPermissions, checkSetting, confirmed, disposable, ExtensionError, isLatest, needsReview, settingValues, versionOf,
     type Installed, type SettingDefinition, type Source, type SourceFile, type State, type Version } from "../domain/index.js";
-import type { Host } from "../ports/host.js";
-import type { LifecyclePorts, Values } from "../ports/lifecycle.js";
+import type { Host, Stored } from "../ports/host.js";
+import type { LifecyclePorts, Registration, Values } from "../ports/lifecycle.js";
 import type { Registry } from "./registry.js";
 
 interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown}): void; detach?: () => void }
@@ -21,6 +21,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     const hosts = new Map<string,Map<string,Host>>();
     const chains = new Map<string,Promise<unknown>>();
     const watches = new Map<string,Set<Watch>>();
+    /** Whose contributions are registered. Process events ask this and not the store, which may be unreadable. */
+    const serving = new Map<string,Host>();
     /** Newest folder content that was looked at, so an unchanged folder does not ask again. */
     const seen = new Map<string,string>();
     /** Reading a source can take minutes. It never blocks turning off, returning or removing. */
@@ -62,7 +64,12 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         const version = exact?.ran ? exact : external && (versionOf(external,external.active) ?? confirmed(external));
         return (version?.contributions ?? []).filter(c => c.kind === "settings").map(c => c.data as unknown as SettingDefinition);
     }
-    const settings = (id: string, revision?: string): Record<string,unknown> => settingValues(definitions(id,revision),store.read().settings[id] ?? {},ports.secrets.read(id));
+    const stored = (id: string): Stored => ({values:store.read().settings[id] ?? {},secrets:ports.secrets.read(id)});
+    function settings(id: string, revision?: string): Record<string,unknown> {
+        const {values,secrets} = stored(id);
+        return settingValues(definitions(id,revision),values,secrets);
+    }
+    const register = (id: string, items: Registration[], host: Host) => { registry.replace(id,items); serving.set(id,host); };
 
     function hostOf(id: string, version: Version): Host {
         const own = hosts.get(id) ?? new Map<string,Host>();
@@ -70,18 +77,13 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         const existing = own.get(version.revision);
         if (existing) return existing;
         const {revision} = version;
-        const isActive = () => own.get(revision) === host && registry.has(id) && find(id)?.active === revision;
-        const host = ports.open(id,version,settings(id,revision),{
+        const isActive = () => own.get(revision) === host && registry.has(id) && serving.get(id) === host;
+        const host = ports.open(id,version,stored(id),{
             contributions(items) {
                 if (!isActive()) return;
-                try { registry.replace(id,ports.bind(id,version,items,host)); }
+                try { register(id,ports.bind(id,version,items,host),host); }
                 catch (error) { return problem(id,error,revision); }
-                safely(() => {
-                    const before = JSON.stringify(settings(id,revision));
-                    change(id,e => { const saved = versionOf(e,revision); if (saved) saved.contributions = items; });
-                    const now = settings(id,revision);
-                    if (JSON.stringify(now) !== before) host.configure(now);
-                });
+                safely(() => change(id,e => { const saved = versionOf(e,revision); if (saved) saved.contributions = items; }));
             },
             problem(code,message) { if (own.get(revision) === host) problem(id,new ExtensionError(code,message),revision); },
             gaveUp(code,message) {
@@ -92,6 +94,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             idle:() => void retire(id).catch(ports.report),
         });
         own.set(revision,host);
+        // Work that was under way when the server ended. A stopped host starts nothing.
+        if (ended) void host.stop().catch(ports.report);
         return host;
     }
     async function drop(id: string, revision: string) {
@@ -130,27 +134,32 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             problem(id,reserved(id),revision);
             throw reserved(id);
         }
-        const replaced = registry.has(id);
         let host: Host | undefined;
         try {
             host = hostOf(id,version);
             const items = await host.start();
-            registry.replace(id,ports.bind(id,version,items,host));
+            // Read only now: the earlier version may have changed its list, or ended, during the start.
+            const replaced = registry.has(id), earlier = {items:registry.of(id),host:serving.get(id)!};
+            register(id,ports.bind(id,version,items,host),host);
+            try {
+                change(id,e => {
+                    const saved = versionOf(e,revision)!;
+                    Object.assign(saved,{contributions:items,ran:true});
+                    Object.assign(e,{active:revision,enabled:true});
+                    if (e.waiting === revision) delete e.waiting;
+                    delete e.problem;
+                });
+            } catch (error) {
+                // Not recorded as active, so the process ends below. Nothing may stay registered for it.
+                if (replaced) register(id,earlier.items,earlier.host); else registry.remove(id);
+                throw error;
+            }
             attach(id,host,items);
             host.resident(true);
-            change(id,e => {
-                const saved = versionOf(e,revision)!;
-                Object.assign(saved,{contributions:items,ran:true});
-                Object.assign(e,{active:revision,enabled:true});
-                if (e.waiting === revision) delete e.waiting;
-                delete e.problem;
-            });
-            // Settings the new version declares for the first time now have defaults.
-            host.configure(settings(id,revision));
         } catch (error) {
-            if (host && !(replaced && previous === revision)) await drop(id,revision);
             // A failing first version has nothing behind it. A failing later one leaves the earlier one untouched.
-            if (previous === revision) { registry.remove(id); await drop(id,revision); }
+            if (previous === revision) registry.remove(id);
+            if (host) await drop(id,revision);
             problem(id,error,revision);
             throw messageOf(error);
         }
@@ -209,6 +218,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         for (const watch of watches.get(id) ?? []) watch.detach?.();
         watches.delete(id);
         registry.remove(id);
+        serving.delete(id);
         for (let own; (own = hosts.get(id))?.size;) await Promise.all([...own.keys()].map(revision => drop(id,revision)));
         hosts.delete(id);
     }
@@ -227,6 +237,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 const content = await read(extension,signal).catch((error: unknown) => ({error}));
                 await serial(id,async () => {
                     const current = find(id);
+                    // The user returned to an earlier version or turned it off while this waited.
+                    if (automatic && !(current?.enabled && current.follow)) return;
                     // Another change came first. What was read belongs to the state before it.
                     if (!signal.aborted && JSON.stringify(current?.source) !== JSON.stringify(extension.source)) cancelRead(id);
                     if (signal.aborted) { if (automatic) return; throw signal.reason as Error; }
@@ -323,15 +335,23 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 ?? (() => { throw new ExtensionError("setting-invalid","이 버전에 없는 설정입니다: " + key.slice(0,60)); })();
             for (const [key,value] of Object.entries(values)) checked[key] = checkSetting(definition(key,false),value);
             for (const [key,value] of Object.entries(secrets)) { definition(key,true); if (value !== null) checkSetting(definition(key,true),value); }
-            const next = {...settings(id),...checked,...Object.fromEntries(Object.entries(secrets).filter(([,value]) => value !== null))};
-            if (JSON.stringify(next).length > settingsLimit) throw new ExtensionError("setting-invalid","설정 값의 전체 길이가 너무 깁니다. 25만 자까지 저장할 수 있습니다.");
-            if (Object.keys(checked).length) store.update(state => { state.settings[id] = {...state.settings[id],...checked}; });
-            if (Object.keys(secrets).length) {
-                ports.secrets.update(id,secrets);
-                // An earlier version may have kept the same key as readable text.
-                store.update(state => { for (const key of Object.keys(secrets)) delete state.settings[id]?.[key]; });
+            const next = stored(id), size = () => JSON.stringify(next).length;
+            const secretChange = {...secrets}, dropped = Object.keys(secrets); // An earlier version may have kept the same key as readable text.
+            Object.assign(next.values,checked);
+            for (const [key,value] of Object.entries(secrets)) if (value === null) delete next.secrets[key]; else next.secrets[key] = value;
+            // What only other versions declare is kept for a return to them, and gives way when the space ends.
+            if (size() > settingsLimit) {
+                const unused = (part: object, secret: boolean) => Object.keys(part).filter(key => !known.some(d => d.key === key && (d.type === "secret") === secret));
+                for (const key of unused(next.values,false)) { delete next.values[key]; dropped.push(key); }
+                for (const key of unused(next.secrets,true)) { delete next.secrets[key]; secretChange[key] = null; }
             }
-            for (const [revision,host] of hosts.get(id) ?? []) host.configure(settings(id,revision));
+            if (size() > settingsLimit) throw new ExtensionError("setting-invalid","설정 값의 전체 길이가 너무 깁니다. 25만 자까지 저장할 수 있습니다.");
+            if (Object.keys(secretChange).length) ports.secrets.update(id,secretChange);
+            store.update(state => {
+                const own = state.settings[id] = {...state.settings[id],...checked};
+                for (const key of dropped) delete own[key];
+            });
+            for (const host of hosts.get(id)?.values() ?? []) host.configure(stored(id));
             ports.changed(id);
         },
         /** Registers from the last known descriptions first, so nothing is missing while processes start. */
@@ -343,7 +363,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             });
             for (const extension of enabled) {
                 const version = versionOf(extension,extension.active);
-                if (version) try { registry.replace(extension.id,ports.bind(extension.id,version,version.contributions,hostOf(extension.id,version))); }
+                if (version) try { const host = hostOf(extension.id,version); register(extension.id,ports.bind(extension.id,version,version.contributions,host),host); }
                     catch (error) { problem(extension.id,error,version.revision); }
                 follow(extension.id);
             }
@@ -351,10 +371,11 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 if (find(e.id)?.enabled) await load(e.id,find(e.id)!.active!);
             }).catch(() => undefined /* recorded as its problem */)));
         },
+        /** Asks no store, which may be unreadable: nothing may keep the server or an extension running. */
         async stop() {
             ended = true;
+            ports.unfollow();
             for (const reading of reads.values()) reading.abort(new ExtensionError("closing","CCC 서버가 종료되는 중입니다."));
-            for (const {id} of store.read().extensions) ports.follow(id,undefined);
             await Promise.all([...hosts.values()].flatMap(own => [...own.values()].map(host => host.stop())));
         },
         /** The exact version, for work that began with it. */

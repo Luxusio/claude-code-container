@@ -183,9 +183,9 @@ it("a run can hold and name the exact version of a step", async () => {
     expect(await s.service.get("steps","test.one/s",revision)!.execute({},context())).toEqual({output:{version:"a",id:"q"}});
     for (let i = 0; i < 9; i++) { writeExtension(folder,code("x" + i),{version:"3.0." + i}); await until(async () => (await who(s)).version === "x" + i,"reload " + i); }
     // Old copies are cleaned up, the held one stays.
-    const copies = readdirSync(join(home,".ccc/server/extensions/copies/test.one"));
-    expect(copies.length).toBeLessThanOrEqual(8);
-    expect(copies).toContain(revision);
+    const copies = () => readdirSync(join(home,".ccc/server/extensions/copies/test.one"));
+    await until(() => copies().length <= 8,"clean-up");
+    expect(copies()).toContain(revision);
     s.service.release("run:1");
     await s.call("extensionEnable",{extension:"test.one",enabled:false});
     expect(s.service.get("steps","test.one/s",revision)).toBeUndefined();

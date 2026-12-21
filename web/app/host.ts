@@ -1,5 +1,6 @@
 import { RequestError, type App, type Panel, type PanelEntry, type Scope } from "./contract";
 import { h } from "./dom";
+import { load as loadPart } from "./page";
 
 /** The life of one panel: loaded when first shown, then shown and hidden, finally removed.
  *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again. */
@@ -39,7 +40,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         loading = true;
         root.replaceChildren(h("p",{class:"empty"},"불러오는 중…"));
         try {
-            const module = await entry.load();
+            const module = await loadPart(entry.load);
             if (life.signal.aborted) return;
             body = h("div",{class:"panel-body"});
             root.replaceChildren(body);
@@ -48,8 +49,9 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             sync();
         } catch (error) {
             if (life.signal.aborted) return;
-            console.error(error);
-            root.replaceChildren(h("div",{class:"empty"},h("p",{},"화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요."),
+            const offline = error instanceof RequestError;
+            if (!offline) console.error(error);
+            root.replaceChildren(h("div",{class:"empty"},h("p",{},offline ? error.message : "화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요."),
                 h("button",{class:"plain",onclick:() => void load()},"다시 시도")));
         } finally { loading = false; }
     }
