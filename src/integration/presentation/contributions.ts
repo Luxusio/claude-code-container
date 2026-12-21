@@ -2,7 +2,7 @@ import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, Re
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Integration } from "../composition/integration.js";
-import { IntegrationError, issueKey, type Connection, type ConnectionKind, type Issue, type IssueRecord } from "../domain/index.js";
+import { IntegrationError, isExtension, issueKey, type Connection, type ConnectionKind, type Issue, type IssueRecord } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
 
 const version = "1.0.0";
@@ -20,48 +20,60 @@ export async function translated<T>(work: () => Promise<T> | T): Promise<T> {
 }
 
 /** Keeps the feature usable when no extension service exists. Offers the same removal. */
-export function localRegistry(): Pick<ExtensionService,"registerBuiltin"> & {list: ExtensionService["list"]} {
+export function localRegistry(): Pick<ExtensionService,"registerBuiltin" | "list" | "changed" | "settings"> {
     const all = new Map<string,{version: string; contributions: Partial<{[K in keyof Contributions]: Contributions[K][]}>}>();
     return {
         registerBuiltin(id,version,contributions) {
             all.set(id,{version,contributions});
             return () => { all.delete(id); };
         },
+        changed:() => () => undefined,
+        settings:() => ({}),
         list:kind => [...all].flatMap(([id,{version,contributions}]) => (contributions[kind] ?? []).map(c => ({...c,extension:{id,version}}))) as never,
     };
 }
 
 export function register(registry: Pick<ExtensionService,"registerBuiltin">, integration: Integration) {
-    const {choose,open,wanted} = integration;
+    const {choose,open,wanted,tracks,hosts} = integration;
+    const of = (...kinds: ConnectionKind[]) => (c: Connection) => kinds.includes(c.kind);
     function tracker(id: string, title: string, kinds: ConnectionKind[]): IssueTracker {
+        const fit = of(...kinds);
         return {id,title,settings:[connection],
-            search:(settings,query,signal) => translated(async () => { const c = choose(settings.connection,kinds); return (await open(c).search(query,wanted(c.id),200,signal)).issues; }),
-            get:(settings,key,signal) => translated(() => { const c = choose(settings.connection,kinds); return open(c).get(issueKey(c.kind,key),wanted(c.id),signal); })};
+            search:(settings,query,signal) => translated(async () => { const c = choose(settings.connection,fit); return (await open(c).search(query,wanted(c.id),200,signal)).issues; }),
+            get:(settings,key,signal) => translated(() => { const c = choose(settings.connection,fit); return open(c).get(issueKey(c.kind,key),wanted(c.id),signal); })};
     }
+    function connections(fit: (c: Connection) => boolean) {
+        // Unreadable settings must not keep the server from starting.
+        try { return integration.config().connections.filter(fit); } catch (error) { integration.report(error); return []; }
+    }
+    /** A provider that stands for a connection, with its settings and token. */
+    const make = (own: string, name: string, find: (name: unknown) => Connection): RepositoryProvider => ({id:own,title:name,settings:[connection],
+        search:(settings,query,signal) => translated(() => {
+            const c = find(settings.connection), {repositories} = open(c);
+            if (!repositories) throw new IntegrationError("not-configured",c.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
+            return repositories(query,signal);
+        }),
+        findMergeRequest:(settings,repository,source,signal) => translated(async () => {
+            const found = await integration.forge(find(settings.connection),signal).list(repository,source);
+            return found.find(m => m.state === "open") ?? found[0];
+        }),
+        createMergeRequest:(settings,request,signal) => translated(() => integration.ensure(find(settings.connection),request,signal))});
+    const each = (all: Connection[], title: (c: Connection) => string) => all.map(c => make(c.kind + ":" + c.id,title(c),() => choose(c.id,() => true)));
     /** One entry per connection, so a search that names only the provider knows which one is meant. */
     function providers(id: "github" | "gitlab", title: string): RepositoryProvider[] {
-        let all: Connection[] = [];
-        // Unreadable settings must not keep the server from starting.
-        try { all = integration.config().connections.filter(c => c.kind === id); } catch (error) { integration.report(error); }
-        const make = (own: string, name: string, find: (name: unknown) => Connection): RepositoryProvider => ({id:own,title:name,settings:[connection],
-            search:(settings,query,signal) => translated(() => open(find(settings.connection)).repositories!(query,signal)),
-            findMergeRequest:(settings,repository,source,signal) => translated(async () => {
-                const found = await integration.forge(find(settings.connection),signal).list(repository,source);
-                return found.find(m => m.state === "open") ?? found[0];
-            }),
-            createMergeRequest:(settings,request,signal) => translated(() => integration.ensure(find(settings.connection),request,signal))});
-        return all.length < 2 ? [make(id,title,name => choose(name,[id]))] : all.map(c => make(id + ":" + c.id,title + " (" + c.name + ")",() => choose(c.id,[id])));
+        const all = connections(of(id));
+        return all.length < 2 ? [make(id,title,name => choose(name,of(id)))] : each(all,c => title + " (" + c.name + ")");
     }
     const trigger: AutomationTrigger = {id:"issue.assigned",title:"이슈 할당",
         settings:[connection,{key:"query",title:"조건 (JQL 또는 검색식)",type:"text"},{key:"everySeconds",title:"확인 간격 (초)",type:"number",default:300}],
         output:{type:"object",required:["issue","connection"],properties:{issue:issueSchema,connection:text}},
         watch(settings,emit,signal) {
             const {connection:name,query,everySeconds} = triggerInput.parse(settings);
-            const c = choose(name);
+            const c = choose(name,tracks);
             let me: string | undefined;
             const pass = integration.assignments((issue: Issue) => integration.eventId(c,me,issue),event => emit({id:event.id,data:{issue:event.data,connection:c.id}}));
             void integration.watchIssues(c.id,query,everySeconds,signal,async page => {
-                me ??= (await open(c).me(signal)).id;
+                me ??= (await open(c).me?.(signal))?.id;
                 pass(page);
             },() => undefined).catch(integration.report);
         }};
@@ -70,13 +82,13 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         output:{type:"object",required:["issue","state","project","session"],properties:{issue:text,state:text,project:text,session:text,
             checkouts:{type:"array",items:{type:"object",required:["checkout"],properties:{checkout:text,branch:text,base:text}}}}},
         async preview(input) {
-            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);
+            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);
             return integration.decide(await open(c).get(issueKey(c.kind,key),wanted(c.id)),c.id);
         },
         // Looks again on every attempt. The issue itself makes the repetition harmless.
         async execute(input,{run}) {
             const {issue:key,connection:name} = stepInput.parse(input);
-            const record = await integration.starter.start(choose(name).id,key,"auto");
+            const record = await integration.starter.start(choose(name,tracks).id,key,"auto");
             if (record.state === "started") return {output:started(record)};
             if (record.state === "failed" || record.state === "dismissed") throw new IntegrationError("refused",record.text ?? record.key + "의 시작을 취소했습니다.");
             const reason = record.reason === "limit" || record.reason === "account" ? "limit" as const : "time" as const;
@@ -84,7 +96,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                 until:Math.max(record.until ?? 0,integration.now() + 60000)}};
         },
         async reconcile(input) {
-            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name);
+            const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);
             const record = integration.starter.find(c.id,issueKey(c.kind,key));
             return record?.state === "started" ? {output:started(record)} : "not-done";
         }};
@@ -94,15 +106,15 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         input:{type:"object",required:["repository","source","target","title"],properties:{repository:text,source:text,target:text,title:text,body:text,connection:text}},output:mergeSchema,
         async execute(input,{requestId}) {
             const {connection:name,...request} = mergeInput.parse(input);
-            return {output:await integration.mergeRequest(requestId,choose(name,["github","gitlab"]),request)};
+            return {output:await integration.mergeRequest(requestId,choose(name,hosts),request)};
         },
         async reconcile(input) {
             const {connection:name,...request} = mergeInput.parse(input);
-            const found = await integration.findCreated(choose(name,["github","gitlab"]),request);
+            const found = await integration.findCreated(choose(name,hosts),request);
             return typeof found === "object" ? {output:found.result} : found;
         }};
     const proposed = (input: unknown) => {
-        const {connection:name,issue,...rest} = issueMergeInput.parse(input), c = choose(name), key = issueKey(c.kind,issue);
+        const {connection:name,issue,...rest} = issueMergeInput.parse(input), c = choose(name,tracks), key = issueKey(c.kind,issue);
         return {title:rest.title ?? key,body:rest.body,all:() => integration.proposals(c,key)};
     };
     /** Repositories and branches come from the start of the issue, so a rule does not repeat the mapping. */
@@ -138,14 +150,21 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         }};
     const git = ["github","gitlab"] as const, titles = {github:"GitHub",gitlab:"GitLab"};
     const offered = new Map<string,{names: string; remove(): void}>();
-    /** Again after the connections changed. An unchanged list stays registered. */
+    let offering = false;
+    /** Again after the connections or extensions changed. An unchanged list stays registered. */
     function offer() {
-        for (const id of git) {
-            const repositoryProviders = providers(id,titles[id]), names = JSON.stringify(repositoryProviders.map(p => [p.id,p.title])), known = offered.get(id);
-            if (known?.names === names) continue;
-            known?.remove();
-            offered.set(id,{names,remove:registry.registerBuiltin(id,version,{issueTrackers:[tracker(id,titles[id] + " Issues",[id])],repositoryProviders})});
-        }
+        // A registration tells everybody that the list changed, this function included.
+        if (offering) return;
+        offering = true;
+        try {
+            const extended = each(connections(c => isExtension(c.kind) && hosts(c)),c => c.name);
+            for (const [id,repositoryProviders,issueTrackers] of [...git.map(id => [id,providers(id,titles[id]),[tracker(id,titles[id] + " Issues",[id])]] as const),["connected-repositories",extended,[]] as const]) {
+                const names = JSON.stringify(repositoryProviders.map(p => [p.id,p.title])), known = offered.get(id);
+                if (known?.names === names) continue;
+                known?.remove();
+                offered.set(id,{names,remove:repositoryProviders.length ? registry.registerBuiltin(id,version,{issueTrackers:[...issueTrackers],repositoryProviders}) : () => undefined});
+            }
+        } finally { offering = false; }
     }
     offer();
     integration.onConnections(offer);

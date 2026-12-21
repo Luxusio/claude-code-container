@@ -36,6 +36,18 @@ const maxBytes = 8 * 1024 * 1024;
 export const plain = (value: unknown, length = 500) => (typeof value === "string" ? value : typeof value === "number" ? String(value) : "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim().slice(0,length);
 
+/** Text of a field, whatever its type: version, option, user, cascade, list or plain value. */
+export function values(value: unknown): string[] {
+    if (value === null || value === undefined) return [];
+    if (Array.isArray(value)) return value.flatMap(values);
+    if (typeof value === "object") {
+        const v = value as Record<string,unknown>;
+        return values(v.value ?? v.name ?? v.accountId ?? v.key);
+    }
+    const text = plain(value);
+    return text ? [text] : [];
+}
+
 function retryTime(headers: Headers, now: number) {
     const after = headers.get("retry-after");
     if (after && /^\d+$/.test(after.trim())) return now + Number(after) * 1000;
@@ -98,9 +110,11 @@ export function httpClient(connection: Connection, api: string, headers: () => R
             blockedUntil = Math.min(Math.max(retryTime(response.headers,now()) ?? now() + 60000,now()),now() + 6 * 3600000);
             throw limited(blockedUntil);
         }
-        if (status === 401 || status === 403) throw new IntegrationError("login",connection.name + "의 토큰이 거부되었습니다. 토큰과 권한을 확인하세요.");
-        if (status === 404) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
-        if (status >= 500) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError("unreachable",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
+        if (status === 401) throw new IntegrationError("login",connection.name + "의 토큰이 거부되었습니다. 토큰을 확인하세요.");
+        // The token works, but not for this issue or repository.
+        if (status === 403) throw new IntegrationError("refused",connection.name + "에서 볼 권한이 없습니다. 토큰의 권한을 확인하세요.");
+        if (status === 404 || status === 410) throw new IntegrationError("not-found",connection.name + "에서 찾을 수 없거나 볼 권한이 없습니다.");
+        if (status >= 500) throw write ? new IntegrationError("unconfirmed","서버 오류로 결과를 알 수 없습니다.") : new IntegrationError(status > 501 && status < 505 ? "unreachable" : "refused",connection.name + "에서 오류가 발생했습니다 (" + status + ").");
         if (!response.ok) throw new IntegrationError(status === 409 || status === 422 ? "exists" : "refused",connection.name + ": " + (reason(content) || "요청을 거부했습니다 (" + status + ")."));
         try { return {value:JSON.parse(content) as unknown,headers:response.headers}; }
         catch { throw write ? new IntegrationError("unconfirmed","응답을 읽지 못해 결과를 알 수 없습니다.") : new IntegrationError("refused",connection.name + "의 응답을 읽을 수 없습니다. 주소를 확인하세요."); }

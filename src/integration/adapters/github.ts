@@ -8,7 +8,7 @@ interface RawRepository { id?: unknown; full_name?: unknown; default_branch?: un
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
 const texts = (all: unknown[]) => all.map(v => plain(v,200)).filter(Boolean);
 
-export function github(connection: Connection, token: () => string, options?: HttpOptions): Service {
+export function github(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
     const {baseUrl} = connection;
     const call = httpClient(connection,baseUrl === "https://github.com" ? "https://api.github.com" : baseUrl + "/api/v3",
         () => ({Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",Authorization:"Bearer " + token()}),options);

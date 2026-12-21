@@ -1,0 +1,123 @@
+import type { Contributed, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
+import type { ExtensionService } from "../../server/presentation/services.js";
+import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
+import { plain, readable, values, type HttpOptions } from "./http.js";
+import type { Service } from "./service.js";
+
+type Value = string | number | boolean;
+/** A tracker and a repository provider with the same ID are one service with one set of values. */
+export interface AddedKind { kind: ExtensionKind; extension: string; title: string; settings: Setting[]; tracker?: Contributed<IssueTracker>; provider?: Contributed<RepositoryProvider> }
+
+const fits = ({type,choices}: Setting, value: unknown): value is Value => type === "number" ? typeof value === "number" && Number.isFinite(value) : type === "boolean" ? typeof value === "boolean"
+    : typeof value === "string" && value.length <= 8000 && (type !== "choice" || choices?.includes(value) === true);
+
+/** What installed extensions add. Read again on every use, because an extension can be updated or turned off at any time. */
+export function addedKinds(extensions: Pick<ExtensionService,"list"> | undefined): AddedKind[] {
+    const all = new Map<string,AddedKind>();
+    function add(name: "tracker" | "provider", items: Contributed<IssueTracker | RepositoryProvider>[]) {
+        // Only an installed extension has a revision. The built-in entries stand for connections themselves.
+        for (const item of items) if (item.extension.revision) {
+            const known = all.get(item.id) ?? {kind:item.id as ExtensionKind,extension:item.extension.id,title:item.title,settings:[]};
+            all.set(item.id,{...known,[name]:item,settings:[...known.settings,...item.settings.filter(s => !known.settings.some(k => k.key === s.key))]});
+        }
+    }
+    add("tracker",extensions?.list("issueTrackers") ?? []);
+    add("provider",extensions?.list("repositoryProviders") ?? []);
+    return [...all.values()];
+}
+/** The values that the user entered, checked. Addresses among them tell what the secrets are meant for. */
+export function readSettings({settings}: AddedKind, entered: Record<string,Value>) {
+    const kept: Record<string,Value> = {}, addresses: string[] = [];
+    for (const setting of settings) {
+        const value = entered[setting.key];
+        if (value === undefined || setting.type === "secret") continue;
+        if (!fits(setting,value)) throw new IntegrationError("invalid",setting.title + " 값을 확인하세요.");
+        kept[setting.key] = value;
+        if (setting.type === "text" && /^\s*https?:\/\//i.test(value as string)) addresses.push((value as string).trim().replace(/\/+$/,""));
+    }
+    return {settings:kept,address:addresses.join(" ")};
+}
+
+/** Only a web address, without a login. It is shown as a link and may become part of a start command. */
+function address(value: unknown) {
+    try {
+        const url = new URL(typeof value === "string" ? value : "");
+        return ["https:","http:"].includes(url.protocol) && !url.username && !url.password && url.href.length <= 1000 ? url.href : "";
+    } catch { return ""; }
+}
+const codes = new Set<string>(["not-found","login","limited","refused","unreachable","exists","unconfirmed","invalid"] satisfies IntegrationCode[]);
+/** Reported by CCC because the process of the extension did not answer. */
+const silent = new Set(["timeout","cancelled","busy","extension-stopped","closing","crashed","hang","flood","protocol","activation-failed","activation-timeout","integrity"]);
+
+export interface AddedPorts {
+    kind(): AddedKind | undefined;
+    /** Saved for the whole extension, with defaults. */
+    shared(extension: string): Readonly<Record<string,unknown>>;
+    secrets(): Record<string,string>;
+}
+/** A service of an extension behind the same interface as the built-in ones. Its answers are as untrusted as those of an outside service. */
+export function addedService(connection: Connection, ports: AddedPorts, {timeoutMs = 30000,signal:life}: HttpOptions = {}): Service {
+    async function ask<T>(work: (kind: AddedKind, settings: Readonly<Record<string,unknown>>, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, limit = timeoutMs): Promise<T> {
+        const kind = ports.kind();
+        if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
+        const shared = ports.shared(kind.extension), secrets = ports.secrets(), own: Record<string,unknown> = {...connection.settings,...secrets};
+        const settings = Object.fromEntries(kind.settings.flatMap(s => { const value = [own[s.key],shared[s.key],s.default].find(v => fits(s,v)); return value === undefined ? [] : [[s.key,value]]; }));
+        try { return await work(kind,settings,AbortSignal.any([signal,life,AbortSignal.timeout(limit)].filter(s => s !== undefined))); }
+        catch (error) {
+            if (error instanceof IntegrationError) throw error;
+            const {code = "",message = "",retryAt} = error as {code?: string; message?: string; retryAt?: unknown};
+            const text = plain(Object.values(secrets).filter(s => s.length >= 4).reduce((all,s) => all.replaceAll(s,"***"),String(message)),300);
+            if (code === "unconfirmed") throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
+            if (life?.aborted) throw new IntegrationError("changed",connection.name + "의 연결 설정이 바뀌어 요청을 중단했습니다.");
+            throw new IntegrationError(silent.has(code) ? "unreachable" : codes.has(code) ? code as IntegrationCode : "refused",connection.name + ": " + (text || "요청을 처리하지 못했습니다."),typeof retryAt === "number" ? retryAt : undefined);
+        }
+    }
+    function issue(value: unknown): Issue {
+        const raw = (value ?? {}) as Record<string,unknown>, fields = raw.fields && typeof raw.fields === "object" ? Object.entries(raw.fields) : [];
+        return {key:issueKey(connection.kind,raw.key),url:address(raw.url),title:plain(raw.title),status:plain(raw.status,100),
+            fields:Object.fromEntries(fields.slice(0,200).map(([name,field]) => [plain(name,200),values(field).slice(0,100)]))};
+    }
+    const rows = (value: unknown) => {
+        if (!Array.isArray(value)) throw new IntegrationError("refused",connection.name + "의 응답을 읽을 수 없습니다.");
+        return value as unknown[];
+    };
+    function merge(value: unknown): MergeRequest {
+        const raw = (value ?? {}) as Record<string,unknown>, id = plain(raw.id,100), {state} = raw;
+        if (!id || (state !== "open" && state !== "merged" && state !== "closed")) throw new IntegrationError("unconfirmed","결과를 읽지 못했습니다.");
+        return {id,url:address(raw.url),state,source:plain(raw.source),target:plain(raw.target)};
+    }
+    const {provider} = ports.kind() ?? {};
+    return {
+        async search(query, _fields, max, signal) {
+            const found = rows(await ask(({tracker},settings,s) => {
+                if (!tracker) throw new IntegrationError("unsupported",connection.name + "에는 이슈가 없습니다.");
+                return tracker.search(settings,query,s);
+            },signal));
+            const issues = found.slice(0,max).flatMap(raw => readable(() => issue(raw)));
+            if (found.length && !issues.length) throw new IntegrationError("refused",connection.name + "의 이슈 키를 쓸 수 없습니다. 영문, 숫자와 . _ - / #만 쓸 수 있습니다.");
+            // The contract has no pages: the answer is everything the extension found.
+            return {issues,complete:found.length <= max};
+        },
+        get:async (key, _fields, signal) => issue(await ask(({tracker},settings,s) => {
+            if (!tracker) throw new IntegrationError("unsupported",connection.name + "에는 이슈가 없습니다.");
+            return tracker.get(settings,issueKey(connection.kind,key),s);
+        },signal)),
+        ...(provider ? {
+            repositories:async (query: string, signal?: AbortSignal) => rows(await ask(({provider:p},settings,s) => p!.search(settings,query,s),signal)).slice(0,200).flatMap(value => {
+                const r = (value ?? {}) as Record<string,unknown>, name = plain(r.name), cloneUrl = plain(r.cloneUrl,2048);
+                return name && cloneUrl ? [{id:plain(r.id) || name,name,cloneUrl,defaultBranch:plain(r.defaultBranch),url:address(r.url)}] : [];
+            }),
+        } : {}),
+        // Without a way to look first, a lost answer could end in a second merge request.
+        ...(provider?.findMergeRequest ? {mergeRequests:(signal?: AbortSignal) => ({
+            async list(repository: string, source: string) {
+                const found = await ask(({provider:p},settings,s) => p!.findMergeRequest!(settings,repository,source,s),signal);
+                return found ? [merge(found)] : [];
+            },
+            create:async request => {
+                if (!provider.createMergeRequest) throw new IntegrationError("unsupported",connection.name + "에서는 병합 요청을 만들 수 없습니다.");
+                return merge(await ask(({provider:p},settings,s) => p!.createMergeRequest!(settings,request,s),signal,60000));
+            },
+        })} satisfies Pick<Service,"mergeRequests"> : {}),
+    };
+}

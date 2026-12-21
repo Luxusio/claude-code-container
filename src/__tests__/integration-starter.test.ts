@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createStarter } from "../integration/application/index.js";
-import { emptyMapping, IntegrationError, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping } from "../integration/domain/index.js";
+import { emptyMapping, IntegrationError, type Connection, type Issue, type IssueRecord, type MainSession, type Mapping, type PreparedCheckout } from "../integration/domain/index.js";
 import type { RecordChange, StartPorts } from "../integration/ports/index.js";
 
 const refused = (code: string, details?: object) => Object.assign(new Error(code),{code,details});
@@ -19,7 +19,7 @@ function world() {
         return {repository:r.repository,checkout,branch,base:r.base};
     }));
     const open = vi.fn(async (requestId: string) => { const id = "session-" + ++count; state.sessions?.push({id,requestId,state:"running"}); return id; });
-    const continued = vi.fn(async (_plan: unknown, _branch: string) => [] as string[]);
+    const continued = vi.fn(async (_plan: unknown, _branch: string) => ({checkouts:[] as PreparedCheckout[],existing:[] as string[]}));
     const starter = createStarter({trackers:{connection:id => state.connections.find(c => c.id === id)!,get},
         records:{read:() => { state.reads++; return structuredClone(state.records); },update(change) { state.writes++; return change(state.records); }},
         config:() => ({mapping,limit:state.limit,watches:state.watches}),sessions:async () => state.sessions,connected:(_p,c) => state.connected.has(c),continued,
@@ -63,11 +63,11 @@ it("keeps the queue when something is temporarily not ready, asks once per plan,
     await w.settled();
     expect(w.state.records.map(r => r.state)).toEqual(Array(12).fill("started"));
 });
-it("tells the user at once when a manual start is not possible, and lets an automation step try a failed issue again", async () => {
+it("lets an automation step try a failed issue again, a watch not", async () => {
     const w = world();
     w.issue(1);
-    w.open.mockRejectedValueOnce(refused("environment-not-ready"));
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"failed",text:expect.stringContaining("컨테이너")});
+    w.open.mockRejectedValueOnce(refused("strange"));
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"failed",text:"strange"});
     await w.offer([w.state.issues.get("AB-1")!]);
     expect(w.record(1)!.state).toBe("failed");
     expect(await w.starter.start("c1","AB-1","auto")).toMatchObject({state:"started"});
@@ -222,11 +222,143 @@ it("prepares only folders that are gone, and continues a branch only when the us
     w.state.connected.delete(first.checkouts![0].checkout);
     w.prepare.mockRejectedValueOnce(refused("branch-exists",{branch:"feature/AB-1"}));
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"copy",checkouts:[first.checkouts![1]]});
-    w.continued.mockResolvedValueOnce(["app"]);
+    w.continued.mockResolvedValueOnce({checkouts:[],existing:["app"]});
     const again = await w.starter.start("c1","AB-1","manual","keep");
     expect(again).toMatchObject({state:"started"});
     expect(again.checkouts!.map(c => c.repository)).toEqual(["app","lib"]);
     expect(again.checkouts![1]).toEqual(first.checkouts![1]);
     const [,plan,branch,existing] = w.prepare.mock.calls.at(-1) as unknown[] as [string,{repositories: {repository: string}[]},string,string[]];
     expect([plan.repositories.map(r => r.repository),branch,existing]).toEqual([["app"],"feature/AB-1",["app"]]);
+});
+it("lets one refused issue wait alone, and asks no more only when the whole connection is silent", async () => {
+    for (const code of ["refused","redirected","unsupported"] as const) {
+        const w = world();
+        w.state.limit = 1;
+        for (const n of [1,2,3,4]) { w.issue(n); await w.starter.start("c1","AB-" + n); }
+        w.state.sessions![0].state = "ended";
+        const get = w.get.getMockImplementation()!;
+        w.get.mockImplementation(async (c,key) => { if (key === "AB-2") throw new IntegrationError(code,"only AB-2"); return get(c,key); });
+        await w.starter.pump();
+        await w.settled();
+        expect(w.state.records.map(r => [r.state,r.reason])).toEqual([["started",undefined],["waiting","service"],["started",undefined],["waiting","limit"]]);
+        expect(w.record(4)!.text).not.toContain("AB-2");
+    }
+    const w = world();
+    w.state.limit = 1;
+    for (const n of [1,2,3]) { w.issue(n); await w.starter.start("c1","AB-" + n); }
+    w.state.sessions![0].state = "ended";
+    w.get.mockClear();
+    w.get.mockRejectedValue(new IntegrationError("login","Token"));
+    await w.starter.pump();
+    expect(w.get).toHaveBeenCalledTimes(1);
+});
+it("keeps issues that the user queued while something is not ready, also when the user looks again too early", async () => {
+    const w = world();
+    w.state.limit = 1;
+    for (const n of [1,2,3,4]) { w.issue(n); await w.starter.start("c1","AB-" + n); }
+    let ready = false;
+    const open = w.open.getMockImplementation()!;
+    w.open.mockImplementation(async id => { if (!ready) throw refused("remote-unreachable"); return open(id); });
+    w.state.sessions![0].state = "ended";
+    await w.starter.pump();
+    await w.settled();
+    expect(await w.starter.start("c1","AB-2")).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining("네트워크")});
+    expect(w.state.records.slice(1).map(r => r.state)).toEqual(["waiting","waiting","waiting"]);
+    ready = true;
+    w.state.limit = 3;
+    w.state.now += 61000;
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records.map(r => r.state)).toEqual(["started","started","started","started"]);
+});
+it("waits for an account that the start itself refused", async () => {
+    const w = world();
+    w.issue(1);
+    w.open.mockRejectedValueOnce(refused("account-limit",{retryAt:w.state.now + 9e6}));
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",until:w.state.now + 9e6});
+    w.open.mockRejectedValueOnce(refused("account-login"));
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",text:expect.stringContaining("로그인")});
+});
+it("keeps the folders of an issue that left the queue and continues in them", async () => {
+    const w = world(), one = w.issue(1);
+    w.open.mockRejectedValueOnce(refused("runtime-missing"));
+    await w.offer([one]);
+    const {checkouts} = w.record(1)!;
+    expect(checkouts).toHaveLength(1);
+    // Automatic start off and on again.
+    w.state.watches[0].autoStart = false;
+    await w.starter.prune();
+    expect(w.record(1)).toMatchObject({state:"left",checkouts});
+    expect(w.record(1)).not.toHaveProperty("reason");
+    await w.starter.pump(true);
+    expect(w.record(1)!.state).toBe("left");
+    w.state.watches[0].autoStart = true;
+    w.open.mockRejectedValueOnce(refused("runtime-missing"));
+    await w.offer([one]);
+    // Out of the result for a while.
+    await w.offer([]);
+    expect(w.record(1)!.state).toBe("left");
+    w.state.now += 61000;
+    await w.offer([one]);
+    expect(w.record(1)).toMatchObject({state:"started",origin:"auto",watch:"w1",checkouts});
+    expect(w.prepare).toHaveBeenCalledTimes(1);
+});
+it("offers to continue only in a folder of this project, and does it", async () => {
+    const w = world();
+    w.issue(1);
+    const used = {branch:"feature/AB-1",path:"/work/app--feature-AB-1"};
+    for (const [code,details,onlyNew] of [["branch-in-use",used,true],["branch-in-use",{...used,project:"other",checkout:"x"},true],["folder-in-way",{path:used.path},true],["branch-in-use",{...used,project:"p",checkout:"app-7"},undefined]] as const) {
+        w.prepare.mockRejectedValueOnce(refused(code,details));
+        const record = await w.starter.start("c1","AB-1");
+        expect(record).toMatchObject({state:"waiting",reason:"copy",text:expect.stringContaining(used.path)});
+        expect(record.onlyNew,code).toBe(onlyNew);
+    }
+    w.state.connected.add("app-7");
+    w.continued.mockResolvedValueOnce({checkouts:[{repository:"app",checkout:"app-7",branch:"feature/AB-1",base:"develop"}],existing:[]});
+    const before = w.prepare.mock.calls.length;
+    expect(await w.starter.start("c1","AB-1","manual","keep")).toMatchObject({state:"started",checkouts:[{checkout:"app-7"}]});
+    expect(w.prepare).toHaveBeenCalledTimes(before);
+    expect((w.open.mock.calls[0] as unknown[])[2]).toEqual(["app-7"]);
+});
+it("follows an issue that was moved to another Jira project", async () => {
+    const w = world();
+    w.state.limit = 1;
+    for (const n of [1,2,3]) { w.issue(n); await w.starter.start("c1","AB-" + n); }
+    w.state.issues.get("AB-2")!.key = "XY-9";
+    w.state.sessions![0].state = "ended";
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records.map(r => [r.key,r.state]).sort()).toEqual([["AB-1","started"],["AB-3","waiting"],["XY-9","started"]]);
+    // The old key still names the same work.
+    expect(await w.starter.start("c1","AB-2")).toMatchObject({key:"XY-9",state:"started"});
+    // The new key is already in the queue: one place, not two.
+    w.state.issues.set("CD-1",{...w.state.issues.get("AB-3")!,key:"CD-1"});
+    await w.starter.start("c1","CD-1");
+    w.state.issues.get("AB-3")!.key = "CD-1";
+    w.state.sessions!.at(-1)!.state = "ended";
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records.map(r => [r.key,r.state]).sort()).toEqual([["AB-1","started"],["CD-1","started"],["XY-9","started"]]);
+    expect(w.open).toHaveBeenCalledTimes(3);
+});
+it("does not let the missing container of one copy hold back the others", async () => {
+    const w = world();
+    w.state.limit = 2;
+    w.open.mockImplementation(async (...args: unknown[]) => {
+        const [requestId,,checkouts] = args as [string,unknown,string[]];
+        if (checkouts[0] !== w.record(2)?.checkouts?.[0].checkout) throw refused("environment-not-ready",{path:"/work/" + checkouts[0]});
+        w.state.sessions!.push({id:"two",requestId,state:"running"});
+        return "two";
+    });
+    await w.offer([1,2,3,4].map(n => w.issue(n)));
+    for (let i = 0; i < 3; i++) { w.state.now += 61000; await w.starter.pump(); await w.settled(); }
+    expect(w.record(2)).toMatchObject({state:"started"});
+    expect(w.record(1)!.text).toContain("/work/" + w.record(1)!.checkouts![0].checkout);
+});
+it.each([["default-missing","mapping","기본 브랜치"],["no-shared","mapping","원래 폴더"],["filter-local","environment","필터"],["busy","environment","사용 중"]])("waits with a clear text when the working copy cannot be prepared: %s", async (code,reason,text) => {
+    const w = world();
+    w.issue(1);
+    w.prepare.mockRejectedValueOnce(refused(code));
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason,text:expect.stringContaining(text)});
+    expect(w.record(1)!.until).toBe(w.state.now + (code === "busy" ? 60000 : 300000));
 });

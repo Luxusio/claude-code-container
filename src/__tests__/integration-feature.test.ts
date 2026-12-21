@@ -174,6 +174,8 @@ it("a watch starts an assignment once across polls and restarts, and the trigger
     const polls = () => s.requests.filter((r: any) => r.path.endsWith("/search")).length;
     await until(() => w.list.length === 1 && polls() > 3);
     w.feature.stop!();
+    // A request that was already on its way still arrives.
+    await new Promise(next => setTimeout(next,100));
     const count = polls();
     await new Promise(next => setTimeout(next,150));
     expect(polls()).toBe(count);
@@ -209,7 +211,7 @@ it("removes an automatic issue from the queue when it is no longer assigned, and
     await w.call("IssueCancel",{id:waiting.id});
     await w.call("LimitSave",{limit:3});
     const from = s.requests.length;
-    await until(() => s.requests.length > from + 4);
+    await until(() => s.requests.length > from + 4 && w.list.length);
     expect(w.list).toHaveLength(1);
     await expect(w.call("IssueCancel",{id:(await records()).find(r => r.key === "AB-1").id})).rejects.toMatchObject({code:"in-use"});
     expect(await w.call("IssueStart",{connection,key:"AB-3"})).toMatchObject({state:"started"});
@@ -231,14 +233,14 @@ it("continues an interrupted start with the same IDs", async () => {
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(prepare.mock.calls[0][0].repositories).toEqual([{repository:checkout,mode:"fork",base:"develop",branch:"feature/AB-1"}]);
 });
-it("waits for the account and reports a failed start without repeating it", async () => {
+it("waits for the account and for a container without repeating the start at once", async () => {
     let room: any = {available:false,reason:"limit"};
     const w = world({accounts:{profiles:() => [],accountOf:() => undefined,capacity:async () => room}}), s = await tracker([tmf(1),tmf(2)]);
     const connection = await connected(w,s.url,{...mapping(),environment:"docker"});
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"waiting",reason:"account"});
     room = {available:true};
     w.start.mockRejectedValueOnce(Object.assign(new Error("Start this project's container first."),{code:"environment-not-ready"}));
-    expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"failed",text:expect.stringContaining("컨테이너")});
+    expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining(join(home,"app") + " 폴더에서 ccc를 실행해")});
     await new Promise(next => setTimeout(next,150));
     expect(w.start).toHaveBeenCalledTimes(1);
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"started"});
@@ -316,7 +318,7 @@ it("closes the notice of an issue that leaves the queue, and raises one for all 
     w.start.mockRejectedValue(Object.assign(new Error("Start this project's container first."),{code:"environment-not-ready"}));
     s.issues = [1,2,3,4,5].map(n => tmf(n));
     await until(async () => (await w.call("State")).records.filter((r: any) => r.reason === "environment").length === 5);
-    expect([...open]).toEqual([["integration:environment:" + project,expect.stringContaining("컨테이너")]]);
+    expect([...open]).toEqual([[expect.stringContaining("integration:environment:" + project),expect.stringContaining("컨테이너")]]);
     await w.call("WatchRemove",{id});
     expect((await w.call("State")).records).toEqual([]);
     expect(open.size).toBe(0);

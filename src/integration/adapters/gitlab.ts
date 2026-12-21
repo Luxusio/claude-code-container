@@ -19,7 +19,7 @@ function parse(query: string) {
     return {scope:"assigned_to_me",state:"opened",...result};
 }
 
-export function gitlab(connection: Connection, token: () => string, options?: HttpOptions): Service {
+export function gitlab(connection: Connection, token: () => string, options?: HttpOptions): Service & Required<Pick<Service,"me">> {
     const {baseUrl} = connection;
     const call = httpClient(connection,baseUrl + "/api/v4",() => ({"PRIVATE-TOKEN":token()}),options);
     function issue(raw: RawIssue): Issue {

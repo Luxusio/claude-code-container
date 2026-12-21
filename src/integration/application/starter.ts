@@ -1,9 +1,11 @@
-import { IntegrationError, decide, issueBranch, issueId, issueUrl, obstacle, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type Issue, type IssueRecord,
+import { IntegrationError, accountText, decide, isExtension, issueBranch, issueId, issueUrl, obstacle, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
     type MainSession, type Obstacle, type PlannedRepository } from "../domain/index.js";
 import type { IssuePage, RecordChange, StartPorts } from "../ports/index.js";
 
 /** Pause before something is tried again: a service or environment, and a mapping that somebody may have corrected in the tracker or repository. */
 const soon = 60000, later = 5 * 60000;
+/** Failures of a whole connection. Every further question would cost the same patience. Any other refusal concerns one issue. */
+const silence = new Set<IntegrationCode>(["unreachable","limited","not-configured","changed","login"]);
 /** One text for one meaning, whatever the order of the fields. */
 const meaning = (value: unknown) => JSON.stringify(value,(_key,v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a],[b]) => a < b ? -1 : 1)) : v);
 /** `origin/develop`, `refs/heads/develop` and `develop` name the same line of work. */
@@ -48,6 +50,18 @@ export function createStarter(ports: StartPorts) {
         if (changes.length) ports.changed(changes);
     }
     function save(record: IssueRecord) { write([record]); return record; }
+    /** Takes issues out of the queue. Folders that were made for one stay linked to it, so a later start continues in them. */
+    function drop(waiting: IssueRecord[]) {
+        const made = (r: IssueRecord) => r.checkouts?.some(c => r.plan?.repositories.some(x => x.repository === c.repository && x.mode === "fork"));
+        write(waiting.filter(made).map(r => { const {watch:_watch,...rest} = settled(r); return {...rest,state:"left"}; }),waiting.filter(r => !made(r)).map(r => r.id));
+    }
+    /** Without what only a waiting issue needs. */
+    const settled = ({reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,onlyNew:_onlyNew,...rest}: IssueRecord) => rest;
+    /** Jira answers with the new key of an issue that was moved to another project. */
+    function follow(connection: string, key: string, issue: Issue) {
+        const at = trackers.connection(connection), record = one(issueId(at,key)), id = issueId(at,issue.key);
+        if (record && record.id !== id && record.state !== "starting") write(one(id) ? [] : [{...record,id,key:issue.key}],[record.id]);
+    }
     async function mainSessions(more: string[] = []) {
         const projects = new Map<string,Awaited<ReturnType<StartPorts["sessions"]>>>();
         for (const project of new Set([...more,...records.read().flatMap(r => r.state === "started" && r.plan ? [r.plan.project] : [])])) projects.set(project,await ports.sessions(project));
@@ -82,13 +96,13 @@ export function createStarter(ports: StartPorts) {
         async function judge({connection,issue,asked,watch,choice:chosen}: Ask, id: string): Promise<IssueRecord> {
             const old = all.get(id);
             if (old?.state === "starting") return old;
-            if (old && old.state !== "waiting" && asked !== "manual" && !(asked === "auto" && old.state === "failed")) return old;
+            if (old && old.state !== "waiting" && old.state !== "left" && asked !== "manual" && !(asked === "auto" && old.state === "failed")) return old;
             if (old?.state === "started" && sessions.of(old) !== "ended") return old;
             const begun = lost(old) && sessions.begun(old!);
             if (begun) return begun;
             const queued = old?.state === "waiting" ? old : undefined;
             const watched = watch ?? queued?.watch, choice = chosen ?? queued?.choice;
-            const base: IssueRecord = {id,connection,key:issue.key,origin:asked === "manual" ? "manual" : queued?.origin ?? "auto",at:queued?.at ?? now,state:"waiting",
+            const base: IssueRecord = {id,connection,key:issue.key,...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin:asked === "manual" ? "manual" : queued?.origin ?? "auto",at:queued?.at ?? now,state:"waiting",
                 ...(watched ? {watch:watched} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
             // The answer of the user stays until it was used.
             const wait = (reason: IssueRecord["reason"], text: string, until?: number, bases?: IssueRecord["bases"]): IssueRecord => ({...base,reason,text,
@@ -112,13 +126,14 @@ export function createStarter(ports: StartPorts) {
             const kind = meaning([plan.runtime,plan.profile,plan.environment]);
             if (!rooms.has(kind)) rooms.set(kind,ports.capacity(plan));
             const room = await rooms.get(kind)!;
-            if (!room.available) return wait("account",room.reason === "login" ? "계정에 다시 로그인하세요." : "계정 사용 한도가 풀리면 시작합니다.",room.retryAt ?? now + soon);
+            if (!room.available) return wait("account",accountText(room.reason),room.retryAt ?? now + soon);
 
             const fresh = choice === "new";
             const copy = (old?.copy ?? 1) + (fresh && (!other.length || other.some(r => r.was!.mode === "fork")) ? 1 : 0);
             const kept = rows.flatMap(r => r.copy && !(fresh && other.includes(r)) && !(r.wanted.mode === "shared" && r.was?.base !== r.wanted.base && !other.includes(r)) ? [r.copy] : []);
             const next = {...plan,repositories:rows.map(r => other.includes(r) && !fresh ? r.was! : r.wanted)};
-            const existing = choice === "keep" ? await ports.continued(next,issueBranch(issue.key,copy)) : [];
+            const earlier = choice === "keep" ? await ports.continued(next,issueBranch(issue.key,copy)) : undefined, existing = earlier?.existing ?? [];
+            kept.push(...(earlier?.checkouts ?? []).filter(c => !kept.some(k => k.repository === c.repository)));
             const {checkouts:_checkouts,copy:_copy,...claim} = base;
             return {...claim,state:"starting",plan:next,startId:ports.id(),prepareId:ports.id(),...(copy > 1 ? {copy} : {}),...(kept.length ? {checkouts:kept} : {}),...(existing.length ? {existing} : {})};
         }
@@ -150,7 +165,7 @@ export function createStarter(ports: StartPorts) {
                 current = save({...current,checkouts:plan.repositories.flatMap(r => all.find(c => c.repository === r.repository) ?? [])});
             }
             if (ports.ended()) return current;
-            const prompt = startPrompt(ports.config().mapping,plan,{key:record.key,url:issueUrl(trackers.connection(record.connection),record.key)});
+            const prompt = startPrompt(ports.config().mapping,plan,{key:record.key,url:record.url ?? issueUrl(trackers.connection(record.connection),record.key)});
             const session = await ports.open(record.startId!,plan,current.checkouts!.map(c => c.checkout),prompt);
             blocked.delete(meaning(plan));
             return save({...current,state:"started",session});
@@ -162,15 +177,18 @@ export function createStarter(ports: StartPorts) {
             const {startId:_start,prepareId:_prepare,existing:_existing,...queued} = current;
             if (code === "limit") return save({...queued,state:"waiting",reason:"limit",text:"열 수 있는 터미널 수에 도달했습니다. 자리가 나면 시작합니다.",until:now + soon});
             const known = obstacle(code,details,plan,branch);
-            // Whoever clicked sees it at once. A queue waits until it is over.
-            if (!known || (known.reason === "environment" && record.origin === "manual")) return save({...current,state:"failed",text:known?.text ?? message});
-            const until = known.reason === "copy" ? undefined : now + (known.reason === "environment" ? soon : later);
-            if (until !== undefined) blocked.set(meaning(plan),{...known,until});
+            if (!known) return save({...current,state:"failed",text:message});
+            const retryAt = (details as {retryAt?: unknown} | undefined)?.retryAt;
+            const until = known.reason === "copy" ? undefined : known.reason === "account" && typeof retryAt === "number" ? Math.max(retryAt,now + soon)
+                // A filter needs the user, and each attempt fills a whole folder.
+                : now + (known.reason === "mapping" || code === "filter-local" ? later : soon);
+            // Each separate copy needs a container of its own, so this says nothing about the other issues.
+            if (until !== undefined && !(code === "environment-not-ready" && plan.repositories.some(r => r.mode === "fork"))) blocked.set(meaning(plan),{...known,until});
             return save({...queued,...known,state:"waiting",...(until === undefined ? {} : {until})});
         }
     }
     /** Drops queued issues of watches that do not start issues any more. */
-    const prune = () => serial(async () => write([],records.read().filter(r => r.state === "waiting" && r.origin === "auto" && r.watch && !active(r.watch)).map(r => r.id)));
+    const prune = () => serial(async () => drop(records.read().filter(r => r.state === "waiting" && r.origin === "auto" && r.watch && !active(r.watch))));
 
     async function round(force: boolean) {
         if (force) blocked.clear();
@@ -191,12 +209,14 @@ export function createStarter(ports: StartPorts) {
                 // The user may have cancelled it in the meantime.
                 const waiting = one(record.id);
                 if (waiting?.state !== "waiting") return undefined;
-                if (issue) return (await settle([{connection:record.connection,issue}],force))[0];
+                if (issue) {
+                    follow(record.connection,record.key,issue);
+                    return (await settle([{connection:record.connection,issue}],force))[0];
+                }
                 const known = failure instanceof IntegrationError ? failure : undefined;
-                if (known?.code === "not-found") return save({...waiting,state:"failed",reason:undefined,until:undefined,bases:undefined,text:"이슈를 찾을 수 없습니다."});
-                // Every further question would cost the same patience.
-                if (known) silent.set(record.connection,known);
-                return save({...waiting,reason:"service",bases:undefined,text:ports.describe(failure).message,until:Math.max(known?.retryAt ?? 0,ports.now() + soon)});
+                if (known?.code === "not-found") return save({...settled(waiting),state:"failed",text:"이슈를 찾을 수 없습니다."});
+                if (known && silence.has(known.code)) silent.set(record.connection,known);
+                return save({...waiting,reason:"service",bases:undefined,onlyNew:undefined,text:ports.describe(failure).message,until:Math.max(known?.retryAt ?? 0,ports.now() + soon)});
             });
             if (next?.state === "starting") { free--; background(launch(next)); }
         }
@@ -223,7 +243,12 @@ export function createStarter(ports: StartPorts) {
         pump,prune,align,
         async start(connection: string, key: string, asked: "manual" | "auto" = "manual", choice?: CopyChoice) {
             const issue = await trackers.get(connection,key);
-            return launch((await serial(() => settle([{connection,issue,asked,...(choice ? {choice} : {})}])))[0]);
+            return launch((await serial(async () => {
+                const old = one(issueId(trackers.connection(connection),key));
+                if (old?.state === "starting") return [old];
+                follow(connection,key,issue);
+                return settle([{connection,issue,asked,...(choice ? {choice} : {})}]);
+            }))[0]);
         },
         /** Result of an enabled watch. */
         async offer(connection: string, watch: string, {issues,complete}: IssuePage) {
@@ -232,10 +257,10 @@ export function createStarter(ports: StartPorts) {
                 const tracker = trackers.connection(connection), all = new Map(records.read().map(r => [r.id,r]));
                 const ids = new Set(issues.map(i => issueId(tracker,i.key)));
                 // Somebody else took it before its turn came.
-                if (complete) write([],[...all.values()].filter(r => r.state === "waiting" && r.origin === "auto" && r.watch === watch && !ids.has(r.id)).map(r => r.id));
+                if (complete) drop([...all.values()].filter(r => r.state === "waiting" && r.origin === "auto" && r.watch === watch && !ids.has(r.id)));
                 return settle(issues.filter(i => {
                     const known = all.get(issueId(tracker,i.key));
-                    return !known || (known.state === "waiting" && known.reason === "mapping");
+                    return !known || known.state === "left" || (known.state === "waiting" && known.reason === "mapping");
                 }).map(issue => ({connection,issue,asked:"watch",watch})));
             });
             for (const record of claimed) background(launch(record));
@@ -251,14 +276,14 @@ export function createStarter(ports: StartPorts) {
                 if (begun && !busy()) return save(begun);
             }
             if (busy()) throw new IntegrationError("in-use","이미 시작한 이슈입니다.");
-            const {reason:_reason,text:_text,until:_until,choice:_choice,bases:_bases,...rest} = record;
-            return save({...rest,state:"dismissed"});
+            return save({...settled(record),state:"dismissed"});
         }),
-        forget: (connection: string) => serial(async () => write([],records.read().filter(r => r.connection === connection && r.state === "waiting").map(r => r.id))),
+        forget: (connection: string) => serial(async () => drop(records.read().filter(r => r.connection === connection && r.state === "waiting"))),
         /** Changes a connection together with the IDs that contain its address. */
         move: (before: Connection, next: Connection, commit: () => void) => serial(async () => {
             const all = records.read(), own = all.filter(r => r.connection === next.id);
-            if (own.length && before.kind.startsWith("jira") !== next.kind.startsWith("jira") || own.length && !next.kind.startsWith("jira") && before.kind !== next.kind)
+            const service = ({kind}: Connection) => kind === "jira-cloud" || kind === "jira-server" ? "jira" : kind;
+            if (own.length && service(before) !== service(next))
                 throw new IntegrationError("invalid","이슈 기록이 있는 연결은 다른 서비스로 바꿀 수 없습니다. 연결을 새로 추가하세요.");
             if (own.some(r => flights.has(r.id))) throw new IntegrationError("in-use","이슈를 시작하고 있습니다. 잠시 뒤 다시 저장하세요.");
             const taken = new Set(own.map(r => issueId(next,r.key)));

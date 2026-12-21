@@ -49,15 +49,19 @@ async function world(folders: string[], issues: {key: string; cycle?: string}[])
     const projects = nativeProjects(), project = projects.open(folders[0]).project.id;
     for (const folder of folders.slice(1)) projects.connect(project,folder);
     const list: {id: string; requestId: string; state: string; refs: {checkouts: string[]}}[] = [], starts: StartSession[] = [];
+    const refusal: {code?: string} = {};
     const registry = localRegistry(), services = {extensions:registry} as unknown as Services;
     const context = {projects,owner:{},events:createEvents(Date.now,error => { throw error; }),operations:nativeOperations(),report:(error: unknown) => { throw error; },origin:() => "",services,
         sessions:{list:async () => ({sessions:list}),start:async (request: StartSession) => {
+            if (refusal.code) throw Object.assign(new Error(refusal.code),refusal);
             starts.push(request);
             const made = {id:randomUUID(),requestId:request.requestId,state:"running",refs:{checkouts:[request.checkout!,...request.checkouts ?? []]}};
             list.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const actions = {...createRepositoryFeature(context).actions,...createIntegrationFeature(context,{tickMs:50}).actions};
+    const feature = createIntegrationFeature(context,{tickMs:50,watchUnitMs:2});
+    cleanup.push(() => feature.stop!());
+    const actions = {...createRepositoryFeature(context).actions,...feature.actions};
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
     const tracker = await jira(token,issues.map(i => ({versions:["TMF 1"],cycle:"정기",...i})));
     cleanup.push(tracker.close);
@@ -68,7 +72,7 @@ async function world(folders: string[], issues: {key: string; cycle?: string}[])
     const map = async (repositories: object[], more: object = {}) => ({revision} = await call("integrationMappingSave",{revision,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"local",prompt:"",...more,
         solutions:[{id:"00000000-0000-4000-8000-000000000001",name:"TMF",match:["TMF *"],project,repositories}]}}));
     const path = (checkout: string) => projects.resolve(project,checkout).cwd;
-    return {project,projects,call,connect,connection,tracker,list,starts,registry,id,map,path,start:(key: string, more: object = {}) => call("integrationIssueStart",{connection,key,...more}),end() { for (const s of list) s.state = "exited"; }};
+    return {project,projects,call,connect,connection,tracker,list,starts,registry,refusal,id,map,path,start:(key: string, more: object = {}) => call("integrationIssueStart",{connection,key,...more}),end() { for (const s of list) s.state = "exited"; }};
 }
 const cycles = [{cycle:"정기",branch:"develop"},{cycle:"비정기",branch:"hotfix"}];
 
@@ -188,4 +192,63 @@ it("reads the folder it was asked for, also when Git variables point elsewhere o
     vi.stubEnv("GIT_DIR",undefined);
     appendFileSync(join(home,"two/.git/config"),"[remote \"origin\"]\n url = https://h/" + "a".repeat(200000) + "\n");
     expect(await describeCheckout(join(home,"two"))).toEqual({branch:"main"});
+});
+it("finds its own working copy again after automatic start was turned off and on", async () => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"}]);
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    const until = async (check: (r: any) => unknown) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise(next => setTimeout(next,20))) { const [r] = (await w.call("integrationState")).records; if (check(r)) return r; } throw new Error("Timed out"); };
+    const watch = {connection:w.connection,query:"x",everySeconds:30,enabled:true};
+    w.refusal.code = "runtime-missing";
+    const {id} = await w.call("integrationWatchSave",{...watch,autoStart:true});
+    const {checkouts} = await until(r => r?.reason === "environment");
+    await w.call("integrationWatchSave",{...watch,id,autoStart:false});
+    expect((await w.call("integrationState")).records).toMatchObject([{state:"left",checkouts}]);
+    delete w.refusal.code;
+    await w.call("integrationWatchSave",{...watch,id,autoStart:true});
+    await until(r => r?.state !== "left");
+    // The reason of the first attempt still holds for a minute. A change of the settings looks again at once.
+    await w.call("integrationLimitSave",{limit:4});
+    expect(await until(r => r?.state === "started")).toMatchObject({origin:"auto",checkouts});
+    expect(w.projects.list()[0].checkouts).toHaveLength(2);
+});
+it("continues a connected folder that already has the branch, and offers only a new copy for any other", async () => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"},{key:"AB-2"}]), own = join(home,"mine"), foreign = join(home,"foreign");
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    git("app","worktree","add","-q","-b","feature/AB-1",own,"develop");
+    git("app","worktree","add","-q","-b","feature/AB-2",foreign,"develop");
+    const checkout = w.projects.connect(w.project,own).checkouts.find(c => c.path === own)!.id;
+    const asked = await w.start("AB-1");
+    expect(asked).toMatchObject({state:"waiting",reason:"copy",text:expect.stringContaining(own)});
+    expect(asked).not.toHaveProperty("onlyNew");
+    expect(await w.start("AB-1",{copy:"keep"})).toMatchObject({state:"started",checkouts:[{checkout,branch:"feature/AB-1",base:"develop"}]});
+    expect(await w.start("AB-2")).toMatchObject({state:"waiting",reason:"copy",onlyNew:true,text:expect.stringContaining(foreign)});
+    expect(await w.start("AB-2",{copy:"new"})).toMatchObject({state:"started",checkouts:[{branch:"feature/AB-2-2"}]});
+});
+it("waits when the repository service needs the user first", async () => {
+    const app = repository("app",["develop"]);
+    writeFileSync(join(app,".gitattributes"),"*.bin filter=local\n");
+    writeFileSync(join(app,"a.bin"),"x");
+    git("app","add","."); git("app","commit","-q","-m","filtered");
+    git("app","config","filter.local.smudge","touch " + join(home,"ran") + "; cat");
+    const w = await world([app],[{key:"AB-1"},{key:"AB-2"}]), id = w.id("app");
+    await w.map([{repository:id,mode:"fork",bases:[{branch:"main"}]}]);
+    expect(await w.start("AB-1")).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining("필터")});
+    expect(() => git("ran")).toThrow();
+    // Only a separate copy of the repository is left in the project.
+    const fork = (repository: string) => w.call("repositoryFork",{project:w.project,requestId:randomUUID(),repository,base:"develop"});
+    const disconnect = (path: string) => w.projects.disconnect(w.project,w.projects.list()[0].checkouts.find(c => c.path === path)!.id);
+    await fork(id);
+    disconnect(app);
+    await w.map([{repository:id,mode:"shared",bases:[]}]);
+    expect(await w.start("AB-2")).toMatchObject({state:"waiting",reason:"mapping",text:expect.stringContaining("원래 폴더")});
+    // The same for a managed original whose server names no default branch any more.
+    git(".","clone","-q","--bare",app,"server.git");
+    await w.call("repositoryAdd",{project:w.project,requestId:randomUUID(),url:"file://" + join(home,"server.git")});
+    const managed = w.id("server"), {path} = (await w.call("repositoryList",{project:w.project})).folders.find((f: any) => f.repository === managed);
+    await fork(managed);
+    disconnect(path);
+    rmSync(path,{recursive:true});
+    git("server.git","symbolic-ref","HEAD","refs/heads/gone"); git("server.git","branch","-m","main","next");
+    await w.map([{repository:managed,mode:"shared",bases:[]}]);
+    expect(await w.start("AB-2")).toMatchObject({state:"waiting",reason:"mapping",text:expect.stringContaining("기본 브랜치")});
 });

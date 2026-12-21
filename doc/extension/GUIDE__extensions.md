@@ -42,7 +42,7 @@ A process boundary contains errors. It does not limit what the code may access: 
 - For work that outlives a reload, keep `extension.revision`, call `hold(holder, extension, revision)`, pass the revision to `get`, and call `release(holder)` at the end.
 - A lost answer of a write has the code `unconfirmed`. Ask `reconcile` or the user.
 - Trigger watches move to a new version by themselves. They end when the extension is turned off.
-- Issue trackers of extensions can be registered and read with `list("issueTrackers")`, but the integration area does not use them yet. The panel says so. Of repository providers only `search` is used.
+- Issue trackers and repository providers of extensions are kinds of connections in the integration area, next to the built-in ones. See [integrations](../integration/GUIDE__integrations.md).
 - Show pages only with `mountExtensionPage` from [web/extensions/frame.ts](../../web/extensions/frame.ts).
 
 ## Tests
