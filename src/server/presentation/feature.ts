@@ -39,6 +39,8 @@ export interface FeatureContext {
     /** Other features. Read a service when you need it, not while your feature is created. */
     services: Services;
     server: ServerControl;
+    /** Asks every feature before a folder is taken from a project. Throws the first refusal. Disconnects nothing. */
+    beforeDisconnect?(project: string, checkout: string): Promise<void>;
     /** Address of this server for webhooks of this computer, without the private page key. */
     origin(): string;
     /** Reports a background problem without failing the server. */
@@ -57,5 +59,9 @@ export interface Feature {
     start?(): Promise<void> | void;
     /** This server ends. Sessions and external work continue. */
     stop?(): Promise<void> | void;
+}
+/** One rule for every way to take a folder from a project: the page, a removed working copy, a removed worktree. */
+export async function askBeforeDisconnect(features: Feature[], project: string, checkout: string) {
+    for (const feature of features) await feature.beforeDisconnect?.(project,checkout);
 }
 export type FeatureFactory = (context: FeatureContext) => Feature;

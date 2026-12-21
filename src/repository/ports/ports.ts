@@ -96,6 +96,8 @@ export interface Ports {
     busy(project: string): Promise<string[]>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
+    /** Throws while something else of CCC still needs this connected folder. */
+    beforeDisconnect?(project: string, checkout: string): Promise<void>;
     changed(project: string): void;
     clock: {id(): string; now(): number};
 }

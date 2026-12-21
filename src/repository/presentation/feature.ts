@@ -14,8 +14,8 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
     try { return await work(); }
     catch (error) { throw error instanceof RepositoryError ? new ServerError(error.code,error.message,error.details) : error; }
 }
-export function nativeRepositories({projects,sessions,events,operations}: Pick<FeatureContext,"projects" | "sessions" | "events" | "operations">, users = outsideUsers) {
-    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,clock:{id:randomUUID,now:Date.now},
+export function nativeRepositories({projects,sessions,events,operations,beforeDisconnect}: Pick<FeatureContext,"projects" | "sessions" | "events" | "operations" | "beforeDisconnect">, users = outsideUsers) {
+    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,clock:{id:randomUUID,now:Date.now},
         // The outcome is stored inside, so a repeated request needs the known kind of error there.
         operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
         async busy(project) {

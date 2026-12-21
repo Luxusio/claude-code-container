@@ -59,7 +59,7 @@ meter{width:100%;height:7px;appearance:none;background:#353538;border-radius:5px
 meter::-webkit-meter-bar{background:#353538;border:none;height:7px}meter::-webkit-meter-optimum-value{background:#9dc7b1;border-radius:5px}meter.low::-webkit-meter-optimum-value{background:var(--yellow)}
 .dialog{color:inherit;background:#242426;border:1px solid #454549;border-radius:12px;padding:20px;width:min(480px,100vw - 24px);box-shadow:0 20px 70px #000a}
 .dialog p{white-space:pre-wrap;overflow-wrap:anywhere}
-.dialog::backdrop{background:#0008}.dialog h2{margin-bottom:12px}.dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.dialog::backdrop{background:#0008}.dialog h2{margin-bottom:12px}.dialog .container-state{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;font-size:12px}.dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .field{display:grid;gap:4px;margin:10px 0}.field>span{font-weight:500}.field select,.field input{width:100%}
 fieldset.field{border:0;padding:0;margin:10px 0}.field legend{font-weight:500;padding:0}.choice{display:flex;gap:8px;align-items:center;overflow-wrap:anywhere}
 .hint{color:var(--yellow);font-size:12px;margin-top:10px}.problem{color:var(--red);margin-top:10px}
