@@ -167,8 +167,8 @@ it("stops and replaces only what the user has seen", async () => {
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
     expect(jobs()[0]).toMatchObject({action:"replace",expected:id,accepted:["web","own","late"]});
 
-    container({state:"unavailable",reason:"engine",claims:[]});
-    expect((await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("engine-unavailable");
+    container({state:"unavailable",reason:"engine-missing",claims:[]});
+    expect((await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("engine-missing");
 });
 
 it("an archived project gets no new container but can still be stopped", async () => {

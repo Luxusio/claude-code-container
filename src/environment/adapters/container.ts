@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { getRuntimeInvocation, runtimeSpawnSync } from "../../container-runtime.js";
+import { getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
 import { getContainerName, getCurrentImageId, inspectSessionContainerOwnership, isDockerRunning } from "../../docker.js";
 import { locksDir, normalizeProfile } from "../../home-layout.js";
 import { observeActiveSessionsForContainer } from "../../session.js";
@@ -11,7 +11,7 @@ import { createNativeSessionClaimObservationStore } from "../../session/adapters
 import { captureNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
 import { sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import { getProjectId } from "../../utils.js";
-import { changedFiles, type Claim, type Files, type Observation } from "../domain/environment.js";
+import { changedFiles, type Claim, type EngineProblem, type Files, type Observation } from "../domain/environment.js";
 
 /** Tool name of the claim that keeps a prepared container running. */
 export const keeper = "environment";
@@ -58,15 +58,22 @@ export function leftContainer(root: string, profile: string): {containerId: stri
     return labels?.["ccc.managed"] === "true" && labels["ccc.project.path"] === root ? {containerId:details.Id,running:details.State.Running} : undefined;
 }
 
+/** After the engine failed: which one was asked, if there is any. */
+export function engineProblem(): EngineProblem {
+    let runtime: string;
+    try { runtime = resolveRuntime(); } catch { return "engine-missing"; }
+    return runtime === "docker" ? "engine-unavailable" : "engine-unsupported";
+}
+
 /** Waits synchronously. Only for the separate process. `left`: see `leftContainer`. */
 export function observeContainer(root: string, profile: string, left = false): Observation {
     const prefix = containerPrefix(root,profile);
     const all = observeActiveSessionsForContainer(prefix).map(name => readClaim(prefix,name));
     const claims = all.filter(c => !internal(c.tool));
     try {
-        if (getRuntimeInvocation().runtime !== "docker") return {state:"unavailable",reason:"not-docker",claims};
-        if (!isDockerRunning()) return {state:"unavailable",reason:"engine",claims};
-    } catch { return {state:"unavailable",reason:"engine",claims}; }
+        if (getRuntimeInvocation().runtime !== "docker") return {state:"unavailable",reason:"engine-unsupported",claims};
+        if (!isDockerRunning()) return {state:"unavailable",reason:"engine-unavailable",claims};
+    } catch { return {state:"unavailable",reason:engineProblem(),claims}; }
     const kept = all.some(c => c.tool === keeper);
     if (left) {
         const found = leftContainer(root,profile);

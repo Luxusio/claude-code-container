@@ -1,4 +1,5 @@
 import { RequestError, type App, type PanelModule, type Scope } from "../app/contract";
+import { engines, phases, problems } from "./words";
 
 interface Choice { environment: string; profile: string }
 interface List { environments: {id: string; title: string; source: string; prepares: boolean}[]; profiles: string[]; standard: Choice; project: Choice | null; effective: Choice }
@@ -31,24 +32,8 @@ const css = `
 .environments .env-review{border:1px solid #7d4247;border-radius:6px;padding:10px 12px;margin-top:10px}
 `;
 const states = {none:"컨테이너 없음",stopped:"중지됨",running:"실행 중",unavailable:"Docker 사용 불가",unverified:"확인 불가"};
-const phases: Record<string,string> = {waiting:"시작하는 중",checking:"컨테이너 확인 중",image:"이미지 준비 중. 처음에는 몇 분 걸릴 수 있습니다",starting:"컨테이너 시작 중",setup:"컨테이너 설정 중",stopping:"중지하는 중",removing:"기존 컨테이너 제거 중"};
 const actions = {prepare:"준비",stop:"중지",replace:"교체"};
 const tools: Record<string,string> = {shell:"셸",claude:"Claude",codex:"Codex",agy:"Antigravity",antigravity:"Antigravity",opencode:"OpenCode",command:"명령"};
-const problems: Record<string,string> = {
-    "engine-unavailable":"Docker를 사용할 수 없습니다. Docker를 시작한 뒤 다시 시도하세요.",
-    "replace-needed":"기존 컨테이너가 현재 CCC 설정과 맞지 않아 시작하지 않았습니다. 그대로 두었습니다. 계속하려면 교체하세요.",
-    "container-unverified":"이 프로젝트의 컨테이너인지 확인하지 못했습니다. 그대로 두었습니다.",
-    changed:"확인하는 사이에 컨테이너나 세션이 바뀌었습니다. 영향받는 항목을 다시 확인하세요.",
-    busy:"이 컨테이너의 다른 작업이 진행 중입니다.",
-    "not-recreated":"기존 컨테이너는 제거했지만 새 컨테이너를 준비하지 못했습니다.",
-    interrupted:"작업이 끝났는지 알 수 없습니다. 아래 현재 상태를 확인하세요.",
-    unconfirmed:"작업이 끝났는지 알 수 없습니다. 아래 현재 상태를 확인하세요.",
-    "prepare-failed":"컨테이너를 준비하지 못했습니다.",
-    archived:"보관된 프로젝트입니다. 먼저 복원하세요.",
-    "folder-missing":"프로젝트 폴더가 이동하거나 삭제됐습니다. 새 위치를 연결하세요.",
-    "folder-replaced":"프로젝트 위치에 다른 폴더가 있습니다. 다시 연결하세요.",
-};
-
 /** Names, paths and messages come from outside. They are only ever set as text. */
 function add<K extends keyof HTMLElementTagNameMap>(parent: Node, tag: K, text = "", cls = "") {
     const item = document.createElement(tag);
@@ -69,7 +54,7 @@ function select(parent: Node, key: string, title: string, options: [value: strin
 }
 
 export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
-    let visible = false, disposed = false, turn = 0;
+    let visible = false, disposed = false, turn = 0, looks = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let projects: Project[] = [], list: List | undefined, state: State | undefined, failure = "", known = false;
     let review: (Review & {purpose: "stop" | "replace"}) | undefined, working = false;
@@ -228,7 +213,7 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
             add(body,"p","지난 " + actions[operation.action] + " 작업: " + (problems[operation.code ?? ""] ?? "끝내지 못했습니다."),"env-warning");
             if (operation.message) { const more = add(body,"details"); add(more,"summary","자세히"); add(more,"small",operation.message); }
         }
-        if (now.state === "unavailable") add(body,"p",now.reason === "not-docker" ? "웹에서는 Docker 컨테이너만 준비할 수 있습니다. 지금은 다른 컨테이너 프로그램이 선택돼 있습니다." : "Docker가 설치돼 실행 중인지 확인한 뒤 새로 고치세요.");
+        if (now.state === "unavailable") add(body,"p",engines[now.reason ?? ""] ?? engines["engine-unavailable"]);
         if (now.state === "unverified") add(body,"p","같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다.","env-warning");
         const facts = add(body,"ul");
         if ((projects.find(p => p.id === project)?.checkouts.length ?? 0) > 1) add(facts,"li","컨테이너는 만들 때 정한 폴더 하나만 연결합니다. 프로젝트의 여러 폴더를 한 세션에서 쓰려면 이 컴퓨터에서 직접 실행하거나, 그 폴더들이 바로 들어 있는 상위 폴더를 프로젝트에 연결하세요. 원본 저장소와 작업 사본이 섞인 상위 폴더는 준비할 수 없습니다.");
@@ -299,7 +284,11 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
             state = undefined; failure = explain(error);
         }
         drawContainer();
-        if (state?.operation?.state === "running") poll();
+        if (state?.operation?.state === "running") return poll();
+        // After its last session a container stops within seconds, and nothing reports that.
+        const ending = state?.container.state === "running" && !state.container.kept && !state.sessions.length;
+        looks = ending ? looks + 1 : 0;
+        if (ending && looks <= 6) timer = setTimeout(() => { if (!review && !working && !leaving) void load(); },2000);
     }
     /** Reads only the saved progress. Docker is asked again when the operation ends. */
     function poll() {

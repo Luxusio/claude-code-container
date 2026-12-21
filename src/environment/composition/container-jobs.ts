@@ -42,7 +42,7 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const {root} = job, profile = normalizeProfile(job.profile);
     progress("checking");
     const before = observeContainer(root,job.profile);
-    if (before.state === "unavailable") throw new JobError("engine-unavailable","Docker is not available. Start it, then try again.");
+    if (before.state === "unavailable") throw new JobError(before.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
     if (before.state === "running" && before.kept) return ready();
     if (before.socket && process.env.CCC_DOCKER_SOCKET !== "1")

@@ -73,7 +73,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
             let accepted: string[] = [];
             if (consent) {
                 const now = await review(at,false);
-                if (now.container.state === "unavailable") throw ports.refuse("engine-unavailable","Docker is not available. Start it, then try again.");
+                if (now.container.state === "unavailable") throw ports.refuse(now.container.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
                 if (now.container.id !== consent.container || unseen(now.sessions,consent.accepted).length)
                     throw ports.refuse("changed","The container or its sessions changed. Check again what is affected.",now);
                 accepted = now.sessions.flatMap(s => s.claims);
@@ -105,8 +105,9 @@ export function createEnvironments(ports: EnvironmentPorts) {
             const at = ports.place(project,checkout,choice.profile,true);
             if (environment !== "docker") return {...choice,ready:true as const};
             if (active(latest(at.container))) return not("busy");
-            const {state} = await observe(at);
-            return state === "running" ? {...choice,ready:true as const} : not(state);
+            const {state,reason} = await observe(at);
+            if (state === "running") return {...choice,ready:true as const};
+            return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
         list(project?: string) {
             const {standard,projects} = ports.settings.read();

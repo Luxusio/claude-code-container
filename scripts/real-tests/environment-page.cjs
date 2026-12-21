@@ -45,7 +45,7 @@ sandbox(async t => {
     mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
     assert.deepEqual(await chosen(),["docker","default"]);
-    await dialog.getByText("Docker를 사용할 수 없습니다.").waitFor();
+    await dialog.getByText("Docker가 설치되어 있지 않습니다.").waitFor();
     await page.keyboard.press("Escape");
     await settings();
     await save("own-environment","docker");
@@ -53,7 +53,7 @@ sandbox(async t => {
     ready = {ready:false,reason:"none"};
     await create();
     assert.deepEqual(await chosen(),["docker","work"]);
-    await dialog.getByText("준비된 컨테이너가 없습니다.").waitFor();
+    await dialog.getByText("컨테이너를 먼저 준비해야 합니다.").waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
     assert.deepEqual(await contrast(page,"dialog"),[]);
     await pick("environment").selectOption("local");
@@ -91,6 +91,17 @@ sandbox(async t => {
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
     await panel.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
     await look("running");
+    await refresh({container:{...kept,kept:false},sessions:[{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
+    await panel.getByText("실행 중인 세션 1개").waitFor();
+    // The last session ends. The container stops a moment later, and no event tells that.
+    await refresh({container:{...kept,kept:false}});
+    await panel.getByText("실행 중인 세션 0개").waitFor();
+    state = {...state,container:{state:"stopped",id,outdated:false}};
+    await panel.getByText("중지됨",{exact:true}).waitFor();
+    const asked = () => page.calls.filter(c => c === "environmentState").length, settled = asked();
+    await t.delay(2600);
+    assert.equal(asked(),settled,"a stopped container is not asked about again");
+    await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true});
     await button("교체").click();
     await panel.getByText("컨테이너를 교체할까요?").waitFor();
     await look("replace");

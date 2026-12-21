@@ -36,11 +36,14 @@ export interface Operation {
 /** What the separate process gets to do. `accepted` are the claims of the sessions that the user agreed to end. */
 export interface Job { id: string; action: Action; root: string; profile: string; container: string; left?: boolean; expected?: string; accepted: string[] }
 
+/** Why Docker cannot be used: not installed, not running, or Podman was chosen instead. */
+export type EngineProblem = "engine-missing" | "engine-unavailable" | "engine-unsupported";
+
 /** A CCC session that holds the container, whether it was opened in the page or in a terminal. */
 export interface Claim { key: string; pid?: number; tool?: string; session?: string }
 export interface Observation {
     state: "none" | "stopped" | "running" | "unavailable" | "unverified";
-    /** Why the state is unavailable or unverified. A code, never engine output. */
+    /** Why the state is unavailable or unverified. A code, never engine output. For `unavailable` a start is refused with it. */
     reason?: string;
     id?: string;
     outdated?: boolean;

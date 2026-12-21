@@ -20,7 +20,7 @@ export interface EnvironmentService {
      *  `busy`: the user is preparing, stopping or replacing the container. `environment.changed` reports the end.
      *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
     ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
-        | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing"})>;
+        | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
 }
 
 /** src/extension */

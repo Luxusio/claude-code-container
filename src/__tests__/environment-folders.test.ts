@@ -102,9 +102,14 @@ it("tells other features where new sessions run and whether one could start ther
     container({state:"running",id,claims:[]});
     expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:true});
     expect(await ask("environmentReady",{project,profile:"default"})).toEqual({environment:"docker",profile:"default",ready:true});
-    const before = asked();
+    let before = asked();
     // Local needs no preparation and uses no profile of CCC. Docker is not asked.
     expect(await ready({project,environment:"local"})).toEqual({environment:"local",profile:"default",ready:true});
+    expect(asked()).toBe(before);
+    // Without Docker it names what a start would be refused with.
+    container({state:"unavailable",reason:"engine-missing",claims:[]});
+    expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:false,reason:"unavailable",code:"engine-missing"});
+    before = asked();
     expect(await ready({project,profile:"gone"})).toMatchObject({ready:false,reason:"profile-missing"});
     operationStore().update(all => { all.push({id:randomUUID(),container:getContainerName(join(home,"app"),"work"),project,checkout:randomUUID(),profile:"work",action:"replace",state:"running",phase:"removing",at:1,updated:Date.now()}); });
     expect(await ready({project})).toMatchObject({ready:false,reason:"busy"});
