@@ -26,6 +26,8 @@ export interface StartSession {
     cols: number;
     rows: number;
     requestId: string;
+    /** First input of Claude or Codex. Set by features of this server, never by the page. Neither stored nor logged. */
+    prompt?: string;
 }
 export interface HostedProject { coordinator: Coordinator; port: number; watch(id: string): void }
 export interface SessionPorts {
@@ -47,8 +49,10 @@ export function profileId(value = process.env.CCC_PROFILE || "default") {
 }
 
 /** Turns the choice of environment and runtime into one command. Decides nothing about accounts. */
-export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; entry: string}): Command {
-    const {environment,provider,cwd,profile,port,key,task,entry} = request;
+export function agentCommand(request: {environment: string; provider: Provider; cwd: string; profile: string; port: number; key: string; task?: string; prompt?: string; entry: string}): Command {
+    const {environment,provider,cwd,profile,port,key,task,prompt,entry} = request;
+    if (prompt !== undefined && (provider === "antigravity" || !prompt.trim() || prompt.startsWith("-"))) throw new ServerError("unsupported","This CLI cannot start with this input.");
+    const first = prompt === undefined ? [] : [prompt];
     const env = terminalEnvironment(cwd);
     const mode = task === undefined ? "pty" as const : "pipe" as const;
     if (environment === "local") {
@@ -56,11 +60,11 @@ export function agentCommand(request: {environment: string; provider: Provider; 
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
         const [name,...args] = nativeArguments(provider,url,task);
-        return {file:executable(name,env),args,cwd,mode,env:{...env,...agentIdentity(key,url)}};
+        return {file:executable(name,env),args:[...args,...first],cwd,mode,env:{...env,...agentIdentity(key,url)}};
     }
     if (profile === "default") delete env.CCC_PROFILE; else env.CCC_PROFILE = profile;
     const command = containerAgent(entry,provider,port,key,task);
-    return {...command,cwd,mode,env:{...env,...command.env}};
+    return {...command,args:[...command.args,...first],cwd,mode,env:{...env,...command.env}};
 }
 
 export function createSessions(ports: SessionPorts) {
@@ -104,6 +108,7 @@ export function createSessions(ports: SessionPorts) {
             size:{cols:request.cols,rows:request.rows},label:labels[runtime],refs,command},true);
 
         if (!isProvider(runtime)) {
+            if (request.prompt !== undefined) throw new ServerError("unsupported","A shell takes no first input.");
             if (environment === "local") return start(randomUUID(),localShell(cwd));
             const id = randomUUID(), named = profile === "default" ? undefined : profile;
             const env = terminalEnvironment(checkout.path);
@@ -115,7 +120,7 @@ export function createSessions(ports: SessionPorts) {
         if (!host) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
         const {id,key} = host.coordinator.open(runtime,parent);
         try {
-            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry}));
+            const session = await start(id,agentCommand({environment,provider:runtime,cwd,profile,port:host.port,key,entry:ports.entry,...(request.prompt === undefined ? {} : {prompt:request.prompt})}));
             host.watch(id);
             return session;
         } catch (error) {
