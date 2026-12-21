@@ -15,3 +15,6 @@ if (process.platform !== "win32" && require("node:os").homedir() === require("no
     process.env.HOME = home;
     process.once("exit", () => { try { rmSync(home, { recursive: true, force: true }); } catch { /* A child still ends. */ } });
 }
+
+// A failed comparison or a child's output can print the environment, and logs keep it. Tests never need the user's real secrets.
+for (const name of Object.keys(process.env)) if (/TOKEN|SECRET|PASSWORD|CREDENTIAL|(^|_)(API_?)?KEY(_|$)/i.test(name)) delete process.env[name];

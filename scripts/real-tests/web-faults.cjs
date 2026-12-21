@@ -251,6 +251,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     answers.sessionStart = async route => { const response = await route.fetch(); await held; await route.fulfill({response}); };
     await open("two");
     await l("dialog select[name=runtime]").selectOption("shell");
+    await l("dialog select[name=environment]").selectOption("local");
     await l("dialog button[type=submit]").click();
     await t.until(async () => (await sessions("two")).length === before + 2,"the start arrived");
     await l("dialog").getByRole("button",{name:"취소"}).click();

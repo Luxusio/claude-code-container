@@ -19,16 +19,16 @@ const css = `
 .environments p,.environments ul{margin:6px 0}
 .environments ul{padding-left:18px}
 .environments small{color:var(--muted,#aeaeb5)}
-.environments .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:8px 0}
+.environments .env-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}
 .environments label{display:grid;gap:3px;font-size:12px;color:var(--muted,#aeaeb5);min-width:0;max-width:100%}
 .environments select{max-width:100%;min-width:130px;padding:5px;color:inherit;background:var(--input,#26262a);border:1px solid var(--border,#414146);border-radius:5px;font-size:13px}
 .environments button{padding:6px 12px;color:inherit;background:#303033;cursor:pointer;border:1px solid var(--border,#414146);border-radius:5px}
 .environments button:disabled{opacity:.5;cursor:default}
-.environments .danger{color:#f29c9e;border-color:#7d4247}
-.environments .warning{color:#e6be61}
-.environments .state{font-weight:600}
+.environments .env-danger{color:#f29c9e;border-color:#7d4247}
+.environments .env-warning{color:#e6be61}
+.environments .env-state{font-weight:600}
 .environments [tabindex="-1"]:focus{outline:none}
-.environments .review{border:1px solid #7d4247;border-radius:6px;padding:10px 12px;margin-top:10px}
+.environments .env-review{border:1px solid #7d4247;border-radius:6px;padding:10px 12px;margin-top:10px}
 `;
 const states = {none:"컨테이너 없음",stopped:"중지됨",running:"실행 중",unavailable:"Docker 사용 불가",unverified:"확인 불가"};
 const phases: Record<string,string> = {waiting:"시작하는 중",checking:"컨테이너 확인 중",image:"이미지 준비 중. 처음에는 몇 분 걸릴 수 있습니다",starting:"컨테이너 시작 중",setup:"컨테이너 설정 중",stopping:"중지하는 중",removing:"기존 컨테이너 제거 중"};
@@ -80,7 +80,7 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
     add(root,"style",css);
     const choices = add(view,"div"), box = add(view,"section");
     add(box,"h2","Docker 컨테이너");
-    const places = add(box,"div"), line = add(box,"p"), status = add(line,"span","","state"), elapsed = add(line,"small"), body = add(box,"div");
+    const places = add(box,"div"), line = add(box,"p"), status = add(line,"span","","env-state"), elapsed = add(line,"small"), body = add(box,"div");
     // One element for the whole life of the panel. Screen readers announce only changes of an element they know.
     status.setAttribute("role","status"); status.tabIndex = -1; status.dataset.key = "status";
     const remains = add(view,"div"), local = add(view,"section");
@@ -140,7 +140,7 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
         if (!list) return;
         const {environments,profiles,standard,project:own} = list;
         const pick = (parent: Node, key: string, now: Choice | null, save: (choice: Choice | null) => void) => {
-            const row = add(parent,"div","","row");
+            const row = add(parent,"div","","env-row");
             const options = environments.map(e => [e.id,e.title] as [string,string]);
             select(row,key + "environment","실행 환경",now === null || parent !== all ? [["","전역 기본값 사용"],...options] : options,now?.environment ?? "",id =>
                 save(id ? {environment:id,profile:id === "local" ? "default" : now?.profile ?? "default"} : null));
@@ -160,7 +160,7 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
     });
 
     function drawReview(parent: Node, shown: NonNullable<typeof review>, run: (consent: {container?: string; accepted: string[]}) => void, cancel: () => void) {
-        const box = add(parent,"div","","review"), {purpose,sessions,files} = shown;
+        const box = add(parent,"div","","env-review"), {purpose,sessions,files} = shown;
         const title = add(box,"h2",purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?");
         title.tabIndex = -1; title.dataset.key = "question";
         if (sessions.length) {
@@ -171,17 +171,17 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
         } else add(box,"p","실행 중인 CCC 세션이 없습니다.");
         if (purpose === "stop") add(box,"p","컨테이너 안의 파일은 남습니다. 다시 시작하면 그대로 쓸 수 있습니다.");
         else {
-            if (files === null || files === undefined) add(box,"p","사라질 임시 파일을 확인하지 못했습니다. 프로젝트 폴더와 프로필 밖에 둔 파일은 모두 사라집니다.","warning");
+            if (files === null || files === undefined) add(box,"p","사라질 임시 파일을 확인하지 못했습니다. 프로젝트 폴더와 프로필 밖에 둔 파일은 모두 사라집니다.","env-warning");
             else if (files.total) {
-                add(box,"p","사라지는 임시 파일 " + files.total + "개","warning");
+                add(box,"p","사라지는 임시 파일 " + files.total + "개","env-warning");
                 const rows = add(box,"ul");
                 for (const g of files.groups) add(rows,"li",g.path + " · " + g.count + "개");
             } else add(box,"p","사라지는 임시 파일이 없습니다.");
             add(box,"p","프로젝트 폴더, 프로필, mise로 설치한 도구는 남습니다.");
         }
         add(box,"small","CCC가 이 프로젝트에 띄운 테스트 기기도 함께 중지됩니다.");
-        const row = add(box,"div","","row");
-        button(row,"confirm",sessions.length ? "세션을 끝내고 " + actions[purpose] : actions[purpose],() => run({container:shown.container.id,accepted:sessions.map(s => s.key)}),"danger",working);
+        const row = add(box,"div","","env-row");
+        button(row,"confirm",sessions.length ? "세션을 끝내고 " + actions[purpose] : actions[purpose],() => run({container:shown.container.id,accepted:sessions.map(s => s.key)}),"env-danger",working);
         button(row,"cancel","취소",cancel,"",working);
     }
 
@@ -197,7 +197,7 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
         const move = (change: () => void) => { change(); state = undefined; review = undefined; failure = ""; void load(); };
         show(places,[projects,project,checkout,profile,list?.profiles],() => {
             if (!projects.length) return;
-            const row = add(places,"div","","row"), chosen = projects.find(p => p.id === project);
+            const row = add(places,"div","","env-row"), chosen = projects.find(p => p.id === project);
             select(row,"project","프로젝트",projects.map(p => [p.id,p.name]),project ?? "",id => move(() => { project = id; checkout = undefined; profile = undefined; }));
             if (chosen && chosen.checkouts.length > 1) select(row,"checkout","폴더",chosen.checkouts.map(c => [c.id,c.path]),checkout ?? chosen.checkouts[0].id,id => move(() => { checkout = id; }));
             if (list) select(row,"profile","프로필",list.profiles.map(p => [p,p]),profile ?? "default",p => move(() => { profile = p; }));
@@ -209,9 +209,9 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
     }
     function drawBody() {
         if (known && !projects.length) add(body,"p","먼저 프로젝트를 추가하세요.");
-        if (failure) add(body,"p",failure,"warning").setAttribute("role","alert");
+        if (failure) add(body,"p",failure,"env-warning").setAttribute("role","alert");
         if (state) drawState(state);
-        const buttons = add(body,"div","","row"), now = state?.container;
+        const buttons = add(body,"div","","env-row"), now = state?.container;
         if (now?.state === "none") button(buttons,"prepare","준비",() => void act("prepare"));
         if (now?.state === "stopped" && !now.outdated) button(buttons,"prepare","시작",() => void act("prepare"));
         if (now?.state === "running" && !now.kept) button(buttons,"prepare","세션이 끝나도 계속 실행",() => void act("prepare"));
@@ -225,20 +225,21 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
     }
     function drawState({container:now,sessions,operation,mise,newSocket}: State) {
         if (operation && (operation.state === "failed" || operation.state === "unconfirmed")) {
-            add(body,"p","지난 " + actions[operation.action] + " 작업: " + (problems[operation.code ?? ""] ?? "끝내지 못했습니다."),"warning");
+            add(body,"p","지난 " + actions[operation.action] + " 작업: " + (problems[operation.code ?? ""] ?? "끝내지 못했습니다."),"env-warning");
             if (operation.message) { const more = add(body,"details"); add(more,"summary","자세히"); add(more,"small",operation.message); }
         }
         if (now.state === "unavailable") add(body,"p",now.reason === "not-docker" ? "웹에서는 Docker 컨테이너만 준비할 수 있습니다. 지금은 다른 컨테이너 프로그램이 선택돼 있습니다." : "Docker가 설치돼 실행 중인지 확인한 뒤 새로 고치세요.");
-        if (now.state === "unverified") add(body,"p","같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다.","warning");
+        if (now.state === "unverified") add(body,"p","같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다.","env-warning");
         const facts = add(body,"ul");
+        if ((projects.find(p => p.id === project)?.checkouts.length ?? 0) > 1) add(facts,"li","컨테이너는 만들 때 정한 폴더 하나만 연결합니다. 프로젝트의 여러 폴더를 한 세션에서 쓰려면 이 컴퓨터에서 직접 실행하거나, 그 폴더들이 바로 들어 있는 상위 폴더를 프로젝트에 연결하세요. 원본 저장소와 작업 사본이 섞인 상위 폴더는 준비할 수 없습니다.");
         if (now.state === "running") {
             add(facts,"li",now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.");
             add(facts,"li","실행 중인 세션 " + sessions.length + "개");
         }
-        if (now.outdated) add(facts,"li",now.state === "running" ? "더 새로운 이미지가 있습니다. 지금 세션은 계속 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다." : "이미지가 오래됐습니다. 시작하려면 교체하세요.","warning");
-        if (now.socket) add(facts,"li","Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다.","warning");
+        if (now.outdated) add(facts,"li",now.state === "running" ? "더 새로운 이미지가 있습니다. 지금 세션은 계속 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다." : "이미지가 오래됐습니다. 시작하려면 교체하세요.","env-warning");
+        if (now.socket) add(facts,"li","Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다.","env-warning");
         else if (now.id) add(facts,"li","Docker 소켓은 연결돼 있지 않습니다.");
-        if (newSocket) add(facts,"li","CCC 서버가 CCC_DOCKER_SOCKET=1로 시작됐습니다. 새 컨테이너에는 Docker 소켓이 연결됩니다.","warning");
+        if (newSocket) add(facts,"li","CCC 서버가 CCC_DOCKER_SOCKET=1로 시작됐습니다. 새 컨테이너에는 Docker 소켓이 연결됩니다.","env-warning");
         add(facts,"li",mise ? "도구 버전 파일 " + mise + "이 있습니다. 준비할 때 이 파일을 신뢰하거나 실행하지 않습니다. 웹의 Claude, Codex, Antigravity 세션도 신뢰하기 전에는 이 파일을 무시합니다. 내용을 확인한 뒤 셸에서 mise trust와 mise install을 실행하세요. 터미널에서 직접 실행한 ccc는 이 파일을 신뢰하고 도구를 설치합니다."
             : "mise.toml이 없습니다. 이미지에 있는 도구를 사용합니다.");
     }
@@ -246,11 +247,11 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
         if (!left.length && !leftFailure) return;
         const box = add(remains,"section");
         add(box,"h2","연결이 끊긴 폴더의 컨테이너");
-        if (leftFailure) add(box,"p",leftFailure,"warning").setAttribute("role","alert");
+        if (leftFailure) add(box,"p",leftFailure,"env-warning").setAttribute("role","alert");
         if (left.length) add(box,"p","폴더의 연결을 해제했거나 폴더가 이동 또는 삭제됐지만 컨테이너는 계속 실행 중입니다.");
         for (const item of left) {
             const stopping = item.operation?.state === "running", key = "left-" + item.name;
-            const row = add(box,"div","","row");
+            const row = add(box,"div","","env-row");
             add(row,"span",item.path + (item.profile === "default" ? "" : " · " + item.profile));
             if (stopping) add(row,"small","중지하는 중");
             button(row,key,"중지",() => { leaving = item.name; go("question"); drawLeft(); },"",working || stopping);

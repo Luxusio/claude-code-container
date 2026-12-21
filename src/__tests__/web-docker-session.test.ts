@@ -43,12 +43,12 @@ it("starts an agent in Docker only in a container that already runs", async () =
     expect([started.length,opened.mock.calls.length,assign.mock.calls.length,claim.mock.calls.length]).toEqual([0,0,0,0]);
 });
 
-it("claims the container of an agent, so that its command replaces nothing, without failing over it", async () => {
-    const claim = vi.fn(async () => { throw new Error("another ccc command works on it"); });
+it("leaves the claim of an agent's container to its own ccc command", async () => {
+    const claim = vi.fn(async () => undefined);
     const {start,started} = setup(true,claim);
-    const session = await start();
+    await start();
     expect(started).toHaveLength(1);
-    expect(claim).toHaveBeenCalledExactlyOnceWith(join(home,"app"),"work",4242,session.id);
+    expect(claim).not.toHaveBeenCalled();
 });
 
 it("asks again for the protection of a shell that already runs, and names it", async () => {

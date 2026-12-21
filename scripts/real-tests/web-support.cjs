@@ -72,6 +72,7 @@ async function sandbox(run, extra = {}) {
         async start(page, project, runtime = "shell") {
             await page.locator(".project").filter({hasText:project}).getByLabel(project + "에 새 세션").click();
             await page.locator("dialog select[name=runtime]").selectOption(runtime);
+            await page.locator("dialog select[name=environment]").selectOption("local");
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").waitFor({state:"detached"});
             await page.locator(center + " .stage[data-owner=true]").waitFor();

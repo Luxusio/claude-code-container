@@ -8,6 +8,19 @@ export interface Services {
     git?: GitService;
     inbox?: InboxService;
     automations?: AutomationService;
+    environments?: EnvironmentService;
+}
+
+export interface EnvironmentChoice { environment: string; profile: string }
+/** src/environment */
+export interface EnvironmentService {
+    /** Where new sessions of this project run if nobody chooses otherwise. Never a guess: the user's choice for the project, or for all projects. */
+    standard(project: string): EnvironmentChoice;
+    /** Whether a session can start there now. Takes about a second for Docker, prepares and starts nothing. Without `environment` and `profile` it answers for `standard`.
+     *  `busy`: the user is preparing, stopping or replacing the container. `environment.changed` reports the end.
+     *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
+    ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
+        | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing"})>;
 }
 
 /** src/extension */
