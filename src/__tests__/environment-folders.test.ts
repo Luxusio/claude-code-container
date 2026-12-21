@@ -113,6 +113,25 @@ it("tells other features where new sessions run and whether one could start ther
     for (const environment of ["docker","local"]) expect((await ask("environmentReady",{project,environment})).refused).toBe("folder-missing");
 });
 
+it("never calls a start ready that is always refused", async () => {
+    mkdirSync(join(home,"app"));
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    const {ask,projects,services} = server(), {project:{id:project}} = projects.open(join(home,"app"));
+    const {ready} = services.environments!, refused = async (choice: object) => ready({project,...choice}).then(() => "ready",error => error.code);
+    container({state:"running",id,claims:[]});
+    expect(await refused({environment:"dokcer"})).toBe("invalid");
+    expect(await refused({environment:"local",profile:"work"})).toBe("unsupported");
+    // Only an extension that is switched on can start something in its environment.
+    expect(await refused({environment:"kit/box"})).toBe("invalid");
+    services.extensions = {get:(kind: string, name: string) => kind === "environments" && name === "kit/box" ? {} : undefined} as never;
+    expect(await refused({environment:"kit/box"})).toBe("ready");
+    await ask("environmentChoose",{project,choice:{environment:"local",profile:"default"}});
+    expect(await refused({profile:"work"})).toBe("unsupported");
+    expect((await ask("environmentReady",{project,profile:"work"})).refused).toBe("unsupported");
+    projects.archive(project,true);
+    for (const environment of ["docker","local"]) expect(await refused({environment})).toBe("archived");
+});
+
 it("refuses a Docker agent in a subfolder or with several folders and says what to do", async () => {
     for (const path of ["app/part","other"]) mkdirSync(join(home,path),{recursive:true});
     const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id, other = projects.connect(project,join(home,"other")).checkouts[1].id;

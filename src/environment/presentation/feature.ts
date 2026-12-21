@@ -24,9 +24,10 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         projects:() => projects.list(true).map(p => p.id),
         roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
         profiles:listProfiles,
+        extended:id => context.services.extensions?.get("environments",id) !== undefined,
         place(id,checkoutId,name,fresh) {
             const {project,checkout} = projects.resolve(id,checkoutId);
-            if (fresh && project.archived) throw new ProjectError("archived","Restore the project before preparing its container.");
+            if (fresh && project.archived) throw new ProjectError("archived","Restore the project before working in it.");
             return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,container:getContainerName(checkout.path,normalizeProfile(name))};
         },
         observe:at => processes.observe(at.root,at.profile,at.left),

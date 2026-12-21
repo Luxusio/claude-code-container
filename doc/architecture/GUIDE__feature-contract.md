@@ -47,6 +47,8 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 | `unverified` | A container with this name could not be verified. CCC leaves it alone. |
 | `profile-missing` | The saved profile no longer exists. |
 
+- A choice that no start accepts is refused instead: `invalid` for an unknown environment, `unsupported` for Local with a CCC profile, `archived`, `folder-missing` and `folder-replaced`. Waiting does not help there. This also applies if you give only a profile and the saved default is Local.
+
 - Wait for the event `environment.changed` instead of asking again and again. For Docker the question takes about a second. It starts nothing. The start itself checks again and can still answer `environment-not-ready`.
 - Never prepare a container for the user. Preparing can fetch an image and keeps running afterwards.
 - A Docker session uses exactly one connected folder. See `doc/environment/GUIDE__execution-environments.md`.

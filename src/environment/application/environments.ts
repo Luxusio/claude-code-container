@@ -17,6 +17,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
         if (!ports.profiles().includes(value)) throw ports.refuse("invalid","Select an existing profile.");
         return value;
     };
+    const local = "Local uses the login of this computer. Select Docker for a CCC profile.";
     const place = (target: Target, fresh?: boolean) => ports.place(target.project,target.checkout,profile(target.profile),fresh);
     /** Several panels asking at once start one reader. */
     function observe(at: Place) {
@@ -95,10 +96,13 @@ export function createEnvironments(ports: EnvironmentPorts) {
         async ready({project,checkout,...wanted}: Target & {environment?: string}) {
             const usual = standard(project), {environment = usual.environment} = wanted;
             const choice = {environment,profile:wanted.profile ?? (environment === usual.environment ? usual.profile : "default")};
+            // The same refusals as for saving and starting. An answer that every start contradicts would be worthless.
+            if (!list().some(e => e.id === environment) && !ports.extended(environment)) throw ports.refuse("invalid","Select a listed environment.");
+            if (environment === "local" && choice.profile !== "default") throw ports.refuse("unsupported",local);
             const not = (reason: "busy" | "profile-missing" | Exclude<Observation["state"],"running">) => ({...choice,ready:false as const,reason});
             // It may have been deleted after it was saved as the default.
             if (!ports.profiles().includes(choice.profile)) return not("profile-missing");
-            const at = ports.place(project,checkout,choice.profile);
+            const at = ports.place(project,checkout,choice.profile,true);
             if (environment !== "docker") return {...choice,ready:true as const};
             if (active(latest(at.container))) return not("busy");
             const {state} = await observe(at);
@@ -115,7 +119,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
                 if (!list().some(e => e.id === choice.environment)) throw ports.refuse("invalid","Select a listed environment.");
                 profile(choice.profile);
                 // A host CLI uses the host login. Saving a profile here would promise a separation that does not exist.
-                if (choice.environment === "local" && choice.profile !== "default") throw ports.refuse("unsupported","Local uses the login of this computer. Select Docker for a CCC profile.");
+                if (choice.environment === "local" && choice.profile !== "default") throw ports.refuse("unsupported",local);
             }
             ports.settings.update(settings => {
                 if (project === undefined) { if (!choice) throw ports.refuse("invalid","Select an environment."); settings.standard = choice; }
