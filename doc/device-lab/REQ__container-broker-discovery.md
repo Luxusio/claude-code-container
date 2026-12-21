@@ -201,3 +201,31 @@ Source and built cleanup qualification executes the matching lifecycle binding;
 Source API-worker cleanup alone does not qualify a built parent lifecycle.
 
 Healthy reuse qualification grants no automatic replacement authority over a matching MCP-managed child. Incompatible protocol or required-bind mismatch preserves the prior refusal to signal or replace that child. Its parent and any concurrently published successor runtime evidence remain intact; existing ccc-host recovery stays supported.
+
+## Removing device state mounts
+
+Project containers currently need more than the broker's runtime file.
+The direct providers in `packages/device-lab/providers` read the host's physical
+lease inventory. In `state/physical-lease-store.mjs`, a missing
+`~/.ccc/devices/physical-leases` directory is interpreted as an empty inventory.
+Creating that directory on a writable container filesystem would create a
+second, independent lock namespace. The writable owner subtree also persists
+direct provider data, including Linux VM state and recordings.
+
+A network-disabled Docker check with `ccc:latest` reproduced this using the
+repository's lease store and a temporary HOME. No hardware was attached.
+
+1. With profile A, call `claimPhysicalLease("android-device", "USB-FAKE", "test-a", {ttlMs:60000})`.
+2. In a fresh container with profile B, bind that temporary HOME's
+   `.ccc/devices` read-only and call `readPhysicalLeases("android-device")`.
+   One lease is visible. A second claim for that ID fails on the read-only mount.
+3. Replace the parent bind with only a read-only `broker` and writable
+   `owners/test` bind. The same read returns zero leases. The regular container
+   user could not create the directory in this image. With a writable state root
+   the second claim succeeded while the host still held the first lease.
+
+Before removing those mounts, route physical lease reads and mutations to the
+same host authority, including opt-out and disconnected paths. Verify that
+competing claims are refused even with a writable HOME. Also verify owner-scoped
+artifact transfer, local provider state continuity, independent broker generation
+evidence, and owner credential delivery before removing their respective mounts.
