@@ -452,6 +452,54 @@ try {
     await until(() => !jobs().length,"keeper end after an outside stop");
     assert.equal((await server.post("environmentState",target)).container.state,"stopped");
     pass("an outside stop also ends the keeper");
+
+    // A terminal starts the container, not the page. It ends first, then an agent, last a shell of the page.
+    rmSync(join(root,"mise.toml"));
+    const isRunning = () => docker("inspect",container,"--format","{{.State.Running}}") === "true";
+    const first2 = session(["sh","-c","while [ ! -e /tmp/first-end ]; do sleep 0.2; done"]), firstEnd = ended(first2);
+    state = await until(async () => { const s = await server.post("environmentState",target); return s.sessions.length === 1 && s.container.state === "running" && s; },"terminal session",90000);
+    container = state.container.id;
+    assert.equal(state.container.kept,false);
+    await until(() => spawnSync(realDocker,["top",container],{encoding:"utf8"}).stdout?.includes("first-end"),"command of the terminal",60000);
+    assert.equal((await server.post("environmentReady",target)).ready,true);
+    const last = await server.post("sessionStart",{project,environment:"docker",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+    const helper = session(["sh","-c","while [ ! -e /tmp/agent-end ]; do sleep 0.2; done"],container), helperEnd = ended(helper);
+    await until(() => spawnSync(realDocker,["top",container],{encoding:"utf8"}).stdout?.includes("agent-end"),"command of the agent",60000);
+    await until(() => jobs().some(l => l.includes(" shell ")),"process that ends with the shell");
+    await delay(3000);
+    state = await server.post("environmentState",target);
+    assert.deepEqual(state.sessions.map(s => [s.from,s.tool]).sort(),[["page","shell"],["terminal","command"],["terminal","command"]]);
+    console.log("INFO processes for one shell (pid, KiB): " + jobs().filter(l => l.includes(" shell ") || l.includes("guardian")).map(l => l.trim().split(/\s+/).slice(0,2).join(", ") + (l.includes("guardian") ? " guardian" : "")).join("; "));
+    for (const [file,end] of [["first-end",firstEnd],["agent-end",helperEnd]]) {
+        inside("touch","/tmp/" + file);
+        const {code,text} = await end;
+        assert.deepEqual([code,/cleanup/i.test(text)],[0,false],text);
+        assert.equal(isRunning(),true,file);
+    }
+    server.child.kill("SIGKILL");
+    await until(() => server.child.signalCode,"server end");
+    await serve();
+    since = Date.now();
+    await server.post("sessionStop",{project,id:last.id,client});
+    await until(() => !isRunning(),"end of the container after its last shell",60000);
+    await until(() => !jobs().length,"no process left");
+    assert.deepEqual(readdirSync(claims).filter(n => n.endsWith(".lock")),[]);
+    pass("a container that a terminal started ends " + seconds(since) + " after the last session, a page shell; nobody saw an error, also after a killed server");
+    // The process behind a page shell is none of the user's sessions, so it may not block an explicit stop.
+    const again = ended(session(["sleep","300"]));
+    await until(async () => { const s = await server.post("environmentState",target); return s.sessions.length === 1 && s.container.state === "running"; },"terminal session",90000);
+    await server.post("sessionStart",{project,environment:"docker",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
+    await until(() => jobs().some(l => l.includes(" shell ")),"process that ends with the shell");
+    await delay(3000);
+    review = await server.post("environmentReview",{...target,purpose:"stop"});
+    assert.equal(review.sessions.length,2);
+    requestId = randomUUID();
+    await server.post("environmentStop",{...target,container,accepted:review.sessions.map(s => s.key),requestId});
+    await finish(requestId);
+    assert.equal(isRunning(),false);
+    await again;
+    await until(() => !jobs().length,"no process left after an explicit stop");
+    pass("an explicit stop ends such a container with its terminal and its page shell");
     for (const verb of ["pull","build","tag"]) assert.equal(calls(verb),0,verb);
 } catch (error) {
     console.error(server?.text());

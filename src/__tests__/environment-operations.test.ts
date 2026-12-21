@@ -58,7 +58,7 @@ it("combines claims with page sessions and says what stays of each", () => {
         [{id:"s1",title:"Shell",runtime:"shell"},{id:"s2",title:"Codex",runtime:"codex",pid:7},{id:"s3",title:"Shell",runtime:"shell",pid:9}]);
     expect(rows.map(r => [r.key,r.session,r.from,r.conversation])).toEqual([["s1","s1","page","lost"],["s2","s2","page","kept"],["s3","s3","page","lost"],
         ["3",undefined,"terminal","lost"],["4",undefined,"terminal","unknown"]]);
-    // An agent of the page is one session although the server and its own process both claim the container.
+    // A session of the page stays one row, even with a claim that an earlier server added to that of its process.
     expect(rows.map(r => r.claims)).toEqual([["1"],["2","2s"],[],["3"],["4"]]);
     expect(unseen(rows,["s1","s2","3","4"]).map(r => r.key)).toEqual(["s3"]);
     expect(unseen(rows.slice(0,1),["s1","gone"])).toEqual([]);

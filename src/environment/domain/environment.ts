@@ -59,7 +59,7 @@ const conversations = ["claude","codex","agy","antigravity","opencode"];
 /** Conversations of coding CLIs are files of the profile. Everything else ends with its process. */
 const conversation = (tool?: string) => tool === undefined ? "unknown" : conversations.includes(tool) ? "kept" : "lost";
 
-/** One row per session. An agent of the page has two claims: one of the server and one of its own `ccc` process. */
+/** One row per session. The claim of a page shell names the session, that of an agent only its `ccc` process. */
 export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
     const own = sessions.map(s => ({s,held:claims.filter(c => c.session === s.id || (s.pid !== undefined && c.pid === s.pid))}));
     const page = new Set(own.flatMap(({held}) => held));

@@ -13,7 +13,7 @@ import type { OwnerClient, OwnerReplies } from "../../terminal/adapters/owner-cl
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
-import { claimContainer, executable, preparedContainer } from "../adapters/environments.js";
+import { executable, preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import { settleStart } from "../adapters/jobs.js";
 import type { AccountAssignment, AccountService } from "../presentation/services.js";
@@ -52,7 +52,7 @@ export interface SessionPorts {
     /** The same, after trying to set it up. Throws the reason if that is impossible. */
     host(project: string): Promise<HostedProject>;
     container?: (root: string, cwd: string, profile?: string) => PreparedDocker;
-    claim?: typeof claimContainer;
+    claim?: typeof protectShell;
     /** Command of a runtime or environment that an extension adds, and the name of that runtime. `failed` is called if no session came out of it. */
     extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}): Promise<{command: Command; title?: string; failed(): void}>;
     /** Read when a session starts, because features are created later. */
@@ -132,15 +132,12 @@ export function createSessions(ports: SessionPorts) {
                 agent:links.get(a.id)})),
         ]};
     }
-    /** Keeps other ccc commands from stopping the container under a web shell. The command of an agent claims it by
-     *  itself, but would replace a container that nobody else uses and stop it at the end. A second claim prevents both. */
+    /** Keeps other ccc commands from stopping the container under a web shell. An agent is a ccc command: it claims the
+     *  container itself and replaces none. A second claim would look like another session to it when it ends. */
     async function protect(session: OwnerReplies["start"]) {
-        if (session.refs.environment !== "docker" || session.state !== "running") return;
+        if (session.refs.environment !== "docker" || session.refs.runtime !== "shell" || session.state !== "running") return;
         const {profile} = session.refs;
-        const claim = (ports.claim ?? claimContainer)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id);
-        // Fails only while another ccc command works on the container, whose own claim has the same effect.
-        if (session.refs.runtime !== "shell") return void claim.catch(() => undefined);
-        try { await claim; }
+        try { await (ports.claim ?? protectShell)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id); }
         catch { throw new ServerError("not-protected","The session runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
     }
     async function open(request: StartSession) {
