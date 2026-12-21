@@ -32,7 +32,9 @@ symlinkSync(process.execPath,join(bin,"node"));
 const npm = realpathSync(execFileSync("which",["npm"],{encoding:"utf8"}).trim());
 const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",
     // Without it the usage display reads the login of this Mac from the keychain, whatever HOME says.
-    CCC_PROFILE:"default"};
+    CCC_PROFILE:"default",
+    // No container of this computer is ever asked.
+    DOCKER_HOST:"unix:///nonexistent"};
 
 /** Every package version of node_modules, except this repository's own workspaces. */
 function installedPackages() {
@@ -113,6 +115,7 @@ try {
     /** Another terminal protocol, and a project list that earlier versions cannot read. */
     const later = edit => {
         edit("dist/terminal/adapters/state.js","export const protocol = 1;","export const protocol = 2;");
+        for (const helper of ["extension","environment","session"]) edit("dist/system/domain/helpers.js",helper + ": 1",helper + ": 2");
         edit("dist/project/adapters/store.js","value = JSON.parse(source);","value = JSON.parse(source); if (value.version === 2) value.version = 1;");
         edit("dist/project/adapters/store.js","writeJsonFileAtomically(file, value)","writeJsonFileAtomically(file, { ...value, version: 2 })");
     };
@@ -195,6 +198,45 @@ try {
     }
     const announced = async version => until(async () => (await need("systemState")).update?.version === version,"update to " + version);
 
+    // An extension that tells its process, and an automation with a step in code.
+    const extension = at("extension");
+    mkdirSync(extension);
+    writeFileSync(join(extension,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.who",name:"Who",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["queries"],permissions:[]}));
+    writeFileSync(join(extension,"main.mjs"),'export function activate(context) { context.register("queries",{id:"who",run:async () => ({pid:process.pid})}); }');
+    const offered = (await need("extensionConnect",{path:extension})).extensions.find(e => e.id === "test.who");
+    if (offered.waiting) await need("extensionApprove",{extension:"test.who",revision:offered.waiting.revision,permissions:[]});
+    let automation = await need("automationCreate",{requestId:randomUUID(),name:"code",project:folder,
+        draft:{trigger:{type:"manual",settings:{}},limit:1,steps:[{id:"code",type:"code",input:{},code:"export default async () => ({answer:6 * 7})",grants:[]}]}});
+    const rule = automation.id;
+    if (automation.unread.length) automation = await need("automationReview",{rule,hashes:automation.unread.map(u => u.hash)});
+    await need("automationActivate",{rule,revision:automation.revision});
+    const who = () => ask("extensionQuery",{extension:"test.who",query:"who"});
+    const known = async () => (await need("extensionList")).extensions.find(e => e.id === "test.who").problem;
+    /** Ends the extension process and uses every program that the server starts from the installed files. */
+    async function helpers(fits) {
+        const before = (await who()).value.value.pid;
+        process.kill(before,"SIGKILL");
+        await until(() => !alive(before),"end of the extension");
+        await until(async () => (await known())?.code === (fits ? "crashed" : "restart-needed"),"reason");
+        const {status,value} = await who();
+        assert.deepEqual([status,value.code],fits ? [200,undefined] : [409,"restart-needed"]);
+        if (fits) assert(value.value.pid !== before && alive(value.value.pid));
+        const container = await ask("environmentState",{project:folder});
+        assert.deepEqual([container.status,container.value.code ?? container.value.container.state],fits ? [200,"unavailable"] : [409,"restart-needed"]);
+        if (!fits) {
+            const count = async () => (await need("sessionList",{project:folder})).sessions.length, sessions = await count();
+            for (const [action,params] of [["environmentPrepare",{}],["sessionStart",{environment:"docker",runtime:"claude",client,cols:80,rows:24}]]) {
+                const refused = await ask(action,{project:folder,...params,requestId:randomUUID()});
+                assert.deepEqual([refused.status,refused.value.code],[409,"restart-needed"],action);
+                assert.match(refused.value.message,/서버를 다시 시작/);
+            }
+            assert.equal(await count(),sessions,"no session is left behind");
+        }
+        const {run: code} = await need("automationStart",{rule,requestId:randomUUID()});
+        const done = await until(async () => { const r = await need("automationRun",{run:code}); return ["done","failed"].includes(r.status) && r; },"code step");
+        assert.deepEqual([done.status,done.steps[0].activity.output],["done",{answer:42}]);
+    }
+
     await install(versions["9.0.2"]);
     await announced("9.0.2");
     assert.equal((await need("systemState")).release,"9.0.1");
@@ -203,7 +245,7 @@ try {
         const settings = async tab => {
             await tab.locator("#settings").click();
             await tab.locator("[data-section=system]").click();
-            await tab.locator(".system").getByText("CCC 9.0.2 설치됨").waitFor({timeout:8000});
+            await tab.locator(".sys-panel").getByText("CCC 9.0.2 설치됨").waitFor({timeout:8000});
         };
         await settings(page);
         const tab = await browser.newPage();
@@ -213,6 +255,8 @@ try {
     }
     step("before the restart an open tab and a new tab still show the page of the running server");
     await read(one,3);
+    await helpers(true);
+    step("programs of a compatible update start before the restart: extension, container check, code step");
     const address = server().url, took = await restart("9.0.2");
     assert.equal(server().identity.pid === first.pid,false);
     assert(first.exitCode === null,"the process in the user's terminal stays");
@@ -240,6 +284,8 @@ try {
     await read(one,3);
     assert.deepEqual([server().id,owner()],[id,holder]);
     step("an update that cannot reach the shell waits and names it");
+    await helpers(false);
+    step("programs of an incompatible update ask for the restart, code steps go on");
     await need("sessionStop",{project:folder,id:one.id,client});
     await until(() => !alive(one.pid),"shell end");
     await restart("9.0.3");
@@ -248,7 +294,8 @@ try {
     await read(one,3);
     state = await need("systemState");
     assert.deepEqual([state.owner.release,state.owner.protocol],["9.0.3",2]);
-    step("after the shell ended the update and a new owner took over");
+    await helpers(true);
+    step("after the shell ended the update and a new owner took over, and the extension works again");
 
     await install(versions["9.0.4"]);
     await announced("9.0.4");

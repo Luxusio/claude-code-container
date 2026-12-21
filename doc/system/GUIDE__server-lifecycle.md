@@ -17,7 +17,19 @@ Three processes have separate lives.
 3. An idle owner of another version is asked to `retire`. The owner decides, so a shell that starts at the same moment wins. While it still keeps the output of ended sessions it stays, unless the new version speaks another protocol. The page and the Inbox say beforehand that this output may be lost.
 4. The server ends and exits with code 75. Its parent starts the installed `server-process.js serve <pid>`. The first server becomes this parent on its first restart, so the terminal or launchd keeps one process to stop. The server looks at that moment whether its parent still lives. If not, it takes that role itself. A stop that arrives after the restart was accepted wins: nothing is started.
 
-The server reads all page files into memory when it starts, so until the restart every tab gets the complete page of the running version. Processes that it starts later come from the replaced files. A terminal owner with another protocol is therefore refused with `restart-needed`.
+The server reads all page files into memory when it starts, so until the restart every tab gets the complete page of the running version. Programs that it starts later come from the replaced files:
+
+| Program | Agreed in | If it does not fit |
+| --- | --- | --- |
+| Terminal owner | `protocol` in `src/terminal/adapters/state.ts`, asked with `hello` | A new session is refused. Running ones continue. |
+| Extension process | `extension` in `src/system/domain/helpers.ts` | A running one continues. One that ended is not started again. |
+| Container check and preparation | `environment`, same file | Nothing is started or recorded. |
+| `ccc` command of an agent in Docker | `session`, same file | Refused before a session exists. |
+| Code step of an automation | Nothing: its program is in the memory of the server | It goes on. |
+
+Every refusal has the code `restart-needed` and asks for the restart. `requireHelper` reads the installed copy of `helpers.js` and compares only the number of that program, so a compatible update disturbs nothing. The same answer is given while the files are missing, and if an update of Node.js removed the program that runs the server.
+
+If the process of a new owner ends without leaving an owner, the server starts it again, at most three times in all. It waits up to 45 seconds for one that still lives, because macOS examines a newly installed library when it is loaded first. The owner counts idle time from the moment it can be reached.
 
 The page keeps its address through `src/web`. If the port was taken meanwhile, the page explains how to get the new link.
 
@@ -25,7 +37,7 @@ An update is noticed by the identity of `package.json` and `dist/index.js`, not 
 
 Other saved data than the two files above may also come from a newer version. Then only the feature that owns it refuses to work, and the server still starts.
 
-**Kept between versions:** the path `dist/system/composition/server-process.js`, its modes `check` and `serve`, the answer of `check`, exit code 75, and the owner requests `hello`, `list` and `retire`. Raise `protocol` in `src/terminal/adapters/state.ts` when a server of the new version cannot use an owner of the old one.
+**Kept between versions:** the path `dist/system/composition/server-process.js`, its modes `check` and `serve`, the answer of `check`, exit code 75, and the owner requests `hello`, `list` and `retire`. Also the path of `dist/system/domain/helpers.js` and its export `helperProtocols`. Raise `protocol` in `src/terminal/adapters/state.ts` when a server of the new version cannot use an owner of the old one, and a number in `helpers.ts` when a server of the old version cannot use that program of the new one.
 
 ## Start at login
 
@@ -49,8 +61,8 @@ The login item serves the projects that are already connected and adds no folder
 
 | Command | Real | Stand-in |
 | --- | --- | --- |
-| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged installations, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
-| `node scripts/real-tests/system-panel.mjs` | page, Chromium, server, owner, shell, keyboard focus | the update is an edited copy of `dist`; the answer of the login switch |
+| `node scripts/real-tests/system-install.mjs` | npm, installed command, page, owner, shell, updates with other page files, damaged installations, extension and container programs of other versions, newer saved data, steps back, a killed first process | npm registry; versions are edited copies of one build |
+| `node scripts/real-tests/system-panel.mjs` | page, Chromium, server, owner, shell, keyboard focus, looks after every other panel was open | the update is an edited copy of `dist`; the answer of the login switch |
 | `npx vitest run src/__tests__/system-*.test.ts` | owner, shell, supervised processes, `plutil` | launchctl, the answer of the installed version |
 
 Start by the real launchd at login has not been tested.
