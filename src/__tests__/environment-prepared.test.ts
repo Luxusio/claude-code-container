@@ -97,7 +97,8 @@ it("starts a Docker agent only if its container already runs, and hands its ID o
     const request = {project,environment:"docker" as const,runtime:"claude" as const,client:randomUUID(),cols:80,rows:24};
     await expect(make(container).start({...request,requestId:randomUUID()})).rejects.toMatchObject({code:"environment-not-ready"});
     expect(call.mock.calls.filter(([action]) => action === "start")).toEqual([]);
-    expect(close).toHaveBeenCalledTimes(1);
+    // Nothing was registered that would have to be closed again.
+    expect([open,close].map(f => f.mock.calls.length)).toEqual([0,0]);
     const started = await make(() => ({containerId:id})).start({...request,requestId:randomUUID()}) as unknown as {command: {env: Record<string,string>}};
     expect(started.command.env[preparedContainerVariable]).toBe(id);
     vi.stubEnv("CCC_CLAUDE_ACCOUNTS","work");
