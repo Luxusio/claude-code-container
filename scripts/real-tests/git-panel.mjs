@@ -1,0 +1,218 @@
+// The Git panel in real Chromium against a real server and real Git, in a temporary HOME.
+// Only the page around the panel is a stand-in. Nothing contacts an outside service.
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [picture folder]
+import { strict as assert } from "node:assert";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { build } from "esbuild-wasm";
+
+const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
+const pictures = process.argv[2], home = realpathSync(mkdtempSync("/tmp/ccc-gp-"));
+const env = {HOME:home,PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"};
+writeFileSync(env.GIT_CONFIG_GLOBAL,"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
+const folder = name => { mkdirSync(join(home,name),{recursive:true}); return join(home,name); };
+const gitIn = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1 << 28}).trimEnd();
+async function until(check, what, timeout = 20000) {
+    for (const end = Date.now() + timeout; Date.now() < end; await delay(40)) { const value = await check(); if (value) return value; }
+    throw new Error("Timed out: " + what);
+}
+
+let server;
+async function serve(cwd) {
+    const child = spawn(process.execPath,[join(process.cwd(),"dist/index.js"),"agent","serve"],{cwd,env,stdio:["ignore","pipe","pipe"]});
+    let text = "";
+    child.stdout.on("data",c => { text += c; }); child.stderr.on("data",c => { text += c; });
+    const url = await until(() => { if (child.exitCode) throw new Error(text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },"server");
+    server = {child,url};
+}
+const end = async signal => { const closed = once(server.child,"exit"); server.child.kill(signal); await closed; };
+const forward = body => fetch(server.url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(server.url).origin},body});
+async function api(action, params) {
+    const response = await forward(JSON.stringify({action,...params})), value = await response.json();
+    if (response.status !== 200) throw Object.assign(new Error(action + " " + value.code),value);
+    return value;
+}
+
+const bundle = async minify => (await build({stdin:{contents:`import {mount} from "./web/git/panel"; import {RequestError} from "./web/app/contract"; window.start = (scope) => {
+    const root = document.querySelector("#panel"); let after = 0, alive = true; const listeners = new Set(); window.calls = [];
+    const request = async (action,params,signal) => { window.calls.push(action); const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params}),signal}); const v = await r.json(); if (!r.ok) throw new RequestError(v.code,v.message,v.details); return v; };
+    (async () => { while (alive) try { const r = await (await fetch("/api",{method:"POST",body:JSON.stringify({action:"eventList",after,wait:5000})})).json(); if (r.sequence === undefined) throw 0; after = r.sequence; if (r.events.length || r.gap) for (const l of listeners) { const e = r.events.filter(e => l.types.includes(e.type)); if (e.length || r.gap) l.handle(e,r.gap); } } catch { await new Promise(r => setTimeout(r,200)); } })();
+    const app = {request,onEvents(types,handle) { const l = {types,handle}; listeners.add(l); return () => listeners.delete(l); },open() {},select(s) { window.selected = s; },say() {},confirm:async q => window.confirm(q.text)};
+    window.panel = mount(root,app,scope); window.panel.setVisible(true); };`,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",target:"es2022",write:false,minify})).outputFiles[0].text;
+const script = await bundle(false);
+console.log("  panel, minified",Math.round((await bundle(true)).length / 1024) + " KiB");
+const page0 = `<!doctype html><meta charset=utf-8><style>html,body{margin:0;height:100%;background:#111}#panel{height:100vh;width:100%}</style><div id=panel></div><script type=module src=/s.js></script>`;
+const front = createServer(async (req,res) => {
+    if (req.url === "/api") {
+        let body = ""; for await (const c of req) body += c;
+        try { const r = await forward(body); res.writeHead(r.status,{"Content-Type":"application/json"}).end(await r.text()); } catch { res.destroy(); }
+    } else if (req.url === "/s.js") res.writeHead(200,{"Content-Type":"text/javascript"}).end(script); else res.writeHead(200,{"Content-Type":"text/html"}).end(page0);
+}).listen(0,"127.0.0.1");
+await once(front,"listening");
+
+let browser, page;
+const errors = [];
+const shot = async name => { if (pictures) await page.screenshot({path:join(pictures,name + ".png")}); };
+const text = name => page.getByRole("button",{name,exact:true});
+const sheet = () => page.locator(".g-sheet");
+const row = name => page.locator(".g-work .g-row",{hasText:name});
+async function open(scope, width = 1400, height = 860) {
+    await page.setViewportSize({width,height});
+    await page.goto(`http://127.0.0.1:${front.address().port}/`);
+    await page.waitForFunction(() => window.start);
+    await page.evaluate(s => window.start(s),scope);
+}
+
+const steps = {
+    async "daily work: lines, a commit held back, conflict over a server change, rebase, worktree"() {
+        const root = folder("app"), git = gitIn(root), put = (n,v) => writeFileSync(join(root,n),v);
+        git("init","-q"); put("login.ts",Array.from({length:30},(_,i) => "줄 " + i).join("\n") + "\n"); git("add","."); git("commit","-qm","처음 버전");
+        git("switch","-qc","feature/login"); put("login.ts",readFileSync(join(root,"login.ts"),"utf8").replace("줄 5","로그인 5")); git("commit","-qam","로그인 추가"); git("switch","-q","main");
+        await serve(root);
+        const project = (await api("projectList",{})).projects[0].id;
+        await open({project,session:randomUUID()});
+        await page.locator(".g-graph .subject",{hasText:"처음 버전"}).waitFor();
+        put("login.ts",readFileSync(join(root,"login.ts"),"utf8").replace("줄 5","메인 5").replace("줄 25\n","줄 25\n추가 A\n추가 B\n"));
+        // The panel notices the change by itself.
+        await row("login.ts").first().click();
+        await page.locator(".g-code .plus",{hasText:"추가 A"}).locator(".gutter").click();
+        await shot("wide-diff");
+        await text("선택한 1줄 올리기").click();
+        await until(() => git("diff","--cached").includes("+추가 A"),"staged line");
+        assert(!git("diff","--cached").includes("추가 B") && !git("diff","--cached").includes("메인 5"));
+        await page.locator(".g-commit textarea").fill("한 줄만 커밋");
+        await text("커밋…").click();
+        await sheet().getByText("커밋할 파일 1").waitFor();
+        put("AI.txt","AI\n"); git("add","AI.txt"); // another program, after the user looked
+        await sheet().getByRole("button",{name:"커밋",exact:true}).click();
+        await sheet().getByText("새로 포함됨 A AI.txt").waitFor();
+        await shot("commit-changed");
+        assert.equal(git("rev-list","--count","HEAD"),"1");
+        git("rm","-q","--cached","AI.txt");
+        await sheet().getByRole("button",{name:"커밋",exact:true}).click();
+        await sheet().getByText("빠짐 A AI.txt").waitFor();
+        await sheet().getByRole("button",{name:"커밋",exact:true}).click();
+        await sheet().waitFor({state:"detached"});
+        assert.equal(git("show","--format=%s","--name-only"),"한 줄만 커밋\n\nlogin.ts");
+        await page.locator(".g-graph .subject",{hasText:"한 줄만 커밋"}).waitFor();
+        assert.equal(await page.locator(".g-commit textarea").inputValue(),"");
+        assert(git("diff").includes("추가 B"),"the rest stays in the working file");
+        console.log("  staged one line, held back a commit twice, committed one file");
+
+        rmSync(join(root,"AI.txt")); git("commit","-qam","나머지");
+        const branch = page.locator(".g-refs .g-row",{hasText:"feature/login"}); await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click();
+        await page.getByRole("menuitem",{name:"main에 병합"}).click();
+        await sheet().getByText("충돌이 예상되는 파일: login.ts").waitFor(); await shot("merge-preview");
+        await sheet().getByRole("button",{name:"병합",exact:true}).click();
+        await page.getByText("병합 진행 중").waitFor();
+        await end("SIGKILL"); await serve(root); await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project});
+        await page.getByText("병합 진행 중").waitFor();
+        await row("login.ts").click();
+        await page.locator(".g-conflict").getByRole("button",{name:"아래쪽 사용"}).click(); await shot("conflict");
+        await text("이 내용으로 해결").click();
+        await until(() => git("ls-files","-u") === "","resolved");
+        await page.locator(".g-op").getByRole("button",{name:"계속"}).click(); await sheet().getByRole("button",{name:"계속"}).click();
+        await until(() => git("log","-1","--format=%P").includes(" "),"merge commit");
+        assert(readFileSync(join(root,"login.ts"),"utf8").includes("로그인 5"));
+        console.log("  merge conflict, server killed, resolved and continued on a new server");
+
+        git("switch","-qc","topic","HEAD^1"); put("login.ts",readFileSync(join(root,"login.ts"),"utf8").replace("메인 5","토픽 5")); git("commit","-qam","토픽"); const tip = git("rev-parse","HEAD");
+        for (const way of ["중단","계속"]) {
+            const main = page.locator(".g-refs .g-row",{hasText:/^main/}); await main.hover(); await main.getByRole("button",{name:"메뉴"}).click();
+            await page.getByRole("menuitem",{name:/이 위로 rebase/}).click(); await sheet().getByText("다시 적용할 커밋 1").waitFor(); if (way === "중단") await shot("rebase-preview");
+            await sheet().getByRole("button",{name:"Rebase",exact:true}).click(); await page.getByText("Rebase 진행 중").waitFor();
+            await end("SIGTERM"); await serve(root); await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project}); await page.getByText("Rebase 진행 중").waitFor();
+            if (way === "계속") { await row("login.ts").click(); await page.locator(".g-side,.side",{hasText:"내 커밋"}).getByRole("button",{name:"이쪽 전체 사용"}).click(); await until(() => git("ls-files","-u") === "","resolved"); }
+            await page.locator(".g-op").getByRole("button",{name:way}).click(); await sheet().getByRole("button",{name:way}).click(); await sheet().waitFor({state:"detached"});
+            await until(() => !existsSync(join(root,".git/rebase-merge")),"rebase over");
+            assert.equal(git("branch","--show-current"),"topic"); if (way === "중단") assert.equal(git("rev-parse","HEAD"),tip); else assert.equal(git("rev-parse","HEAD^"),git("rev-parse","main"));
+        }
+        console.log("  rebase conflict aborted and, separately, continued, each after a server change");
+
+        // The answer of a commit is lost because the server dies while a hook runs. Git goes on, nobody commits again.
+        put("late.txt","x"); git("add","late.txt"); writeFileSync(join(root,".git/hooks/pre-commit"),"#!/bin/sh\necho start; sleep 2; echo end\n"); chmodSync(join(root,".git/hooks/pre-commit"),0o755);
+        const count = Number(git("rev-list","--count","HEAD")), requestId = randomUUID(), request = {kind:"commit",message:"늦은 커밋"};
+        const {ids} = await api("gitPreview",{project,request}), sent = api("gitRun",{project,request,requestId,seen:ids}).catch(() => "lost");
+        await delay(900); await end("SIGKILL"); assert.equal(await sent,"lost"); await serve(root);
+        assert.equal((await api("gitRun",{project,request,requestId,seen:ids}).catch(e => e)).code,"unconfirmed","still running: nobody can tell");
+        await until(() => Number(git("rev-list","--count","HEAD")) === count + 1,"commit of the surviving Git");
+        assert.equal((await api("gitRun",{project,request,requestId,seen:ids})).head,git("rev-parse","HEAD")); assert.equal(Number(git("rev-list","--count","HEAD")),count + 1);
+        rmSync(join(root,".git/hooks/pre-commit"));
+        console.log("  server killed during a hook: committed once, answer found again");
+
+        await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project});
+        await page.locator(".g-graph .changes").waitFor(); await page.locator(".g-graph .g-row",{hasText:"늦은 커밋"}).click({button:"right"});
+        await page.getByRole("menuitem",{name:"새 작업 사본에서 열기"}).click(); await sheet().locator("input").fill("work/tree"); await sheet().getByText("app--work-tree",{exact:false}).waitFor(); await sheet().getByRole("button",{name:"만들기"}).click();
+        const copy = join(home,"app--work-tree"); await until(() => existsSync(copy),"worktree"); await page.locator(".g-refs .g-row",{hasText:"app--work-tree"}).waitFor();
+        writeFileSync(join(copy,"unsaved"),"keep");
+        const tree = async () => { const r = page.locator(".g-refs .g-row",{hasText:"app--work-tree"}); await r.hover(); await r.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"제거"}).click(); };
+        await tree(); await sheet().getByText("커밋하지 않은 변경 1개").waitFor(); assert(await sheet().getByRole("button",{name:"제거"}).isDisabled()); await shot("worktree-refused"); await sheet().getByRole("button",{name:"닫기"}).click();
+        rmSync(join(copy,"unsaved")); await tree(); await sheet().getByRole("button",{name:"제거"}).click(); await until(() => !existsSync(copy),"removed");
+        console.log("  worktree created and connected, removal refused with a new file, then removed");
+
+        // Keyboard only, in a narrow side panel.
+        put("late.txt","y\n"); await open({project},380,760);
+        await row("late.txt").waitFor(); await page.locator(".g-work .g-list").focus(); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+        await page.locator(".g-code .plus").waitFor(); await shot("narrow-work"); await page.locator(".g-work .g-list").focus(); await page.keyboard.press("Space"); await until(() => git("diff","--cached","--name-only") === "late.txt","staged by key");
+        await page.getByRole("tab",{name:"기록"}).click(); await page.locator(".g-graph").focus(); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await delay(400); await shot("narrow-graph");
+        assert(await page.locator(".g-graph").isVisible(),"arrow keys stay in the graph"); await page.keyboard.press("Enter"); await page.locator(".g-detail").waitFor({state:"visible"});
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),380);
+        await page.evaluate(() => window.panel.setVisible(false)); await delay(300); const calls = await page.evaluate(() => window.calls.length); put("late.txt","z\n"); await delay(4500);
+        assert.equal(await page.evaluate(() => window.calls.length),calls,"a hidden panel asks nothing");
+        await page.evaluate(() => window.panel.dispose()); assert.equal(await page.locator("#panel > *").count(),0);
+        console.log("  keyboard in 380 px, silent while hidden");
+        await end("SIGTERM");
+    },
+    async "50000 commits: pages, stable lanes, scrolling, memory"() {
+        const root = folder("large"), git = gitIn(root), total = 50000;
+        git("init","-q");
+        // Forty long-lived branches that are merged again and again.
+        let input = "", mark = 0; const heads = [], lines = 40; const at = Math.floor(Date.now() / 1000) - total * 60;
+        const commit = (ref,parents,name) => { mark++; input += `commit ${ref}\nmark :${mark}\ncommitter 개발자 <d@example.org> ${at + mark * 60} +0900\ndata ${Buffer.byteLength(name)}\n${name}\n${parents.map((p,i) => (i ? "merge :" : "from :") + p).join("\n")}${parents.length ? "\n" : ""}M 100644 inline f${mark % 100}\ndata 2\n${mark % 10}\n\n`; return mark; };
+        heads[0] = commit("refs/heads/main",[],"시작");
+        while (mark < total) { const l = 1 + mark % lines; if (!heads[l]) heads[l] = commit("refs/heads/b" + l,[heads[0]],"가지 " + l); else if (mark % 11 === 0) { heads[0] = commit("refs/heads/main",[heads[0],heads[l]],"병합 " + mark); heads[l] = undefined; } else heads[l] = commit("refs/heads/b" + l,[heads[l]],"변경 " + mark); }
+        execFileSync("git",["fast-import","--quiet","--force"],{cwd:root,env,input,maxBuffer:1 << 28}); git("reset","-q","--hard","main");
+        await serve(root);
+        const project = (await api("projectList",{})).projects.find(p => p.checkouts[0].path === root).id;
+        const timed = async work => { const t = performance.now(), value = await work(); return [Math.round(performance.now() - t),value]; };
+        const rss = () => Math.round(Number(execFileSync("ps",["-o","rss=","-p",String(server.child.pid)],{encoding:"utf8"})) / 1024);
+        const before = rss(), [first,one] = await timed(() => api("gitGraph",{project,from:0,count:200}));
+        assert.equal(one.total,Number(git("rev-list","--count","--all"))); assert(one.total >= total);
+        const next = [], pages = [one]; for (const from of [200,400,25000,49800]) { const [ms,p] = await timed(() => api("gitGraph",{project,graph:one.graph,from,count:200})); next.push(ms); pages.push(p); }
+        // A line that leaves the last row of a page must arrive in the first row of the next one.
+        for (const [a,b] of [[0,1],[1,2]]) { const x = pages[a].rows.at(-1), y = pages[b].rows[0]; assert.deepEqual([...new Set([...x.through,...x.out])].sort(),[...new Set([...y.through,...y.into])].sort()); }
+        const again = await api("gitGraph",{project,from:300,count:200}); assert.deepEqual(again.rows.slice(100),pages[2].rows.slice(0,100),"same lanes however the page is cut");
+        const [status] = await timed(() => api("gitStatus",{project})), after = rss();
+        await end("SIGKILL"); await serve(root); const [cold,same] = await timed(() => api("gitGraph",{project,graph:one.graph,from:25000,count:200})); assert.equal(same.graph,one.graph); assert.deepEqual(same.rows,pages[3].rows);
+        console.log(`  first page ${first} ms, later pages ${next.join("/")} ms, status ${status} ms, page 125 after a server change ${cold} ms, server ${before} -> ${after} MiB`);
+
+        await open({project}); await page.locator(".g-graph .g-row").nth(10).waitFor(); await page.locator(".g-graph .subject",{hasText:/변경|병합/}).first().waitFor();
+        const cdp = await page.context().newCDPSession(page), heap = async () => { await cdp.send("HeapProfiler.collectGarbage"); return Math.round((await cdp.send("Runtime.getHeapUsage")).usedSize / 104857.6) / 10; };
+        const start = await heap(); await shot("large");
+        const frames = await page.evaluate(async () => { const g = document.querySelector(".g-graph"), gaps = []; let last = performance.now(), most = 0; for (let i = 0; i < 400; i++) { g.scrollTop = g.scrollHeight * i / 400; await new Promise(requestAnimationFrame); const now = performance.now(); gaps.push(now - last); last = now; most = Math.max(most,g.querySelectorAll(".g-row").length); } gaps.sort((a,b) => a - b); return {median:gaps[200],p95:gaps[380],worst:gaps[399],most}; });
+        await until(() => page.locator(".g-graph .loading").count().then(n => n === 0),"rows at the end");
+        const finish = await heap(); assert(frames.most < 80,"only visible rows exist"); assert(finish < start + 25,"pages are dropped again");
+        console.log(`  400 jumps over all commits: median ${frames.median.toFixed(1)} ms, p95 ${frames.p95.toFixed(1)} ms, worst ${frames.worst.toFixed(1)} ms, at most ${frames.most} rows, JS heap ${start} -> ${finish} MiB`);
+        // New commits above keep the selected one selected and in view.
+        await page.locator(".g-search,input[aria-label='커밋 찾기']").fill("변경 25001"); await page.keyboard.press("Enter"); await page.locator(".g-graph .g-row[aria-selected=true]",{hasText:"변경 25001"}).waitFor();
+        git("commit","-q","--allow-empty","-m","방금 생긴 커밋"); await delay(6000); await page.locator(".g-graph .g-row[aria-selected=true]",{hasText:"변경 25001"}).waitFor(); await shot("large-selected");
+        await end("SIGTERM");
+    },
+};
+try {
+    browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
+    page = await browser.newPage(); page.setDefaultTimeout(20000);
+    page.on("pageerror",e => errors.push(e.message)); page.on("dialog",d => d.accept());
+    for (const [name,run] of Object.entries(steps)) { if (process.env.ONLY && !name.includes(process.env.ONLY)) continue; await run(); assert.deepEqual(errors,[]); console.log("PASS " + name); }
+} catch (error) { if (page) await shot("failure").catch(() => {}); console.error("FAIL",error.stack.replace(/\/[a-f0-9]{48}/g,"/[key]"),errors); process.exitCode = 1; }
+finally {
+    await browser?.close(); front.close(); front.closeAllConnections();
+    if (server && server.child.exitCode === null && server.child.signalCode === null) server.child.kill("SIGKILL");
+    rmSync(home,{recursive:true,force:true});
+}
