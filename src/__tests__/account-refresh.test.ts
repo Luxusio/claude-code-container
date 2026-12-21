@@ -180,6 +180,9 @@ it("gives the complete login back, also for a sign-out, but not during its renew
     logins.codex("work","B",Date.now() + 3600_000);
     const before = inProfile("work"), identity = loginIdentity("B","B");
     takeLogin("work",identity);
+    // Ending the login of an MCP server leaves the account alone.
+    await plainLogin("work","codex",["mcp","logout","jira"],logins.host);
+    expect([existsSync(keptDirectory("work")),inProfile("work")?.refresh_token || ""]).toEqual([true,""]);
     expect(await plainLogin("work","codex",["logout"],logins.host)).toBeUndefined();
     expect(inProfile("work")).toEqual(before);
     expect(existsSync(keptDirectory("work"))).toBe(false);

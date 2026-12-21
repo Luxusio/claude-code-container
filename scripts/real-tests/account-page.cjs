@@ -97,6 +97,23 @@ sandbox(async t => {
     await page.keyboard.type("회");
     assert.equal(await field.inputValue(),"회사");
     await page.unroute("**/api");
+    // An answer that arrives inside a Korean syllable waits until it is finished.
+    await field.fill("");
+    const later = Promise.withResolvers();
+    await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountUsage") await later.promise; await route.continue(); });
+    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await field.click();
+    const compose = text => page.cdp.send("Input.imeSetComposition",{text,selectionStart:text.length,selectionEnd:text.length});
+    await compose("ㅎ"); await compose("호");
+    const composed = await field.elementHandle(), came = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountUsage");
+    later.resolve();
+    await came; await t.delay(300);
+    assert(await composed.evaluate(node => node.isConnected),"the field stays during a composition");
+    await compose("회"); await page.cdp.send("Input.insertText",{text:"회"});
+    await t.until(async () => !await composed.evaluate(node => node.isConnected),"the waiting answer is drawn");
+    await page.keyboard.type("사");
+    assert.equal(await field.inputValue(),"회사");
+    await page.unroute("**/api");
     await work.getByRole("button",{name:"계정 연결"}).click();
     await preview.getByText("이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요").waitFor();
     await shot("move");

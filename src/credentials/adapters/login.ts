@@ -172,7 +172,8 @@ export async function plainLogin(profile: string, tool: string | undefined, args
     if (tool === "codex") {
         // Signing out ends the login itself, so the CLI needs the complete one, and an older login of the same account must not stay in use.
         // If the profile has a sign-in to another account, the CLI ends only that.
-        if (args.includes("logout")) giveLogin(profile);
+        // `codex mcp logout <server>` concerns only that server.
+        if (args.includes("logout") && !args.includes("mcp")) giveLogin(profile);
         else if (needsLogin(args) && !mountedCodexFile(profile)) return { tool: "codex" as const, identity: kept.identity, sources: [profile] };
     } else {
         // Codex may be called inside. Renews and updates the copy if necessary. A slow renewal goes on without this start.

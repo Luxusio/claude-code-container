@@ -240,8 +240,14 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         node.append(table,element("p","끝난 Docker 세션의 '대화 이어가기'는 CLI가 알려 준 대화 하나를 그 대화를 시작한 계정으로 엽니다. 이 컴퓨터에서 직접 실행한 세션은 컴퓨터에 지금 로그인된 계정으로 엽니다. 대화를 시작할 때 계정을 확인했고 지금 로그인이 그 계정이 아니면 열지 않지만, API 키를 쓰는 경우처럼 계정을 확인하지 못했으면 그대로 엽니다. Antigravity는 대화를 알려 주지 않아 마지막 대화를 엽니다. CLI 안의 목록에는 이 Profile의 다른 계정 대화도 나오며, 거기서 직접 고르면 CCC는 계정을 확인하거나 막지 않습니다."));
         return node;
     }
+    let composing = false, due = false;
+    // Replacing a field while a Korean syllable is being composed would split it.
+    page.addEventListener("compositionstart",() => { composing = true; });
+    page.addEventListener("compositionend",() => { composing = false; if (due) setTimeout(draw); });
     function draw() {
         if (disposed || !visible) return;
+        due = composing;
+        if (due) return;
         const scroll = page.scrollTop, open = page.querySelector("details")?.open;
         const used = [...page.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]")].find(node => node === document.activeElement);
         const head = row(element("small","Profile과 계정 선택은 Docker 세션에 적용됩니다. 이 컴퓨터에서 직접 실행하는 Agent는 컴퓨터에 로그인된 계정을 씁니다.","acct-grow"),
