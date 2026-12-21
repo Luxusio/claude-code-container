@@ -112,6 +112,13 @@ try {
     await page.waitForFunction(() => !document.querySelector(".dash-edit") && document.querySelector(".dash-grid"));
     assert.deepEqual((await saved()).widgets.at(-1).rect,[0,9,12,4]);
     await page.unroute("**/api");
+    // The event of the save starts a slow reading. What can be edited next is the saved version, not the one before.
+    await by("편집").click(); await name.fill("기본 대시보드 셋");
+    await page.route("**/api",async route => { if (route.request().postData()?.includes('"dashboardList"')) await delay(1500); await route.continue(); });
+    await by("변경 검토").click(); await by("저장").click(); await by("편집").click();
+    assert.equal(await name.inputValue(),"기본 대시보드 셋");
+    await by("편집 끝내기").click(); await page.waitForFunction(() => !document.querySelector(".dash-edit") && document.querySelector(".dash-grid"));
+    await page.unroute("**/api");
     pass("typing, the first click and edits during a save are kept");
 
     // --- the real automation feature behind a button and a list

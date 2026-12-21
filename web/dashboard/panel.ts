@@ -16,7 +16,7 @@ const area_ = {dashboard:"대시보드",layout:"화면 배치"};
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     area(root);
-    let kind: Kind = "dashboard", scope = first, visible = false, again = false, reading = false, saving = false, draft: Draft | undefined, grid: Grid | undefined;
+    let kind: Kind = "dashboard", scope = first, visible = false, again = false, reading: Promise<void> | undefined, saving = false, draft: Draft | undefined, grid: Grid | undefined;
     let listing: Listing | undefined, catalog: Catalog = {widgets:[],automations:[],projects:[]}, current = "", codeTimer = 0;
     /** What the bar shows, so that an unrelated event does not replace a button between press and release. */
     let shownBar = "", typing = false, edits = 0;
@@ -276,9 +276,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         if (focus) rest.querySelector<HTMLElement>('[data-key="' + focus + '"]')?.focus();
     }
-    async function read() {
-        if (reading) { again = true; return; }
-        reading = true;
+    /** One reading at a time. It ends for everybody who asked only when the newest state is there. */
+    function read(): Promise<void> {
+        if (reading) again = true; else reading = readAll();
+        return reading;
+    }
+    async function readAll() {
         try {
             do {
                 again = false;
@@ -295,7 +298,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         } catch (error) {
             if (listing) app.say(message(error),"error");
             else main.replaceChildren(h("p",{class:"dash-empty"},message(error)),button("다시 시도",() => void read()));
-        } finally { reading = false; }
+        } finally { reading = undefined; }
     }
     const keys = (event: KeyboardEvent) => {
         if (!draft || event.isComposing || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" || (event.target as HTMLElement).matches("input,textarea,select")) return;
