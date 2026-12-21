@@ -58,7 +58,7 @@ const css = `
 .g-root :focus-visible,.g-dialog :focus-visible{outline:2px solid #8db7fb;outline-offset:1px}
 .g-quiet{color:var(--muted,#a2a2a7);font-size:12px}
 .g-clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.g-main{flex:1;min-height:0;overflow:auto;padding:12px}
+.g-main{position:relative;flex:1;min-height:0;overflow:auto;padding:12px}
 .g-note{flex:none;padding:7px 12px;background:#e6be6119;color:var(--yellow,#e6be61);font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .g-empty{color:var(--muted,#a2a2a7);padding:14px;margin:0}
 .g-grid{display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));grid-auto-rows:64px;gap:10px;position:relative}
