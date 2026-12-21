@@ -18,7 +18,7 @@ const env = {HOME:home,PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG
 writeFileSync(env.GIT_CONFIG_GLOBAL,"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
 const folder = name => { mkdirSync(join(home,name),{recursive:true}); return join(home,name); };
 const gitIn = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1 << 28}).trimEnd();
-async function until(check, what, timeout = 20000) {
+async function until(check, what, timeout = 70000) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(40)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }
@@ -291,7 +291,7 @@ const steps = {
 };
 try {
     browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
-    page = await browser.newPage(); page.setDefaultTimeout(20000);
+    page = await browser.newPage(); page.setDefaultTimeout(70000);
     page.on("pageerror",e => errors.push(e.message)); page.on("dialog",d => d.accept());
     for (const [name,run] of Object.entries(steps)) { if (process.env.ONLY && !name.includes(process.env.ONLY)) continue; await run(); assert.deepEqual(errors,[]); console.log("PASS " + name); }
 } catch (error) { if (page) await shot("failure").catch(() => {}); console.error("FAIL",error.stack.replace(/\/[a-f0-9]{48}/g,"/[key]"),errors); process.exitCode = 1; }

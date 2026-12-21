@@ -21,6 +21,7 @@ sandbox(async t => {
     const button = name => panel.getByRole("button",{name,exact:true}), row = name => panel.locator(".g-work .g-row",{hasText:name});
     const box = async where => (await where.boundingBox());
     const chrome = () => page.evaluate(() => ["header strong","aside button","footer","small"].map(s => { const e = document.querySelector(s), c = getComputedStyle(e); return [s,c.color,c.font,c.padding,c.display].join(" "); }));
+    page.setDefaultTimeout(70000); // on a busy computer the panel looks for outside changes less often, at most every minute
     await t.start(page,"app"); const before = await chrome();
 
     await l('[data-tool="git"]').click(); await panel.locator(".g-bar .g-branch",{hasText:"main"}).waitFor();
@@ -31,7 +32,7 @@ sandbox(async t => {
     const fits = async what => { const wide = await panel.evaluate(p => { const own = p.getBoundingClientRect(); return [...p.querySelectorAll(".g-bar *,.g-tabs *,.g-head *,.g-commit *,.g-sheet form *,.g-op *,.g-notice *")].filter(e => { const r = e.getBoundingClientRect(); return r.width && !e.closest("pre,ul") && (r.right > own.right + 1 || r.left < own.left - 1); }).map(e => e.className || e.textContent); }); assert.deepEqual(wide,[],what + " fits"); };
     await fits("work"); await shot("side-work");
     // One tab each, with the text in the middle, and no text of a button cut off.
-    const tabs = await panel.locator(".g-tabs button").evaluateAll(all => all.map(b => { const r = document.createRange(); r.selectNodeContents(b); const x = r.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.abs(x.left - y.left - (y.right - x.right)); })); assert(tabs.length === 3 && tabs.every(off => off < 3),"tabs " + tabs);
+    const tabs = await panel.locator(".g-tabs button").evaluateAll(all => all.map(b => { const r = document.createRange(); r.selectNodeContents(b); const x = r.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.abs(x.left - y.left - (y.right - x.right)); })); assert(await panel.locator(".g-group button").evaluateAll(all => all.every(b => b.offsetHeight <= b.closest(".g-row").offsetHeight)),"buttons fit into their rows"); assert(tabs.length === 3 && tabs.every(off => off < 3),"tabs " + tabs);
     await row("login.ts").click(); await panel.locator(".g-code .plus",{hasText:"mine"}).waitFor(); await fits("diff"); await shot("side-diff");
     await panel.getByRole("tab",{name:"기록"}).click(); await panel.locator(".g-graph .subject",{hasText:"처음 버전"}).waitFor();
     const lane = await panel.locator(".g-graph svg").evaluateAll(all => all.map(s => { const r = s.getBoundingClientRect(); return [Math.round(r.width) === Number(s.getAttribute("width")),Math.round(r.height) === Number(s.getAttribute("height"))]; }).flat()); assert(lane.length && lane.every(Boolean),"lines of the graph have their own size, not that of icons");
@@ -49,12 +50,18 @@ sandbox(async t => {
     writeFileSync(hook,"#!/bin/sh\nexit 0\n"); await button("커밋…").click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"});
     console.log("PASS partial commit; a refusal of a hook that stashes keeps the message");
 
+    // A conflict that another program left behind, here and in the wide tab.
+    git("branch","clash","HEAD~2"); const merge = () => { const head = git("rev-parse","HEAD"), copy = join(t.home,"copy"); if (!existsSync(copy)) { git("worktree","add","-q",copy,"clash"); writeFileSync(join(copy,"src/login.ts"),lines.join("\n").replace("value7 = 7","value7 = 'other'") + "\n"); execFileSync("git",["commit","-qam","다른 값"],{cwd:copy,env}); } try { git("merge","clash"); } catch { /* conflict */ } return head; };
+    const conflict = async name => { const head = merge(); await panel.getByText("병합 진행 중").waitFor(); await row("login.ts").first().click(); await panel.locator(".g-conflict textarea").waitFor(); await fits("conflict"); await shot(name);
+        const parts = await panel.locator(".g-sides :is(h4,pre,button),.g-conflict textarea").evaluateAll(all => all.map(e => e.getBoundingClientRect())); for (const [i,a] of parts.entries()) for (const b of parts.slice(i + 1)) assert(a.bottom <= b.top + 1 || b.bottom <= a.top + 1 || a.right <= b.left + 1 || b.right <= a.left + 1,"no part of the conflict covers another");
+         await button("중단").click(); await sheet.getByText("되돌아가는 파일 1").waitFor(); await fits("abort sheet"); await sheet.getByRole("button",{name:"중단"}).click(); await sheet.waitFor({state:"detached"}); assert.equal(git("rev-parse","HEAD"),head); assert(!existsSync(join(root,".git/MERGE_HEAD"))); };
+    await conflict("side-conflict"); console.log("PASS conflict and abort in the side panel");
+
     // As a tab of the middle, over the whole width.
     const tab = await box(l('.dv-default-tab[data-tab="git"]')), middle = await box(l(center)); await drag([tab.x + 12,tab.y + 12],[middle.x + middle.width / 2,middle.y + middle.height / 2]);
-    await t.until(async () => (await box(panel))?.width > 1000,"wide tab"); await panel.locator(".g-graph .subject",{hasText:"값 바꿈"}).waitFor(); await fits("wide"); await shot("wide");
+    await t.until(async () => (await box(panel))?.width > 1000,"wide tab"); await panel.locator(".g-graph .subject",{hasText:"값 바꿈"}).waitFor(); await fits("wide"); await shot("wide"); await conflict("wide-conflict");
     await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"main에 병합"}).click(); await sheet.getByText(/^공통 조상/).waitFor(); await shot("wide-merge"); await sheet.getByRole("button",{name:"병합",exact:true}).click(); await sheet.waitFor({state:"detached"});
-    if (git("ls-files","-u")) { await row("login.ts").click(); await panel.locator(".g-conflict textarea").waitFor(); await fits("conflict"); await shot("wide-conflict"); await button("중단").click(); await sheet.getByRole("button",{name:"중단"}).click(); await sheet.waitFor({state:"detached"}); }
-    else assert.match(git("log","-1","--format=%s"),/^Merge branch 'feature\/login' into main/);
+    assert.match(git("log","-1","--format=%s"),/^Merge branch 'feature\/login' into main/);
     put("src/login.ts",readFileSync(join(root,"src/login.ts"),"utf8").replace("value20 = 20","value20 = 'wide'").replace("const value30 = 30;\n","")); await row("login.ts").first().click(); await panel.locator(".g-code .plus",{hasText:"wide"}).waitFor(); await shot("wide-diff");
     await button("나란히").click(); await panel.locator(".g-code.split .empty").first().waitFor(); assert(await panel.locator(".g-code.split .cell").evaluateAll(all => all.every(c => Math.round(c.getBoundingClientRect().height) === 20)),"every line of the split view has one height"); await shot("wide-split");
     console.log("PASS wide tab");
@@ -62,7 +69,7 @@ sandbox(async t => {
     // A remote that never answers can be stopped after other work replaced its message.
     const sockets = [], silent = createServer(s => { s.on("error",() => {}); sockets.push(s); }).listen(0,"127.0.0.1"); await new Promise(r => silent.once("listening",r));
     try {
-        git("remote","add","origin",`git://127.0.0.1:${silent.address().port}/x`); await t.until(() => button("Fetch").isEnabled(),"remote known"); await button("Fetch").click(); await t.until(() => sockets.length,"fetch");
+        git("remote","add","origin",`git://127.0.0.1:${silent.address().port}/x`); await t.until(() => button("Fetch").isEnabled(),"remote known",70000); await button("Fetch").click(); await t.until(() => sockets.length,"fetch");
         await row("login.ts").first().hover(); await row("login.ts").first().getByRole("button",{name:"스테이징"}).click(); await panel.locator(".g-group",{hasText:"스테이징됨 1"}).waitFor(); await fits("fetch"); await shot("wide-fetch");
         await button("origin 가져오기 취소").click(); await panel.getByText("가져오기를 취소했습니다.").waitFor(); assert(await button("Fetch").isEnabled()); assert.equal(await button("origin 가져오기 취소").count(),0);
     } finally { silent.close(); for (const s of sockets) s.destroy(); }

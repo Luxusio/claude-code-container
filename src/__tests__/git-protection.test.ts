@@ -141,6 +141,8 @@ it("limits what it shows, starts no program for it and follows no link", async (
     expect(existsSync(proof)).toBe(false);
     // An ID only selects a present change. A path is not accepted at all.
     expect(await code(diff("a".repeat(24)))).toBe("changed"); await expect(f.api("gitDiff",{id:"x",path:"../x"})).rejects.toThrow();
+    // A remote that was added elsewhere has no refs yet, and the panel still has to offer it.
+    const {refs} = await f.status(); box.git("remote","add","origin","/nowhere"); expect((await f.status()).refs).not.toBe(refs);
     box.put("note","local"); const [row] = await f.rows("note"); writeFileSync(join(box.home,"private"),"SECRET\n"); rmSync(join(box.root,"note")); symlinkSync(join(box.home,"private"),join(box.root,"note"));
     expect((await diff(row.id)).lines.join("\n")).not.toContain("SECRET");
     mkdirSync(join(box.root,"nested")); expect(await code(import("../git/adapters/repository.js").then(m => m.openRepository(join(box.root,"nested"))))).toBe("not-a-repository");
