@@ -11,6 +11,9 @@ const mapping: Record<string,string> = {
 };
 const environment: Record<string,string> = {
     "runtime-missing":"매핑의 CLI가 이 컴퓨터에 없습니다. 설치하세요.",
+    "engine-missing":"Docker가 설치되어 있지 않습니다. 설치하고 실행하면 시작합니다.",
+    "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. 실행하면 시작합니다.",
+    "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. CCC_RUNTIME=docker로 CCC 서버를 다시 시작하세요.",
     "git-missing":"Git을 실행할 수 없습니다. 설치와 작업 폴더를 확인하세요.",
     "filter-local":"이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 저장소 설정의 프로그램을 실행하지 않습니다. 필터를 내 Git 전역 설정에 등록하세요.",
     "remote-unreachable":"원격 저장소에 연결할 수 없습니다. 네트워크를 확인하세요.",
@@ -19,7 +22,7 @@ const environment: Record<string,string> = {
     "folder-missing":"연결된 폴더를 찾을 수 없습니다. 저장소 화면에서 새 위치를 연결하세요.",
     "links-broken":"연결된 폴더의 Git 연결이 경로와 맞지 않습니다. 저장소 화면에서 확인하세요.",
     "source-missing":"CCC가 관리하는 원본 저장소가 없습니다. 저장소 화면에서 확인하세요.",
-    "history-full":"이 프로젝트의 세션 기록이 가득 찼습니다. 필요 없는 세션을 제거하세요.",
+    "history-full":"이 프로젝트의 세션 기록이 가득 찼습니다. 보관한 세션 중 필요 없는 세션을 제거하면 시작합니다.",
     busy:"다른 작업이 이 저장소를 사용 중입니다.",
     "owner-not-started":"터미널을 여는 프로그램이 시작되지 않았습니다.",
     "owner-incompatible":"열려 있는 터미널이 이 서버와 연결할 수 없는 다른 버전의 CCC에 속합니다. 그 세션을 끝내세요.",

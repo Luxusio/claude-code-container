@@ -1,4 +1,8 @@
-export interface FileTarget { project: string; checkout: string; path: string }
+import type { Scope } from "../app/contract";
+
+export interface FileTarget { project: string; checkout: string; path: string;
+    /** What the page showed when the user chose the file. The file belongs to no other session, however late it arrives. */
+    from: Scope }
 let last: FileTarget | undefined;
 const listeners = new Set<(target: FileTarget) => void>();
 

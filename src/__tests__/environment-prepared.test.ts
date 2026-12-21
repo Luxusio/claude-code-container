@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
 import type { ContainerExecPorts } from "../container/ports/container-exec.js";
-import { captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
-import { containerRunning } from "../environment/adapters/container.js";
+import { _resetRuntimeCacheForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
+import { containerRunning, observeContainer } from "../environment/adapters/container.js";
 import { projectToolsTrusted } from "../environment/adapters/mise.js";
 import { preparedContainerPorts } from "../environment/composition/prepared-container.js";
 import { preparedContainerVariable } from "../environment/domain/environment.js";
 import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { preparedContainer } from "../server/adapters/environments.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { agentCommand, createSessions } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
@@ -28,8 +29,9 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursi
 
 function native(status = {exists:true,running:true,containerId:id,imageId:"i"}) {
     const start = vi.fn((..._args: unknown[]) => "ccc-app"), prepareCommand = vi.fn(), installProjectTools = vi.fn(), ensureProjectTools = vi.fn();
-    const ports = {containerStatus:() => status,prepareContainer:() => ({start,initialize:vi.fn()}),prepareCommand,installProjectTools,ensureProjectTools} as unknown as ContainerExecPorts<object>;
-    return {ports,start,prepareCommand,installProjectTools,ensureProjectTools};
+    const prepareContainer = vi.fn(() => ({start,initialize:vi.fn()}));
+    const ports = {containerStatus:() => status,prepareContainer,prepareCommand,installProjectTools,ensureProjectTools} as unknown as ContainerExecPorts<object>;
+    return {ports,start,prepareContainer,prepareCommand,installProjectTools,ensureProjectTools};
 }
 /** A script stands for docker. It never reaches the real one. */
 function standin() {
@@ -46,6 +48,9 @@ const intent = {runtime:"docker",target:"ccc-app",workdir:"/project/app",environ
 it("lets an agent of the page join only the prepared container, without replacing it or installing its tools", async () => {
     const n = native(), ports = preparedContainerPorts(n.ports,id,() => true);
     expect(ports.containerStatus("ccc-app").containerId).toBe(id);
+    // Its own image is good enough, so no newer one is downloaded for it.
+    ports.prepareContainer({omitProfiles:true});
+    expect(n.prepareContainer).toHaveBeenLastCalledWith({omitProfiles:true,joinedContainerId:id});
     ports.prepareContainer().start("/app",() => undefined,undefined,undefined,undefined,undefined,(recreate: () => void) => { recreate(); return true; });
     const guard = n.start.mock.calls[0][6] as (recreate: () => void) => boolean, recreate = vi.fn();
     expect(guard(recreate)).toBe(false);
@@ -84,6 +89,35 @@ it.skipIf(process.platform === "win32")("tells a missing container and an untrus
     expect(answer("echo '/project/app: trusted'; echo '/project: untrusted'",trusted)).toBe(false);
     expect(answer("echo 'No trusted config files found.' >&2",trusted)).toBe(true);
     expect(answer("exit 1",trusted)).toBe(false);
+});
+
+it("tells why Docker cannot be used, in the start as in the state", () => {
+    const root = join(home,"app"), bin = join(home,"bin");
+    for (const path of [root,bin]) mkdirSync(path);
+    vi.stubEnv("PATH",bin);
+    vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
+    vi.stubEnv("CCC_RUNTIME","");
+    const program = (name: string, answers = "") => writeFileSync(join(bin,name),`#!/bin/sh
+case "$*" in --version) echo 'version 27.0.0'; exit;; *"context inspect"*) echo '{"Name":"default","Endpoints":{"docker":{"Host":"unix:///nonexistent"}}}'; exit;; esac
+${answers}
+echo 'Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?' >&2; exit 1`,{mode:0o755});
+    const codes = () => {
+        _resetRuntimeCacheForTest();
+        try { preparedContainer(root,root); } catch (error) { return [(error as ServerError).code,observeContainer(root,"default").reason]; }
+    };
+    expect(codes()).toEqual(["engine-missing","engine-missing"]);
+    program("docker");
+    expect(codes()).toEqual(["engine-unavailable","engine-unavailable"]);
+    program("podman");
+    expect(codes()).toEqual(["engine-unsupported","engine-unsupported"]);
+    vi.stubEnv("CCC_RUNTIME","docker");
+    expect(codes()).toEqual(["engine-unavailable","engine-unavailable"]);
+    // The choice of the user does not mean that the program is there.
+    rmSync(join(bin,"docker"));
+    expect(codes()).toEqual(["engine-missing","engine-missing"]);
+    program("docker",'case "$*" in *info*) echo {}; exit;; *" ps "*) exit;; *) echo "Error: No such object" >&2; exit 1;; esac');
+    expect(codes()).toEqual(["environment-not-ready",undefined]);
+    _resetRuntimeCacheForTest();
 });
 
 it("starts a Docker agent only if its container already runs, and hands its ID over", async () => {

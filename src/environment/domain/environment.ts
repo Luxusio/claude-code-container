@@ -36,11 +36,14 @@ export interface Operation {
 /** What the separate process gets to do. `accepted` are the claims of the sessions that the user agreed to end. */
 export interface Job { id: string; action: Action; root: string; profile: string; container: string; left?: boolean; expected?: string; accepted: string[] }
 
+/** Why Docker cannot be used: not installed, not running, or Podman was chosen instead. */
+export type EngineProblem = "engine-missing" | "engine-unavailable" | "engine-unsupported";
+
 /** A CCC session that holds the container, whether it was opened in the page or in a terminal. */
 export interface Claim { key: string; pid?: number; tool?: string; session?: string }
 export interface Observation {
     state: "none" | "stopped" | "running" | "unavailable" | "unverified";
-    /** Why the state is unavailable or unverified. A code, never engine output. */
+    /** Why the state is unavailable or unverified. A code, never engine output. For `unavailable` a start is refused with it. */
     reason?: string;
     id?: string;
     outdated?: boolean;
@@ -70,7 +73,7 @@ export function affected(claims: Claim[], sessions: PageSession[]): Affected[] {
 export const unseen = <T extends {key: string}>(current: T[], accepted: string[]) => current.filter(c => !accepted.includes(c.key));
 
 /** Written again by every CCC start or by Docker itself. Listing them would hide the user's own files. */
-const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
+const recreated = /^\/(usr\/local\/bin\/(xclip|xsel|wl-copy|wl-paste|pbpaste|ccc-[^/]+)$|usr\/local\/lib\/ccc\/|opt\/ccc\/dist\/[^/]+\/server\.mjs$|usr\/sbin\/docker-init$|run\/ccc-|home\/ccc\/\.local\/state\/mise\/tracked-configs\/)/;
 /** Groups the output of `docker diff`. Folders, mounted paths and `copied` files, which CCC writes again here, are not lost. */
 export function changedFiles(output: string, mounts: string[], copied: string[] = [], shown = 12): Files {
     const paths = output.split("\n").filter(line => /^[AC] \//.test(line)).map(line => line.slice(2));

@@ -134,7 +134,7 @@ function isRuntimeOnPath(name: RuntimeName): boolean {
  * Compose selection policy with the current override, environment and native probe.
  * Throws if neither runtime is available and no override is set.
  */
-function resolveRuntime(): RuntimeName {
+export function resolveRuntime(): RuntimeName {
     return createContainerRuntimeSelector({
         getExplicitOverride: () => _runtimeOverride,
         getEnvironmentOverride: () => process.env.CCC_RUNTIME,

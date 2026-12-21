@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { coordinator } from "../agent/adapters/server.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { ServerError } from "../server/adapters/errors.js";
+import { TerminalError } from "../terminal/domain/session.js";
 import { createSessions, type HostedProject, type SessionPorts, type StartSession } from "../server/composition/sessions.js";
 
 let home: string;
@@ -59,4 +62,39 @@ it("asks again for the protection of a shell that already runs, and names it", a
     expect((await start({runtime:"shell",requestId})).id).toBe(id);
     expect(started).toHaveLength(1);
     expect(claim).toHaveBeenCalledTimes(2);
+});
+
+it("leaves nothing in the lists when an agent finds no room, however often it is tried", async () => {
+    mkdirSync(join(home,"app"));
+    const projects = nativeProjects(), project = projects.open(join(home,"app")).project.id, answer = {code:"history-full" as "history-full" | "limit" | "unconfirmed"};
+    let finish = (_ok: boolean, _result: string) => {};
+    const save = vi.fn(), agents = coordinator((_key,_provider,_prompt,done) => { finish = done; return () => undefined; },20000,{save,resume:() => () => undefined});
+    agents.server.listen(0,"127.0.0.1");
+    await once(agents.server,"listening");
+    try {
+        const owner = {leftovers:() => [],call:async (name: string) => { if (name === "list") return {sessions:[]}; throw new TerminalError(answer.code,"refused"); }} as unknown as SessionPorts["owner"];
+        const host = {port:1,watch:vi.fn(),coordinator:agents,root:home} as unknown as HostedProject, failed = vi.fn();
+        const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => host,host:async () => host,container:() => ({containerId:"a".repeat(64),cwd:"/project/app"}) as PreparedDocker,
+            accounts:() => ({assign:async () => ({account:"a",label:"",env:{},started:vi.fn(),failed})}) as never});
+        const start = () => sessions.start({project,environment:"docker",runtime:"codex",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+        const job = await agents.registry.adopt(undefined,{provider:"claude",task:"work"});
+        finish(true,"done");
+        const before = await sessions.list(project);
+        // More often than the registry has places. It would forget finished work to make room.
+        for (let i = 0; i < 300; i++) {
+            answer.code = i % 2 ? "limit" : "history-full";
+            await expect(start()).rejects.toMatchObject({code:answer.code});
+        }
+        expect(await sessions.list(project)).toEqual(before);
+        expect(agents.registry.result(undefined,job)).toMatchObject({result:"done"});
+        expect(agents.registry.notifications()).toHaveLength(1);
+        expect(failed).toHaveBeenCalledTimes(300);
+        // Its key does not work any more either.
+        expect(save.mock.lastCall![0]).toMatchObject({keys:[],sessions:[{id:job}]});
+        // Without an answer the terminal may exist, so its agent stays.
+        answer.code = "unconfirmed";
+        await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
+        expect((await sessions.list(project)).sessions).toHaveLength(2);
+        expect(host.watch).toHaveBeenCalledOnce();
+    } finally { agents.shutdown(); }
 });

@@ -124,6 +124,20 @@ sandbox(async t => {
     await page.keyboard.press("ControlOrMeta+s");
     await l(".file-status").getByText(/디스크 내용을 확인/).waitFor();
 
+    // A smaller and then larger window gives every panel its share again, also after a panel opened beside two others.
+    const sizes = () => page.evaluate(() => [...document.querySelectorAll(".dv-groupview")].map(g => { const {width,height} = g.getBoundingClientRect(); return [width,height]; }));
+    const shares = async () => {
+        await t.delay(300);
+        const all = await sizes(), area = await l("#docks").boundingBox();
+        for (const height of [500,600,860]) {
+            await page.setViewportSize({width:1360,height});
+            await t.delay(200);
+            const factor = (await l("#docks").boundingBox()).height / area.height;
+            for (const [i,[width,tall]] of (await sizes()).entries()) assert(Math.abs(width - all[i][0]) < 3 && Math.abs(tall - all[i][1] * factor) < 3,`${height}: ${tall} of ${all[i][1]}`);
+        }
+        return all;
+    };
+
     // Drag the editor below the files, then reload: same arrangement, same view.
     await l('[data-tool="files"]').click();
     const from = await tab("editor").boundingBox(), to = await l('[data-panel="files"]').boundingBox();
@@ -136,6 +150,7 @@ sandbox(async t => {
     await t.until(async () => await l(".dv-groupview").count() === 3,"three groups");
     // Files and editor share a column now. The server keeps that, whatever browser asks.
     await t.until(async () => (await server.api("dashboardList",{kind:"layout"})).items[0].doc.root.children?.some(c => c.split === "column"),"the server keeps the arrangement");
+    await shares();
     const view = await chosen();
     await page.reload();
     await l('.file-list [data-path="same.txt"]').waitFor();
@@ -152,13 +167,13 @@ sandbox(async t => {
 
     // Memory over 150 switches between a terminal, files and another project.
     const agent = (await server.api("sessionList",{project:id("one")})).sessions[0].id;
-    const start = await t.heap(page), sizes = [];
+    const start = await t.heap(page), heaps = [];
     for (let n = 1; n <= 150; n++) {
         await l(n % 3 === 0 ? `.tree [data-key="p:${id("two")}"]` : n % 3 === 1 ? `.tree [data-key="s:${agent}"]` : `.tree [data-key="v:settings"], #settings`).first().click();
-        if (n % 50 === 0) { await t.delay(150); sizes.push((await t.heap(page)).toFixed(1)); }
+        if (n % 50 === 0) { await t.delay(150); heaps.push((await t.heap(page)).toFixed(1)); }
     }
-    console.log("JS heap before / after 50, 100, 150 switches",start.toFixed(1),sizes.join(" "),"MiB; loaded with editor",kb(withEditor));
-    assert(sizes[2] - sizes[0] < 3,"memory does not grow with every switch");
+    console.log("JS heap before / after 50, 100, 150 switches",start.toFixed(1),heaps.join(" "),"MiB; loaded with editor",kb(withEditor));
+    assert(heaps[2] - heaps[0] < 3,"memory does not grow with every switch");
     assert((await l(".xterm").count()) <= 6);
 
     // Requests of an idle page for ten seconds, visible and hidden.
@@ -192,5 +207,24 @@ sandbox(async t => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.setViewportSize({width:1360,height:860});
     await t.until(async () => await l(".dv-groupview").count() === 3,"wide arrangement returns");
+    // Rules of the page frame stay in the frame: a drawing of a panel keeps its own size.
+    await page.evaluate(() => { location.hash = "#v/graph"; });
+    await l(".page[data-page=graph] svg").waitFor();
+    assert((await l(".page[data-page=graph] svg").boundingBox()).width > 100);
     console.log("PASS quota, settings, narrow and wide");
+
+    // Tools below and on the right, opened in both orders. One of them closes again.
+    await l(`.tree [data-key="s:${agent}"]`).click();
+    for (const order of [["files","terminal"],["terminal","files"]]) {
+        await page.getByLabel("배치 초기화").click();
+        for (const [i,name] of order.entries()) {
+            await l(`[data-tool="${name}"]`).click();
+            await t.until(async () => await l(".dv-groupview").count() === i + 2,name + " beside the others");
+            await t.delay(300);
+        }
+        await shares();
+    }
+    await tab("files").getByRole("button").click();
+    assert.equal((await shares()).length,2);
+    console.log("PASS every panel keeps its share while the window changes");
 });

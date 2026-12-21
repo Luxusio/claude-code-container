@@ -1,6 +1,6 @@
 import { RequestError, type App, type Panel, type PanelEntry, type Scope } from "./contract";
 import { h } from "./dom";
-import { load as loadPart } from "./page";
+import { load as loadPart, page } from "./page";
 
 /** The life of one panel: loaded when first shown, then shown and hidden, finally removed.
  *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again. */
@@ -35,6 +35,12 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         missed.clear();
         for (const handle of late) handle([],true);
     }
+    /** Hidden panels wait until they are shown. */
+    function whenBack() {
+        const stop = page().connection.onChange(({online}) => { if (!online) return; remove(); if (visible) void load(); });
+        const remove = () => { stop(); removals.delete(remove); };
+        removals.add(remove);
+    }
     async function load() {
         if (loading || panel || life.signal.aborted) return;
         loading = true;
@@ -50,13 +56,14 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         } catch (error) {
             if (life.signal.aborted) return;
             const offline = error instanceof RequestError;
-            if (!offline) console.error(error);
+            if (offline) whenBack(); else console.error(error);
             root.replaceChildren(h("div",{class:"empty"},h("p",{},offline ? error.message : "화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요."),
                 h("button",{class:"plain",onclick:() => void load()},"다시 시도")));
         } finally { loading = false; }
     }
     return {
-        setScope(next: Scope) { wanted = next; if (visible) sync(); },
+        /** `asked`: the user asked for exactly this, so the panel hears it also after an own change of its place. */
+        setScope(next: Scope, asked = false) { wanted = next; if (asked) given = ""; if (visible) sync(); },
         setVisible(next: boolean) {
             if (next === visible) return;
             visible = next;

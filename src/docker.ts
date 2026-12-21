@@ -1564,20 +1564,23 @@ function containerExecIdentityMatches(containerId: string, identity: ContainerUs
 }
 
 /** Preparation pins the image before any shared mutation guard is acquired. */
-export function prepareProjectContainerStartup(restriction?: { existingContainerId: string } | { omitProfiles: true }) {
+export function prepareProjectContainerStartup(restriction?: { existingContainerId: string }
+    /** `joinedContainerId`: the running container keeps its own image, so none is pulled or built. */
+    | { omitProfiles?: true; joinedContainerId?: string }) {
     const invocation = getRuntimeInvocation();
     const existingContainerId = restriction && "existingContainerId" in restriction ? restriction.existingContainerId : undefined;
-    const omitProfiles = Boolean(restriction && "omitProfiles" in restriction);
+    const omitProfiles = Boolean(restriction && "omitProfiles" in restriction && restriction.omitProfiles);
+    const knownContainerId = existingContainerId ?? (restriction && "joinedContainerId" in restriction ? restriction.joinedContainerId : undefined);
     return runWithNativeRuntimeInvocation(invocation, () => {
         let imageId: string;
         let identity: ContainerUserIdentity;
-        if (existingContainerId !== undefined) {
-            if (!/^[a-f0-9]{64}$/i.test(existingContainerId)) {
+        if (knownContainerId !== undefined) {
+            if (!/^[a-f0-9]{64}$/i.test(knownContainerId)) {
                 throw new Error("Retained recovery requires a full existing container ID.");
             }
-            const inspected = inspectContainerJsonWithRetry(existingContainerId);
+            const inspected = inspectContainerJsonWithRetry(knownContainerId);
             const labels = (inspected?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels;
-            if (inspected?.Id !== existingContainerId || typeof inspected.Image !== "string"
+            if (inspected?.Id !== knownContainerId || typeof inspected.Image !== "string"
                 || typeof (inspected.State as { Running?: unknown } | undefined)?.Running !== "boolean"
                 || labels?.["ccc.managed"] !== "true") {
                 throw new Error("Retained recovery could not verify the existing managed container; it was preserved.");

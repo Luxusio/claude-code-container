@@ -114,6 +114,29 @@ it("does not lose a session that was opened without an answer", async () => {
     await w.starter.start("c1","AB-3");
     expect(await w.starter.dismiss(w.record(3)!.id)).toMatchObject({state:"dismissed"});
 });
+it("waits while the session history is full, and starts after the user made room", async () => {
+    const w = world();
+    w.open.mockRejectedValueOnce(refused("history-full"));
+    await w.offer([w.issue(1)]);
+    expect(w.record(1)).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining("제거하면 시작합니다")});
+    w.state.now += 61000;
+    await w.starter.pump();
+    await w.settled();
+    expect(w.record(1)).toMatchObject({state:"started"});
+});
+it("keeps its word for an issue that the user starts or checks again while the session history is full", async () => {
+    const w = world();
+    w.open.mockRejectedValue(refused("history-full"));
+    await w.offer([w.issue(1)]);
+    w.issue(2);
+    for (const key of ["AB-1","AB-2"]) expect(await w.starter.start("c1",key)).toMatchObject({state:"waiting",reason:"environment",text:expect.stringContaining("제거하면 시작합니다"),until:w.state.now + 60000});
+    w.open.mockReset().mockImplementation(async (requestId: string) => { w.state.sessions!.push({id:requestId,requestId,state:"running"}); return requestId; });
+    w.state.now += 61000;
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records.map(r => r.state)).toEqual(["started","started"]);
+    expect(w.open).toHaveBeenCalledTimes(2);
+});
 it("writes nothing any more once the server ends, so its successor continues with the same IDs", async () => {
     const w = world();
     w.issue(1);

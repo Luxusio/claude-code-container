@@ -2,21 +2,34 @@ import { accessSync, constants, existsSync, mkdirSync, statSync, writeFileSync }
 import { delimiter, isAbsolute, join, posix, relative, sep } from "node:path";
 import { getRuntimeInvocation } from "../../container-runtime.js";
 import { getContainerName, getManagedProjectContainerIdentity } from "../../docker.js";
+import { dockerProblem, engineProblem } from "../../environment/adapters/container.js";
 import { worker } from "../../environment/adapters/worker.js";
+import type { EngineProblem } from "../../environment/domain/environment.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { locksDir } from "../../home-layout.js";
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { withContainerLifecycleLockAsync } from "../../session.js";
 import { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import { getProjectId } from "../../utils.js";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { ServerError } from "./errors.js";
 
+const reasons: Record<EngineProblem,string> = {"engine-missing":"Docker is not installed.","engine-unavailable":"Docker is not running. Start it, then try again.","engine-unsupported":"Web terminals support Docker containers only."};
+const refusal = (code: EngineProblem) => new ServerError(code,reasons[code]);
+function dockerEngine() {
+    let invocation: PreparedDocker["invocation"];
+    try { invocation = getRuntimeInvocation(); } catch { throw refusal(engineProblem()); }
+    if (invocation.runtime !== "docker") throw refusal("engine-unsupported");
+    return invocation;
+}
+
 /** The project's own container, only if it already runs. Creates and starts nothing. */
 export function preparedContainer(root: string, cwd: string, profile?: string): PreparedDocker {
-    const identity = getManagedProjectContainerIdentity(getContainerName(root,profile),root);
+    const invocation = dockerEngine();
+    let identity: ReturnType<typeof getManagedProjectContainerIdentity>;
+    try { identity = getManagedProjectContainerIdentity(getContainerName(root,profile),root); }
+    catch (error) { throw error instanceof ContainerEngineUnavailableError ? refusal(dockerProblem()) : error; }
     if (!identity?.running) throw new ServerError("environment-not-ready","This project's container is not running. Prepare it under execution environments first.");
-    const invocation = getRuntimeInvocation();
-    if (invocation.runtime !== "docker") throw new ServerError("environment-not-ready","Web terminals support Docker containers only.");
     const path = relative(root,cwd).split(sep).join("/");
     return {invocation,containerId:identity.containerId,cwd:posix.join("/project",getProjectId(root),path)};
 }

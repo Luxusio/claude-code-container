@@ -2564,6 +2564,17 @@ describe("docker.ts module exports", () => {
                 expectNoRetainedReplacementOrMigration();
             });
 
+            it.each([false, true])("joins a running container with its own image, without a current one (older mounts=%s)", older => {
+                const { contract } = retainedRuntime(true);
+                if (older) contract.Mounts = contract.Mounts.filter((mount: { Destination: string }) => mount.Destination !== "/home/ccc/.codex/packages");
+                const prepared = prepareProjectContainerStartup({ joinedContainerId: TEST_CONTAINER_ID });
+                const { ready } = startRetained(prepared), refuse = () => false;
+                expect(prepared.start(projectPath, ensureDirs, undefined, undefined, undefined, undefined, refuse, ready,
+                    TEST_CONTAINER_ID, undefined, mockRuntimeBindGuard)).toBe(getContainerName(projectPath));
+                expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: false });
+                expectNoRetainedReplacementOrMigration();
+            });
+
             it("refuses queued setup when the ready target's immutable image changes before initialization", () => {
                 const state = retainedRuntime();
                 const prepared = prepareProjectContainerStartup({ existingContainerId: TEST_CONTAINER_ID });

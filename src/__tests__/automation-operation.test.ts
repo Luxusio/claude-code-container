@@ -245,6 +245,22 @@ it("shows one notice for a limit, says what kind it is, and announces a finished
     expect(notices.size).toBe(1);
 });
 
+it("waits for room when no further session can be kept or opened, and then starts exactly one",async () => {
+    const s = await serve(), rule = enable(s,manual([shell()])), {start:begin} = context.sessions;
+    for (const code of ["history-full","limit"]) {
+        const before = sessions.length;
+        context.sessions.start = async () => { throw Object.assign(new Error("Remove sessions first."),{code}); };
+        const run = await start(s,rule);
+        expect(status(s.run(run))).toMatchObject({status:"limit",wait:{question:expect.stringContaining("시작합니다")}});
+        expect([...notices.values()]).toMatchObject([{kind:"limit"}]);
+        await later(s,60000);
+        expect(state(s,run)).toBe("limit");
+        context.sessions.start = begin;
+        await later(s,60000);
+        expect([state(s,run),sessions.length - before,notices.size]).toEqual(["done",1,0]);
+    }
+});
+
 it("raises a question again that the Inbox could not store",async () => {
     const s = await serve(), inbox = context.services.inbox!, raise = inbox.raise;
     const rule = enable(s,manual([step("a","ask",{question:"?"})]));

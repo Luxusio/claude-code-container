@@ -8,6 +8,10 @@ import type { ExtensionService } from "../../server/presentation/services.js";
 export const builtin = "automation";
 const uuid = {type:"string",format:"uuid"}, folder = {...uuid,title:"작업 폴더","x-ccc-choices":"checkouts"}, client = randomUUID();
 interface Start { checkout?: string; checkouts?: string[]; environment: "local" | "docker"; runtime: "shell" | "claude" | "codex" | "antigravity"; profile?: string; prompt?: string }
+const full: Record<string,string | undefined> = {
+    limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 종료하면 시작합니다.",
+    "history-full":"세션 기록이 가득 찼습니다. 필요 없는 보관한 세션을 제거하면 시작합니다.",
+};
 const projectOf = (context: StepContext) => {
     if (!context.project) throw new ServerError("invalid","이 단계에는 프로젝트가 필요합니다. 자동화에서 프로젝트를 선택하세요.");
     return context.project;
@@ -20,7 +24,7 @@ export const inProject: ReadonlySet<string> = new Set(["session.start","reposito
 export const outsideFolders: ReadonlySet<string> = new Set(["session.start","merge-request.create","issue.merge-requests"]);
 
 /** Steps that use other parts of CCC. They go through the same services as the page. `nameOf`: what the user knows a run by. */
-export function builtinSteps({projects,sessions,services}: FeatureContext, nameOf: (run: string) => string | undefined): AutomationStep[] {
+export function builtinSteps({projects,sessions,services}: FeatureContext, now: () => number, nameOf: (run: string) => string | undefined): AutomationStep[] {
     const result = (s: {id: string; project: string; refs: object}, input: Start) =>
         ({session:s.id,project:s.project,checkout:(s.refs as {cwdRef?: string}).cwdRef ?? "",runtime:input.runtime});
     const started = async (project: string, requestId: string) => (await sessions.list(project)).sessions.find(s => "requestId" in s && s.requestId === requestId);
@@ -109,7 +113,16 @@ export function builtinSteps({projects,sessions,services}: FeatureContext, nameO
         preview:summary,
         execute:async (value,context) => ({output:await summary(value,context)}),
     };
-    return [start,wait,prepare,git];
+    /** Nothing was started, and the user can make room at any time. */
+    const untilRoom: AutomationStep["execute"] = async (value,context) => {
+        try { return await start.execute(value,context); }
+        catch (error) {
+            const question = full[(error as {code?: string}).code ?? ""];
+            if (!question) throw error;
+            return {wait:{reason:"limit",key:"sessions:" + context.project,question,until:now() + 60000}};
+        }
+    };
+    return [{...start,execute:untilRoom},wait,prepare,git];
 }
 
 /** Same interface as the extension service, for a server without one. */

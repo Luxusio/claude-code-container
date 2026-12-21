@@ -44,7 +44,9 @@ function edge({kind,from,to,silent}: Drawing["edges"][number]) {
 }
 function box(item: Placed) {
     const {session,checkout} = item, state = session && stateOf(session);
-    const title = session ? session.title.includes(runtimes[session.runtime] ?? session.runtime) ? session.title : session.title + " · " + (runtimes[session.runtime] ?? session.runtime) : checkout!.name;
+    // A tool of an extension is known here only by its internal ID. Its session is named after it.
+    const tool = session && runtimes[session.runtime];
+    const title = session ? !tool || session.title.includes(tool) ? session.title : session.title + " · " + tool : checkout!.name;
     const helpers = session ? helpersOf(session) : "";
     const detail = session ? state!.label + (helpers ? " · " + helpers : " · " + session.id.slice(0,7)) : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
     const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-label":title + ", " + detail},

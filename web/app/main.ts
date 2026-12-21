@@ -31,7 +31,10 @@ const app: App = {
     onEvents:events.on,
     open(panel,scope) {
         if (panel === "settings" || isPage(panel) || isSetting(panel)) {
-            if (scope) pageScopes.set(panel,scope);
+            if (scope) {
+                pageScopes.set(panel,scope);
+                pages.get(isSetting(panel) ? "settings" : panel)?.host.setScope(scope,true);
+            }
             return store.show({page:panel});
         }
         const view = store.view(), here = "project" in view ? view : undefined;
@@ -125,12 +128,12 @@ function draw() {
     if (shownPage !== undefined && !pages.has(shownPage)) {
         const root = h("div",{class:"page",data:{page:shownPage}});
         pageRoot.append(root);
-        pages.set(shownPage,{root,host:createHost(shownPage === "settings" ? settings : panels.find(p => p.id === shownPage)!,root,app,pageScopes.get(shownPage) ?? {})});
+        pages.set(shownPage,{root,host:createHost(shownPage === "settings" ? settings : panels.find(p => p.id === shownPage)!,root,app,pageScopes.get(page!) ?? {})});
     }
     for (const [id,{root,host}] of pages) {
         const shown = id === shownPage;
         root.hidden = !shown;
-        host.setScope(pageScopes.get(id) ?? {});
+        if (shown) host.setScope(pageScopes.get(page!) ?? {});
         host.setVisible(shown && !document.hidden);
     }
     if (!usable) dock?.hide();

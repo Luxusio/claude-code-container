@@ -82,6 +82,56 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.equal(disk("mixed.txt"),"Xl1\nl2\nl3\r\nl4\rx\n");
     console.log("PASS overwriting after undo, mixed line ends");
 
+    // Two working copies of one project. A slow answer belongs to the session that was open when the user clicked.
+    const second = t.folder("two-b");
+    writeFileSync(join(second,"c.txt"),"copy c.txt\n");
+    writeFileSync(join(second,"d.txt"),"copy d.txt\n");
+    const {checkouts} = await server.api("checkoutConnect",{project:id("two"),path:second});
+    const s4 = await server.api("sessionStart",{project:id("two"),checkout:checkouts[1].id,environment:"local",runtime:"shell",client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:80,rows:24});
+    await l(`.tree [data-key="s:${s4.id}"]`).waitFor();
+    const reads = [];
+    await page.route("**/api",async route => { if (reads.hold && route.request().postDataJSON().action === "fileRead") await new Promise(done => reads.push(done)); await route.continue(); });
+    const slow = async click => { reads.hold = true; await click(); await t.until(() => reads.length,"a file is read"); reads.hold = false; };
+    const arrive = async () => { for (const done of reads.splice(0)) done(); await t.delay(600); };
+    const bar = () => l("[data-panel=editor] .file-bar small").textContent(), editor = () => l('.dv-default-tab[data-tab="editor"]').click();
+    await show(s4);
+    await file("d.txt"); await shown("d.txt");
+    assert.equal(await bar(),"two-b");
+    await show(s3);
+    await slow(() => file("c.txt"));
+    await show(s4); await editor();
+    await arrive();
+    await shown("에디터"); // nothing opened
+    assert.match(await l("[data-panel=files] .file-bar select option:checked").textContent(),/two-b$/);
+    // Back at the session of the click before the answer: then the file is wanted.
+    await show(s3);
+    await slow(() => file("c.txt"));
+    await show(s4); await show(s3); await editor();
+    await arrive();
+    await shown("c.txt");
+    assert.deepEqual([await bar(),(await text()).trim()],["two","two c.txt"]);
+    // A copy chosen in the file panel, also while a session covers the editor.
+    await show(s4); await show(s3);
+    await l("[data-panel=files] .file-bar select").selectOption({label:second});
+    await file("c.txt"); await shown("c.txt");
+    await t.until(async () => /copy c/.test(await text()),"the chosen copy");
+    assert.equal(await bar(),"two-b");
+    // Typed while the next file is on its way. Nothing is dropped without a question.
+    await slow(() => file("d.txt"));
+    await l(".document:not([hidden]) .cm-content").click();
+    await page.keyboard.insertText("typed ");
+    await arrive();
+    await l("dialog").getByText(/c\.txt의 변경을 버리고/).waitFor();
+    await l("dialog").getByRole("button",{name:"취소"}).click();
+    assert.match(await text(),/typed/);
+    await l(".document:not([hidden]) .cm-content").click(); await page.keyboard.press("ControlOrMeta+s");
+    await l(".file-status").getByText(/디스크 내용을 확인/).waitFor();
+    assert.deepEqual([readFileSync(join(two,"c.txt"),"utf8"),/typed/.test(readFileSync(join(second,"c.txt"),"utf8"))],["two c.txt\n",true]);
+    await page.unroute("**/api");
+    const ends = {project:id("two"),id:s4.id,client:crypto.randomUUID()};
+    await server.api("sessionClaim",ends); await server.api("sessionStop",ends);
+    console.log("PASS late answers with two working copies of a project");
+
     // A covered terminal comes back after more shells were shown than the page keeps.
     await show(s1);
     await t.line(page,"echo marker-X");
@@ -207,6 +257,18 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog").getByRole("button",{name:"취소"}).click();
     release();
     await l("#alert").getByText(/취소하기 전에 Shell \d+ 세션이 시작되었습니다/).waitFor();
+    // Messages that wait for an agent mark its session in the tree, and the mark goes when they are delivered.
+    let queued = 2;
+    answers.sessionList = async route => {
+        const response = await route.fetch(), body = await response.json();
+        for (const s of body.sessions) if (s.id === s3.id && queued) s.agent = {phase:"open",peers:[],queued,lost:0};
+        await route.fulfill({response,json:body});
+    };
+    const mark = l(`.tree [data-key="s:${s3.id}"] .count`);
+    await mark.waitFor({timeout:15000});
+    assert.deepEqual([await mark.textContent(),/기다리는 메시지 2개/.test(await mark.getAttribute("title"))],["2",true]);
+    queued = 0;
+    await mark.waitFor({state:"detached",timeout:15000});
     await page.unroute("**/api");
     console.log("PASS options, accounts, refusals and late answers of the new-session dialog");
 
@@ -229,6 +291,11 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const taken = await stranger(origin);
     await l('[data-tool="git"]').click();
     await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).waitFor();
+    // Its program is there already, only its answer is missing.
+    await l('[data-tool="files"]').click();
+    await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
+    await l("[data-panel=files] [role=status]").getByText(/서버에 연결되어 있지 않습니다/).waitFor();
+    await l('[data-tool="git"]').click();
     await l(".alerts").getByText(/ccc agent serve/).waitFor({timeout:15000});
     assert.deepEqual([...new Set(taken.seen)],["POST /probe"]);
     assert.doesNotMatch(await page.title(),/STRANGER/);
@@ -242,13 +309,19 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const stolen = await fetch(origin + pathname + "/api",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:'{"action":"projectList"}'});
     assert.equal(stolen.status,404);
     await bookmark.goto(origin + pathname);
-    await bookmark.getByText("지난 링크입니다").waitFor();
+    await bookmark.getByText("ccc agent serve",{exact:true}).waitFor();
+    await bookmark.goto(origin + "/");
+    await bookmark.getByText("ccc agent serve",{exact:true}).waitFor();
+    assert(!(await bookmark.content()).includes(new URL(server.url).pathname),"the current link stays private");
+    if (process.env.SHOTS) await bookmark.screenshot({path:join(process.env.SHOTS,"origin.png")});
     await bookmark.close();
     // The open page goes on, also after a reload.
     await page.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
     assert.equal(await l(".alerts").getByText(/ccc agent serve/).isVisible(),false);
-    await l('[data-panel="git"]').getByRole("button",{name:"다시 시도"}).click();
+    // Panels that could not be read come back without a click.
     await l('[data-panel="git"] .empty').getByText(/연결되어 있지 않습니다/).waitFor({state:"detached"});
+    await l('[data-tool="files"]').click();
+    await l('.file-list [data-path]').first().waitFor();
     assert.equal(page.url().split("#")[0],server.url);
     await page.goBack();
     await t.until(() => page.url().startsWith(server.url),"earlier views use the new address");

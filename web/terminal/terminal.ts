@@ -36,7 +36,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     term.loadAddon(fit);
     const listeners = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,trouble:"",note:""};
-    let visible = false, disposed = false, opened = false, reading = false, drained = false, replaying = true;
+    let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
@@ -77,17 +77,27 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         for (const image of images) input.push(image);
     },true);
 
-    // Leaving the terminal completes an open syllable. xterm reads it a moment later, but empties
-    // its input field at once. Put the text back until it was read.
+    // xterm reads a completed syllable a moment later from its input field.
     let completed = false;
     root.addEventListener("compositionend",() => { completed = true; setTimeout(() => { completed = false; },0); },true);
+    // Text that follows without a key, for example from dictation, is in the field by then too. xterm would also send it by itself, and first.
+    root.addEventListener("input",event => { if (completed && (event as InputEvent).inputType === "insertText") event.stopPropagation(); },true);
+    // xterm takes a modifier for the end of the composition, sends the syllable, and sends it again when it really ends. It knows Shift, Ctrl and Alt, but not ⌘.
+    term.attachCustomKeyEventHandler(event => !(event.isComposing && event.key === "Meta"));
+    // For any other key xterm sends the syllable at once.
+    root.addEventListener("keydown",event => { if (![16,17,18,20,229].includes(event.keyCode)) completed = false; },true);
+    // Leaving the terminal completes an open syllable too, but empties the field at once. Put the text back until it was read.
     root.addEventListener("blur",event => {
         const field = event.target as HTMLTextAreaElement, {value} = field;
         if (!completed || !value) return;
         field.addEventListener("focusout",() => { field.value = value; setTimeout(() => { if (document.activeElement !== field) field.value = ""; },0); },{once:true});
     },true);
 
-    const shown = () => visible && !disposed && !document.hidden && root.clientHeight > 0 && root.clientWidth > 0;
+    const placed = () => visible && !disposed && !document.hidden && root.clientHeight > 0 && root.clientWidth > 0;
+    /** xterm pauses while it is hidden and learns only a frame later that it is shown. Resized before that, it keeps the old
+     *  height and no longer follows the output. This observer looks at the same element and is called right after the one of xterm. */
+    const seen = new IntersectionObserver(entries => { drawing = entries.at(-1)!.isIntersecting; if (drawing) wake(); });
+    const shown = () => placed() && drawing;
     function fitted() {
         const size = fit.proposeDimensions();
         if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return undefined;
@@ -156,7 +166,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
                 input.revoke(input.mark());
-                tell({state:code === "not-found" ? "gone" : "lost",owner:false});
+                tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:""});
                 ports.ended();
                 return;
             }
@@ -172,8 +182,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     function wake() {
         cancelAnimationFrame(frame);
         clearTimeout(timer);
-        if (!shown()) return abort?.abort();
-        if (!opened) { term.open(root); opened = true; }
+        if (!placed()) return abort?.abort();
+        if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
         void resize();
         void read();
     }
@@ -183,7 +193,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         root, target,
         status: () => status,
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-        setVisible(next: boolean) { visible = next; root.hidden = !next; wake(); },
+        /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
+        setVisible(next: boolean) { visible = next; wake(); },
         wake,
         focus() { if (opened) term.focus(); },
         async claim() {
@@ -209,6 +220,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             cancelAnimationFrame(frame);
             abort?.abort();
             observer.disconnect();
+            seen.disconnect();
             listeners.clear();
             term.dispose();
             root.remove();

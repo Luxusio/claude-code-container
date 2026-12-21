@@ -3,6 +3,8 @@ export interface Scope {
     project?: string;
     checkout?: string;
     session?: string;
+    /** Only for the execution environments: the profile whose container is meant. */
+    profile?: string;
 }
 export class RequestError extends Error {
     constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); }

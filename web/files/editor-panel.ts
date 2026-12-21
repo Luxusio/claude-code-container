@@ -1,11 +1,12 @@
 import type { PanelModule, RequestError, Scope } from "../app/contract";
 import { h } from "../app/dom";
-import { load } from "../app/page";
+import { load, page } from "../app/page";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
 import "./files.css";
 
 type Editor = ReturnType<typeof import("../editor").edit>;
+const same = (a: Scope, b: Scope) => a.project === b.project && a.checkout === b.checkout && a.session === b.session;
 interface Content { revision: string; text?: string }
 interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: "\n" | "\r\n"; saved: string; message: string; outside?: string }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
@@ -13,30 +14,41 @@ const watchMs = 4000;
 
 /** One open file per checkout. An unsaved text stays with its checkout while the user works elsewhere. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, busy = false, timer = 0, wanted = 0, opening: string | undefined;
+    let scope: Scope = first, visible = false, busy = false, timer = 0, wanted = 0;
     const documents = new Map<string,Document>();
-    const name = h("strong",{class:"clip"}), save = h("button",{type:"button",class:"primary",data:{action:"save"}},"저장");
+    const name = h("strong",{class:"clip"}), copy = h("small",{class:"clip"}), save = h("button",{type:"button",class:"primary",data:{action:"save"}},"저장");
     const buffer = h("div",{class:"buffer"}), empty = h("p",{class:"empty"},"파일 패널에서 편집할 파일을 선택하세요.");
     const text = h("span",{}), reread = h("button",{type:"button",data:{action:"reread"}},"디스크 내용으로 바꾸기"), keep = h("button",{type:"button",data:{action:"keep"}},"내 편집으로 덮어쓰기");
     const status = h("div",{class:"file-status"},text,reread,keep);
     status.setAttribute("role","status");
-    root.append(h("div",{class:"editor"},h("div",{class:"file-bar"},name,save),empty,buffer,status));
+    root.append(h("div",{class:"editor"},h("div",{class:"file-bar"},name,copy,save),empty,buffer,status));
 
     const current = () => documents.get(place(scope));
     const dirty = (d: Document) => d.editor.text() !== d.saved;
+    /** Which working copy an open file belongs to, if the project has several. */
+    function folder({project,checkout}: FileTarget) {
+        const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout)?.path;
+        const last = (path: string) => path.split(/[\\/]/).pop();
+        if (all.length < 2 || !own) return undefined;
+        return {path:own,label:all.filter(c => last(c.path) === last(own)).length > 1 ? own : last(own)!};
+    }
     function draw() {
-        const d = current();
+        const d = current(), place = d && folder(d.target);
         for (const other of documents.values()) other.root.hidden = other !== d;
         empty.hidden = !!d;
         save.hidden = !d;
         save.disabled = busy || !d || !dirty(d);
         name.textContent = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
         name.title = d?.target.path ?? "";
+        copy.hidden = !place;
+        copy.textContent = place?.label ?? "";
+        copy.title = place?.path ?? "";
         text.textContent = d ? d.outside ? "다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다." : d.message : "";
         reread.hidden = keep.hidden = !d?.outside;
         reread.disabled = keep.disabled = busy;
     }
-    const read = (target: FileTarget, known?: string) => app.request<Content>("fileRead",{...target,...(known ? {known} : {})});
+    const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
+    const read = (target: FileTarget, known?: string) => app.request<Content>("fileRead",{...address(target),...(known ? {known} : {})});
     function adopt(d: Document, content: Content, message: string) {
         const next = decode(content.text!);
         Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,outside:undefined,message});
@@ -45,15 +57,23 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     async function open(target: FileTarget) {
         const request = ++wanted, key = place(target);
-        opening = target.project;
-        const before = documents.get(key);
-        if (before?.target.path === target.path) { taken(); scope = {...scope,project:target.project,checkout:target.checkout}; draw(); return; }
-        if (before && dirty(before) && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:before.target.path + "의 변경을 버리고 다른 파일을 열까요?",action:"변경을 버리고 열기",danger:true})) return taken();
+        // A later choice wins, whatever order the answers arrive in. After a change of the session nothing opens.
+        const late = () => {
+            if (request !== wanted) return true;
+            if (same(target.from,page().store.scope())) return false;
+            taken();
+            return true;
+        };
+        const show = () => { taken(); scope = {...target.from,checkout:target.checkout}; draw(); };
+        if (late()) return;
+        if (documents.get(key)?.target.path === target.path) return show();
         try {
             const [content,module] = await Promise.all([read(target),load(() => import("../editor"))]);
-            // A later choice wins, whatever order the answers arrive in.
-            if (request !== wanted) return;
-            taken();
+            if (late()) return;
+            // Asked with the answer at hand, so nothing typed meanwhile is missed.
+            const before = documents.get(key);
+            if (before && dirty(before) && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:before.target.path + "의 변경을 버리고 다른 파일을 열까요?",action:"변경을 버리고 열기",danger:true})) return taken();
+            if (late()) return;
             const next = decode(content.text!);
             before?.editor.dispose();
             before?.root.remove();
@@ -63,9 +83,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                 message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8 · ⌘/Ctrl + S로 저장",
                 editor:module.edit(element,target.path,next.text,() => { made.message = dirty(made) ? "저장하지 않은 변경" : ""; draw(); })};
             documents.set(key,made);
-            if (scope.project === target.project) scope = {...scope,checkout:target.checkout};
-            draw();
-        } catch (error) { if (request === wanted) { taken(); app.say((error as Error).message,"error"); } }
+            show();
+        } catch (error) { if (!late()) { taken(); app.say((error as Error).message,"error"); } }
     }
     /** `over`: the version on disk that the user decided to replace, also with text that was saved before. */
     async function store(over?: string) {
@@ -75,7 +94,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         draw();
         const snapshot = d.editor.text(), wantedText = encode(d,snapshot);
         try {
-            const {revision} = await app.request<Content>("fileWrite",{...d.target,text:wantedText,revision:over ?? d.revision});
+            const {revision} = await app.request<Content>("fileWrite",{...address(d.target),text:wantedText,revision:over ?? d.revision});
             // Believe the disk, not the answer.
             const after = await read(d.target);
             if (after.revision !== revision || after.text !== wantedText) throw Object.assign(new Error("저장한 뒤 파일 내용이 다시 바뀌었습니다."),{code:"changed"});
@@ -124,8 +143,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) { visible = next; if (visible && !busy) void check(); watch(); },
         setScope(next) {
-            // A file that was just chosen in this project still opens. The page may tell the new session only now.
-            if (opening !== next.project) wanted++;
             scope = next;
             for (const [key,d] of documents) if (key !== place(scope) && !dirty(d)) { d.editor.dispose(); d.root.remove(); documents.delete(key); }
             draw();

@@ -60,7 +60,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 | --- | --- |
 | `none`, `stopped` | Nobody prepared the container. Lead the user to the environments panel. |
 | `busy` | It is being prepared, stopped or replaced. |
-| `unavailable` | Docker does not answer. |
+| `unavailable` | Docker cannot be used. `code` tells why, and a start is refused with the same code: `engine-missing` (not installed), `engine-unavailable` (not running) or `engine-unsupported` (Podman was chosen). |
 | `unverified` | A container with this name could not be verified. CCC leaves it alone. |
 | `profile-missing` | The saved profile no longer exists. |
 

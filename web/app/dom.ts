@@ -37,7 +37,7 @@ const paths: Record<string,string[]> = {
 };
 export function icon(name: string) {
     const space = "http://www.w3.org/2000/svg", svg = document.createElementNS(space,"svg");
-    for (const [key,value] of Object.entries({viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.7","aria-hidden":"true"})) svg.setAttribute(key,value);
+    for (const [key,value] of Object.entries({class:"glyph",viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.7","aria-hidden":"true"})) svg.setAttribute(key,value);
     for (const d of paths[name === "files" ? "folder" : name] ?? paths.dashboard) {
         const path = document.createElementNS(space,"path");
         path.setAttribute("d",d);
