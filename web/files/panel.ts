@@ -24,7 +24,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         target.replaceChildren(...entries.map(entry => {
             const path = folder ? folder + "/" + entry.name : entry.name;
             if (entry.kind === "link") return h("div",{class:"link",title:"링크는 열지 않습니다."},"↪ " + entry.name);
-            if (entry.kind === "file") return h("button",{type:"button",title:path,data:{path},onclick:() => { page().open("editor"); openFile({project,checkout,path}); }},entry.name);
+            if (entry.kind === "file") return h("button",{type:"button",title:path,data:{path},onclick:() => { page().open("editor"); openFile({project,checkout,path,from:store.scope()}); }},entry.name);
             const children = h("div",{hidden:true});
             const button = h("button",{type:"button",class:"folder",title:path,data:{path}},entry.name);
             button.setAttribute("aria-expanded","false");
@@ -64,6 +64,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (loaded !== scope.project + "/" + scope.checkout) void load();
     }
     const off = store.on(draw);
+    const back = page().connection.onChange(({online}) => { if (online && !loaded) void load(); });
     return {
         setVisible(next) { visible = next; draw(); },
         setScope(next) {
@@ -74,6 +75,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             scope = next;
             draw();
         },
-        dispose() { off(); abort.abort(); },
+        dispose() { off(); back(); abort.abort(); },
     };
 };

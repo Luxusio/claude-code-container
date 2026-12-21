@@ -2,6 +2,7 @@
 .file-bar{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--border);padding:6px 10px;flex:none}
 .file-bar select{flex:1;min-width:0;padding:3px 6px}
 .file-bar strong{flex:1;font-weight:500}
+.file-bar small{flex:none;max-width:45%}
 .files p{padding:8px 12px;margin:0;overflow-wrap:anywhere}.files p:empty{display:none}
 .file-list{padding:4px 8px;overflow:auto;flex:1}
 .file-list .node>div{padding-left:14px;border-left:1px solid #333;margin-left:7px}
