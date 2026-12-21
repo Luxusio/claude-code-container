@@ -192,6 +192,42 @@ local("checks that an owner can really open a terminal",async () => {
     expect(await ownerWorks({command:launcher.command,args:[join(home,"missing.js")]})).toBe(false);
 },20000);
 
+const alone = (command: string, args: string[]) => ownerClient({launcher:{command,args}});
+const begin = (client: OwnerClient) => client.call("start",{project:"p",client:randomUUID(),size:{cols:80,rows:24},label:"Shell",command:localShell(home),
+    refs:{checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"}},true);
+local("an owner that took long to load still waits for its first request",async () => {
+    // macOS examines a newly installed library when it is loaded first. Here only the clock moves on.
+    const slow = join(home,"slow.mjs"), {command,args} = launcher;
+    writeFileSync(slow,`const {dlopen} = process, {now} = Date;
+process.dlopen = function(...given) { Date.now = () => now() + 7000; return dlopen.apply(this,given); };`);
+    const child = spawn(command,["--import",slow,...args],{stdio:"ignore"});
+    try {
+        await vi.waitFor(() => expect(ownerPid(home)).toBe(child.pid),{timeout:15000,interval:5});
+        await new Promise(next => setTimeout(next,2500));
+        expect(child.exitCode).toBeNull();
+    } finally { child.kill("SIGTERM"); }
+},25000);
+
+local("starts the owner again if its process ended without one, but not forever",async () => {
+    const once = join(home,"once.mjs"), tries = join(home,"tries"), {command,args} = launcher;
+    writeFileSync(once,`import {appendFileSync,readFileSync} from "node:fs";
+appendFileSync(${JSON.stringify(tries)},"x");
+if (readFileSync(${JSON.stringify(tries)},"utf8").length < 2) process.exit(0);
+await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
+    const client = alone(command,[...args.slice(0,-1),once]);
+    try { expect(await begin(client)).toMatchObject({state:"running"}); } finally { client.close(); }
+    await stopOwner(home);
+    writeFileSync(once,`import {appendFileSync} from "node:fs"; appendFileSync(${JSON.stringify(tries)},"x"); process.exit(1);`);
+    writeFileSync(tries,"");
+    const broken = alone(command,[once]), from = Date.now();
+    try { await expect(begin(broken)).rejects.toMatchObject({code:"owner-absent"}); } finally { broken.close(); }
+    expect(readFileSync(tries,"utf8")).toBe("xxx");
+    expect(Date.now() - from).toBeLessThan(14000);
+    // Node.js was updated and its old folder removed.
+    const removed = alone(join(home,"removed/node"),[once]);
+    try { await expect(begin(removed)).rejects.toMatchObject({code:"restart-needed"}); } finally { removed.close(); }
+},40000);
+
 /** A server process that is replaced at once. It prints what replaceServer decided. */
 function replacement(parent: string, stopped: boolean) {
     const supervisor = new URL("../system/adapters/supervisor.ts",import.meta.url).href, next = join(home,"next.mjs");

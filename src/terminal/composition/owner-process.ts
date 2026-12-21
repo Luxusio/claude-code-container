@@ -62,6 +62,8 @@ async function main() {
         if (!identity) throw new Error("Unable to identify the terminal owner process.");
         publishDescriptor(directory,{version:1,id,key,socket,identity});
         self = identity;
+        // Loading can take seconds on the first start. That was not idle time.
+        lastUse = Date.now();
         showLife("terminals",identity);
         server?.close();
         server = next;
