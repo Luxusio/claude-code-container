@@ -118,7 +118,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const files = state.changes.map(({path,from,code}) => ({path,from,code}));
     return plan(ids,{...facts,files,ignored:extra.slice(0,200)},run,{
         warnings:found.container ? ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."] : [],
-        ...(outside ? blocked("in-use","실행 중인 컨테이너나 ccc 세션이 이 폴더를 사용합니다. 먼저 끝내세요.") : state.operation ? blocked("unfinished","끝나지 않은 " + state.operation.kind + " 작업이 있습니다.")
+        ...(target.untrusted ? blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요.") : outside ? blocked("in-use","실행 중인 컨테이너나 ccc 세션이 이 폴더를 사용합니다. 먼저 끝내세요.") : state.operation ? blocked("unfinished","끝나지 않은 " + state.operation.kind + " 작업이 있습니다.")
             : state.changes.length || state.truncated ? blocked("dirty",`커밋하지 않은 변경 ${state.all.length}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : lost ?? {}),
         ...(extra.length ? {confirm:{field:"ignored",message:[...(unseen.length ? [`Git이 무시하는 파일 ${unseen.length}개 항목`] : []),...(quiet.length ? [`Git에 숨긴 수정(skip-worktree) ${quiet.length}개`] : [])].join("과 ") + "도 함께 삭제되고 되돌릴 수 없습니다."}} : {})});

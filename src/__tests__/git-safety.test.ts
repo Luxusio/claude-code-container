@@ -233,6 +233,9 @@ it("runs no command from the configuration of the repository until the user allo
     rmSync(proof); box.git("config","filter.x=y.clean","touch " + proof + "; cat #"); box.put("a","3\n"); expect((await f.status()).untrusted).toBeDefined(); expect(existsSync(proof)).toBe(false);
     // What the user has set up for all repositories is not asked about.
     box.git("config","--unset","filter.x=y.clean"); box.git("config","--unset","merge.z.driver"); box.git("config","--global","filter.x=y.clean","cat"); box.git("config","filter.x=y.clean","cat"); expect((await f.status()).untrusted).toBeUndefined();
+    // One working copy can have a configuration of its own, and Git asks for its status before it removes it.
+    const copy = join(box.home,"copy"); box.git("worktree","add","-q","--detach",copy); box.git("config","extensions.worktreeConfig","true"); at(copy)("config","--worktree","filter.w.clean","touch " + proof);
+    expect(await blockedBy({kind:"worktree-remove",worktree:(await list())[1].id})).toBe("untrusted");
 });
 
 it("finds conflict markers anywhere in a large file", async () => {
