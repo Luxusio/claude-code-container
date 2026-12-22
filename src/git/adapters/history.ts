@@ -157,8 +157,9 @@ export async function references(repo: Repository): Promise<Omit<References,"wor
     return {branches,remotes:remote,tags,stashes,remoteNames:remotes.split("\n").filter(Boolean),truncated:rows.length > refLimit};
 }
 export async function stashList(repo: Repository): Promise<Stash[]> {
-    const raw = await maybe(repo,["log","-g","--no-show-signature","--max-count=200","--format=%H%x00%gd%x00%gs%x00%ct%x00","refs/stash","--"]);
-    return raw === undefined ? [] : records(raw + "\n",4).map(([sha,name,message,at],i) => ({sha,name:"stash@{" + i + "}",message:message || name,at:Number(at)}));
+    if (await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]) === undefined) return [];
+    const raw = await text(repo,["log","-g","--no-show-signature","--max-count=200","--format=%H%x00%gd%x00%gs%x00%ct%x00","refs/stash","--"]);
+    return records(raw,4).map(([sha,name,message,at],i) => ({sha,name:"stash@{" + i + "}",message:message || name,at:Number(at)}));
 }
 /**
  * Newest ends of history that nothing leads to: deleted branches, commits of a removed working copy, deleted stashes.
@@ -174,11 +175,13 @@ export async function lostCommits(repo: Repository): Promise<{entries: LostCommi
 }
 /** Earlier positions of HEAD or a branch. `lost`: no branch, tag or stash leads there any more. */
 export async function reflog(repo: Repository, ref = "HEAD"): Promise<ReflogEntry[]> {
-    const raw = await maybe(repo,["log","-g","--no-show-signature","--max-count=300","--format=%H%x00%gs%x00%gd%x00%ct%x00%s%x00","--date=unix",ref,"--"]);
-    if (raw === undefined) return [];
-    const rows = records(raw + "\n",5);
+    if (await maybe(repo,["rev-parse","--verify","--quiet","--end-of-options",ref]) === undefined) return [];
+    const raw = await text(repo,["log","-g","--no-show-signature","--max-count=300","--format=%H%x00%gs%x00%gd%x00%ct%x00%s%x00","--date=unix",ref,"--"]);
+    const rows = records(raw,5);
     const shas = [...new Set(rows.map(r => r[0]))];
     const stashes = (await stashList(repo)).map(entry => entry.sha);
     const lost = new Set(shas.length ? (await text(repo,["rev-list","--stdin","--not","--branches","--remotes","--tags",...stashes],{input:shas.join("\n") + "\n",limit:16 * 1024 * 1024})).split("\n") : []);
-    return rows.map(([sha,action,when,at,subject],i) => ({sha,name:ref.replace(/^refs\/heads\//,"") + "@{" + i + "}",action:action.replace(/ \[ccc [0-9a-f]{8}(?: [0-9a-f]+)?\]/,""),at:Number(/\{(\d+)/.exec(when)?.[1] ?? at),subject,lost:lost.has(sha)}));
+    const short = ref.replace(/^refs\/heads\//,"");
+    return rows.map(([sha,action,when,at,subject],i) =>
+        ({sha,name:short + "@{" + i + "}",action,at:Number(/\{(\d+)/.exec(when)?.[1] ?? at),subject,lost:lost.has(sha)}));
 }

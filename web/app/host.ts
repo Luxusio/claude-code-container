@@ -2,6 +2,7 @@ import { RequestError, type App, type Panel, type PanelEntry, type Scope } from 
 import { button, h, loading as loadingPart, notice } from "../ui";
 import { explain } from "./errors";
 import { load as loadPart, page } from "./page";
+import { staysDark } from "./panels";
 
 /** Whether the page shows what `of` names. */
 const within = (of: Scope, now: Scope) => (Object.keys(of) as (keyof Scope)[]).every(key => of[key] === now[key]);
@@ -11,6 +12,7 @@ const within = (of: Scope, now: Scope) => (Object.keys(of) as (keyof Scope)[]).e
  *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again.
  *  What it reads ends with it. What it changes goes on, and the page tells the end if the panel cannot. */
 export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElement, app: App, scope: Scope) {
+    if (staysDark.has(entry.id)) root.classList.add("theme-dark");
     const life = new AbortController();
     const removals = new Set<() => void>();
     let panel: Panel | undefined, body: HTMLElement | undefined;

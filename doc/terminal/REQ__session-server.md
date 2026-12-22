@@ -35,8 +35,11 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 - Only an explicit start opens a shell. Listing, reading and server starts never do.
 - One client may type. A claim gives a new lease, and input from an older lease is refused. Numbered input that is repeated is acknowledged without typing it again.
-- After a lost connection nothing is resent. The answer is `unconfirmed`, or `closing` if the server ended meanwhile. Accounts and extension versions of that session stay reserved until the list shows whether it runs.
-- Repeating the request of an ended session returns that session. Once it was removed, the answer is `exited`. The owner and the server each remember recent request IDs in memory.
+- After a lost connection nothing is resent. The answer is `unconfirmed`, or `closing` if the server ended meanwhile. Accounts, folders and extension versions of that session stay reserved until the owner says what became of the start (`opened`).
+  If it opened nothing under that session ID, it refuses the ID from then on, so its answer is final and the same request may start again.
+  If another owner had received the start and is gone, nobody has the terminal, and whether it ran stays unknown.
+  An owner of an earlier version cannot say it. The session is then `unknown` until that owner lists it or ends, or until the user removes it.
+- Repeating the request of an ended session returns that session. Once it was removed, the answer is `exited`. The owner and the server each remember all request IDs in memory as long as they run.
 - Projects of an earlier version are read from its coordinator files with IDs made from the path, and stored when the server starts.
 - An owner of an earlier version removes a session when it is stopped. This stays so until that owner ends.
 - An owner that cannot save its list of sessions tries again every second. Until then a crash of the owner would lose sight of new sessions.
@@ -52,7 +55,7 @@ Jobs detached with `nohup` or `setsid` survive a stop, as in any terminal.
 
 ## What is on disk
 
-All of it, except images in containers, is below `~/.ccc/server`, in files that only this user can read.
+All of it, except images in containers and the coordinator addresses in `~/.ccc/run/agents`, is below `~/.ccc/server`, in files that only this user can read. Paths without a beginning are below that folder.
 
 | About sessions | Where | Until |
 | --- | --- | --- |
@@ -70,7 +73,10 @@ Other features store what they need, which can be such text or a secret:
 - The Inbox keeps the text of a notice until it is answered or closed, and an answer until it is delivered (`inbox/notices.json`).
 - An automation run keeps its event, its steps with their prompts, and their results (`automation-runs/`).
 - The record of requests keeps what was asked and the answer, for the newest 2000 (`operations/records.json`). Of a Git request it keeps a hash instead of the messages.
-- The keys and the private address with which a browser and `ccc` reach the running server are in `state/server.json` and `state/page.json`.
+- Usable keys are in these files:
+  - `state/server.json` and `state/page.json`: the keys and the private address of the server, for a browser and `ccc`.
+  - `~/.ccc/run/agents/<hash>.json`: port and control key of the coordinator of one project. `ccc agent` uses it. The server writes it again if it is missing, and removes it when it stops.
+  - `pty/owner.json`: the key of the terminal owner. Whoever has it can type into every session.
 - Secrets that the user entered or CCC made for a service are in `integration/secrets.json`, `extensions/secrets.json` and `automation/webhooks.json`. The Codex login of a connected profile is in `account/logins/`.
 
 ## Limits

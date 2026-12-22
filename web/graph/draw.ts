@@ -1,3 +1,4 @@
+import "../app/work-tokens.css";
 import "./draw.css";
 import { activities, phases, runtimes, unknownResult } from "../sessions/parts/state";
 import type { Tone } from "../ui";

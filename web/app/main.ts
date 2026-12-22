@@ -15,8 +15,10 @@ import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
 import { createStore, type Session } from "./store";
+import { startTheme } from "./theme";
 import { workspacePanels } from "./workspace";
 
+startTheme();
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
 const client = await tabClient();
 const {key = "",build = ""} = document.documentElement.dataset;

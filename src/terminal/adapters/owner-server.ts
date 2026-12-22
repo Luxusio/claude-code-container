@@ -23,6 +23,7 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
                 return void retire();
             case "list": return sessions.list(requests.list.parse(input).project);
             case "start": return sessions.start(requests.start.parse(input));
+            case "opened": { const r = requests.opened.parse(input); return {owner:id,...sessions.opened(r.project,r.id)}; }
             case "read": { const r = requests.read.parse(input); return sessions.read(r.project,r.id,r.after,r.client,r.wait); }
             case "settled": { const r = requests.settled.parse(input); return sessions.settled(r.project,r.id,r.wait); }
             case "claim": { const r = requests.claim.parse(input); return sessions.claim(r.project,r.id,r.client,r.open); }

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { reserveAccount } from "./credentials/adapters/account-routing.js";
 import { plainLogin, readLogin } from "./credentials/adapters/login.js";
 import { isAgentAction } from "./agent/domain/actions.js";
-import { checkForgettable, forgetProfile } from "./account/adapters/forget.js";
+import { checkForgettable, forgetProfile, remembersProfile } from "./account/adapters/forget.js";
 import { ownLogin, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { preparedContainerPorts } from "./environment/composition/prepared-container.js";
@@ -1253,7 +1253,7 @@ export async function main(): Promise<void> {
                         console.error(`Error: the "${DEFAULT_PROFILE_NAME}" profile cannot be removed; it holds the credentials used without CCC_PROFILE.`);
                         process.exit(1);
                     }
-                    if (!profileExists(name)) {
+                    if (!profileExists(name) && !remembersProfile(name)) {
                         console.error(`Error: Profile "${name}" does not exist.`);
                         process.exit(1);
                     }
