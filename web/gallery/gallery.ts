@@ -71,6 +71,7 @@ const molecules = [
     part("tabs",views.root,tabPanel),
     part("row",row({title:"결제 오류 수정",detail:"실행 중",tone:"good",state:"실행 중",open() { /* example */ },selected:true}),
         row({title:long,detail:"12월 22일",tone:"wait",state:"확인 필요",open() { /* example */ },actions:[iconButton("close","닫기")]}),
+        row({title:"다른 곳의 페이지",detail:"새 탭에서 열림",href:"https://example.org/"}),
         row({title:"누를 수 없는 줄",detail:badge("종료됨"),lead:icon("folder")})),
     part("effects",wide(effects([{text:"컨테이너를 새로 만듭니다.",tone:"wait"},{text:"세션 2개가 종료됩니다.",tone:"bad"},{text:"파일은 그대로 남습니다.",tone:"good"}]))),
     part("empty",empty("아직 세션이 없습니다.",{title:"세션",action:{label:"세션 시작",run() { /* example */ }}}),empty("조건에 맞는 항목이 없습니다.")),

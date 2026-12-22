@@ -1,11 +1,15 @@
 import { button, dot, type Tone } from "../atoms";
 import { h, newId, type Child } from "../element";
 
-/** One entry of a list. With `open` the whole line is a button. Other actions stand behind it, never inside it. */
-export function row({title,detail,lead,tone,state,selected,open,
-    actions = []}: {title: string; detail?: Child; lead?: Node; tone?: Tone; state?: string; selected?: boolean; open?(): unknown; actions?: Child[]}) {
+/** One entry of a list. With `open` the whole line is a button, with `href` a link to a page outside of CCC, which opens in a new tab.
+ *  An address that is no web page is not linked. Other actions stand behind it, never inside it. */
+export function row({title,detail,lead,tone,state,selected,open,href,
+    actions = []}: {title: string; detail?: Child; lead?: Node; tone?: Tone; state?: string; selected?: boolean; open?(): unknown; href?: string;
+        actions?: Child[]}) {
     const content = [tone && dot(tone,state),lead,h("span",{class:"ui-row-text"},h("span",{class:"ui-clip"},title),
         detail && h("span",{class:"ui-quiet ui-clip"},detail))];
+    if (href && /^https?:\/\//i.test(href)) return h("div",{class:"ui-row"},
+        h("a",{class:"ui-row-main",href,target:"_blank",rel:"noopener noreferrer"},...content),...actions);
     return h("div",{class:"ui-row"},open ? h("button",{type:"button",class:"ui-row-main",onclick:() => void open(),
         ...(selected ? {attrs:{"aria-current":"true"}} : {})},...content) : h("div",{class:"ui-row-main"},...content),...actions);
 }
