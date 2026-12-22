@@ -16,6 +16,7 @@ import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import { settleStart } from "../adapters/jobs.js";
+import { foldersOf, inside } from "../adapters/session-folders.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { AccountService } from "../presentation/services.js";
 import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer, type StartingAgent } from "./agent-start.js";
@@ -101,14 +102,30 @@ export function createSessions(ports: SessionPorts) {
         }
     }
     /** Folders of starts that no list shows yet. */
-    const starting = new Set<{project: string; checkouts: string[]}>();
-    /** The folders stay connected until the returned function is called. */
-    function reserve(project: string, checkouts: string[]) {
-        const entry = {project,checkouts};
+    interface Start { project: string; checkouts: string[]; folders: string[] }
+    const starting = new Set<Start>();
+    /** Folders that are being taken from their project or removed. Each tells whether a start would use it. */
+    const leaving = new Set<(start: Start) => boolean>();
+    /** The folders stay connected until the returned function is called. The session starts in the first one, or in `folder` inside of it. */
+    function reserve(project: string, checkouts: string[], folder?: string) {
+        const connected = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
+        const entry = {project,checkouts,folders:foldersOf(connected,{checkouts,cwdRef:checkouts[0],folder})};
+        // Korean, because the page would explain this code with sessions that must end first.
+        if ([...leaving].some(uses => uses(entry)))
+            throw new ProjectError("in-use","이 폴더를 프로젝트에서 제거하는 중이라 세션을 시작하지 않았습니다. 폴더 목록을 확인한 뒤 다시 시도하세요.");
         starting.add(entry);
         return () => { starting.delete(entry); };
     }
     const isStarting = (project: string, checkout: string) => [...starting].some(s => s.project === project && s.checkouts.includes(checkout));
+    function keepOut(uses: (start: Start) => boolean) {
+        if ([...starting].some(uses)) throw new ProjectError("in-use","이 폴더에서 세션이 시작되고 있습니다. 먼저 끝내세요.");
+        leaving.add(uses);
+        return () => { leaving.delete(uses); };
+    }
+    /** Nothing starts in this connected folder until the returned function is called. Every earlier start is in the list by then. */
+    const hold = (project: string, checkout: string) => keepOut(start => start.project === project && start.checkouts.includes(checkout));
+    /** The same for a folder that will be deleted: for every project, and also for the folders below it. */
+    const holdFolder = (path: string) => keepOut(start => start.folders.some(folder => inside(path,folder)));
     /** Requests that opened a session here. The owner forgets them when it ends, soon after its last session. */
     const answered = new Set<string>();
     function remember(requestId: string) {
@@ -196,7 +213,7 @@ export function createSessions(ports: SessionPorts) {
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
-        const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id));
+        const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id),request.folder);
         try { return await openIn(request,{project,checkout,cwd,others}); }
         finally { release(); }
     }
@@ -281,6 +298,8 @@ export function createSessions(ports: SessionPorts) {
     return {
         list,
         reserve,
+        hold,
+        holdFolder,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,
         async rename(project: string, session: string, title: string) {

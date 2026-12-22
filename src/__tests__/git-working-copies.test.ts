@@ -36,7 +36,7 @@ it("keeps working folders and clones inside a working copy", async () => {
     // Its session counts too.
     const checkout = f.projects.connect(f.base.project,inner).checkouts.find(c => c.path === inner)!.id;
     box.running.push({id:randomUUID(),title:"x",state:"running",refs:{checkouts:[checkout],cwdRef:checkout}});
-    expect((await nested())?.code).toBe("in-use");
+    expect((await nested())?.code).toBe("sessions");
     box.running.length = 0;
     f.projects.disconnect(f.base.project,checkout);
     expect(readFileSync(join(inner,"work.txt"),"utf8")).toBe("mine");
