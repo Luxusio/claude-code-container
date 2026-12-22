@@ -9,7 +9,7 @@ Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/en
 | Docker | One CCC container per project folder and profile. The project folder and the profile are mounted, the network is open. |
 | Local | None. Sessions have the rights, files and logins of the user. |
 
-`environmentList` returns a list with a `source`. Extensions may add entries later, so nothing may assume two entries. The choice is a global default plus an optional choice per project. It only affects new sessions. A session stores the environment it started with.
+`environmentList` returns a list with a `source`. It holds the two built-in ones. An environment of an extension is not in it and is given as `<extension>/<id>` when a session starts. The choice is a global default plus an optional choice per project. It only affects new sessions. A session stores the environment it started with.
 
 The dialog for a new session starts with this choice. Before the user chooses anything it is Docker with the profile `default`: Local gives a session all rights of the user, so it is never a silent default. The dialog says whether Docker can start now and what is missing, and prepares the container with one click. It follows that work, also after it was closed and opened again, and offers Local as the way that needs nothing. If Docker is not installed, not running, or Podman was chosen, it says so. A saved profile that no longer exists stays visible and is refused instead of being replaced by another login.
 

@@ -7,7 +7,7 @@ status: current
 # REQ — A forced device_delete supersedes a pending snapshot journal
 
 ## Requirement
-In the Hyper-V lifecycle command path (src/device-lab-broker.ts), the pre-command
+In the Hyper-V lifecycle command path (packages/device-lab/src/device-lab-broker.ts), the pre-command
 snapshot-journal reconciliation gates MUST NOT block a forced destructive delete.
 When `parsed.command === "device_delete" && parsed.force` and
 `reconcileHyperVSnapshotJournal` returns `!ok`, the broker MUST clear the snapshot

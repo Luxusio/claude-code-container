@@ -84,8 +84,8 @@ moment as the message counts as received, and this is stored first. An answer
 that was only fetched when its session ended is shown there as unclear, not as
 unread. The user can then send it again, and it carries `repeated: true`.
 
-If the state cannot be stored, a new message or job is refused with `unavailable`
-and the server tries to store everything else again every two seconds.
+If the state cannot be stored, a new message or job is refused with `unavailable`.
+Nothing was started or sent.
 
 The graph takes its lines between sessions from these stored messages, without
 those of the user and without CCC's own notices.
@@ -192,9 +192,15 @@ container, not isolation between processes of one UID. CCC pins the Codex
 session-flags hook to the hash of its static command and supplies no global hook
 bypass. The host leaves persistent Codex hook trust unchanged.
 
-A session that cannot be stored is not opened. Changed links and permissions
-apply at once and are stored again every 2 seconds, so a crash before that
-brings the earlier ones back.
+If the state cannot be stored, for example because the disk is full:
+
+- A session is not opened, and a new link or a wider permission is refused with
+  `unavailable`.
+- Removing a link and narrowing a permission apply at once. The answer is
+  `not-saved`, and the page says so. If the same change also widens something,
+  that part is left out.
+- The server tries to store again every 2 seconds. If it is killed before that
+  succeeds, the next one may bring the removed link or permission back.
 
 The answer to a question has an ID of its own since December 2026. Going back to
 a development version from before that change (up to `72b943da`) while the agent

@@ -1,7 +1,9 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
-import { initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission } from "../domain/permission.js";
+import {
+    common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
+} from "../domain/permission.js";
 import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
 
@@ -71,7 +73,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (!target || !visible(caller, target, sessions)) throw new AgentError("unknown-session","Unknown session. Use list_child_agents.");
         return target;
     }
-    const changed = (id: string) => { host.changed?.(); host.fact?.({kind:"session",id}); };
+    /** False: it is not stored yet. */
+    function changed(id: string) {
+        const stored = host.changed?.() !== false;
+        host.fact?.({kind:"session",id});
+        return stored;
+    }
     const permission = (s: Session) => s.create ?? initialPermission(s.environment);
 
     function create(provider: string, phase: "open" | "running", parent?: string, environment?: string) {
@@ -349,12 +356,14 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
         },
+        /** A new link that cannot be stored is refused. A removed one is gone at once, and `not-saved` says that a crash could bring it back. */
         link(id: string, other: string, enabled: boolean) {
             const a = lookup(undefined, id), b = lookup(undefined, other);
             if (a === b) throw new AgentError("invalid","Select two different sessions.");
             if (enabled && ![a,b].every(s => hasChannel(s.provider))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
             if (enabled && ![a,b].every(working)) throw new AgentError("ended","Select two open sessions.");
             const child = a.parent === b.id ? a : b.parent === a.id ? b : undefined;
+            const before = [a,b].map(s => ({session:s,peers:s.peers,unlinked:s.unlinked}));
             if (child) { if (enabled) delete child.unlinked; else child.unlinked = true; }
             else for (const [source, target] of [[a,b],[b,a]]) {
                 source.peers = source.peers.filter(peer => peer !== target.id);
@@ -362,20 +371,32 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             }
             // What has not been read yet falls under the withdrawn permission as well.
             if (!enabled) messages.give("unlinked",m => (m.from === id && m.to === other) || (m.from === other && m.to === id));
-            changed(id);
+            if (changed(id)) return;
+            if (!enabled) throw new AgentError("not-saved","The link is removed, but CCC could not store that yet. "
+                + "A crash before it can would bring the link back.");
+            for (const {session,peers,unlinked} of before) {
+                session.peers = peers;
+                if (unlinked) session.unlinked = true;
+            }
+            throw new AgentError("unavailable","CCC could not store this link, so it was not made.");
         },
         /** Also narrows everything below, so taking a permission back leaves no way around it. Never widens a child.
-         *  Nor does it give a session more than its own parent has. True if it was reduced for that reason. */
+         *  Nor does it give a session more than its own parent has. True if it was reduced for that reason.
+         *  If it cannot be stored, only what it takes back applies. */
         permit(id: string, create: CreatePermission) {
-            const session = lookup(undefined, id), above = find(session.parent);
+            const session = lookup(undefined, id), above = find(session.parent), before = permission(session);
             const wanted = {...create,depth:Math.min(create.depth,maximumDepth),children:Math.min(create.children,maximumChildren)};
             const allowed = above ? within(wanted,permission(above)) : wanted;
-            session.create = allowed;
-            const reduced = (Object.keys(allowed) as (keyof CreatePermission)[]).some(name => String(allowed[name]) !== String(wanted[name]));
             const narrow = (parent: Session) => { for (const child of sessions.filter(s => s.parent === parent.id)) { child.create = within(permission(child),permission(parent)); narrow(child); } };
+            session.create = allowed;
             narrow(session);
-            changed(id);
-            return reduced;
+            if (changed(id)) return !covered(wanted,allowed);
+            session.create = common(before,allowed);
+            narrow(session);
+            const widened = !covered(allowed,before), narrowed = !covered(before,allowed);
+            if (widened && !narrowed) throw new AgentError("unavailable","CCC could not store this permission, so nothing was changed.");
+            throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. "
+                + "A crash before it can would bring the earlier permission back. Nothing more was allowed.");
         },
         list(caller?: string) {
             messages.expire();

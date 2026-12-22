@@ -53,9 +53,10 @@ export interface Session {
 /** What survives a server. Task and result texts are left out on purpose. */
 export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;
 
-/** Reasons a request of an agent or the page was refused. The message tells an agent what to do. */
+/** Reasons a request of an agent or the page was refused. The message tells an agent what to do.
+ *  `not-saved` is the exception: what the request takes back applies already. */
 export type AgentErrorCode = "unknown-session" | "no-channel" | "not-linked" | "ended" | "conflict" | "inbox-full" | "invalid"
-    | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "uncertain" | "place-unknown";
+    | "not-permitted" | "limit" | "not-owner" | "unsupported" | "unavailable" | "not-saved" | "uncertain" | "place-unknown";
 export class AgentError extends CccError {
     declare readonly code: AgentErrorCode;
     constructor(code: AgentErrorCode, message: string) {

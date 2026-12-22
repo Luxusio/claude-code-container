@@ -4,7 +4,7 @@ Run Claude Code against a local LLM via [llama.cpp](https://github.com/ggerganov
 
 ## How It Works
 
-llama.cpp's `llama-server` exposes an OpenAI-compatible HTTP endpoint.
+llama.cpp's `llama-server` also answers the Anthropic Messages API.
 Claude Code connects to it via `ANTHROPIC_BASE_URL`, and `CCC_PROFILE=local-llm` keeps credentials isolated from your main Claude account.
 
 ## 1. Get the Model

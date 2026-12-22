@@ -234,7 +234,7 @@ the actual source revision and artifact hash when that operation's packet runs.
 ### M02a owner-state payload cutover
 
 Both `providers/state/owner-device-state.mjs` and broker
-`src/device-lab-owner-state.ts` now call the canonical pure
+`packages/device-lab/src/device-lab-owner-state.ts` now call the canonical pure
 `providers/domain/owner-device-payload.mjs`. It validates parsed payload shape,
 unique safe IDs and bounded unique AVD names, returning the original array.
 Each adapter retains its own public regex, error class, byte limits, file
@@ -245,7 +245,7 @@ The shared adapter callers are `providers/state/device-store.mjs` (owner reads,
 writes, mutation and claim) and `android-emulator-port-allocation.mjs`
 (cross-owner port inventory). Device store keeps its shared mutation lock and
 separate device-operation locks. Broker callers remain in
-`src/device-lab-broker.ts`: inventory/owner record reads, owner writes and
+`packages/device-lab/src/device-lab-broker.ts`: inventory/owner record reads, owner writes and
 lifecycle persistence assertions. Broker callers retain lock acquisition and
 authority; the domain acquires none. Per-owner `devices.json` format, paths,
 generation checks and serialization remain unchanged. No caller moves process.

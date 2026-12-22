@@ -2,7 +2,7 @@
 
 The [cleanup facade](../../src/device-lab-cleanup.ts) retains synchronous owner/session cleanup. [Device Admin](../../src/device-lab-admin.ts) composes all-project traversal and CLI behavior. Single-device asynchronous stop retains authenticated broker RPC.
 
-The [domain](../../src/domain/device-admin-cleanup.ts) owns eligibility, runtime selection, command facts and cleaned records. The [application](../../src/application/device-admin-cleanup.ts) owns incremental traversal, locked reread, successor refusal, signal/command/wait ordering, classification and conditional publication. [Required synchronous ports](../../src/ports/device-admin-cleanup.ts) expose individual effects; Windows claim release returns `undefined` to reject async substitutions.
+The [domain](../../src/device-admin/domain/device-admin-cleanup.ts) owns eligibility, runtime selection, command facts and cleaned records. The [application](../../src/device-admin/application/device-admin-cleanup.ts) owns incremental traversal, locked reread, successor refusal, signal/command/wait ordering, classification and conditional publication. [Required synchronous ports](../../src/device-admin/ports/device-admin-cleanup.ts) expose individual effects; Windows claim release returns `undefined` to reject async substitutions.
 
 Native adapters retain process birth/generation, broker-owned Appium refusal, file guards, locks and physical lease CAS/compensation. Unknown/malformed inventory cannot authorize deletion. Physical iOS cleanup does not power off or disconnect a device. Windows claim release follows successful publication.
 
