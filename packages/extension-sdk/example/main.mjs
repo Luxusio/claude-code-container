@@ -26,6 +26,7 @@ export function activate(context) {
     context.register("panels",{id:"notes",title:"세션 기록",place:"right",page:"pages/notes.html"});
     context.register("widgets",{id:"count",title:"끝난 세션",minimum:[2,1],settings:[],source:{page:"pages/notes.html"}});
 
+    /** @param {any} input Checked against `input` below before it arrives. */
     const sentence = input => context.settings.prefix + ": " + input.text;
     context.register("steps",{
         id:"sentence",title:"기록 문장 만들기",effect:"read",

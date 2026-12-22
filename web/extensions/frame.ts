@@ -83,7 +83,7 @@ export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoi
             if (!signal.aborted) target.postMessage({n,value});
         } catch (error) {
             if (signal.aborted) return;
-            if ((error as RequestError).code === "changed") return void load();
+            if ((error as RequestError).code === "extension-replaced") return void load();
             refuse((error as RequestError).code ?? "failed",(error as Error).message);
         } finally { if (!signal.aborted) running--; }
     }

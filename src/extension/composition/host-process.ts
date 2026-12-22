@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { Socket } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { methods, settingValues, type Kind, type SettingDefinition } from "../domain/index.js";
+import { describeError, errorPlace } from "./error-place.js";
 import { eventIdLimit, lineLimit, lines, nameLimit, type FromExtension, type ToExtension } from "../adapters/protocol.js";
 
 // Entry of the process that runs one version of one extension. It is separate from the server,
@@ -27,12 +27,15 @@ function send(message: FromExtension) {
     if (Buffer.byteLength(line) > lineLimit) throw new Error("값이 너무 큽니다. 1MB까지 보낼 수 있습니다.");
     pipe.write(line + "\n");
 }
-const describeError = (error: unknown) => {
-    const {code,message} = (error ?? {}) as {code?: unknown; message?: unknown};
-    return {...(typeof code === "string" && code ? {code:code.slice(0,60)} : {}),message:String(message ?? error).slice(0,2000)};
-};
+let placeOf: (error: unknown) => string | undefined = () => undefined;
+/** For the author: with the file and line in the extension. */
+function located(error: unknown): string {
+    let place: string | undefined;
+    try { place = placeOf(error); } catch { /* the message alone still helps */ }
+    return (place ? place + " " : "") + describeError(error).message;
+}
 const fatal = (error: unknown) => {
-    try { send({t:"fatal",message:describeError(error).message}); } catch { /* the exit is visible */ }
+    try { send({t:"fatal",message:located(error)}); } catch { /* the exit is visible */ }
     setTimeout(() => end(1),50);
 };
 process.on("uncaughtException",fatal);
@@ -104,20 +107,24 @@ async function invoke({n,kind,id,method,args}: Extract<ToExtension,{t: "invoke"}
         const value = await (item[method] as (...args: unknown[]) => unknown)(...args.map(a => received(a,controller.signal)));
         finished = true;
         send({t:"done",n,ok:true,...(value === undefined ? {} : {value})});
-    } catch (error) { send({t:"done",n,ok:false,error:describeError(error),...(finished ? {finished} : {})}); }
+    } catch (error) {
+        const known = describeError(error);
+        // The caller gets the message. The output keeps the place of an error that nobody intended.
+        if (!known.code && !controller.signal.aborted) console.error(error);
+        send({t:"done",n,ok:false,error:known,...(finished ? {finished} : {})});
+    }
     finally { active.delete(n); }
 }
 async function start({directory,main,id,version,settings:initial}: Extract<ToExtension,{t: "start"}>) {
     stored = initial;
     try {
+        placeOf = errorPlace(directory,main);
         const loaded = await import(pathToFileURL(join(directory,main)).href) as {default?: object; activate?: unknown; deactivate?: unknown};
         module = {...loaded.default,...loaded};
         if (typeof module.activate !== "function") throw new Error("activate 함수를 내보내야 합니다.");
         await (module.activate as (value: unknown) => unknown)(context(id,version));
     } catch (error) {
-        // The engine does not say where a syntax error is. Checking the file again does.
-        const where = error instanceof SyntaxError ? /([^/\n]+:\d+)\n/.exec(spawnSync(process.execPath,["--check",join(directory,main)],{encoding:"utf8",timeout:5000}).stderr ?? "")?.[1] : undefined;
-        send({t:"failed",message:(where ? where + " " : "") + describeError(error).message});
+        send({t:"failed",message:located(error)});
         return;
     }
     ready = true;
@@ -140,7 +147,7 @@ lines(pipe,value => {
         case "settings":
             stored = message.settings;
             applySettings();
-            for (const listener of listeners) try { listener(settings); } catch (error) { send({t:"problem",message:describeError(error).message}); }
+            for (const listener of listeners) try { listener(settings); } catch (error) { send({t:"problem",message:located(error)}); }
             break;
         case "result": {
             const waiting = calls.get(message.n);
@@ -159,7 +166,7 @@ lines(pipe,value => {
             });
             const told = new Set<string>();
             const problem = (error: unknown) => {
-                const {message} = describeError(error);
+                const message = located(error);
                 if (told.has(message)) return;
                 told.add(message);
                 send({t:"problem",message:"시작 조건 " + id + ": " + message});
