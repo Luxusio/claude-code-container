@@ -152,9 +152,10 @@ async function become(entry: string, folder?: string) {
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:() => Array.from(hosts,([project,{coordinator}]) => ({project,registry:coordinator.registry})),
         events,operations:nativeOperations(),services,origin:() => page.origin,report,
-        async beforeDisconnect(project,checkout) {
-            if (sessions.isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
-            await askBeforeDisconnect(features,project,checkout);
+        async beforeRemove(path) {
+            const at = projects.find(path);
+            if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
+            await askBeforeDisconnect(features,path);
         },holdFolder:sessions.holdFolder};
     const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.

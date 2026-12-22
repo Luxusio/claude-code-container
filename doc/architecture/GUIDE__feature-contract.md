@@ -71,7 +71,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 - Wait for the event `environment.changed` instead of asking again and again. For Docker the question takes about a second. It starts nothing. The start itself checks again and can still answer `environment-not-ready`.
 - Never prepare a container for the user. Preparing can fetch an image and keeps running afterwards.
 - A Docker session uses exactly one connected folder. See `doc/environment/GUIDE__execution-environments.md`.
-- Before you take a folder from a project, call `context.beforeDisconnect(project, checkout)`. It throws the reason if a feature still needs the folder. A feature that does implements `Feature.beforeDisconnect`.
+- Before you delete a folder, call `context.beforeRemove(path)`, also if no project has the folder any more. It throws the reason if a feature still needs the folder or one below it. The shared removal of working copies does this itself. A feature that needs folders implements `Feature.beforeDisconnect(path, folderStays)`. The page asks it too when a folder is only disconnected.
 - Remove a working copy with `src/repository/application/working-copies.ts`, as the Git and repositories panels do. For any other folder, directly before you remove it, call `context.holdFolder(path)` and then ask `sessionsIn(projects, sessions, path)` of `src/server/adapters/session-folders.ts`. Both cover the folder and everything below it, in every project: a connected subfolder, or a session that was started from a folder around it. It throws `in-use` while a session is starting there. Until you call the function it returns, a new start there is refused with `in-use`. Release it in `finally`.
 
 ## Tests

@@ -7,7 +7,7 @@ export interface Prepared { repository: string; checkout: string; path: string; 
 interface Member { checkout: ProjectView["checkouts"][number]; link: GitLink; repository?: Repository; copy?: Copy }
 
 /** What makes or deletes a folder or branch is left out: `folders` does that, and deletes only after a look. */
-type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder" | "removals">
+type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder" | "beforeRemove" | "removals">
     & {git: Omit<Git,"removeWorktree" | "deleteBranch" | "addWorktree" | "createBranch">};
 export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     const {git,places,store,projects,exclusive,operations,clock} = ports;
@@ -176,7 +176,6 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     async function takeBack(item: Work) {
         const {copy,fresh,did} = item, folder = did.maker.madeFolder();
         if (folder) {
-            if (did.checkout) await ports.beforeDisconnect?.(copy.project,did.checkout);
             if (!await untouched(item)) throw new RepositoryError("dirty","This folder is in use.");
             if (did.checkout) projects.disconnect(copy.project,did.checkout);
         }
@@ -421,8 +420,6 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             const isConnected = projectOf(copy.project).checkouts.some(c => c.id === current.checkout);
             const connected = isConnected ? current.checkout : undefined;
             return folders.vacate(path,async () => {
-                // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
-                if (connected) await ports.beforeDisconnect?.(copy.project,connected);
                 const seen = await examine(current), {state} = current;
                 const {removal,refused} = folders.clear(repository.common,seen,agreed,
                     {unfinished:state === "planned",begun:state === "removing",deletion:seen.deletion});

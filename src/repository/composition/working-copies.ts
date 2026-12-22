@@ -27,6 +27,7 @@ const removals: Removals = {
     },
     isRunning:path => [...running].some(entry => entry.path === path) || foldersBeingRemoved().includes(path),
 };
-export const nativeWorkingCopies = ({projects,sessions,holdFolder}: Sources & Pick<FeatureContext,"holdFolder">, users = outsideUsers): WorkingCopies =>
-    createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,removals,
+type Guards = Pick<FeatureContext,"holdFolder" | "beforeRemove">;
+export const nativeWorkingCopies = ({projects,sessions,holdFolder,beforeRemove}: Sources & Guards, users = outsideUsers): WorkingCopies =>
+    createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,beforeRemove,removals,
         sessionsIn:(path,checkout) => sessionsIn(projects,sessions,path,checkout)});

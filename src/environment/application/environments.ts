@@ -177,9 +177,12 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (!at) throw ports.refuse("changed","This container is no longer listed. Check again.");
             return run("stop",at,requestId,consent);
         },
-        /** Disconnecting the folder would take its running container out of sight. */
-        async beforeDisconnect(root: string, folderStays: boolean) {
-            for (const {project,checkout,container,profile} of ports.operations.read().filter(o => o.root === root)) {
+        /** Disconnecting a folder would take its running container out of sight. Deleting it takes the files of every container
+         *  away that was prepared there or below, also after a disconnection, so the saved operations tell and not the projects. */
+        async beforeDisconnect(path: string, folderStays: boolean) {
+            const isTaken = (root: string) => folderStays ? root === path : ports.inside(path,root);
+            for (const {project,checkout,container,profile,root} of ports.operations.read()) {
+                if (root === undefined || !isTaken(root)) continue;
                 const now = await attempted(ports.observe({project,checkout,profile,root,container,left:true}));
                 const isRunning = now?.state === "running" && now.kept;
                 if (active(latest(container)) || isRunning) throw ports.refuse("environment-running","Stop the container of this folder first.");

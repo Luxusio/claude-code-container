@@ -293,7 +293,7 @@ it("disconnects a folder although nobody can look at its container, and lists th
     operationStore().update(all => { all[0].state = "done"; });
     rmSync(join(home,"container.json"));
     // Whoever deletes the folder needs the answer.
-    await expect(askBeforeDisconnect(features,project,api)).rejects.toMatchObject({code:"environment-unknown"});
+    await expect(askBeforeDisconnect(features,path)).rejects.toMatchObject({code:"environment-unknown"});
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
     expect(projects.list()[0].checkouts).toHaveLength(1);
     container({state:"running",id,kept:true,claims:[]});
@@ -328,15 +328,27 @@ it.each([
     ["unverified",{state:"unverified",kept:true}],
     ["unavailable",{state:"unavailable",reason:"engine-unavailable",kept:true}],
 ])("deletes no folder while CCC still holds its container and Docker is %s, but disconnects it",async (state,answer) => {
-    const running = server(), {ask} = running, {paths:[a],checkouts:[checkout]} = await twoPrepared(running);
+    const running = server(), {ask} = running, {paths:[a,b],checkouts:[checkout]} = await twoPrepared(running);
     container({...answer,claims:[]});
-    await expect(askBeforeDisconnect(features,project,checkout)).rejects.toMatchObject({code:"environment-unknown"});
+    await expect(askBeforeDisconnect(features,a)).rejects.toMatchObject({code:"environment-unknown"});
     expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
     expect((await ask("environmentLeft")).containers).toMatchObject([{path:a,container:{state}}]);
     // No process of CCC holds it, so nothing keeps it running: for example after a restart of the computer, with Docker off.
     container({...answer,kept:false,claims:[]});
     expect((await ask("environmentLeft")).containers).toEqual([]);
-    await askBeforeDisconnect(features,project,nativeProjects().list()[0].checkouts[1].id);
+    await askBeforeDisconnect(features,b);
+});
+
+it("counts a running container as left while a claim on it cannot be read", async () => {
+    const running = server(), {ask} = running, {paths:[a],checkouts:[checkout]} = await twoPrepared(running);
+    // The claim that cannot be read may be the one that keeps it.
+    container({state:"running",id,claims:[{key:"unread",pid:5}]});
+    await expect(askBeforeDisconnect(features,a)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path:a,container:{state:"running"}}]);
+    expect(operationStore().read()).toHaveLength(2);
+    container({state:"running",id,kept:false,claims:[{key:"read",pid:5,tool:"codex"}]});
+    await askBeforeDisconnect(features,a);
 });
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {

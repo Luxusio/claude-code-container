@@ -115,8 +115,8 @@ export interface Ports {
     sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
-    /** Throws while something else of CCC still needs this connected folder. */
-    beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
+    beforeRemove?(path: string): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
     holdFolder?(path: string): () => void;
     removals: Removals;

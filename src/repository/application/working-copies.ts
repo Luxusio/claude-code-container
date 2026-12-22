@@ -1,7 +1,7 @@
 import { objections, releaseFirst, RepositoryError, type Copy, type GitLink } from "../domain/index.js";
 import type { Ports } from "../ports/index.js";
 
-type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder" | "removals">;
+type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder" | "beforeRemove" | "removals">;
 export interface LookOptions {
     /** Leave out what is behind the links, for example of a folder that is not the expected one. */
     links?: Extract<GitLink,{kind: "repository" | "worktree"}>;
@@ -44,7 +44,7 @@ export interface ClearOptions {
 }
 type Decision = {removal: Removal; refused?: undefined} | {removal?: undefined; refused: {code: string; message: string}};
 /** Place, making, inspection and removal of working copies, for the Git panel and the repositories alike. */
-export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder,removals}: Needed) {
+export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder,beforeRemove,removals}: Needed) {
     const place = (common: string, branch: string) => places.beside(common,branch);
     /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
     async function look(path: string, {links,gone,branch,checkout}: LookOptions) {
@@ -152,10 +152,17 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         look,
         checkBranch,
         removals,
-        /** No session starts in this folder or below it while `work` looks at it once more and removes it. Refused while one is starting. */
+        /** The only way to a removal. No session starts in this folder or below it while `work` looks at it once more and removes it.
+         *  Refused while one is starting, or while something else of CCC needs the folder: a container may run on for a folder
+         *  that is disconnected or gone. */
         async vacate<T>(path: string, work: () => Promise<T>): Promise<T> {
             const release = holdFolder?.(path);
-            try { return await removals.during(path,work); }
+            try {
+                return await removals.during(path,async () => {
+                    await beforeRemove?.(path);
+                    return work();
+                });
+            }
             finally { release?.(); }
         },
         /** Turns a look into the permission to remove, or says why not. */

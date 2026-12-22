@@ -112,6 +112,15 @@ it.skipIf(process.platform === "win32")("knows without an answer of Docker wheth
     expect(look()).toMatchObject({state:"unavailable",reason:"engine-unavailable",kept:false});
     const keeper = await session("keeper","environment");
     expect(look()).toMatchObject({state:"unavailable",reason:"engine-unavailable",kept:true});
+    // The process still keeps the container, but nobody can read that any more.
+    const isKeeper = (name: string) => createNativeSessionClaimObservationStore()
+        .read(captureNativeSessionOwnership(join(home,".ccc/run/locks",name)),{prefix:getProjectId(root)})?.observation.binding.toolName === "environment";
+    const file = join(home,".ccc/run/locks",locks().find(isKeeper)! + ".guardian.json"), content = readFileSync(file);
+    writeFileSync(file,"{");
+    const seen = look();
+    writeFileSync(file,content);
+    expect(seen).toMatchObject({state:"unavailable",claims:[{},{}]});
+    expect(seen.kept).toBeUndefined();
     rmSync(join(home,"silent"));
     await terminal.end();
     await keeper.end();
