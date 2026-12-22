@@ -32,7 +32,7 @@ async function switchTo(repo: Context["repo"], ref: string, failure = "브랜치
     return {state:"done",head:await headOf(repo),branch:short(ref)};
 }
 export async function switchBranch({repo,now,around}: Context, {branch}: Of<"switch">): Promise<Plan> {
-    const [target,sessions,list,outside,real] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.outside(repo.cwd),
+    const [target,sessions,list,outside,real] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.copies.outside(repo.cwd),
         realBranch(repo,branch)]);
     const elsewhere = list.filter(w => !w.here), other = usedBy(elsewhere,branch) ?? usedBy(elsewhere,real);
     const reason = unfinished(now) ?? (!branch.startsWith("refs/heads/") ? blocked("invalid","로컬 브랜치를 선택하세요.") : !target ? blocked("missing","브랜치가 더 이상 없습니다.")

@@ -1,10 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { nativeProjects } from "../project/composition/native.js";
 import { nativeGit } from "../repository/adapters/git.js";
 import { readLink, view, withPrivateSettings } from "../repository/adapters/safe-git.js";
 import { parseRemote } from "../repository/domain/index.js";
+import { nativeRepositories } from "../repository/presentation/feature.js";
+import { claimContainer } from "../server/adapters/environments.js";
+import { createEvents } from "../server/application/events.js";
+import { nativeOperations } from "../server/composition/operations.js";
 import { client } from "./helpers/repository-client.js";
 import { at, clones, git, home, id, other, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 
@@ -602,6 +607,49 @@ it("never takes a worktree of the user for its own after a new connection", asyn
     expect(projects.list()[0].checkouts).toHaveLength(2);
 });
 
+it("keeps a moved copy in which a ccc session of a terminal still works", async () => {
+    // Never asks the Docker of this computer. The claims are those that every ccc command leaves.
+    vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
+    const work = repository("work"), projects = nativeProjects(), p = projects.open(work).project.id;
+    const sessions = {list:async () => ({sessions:[]})} as unknown as Parameters<typeof nativeRepositories>[0]["sessions"];
+    const repositories = nativeRepositories({projects,sessions,events:createEvents(Date.now,error => { throw error; }),operations:nativeOperations()});
+    const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+    const copy = await copyAt(repositories,p,job.checkout), session = id();
+    await claimContainer(job.path,undefined,process.pid,session);
+    expect(await codes(repositories,p,copy)).toEqual(["in-use"]);
+    git(work,"worktree","move",job.path,at("moved"));
+    await repositories.relink(p,job.checkout,at("moved"));
+    expect(await codes(repositories,p,copy)).toEqual(["in-use"]);
+    // The record of the copy still knows it when the connection is gone.
+    projects.disconnect(p,job.checkout);
+    expect(await codes(repositories,p,copy)).toEqual(["in-use"]);
+    rmSync(join(home,".ccc/run/locks"),{recursive:true});
+    expect(await codes(repositories,p,copy)).toEqual([]);
+
+    // The same for one in a connected folder inside, which nobody connected again.
+    git(work,"worktree","move",at("moved"),job.path);
+    projects.connect(p,job.path);
+    mkdirSync(join(job.path,"part"));
+    projects.connect(p,join(job.path,"part"));
+    await claimContainer(join(job.path,"part"),undefined,process.pid,session);
+    expect(await codes(repositories,p,copy)).toEqual(["in-use","nested"]);
+    git(work,"worktree","move",job.path,at("moved"));
+    projects.connect(p,at("moved"));
+    expect(await codes(repositories,p,copy)).toEqual(["in-use","nested"]);
+});
+
+it("takes no folder for a copy because it is where the copy once was", async () => {
+    const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
+    const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+    projects.disconnect(p,job.checkout);
+    git(work,"worktree","remove",job.path);
+    git(work,"worktree","add","-q",job.path,"-b","mine");
+    projects.connect(p,job.path);
+    const {folders,others} = await repositories.overview(p);
+    expect(folders.at(-1)).toMatchObject({path:job.path,branch:"mine",copy:undefined});
+    expect(others).toMatchObject([{path:job.path,branch:"job"}]);
+});
+
 describe("work below a copy", () => {
     it("keeps nested worktrees, folders of other projects, their sessions and nested repositories", async () => {
         const work = repository("work");
@@ -712,3 +760,41 @@ it("does not call a removal failed whose time ran out, and goes on with it later
     slow.mockRestore();
     expect(existsSync(job.path)).toBe(false);
 },120000);
+
+it("keeps a copy whose folder was restored at the same path, but takes no other folder there for one", async () => {
+    const {projects,repositories} = client(), p = projects.open(repository("app")).project.id;
+    const [{id:source}] = repositories.list(p), restored = at("restored");
+    const {checkouts:[job]} = await prepare(repositories,p,{repository:source,mode:"fork",branch:"job"});
+    const {checkouts:[lost]} = await prepare(repositories,p,{repository:source,mode:"fork",branch:"lost"});
+    const copy = await copyAt(repositories,p,job.checkout), gone = await copyAt(repositories,p,lost.checkout);
+    cpSync(job.path,restored,{recursive:true});
+    rmSync(job.path,{recursive:true});
+    renameSync(restored,job.path);
+    expect(await codes(repositories,p,copy)).toEqual(["not-ours"]);
+    await repositories.relink(p,job.checkout,job.path);
+    expect(await codes(repositories,p,copy)).toEqual([]);
+    expect(await remove(repositories,p,copy)).toEqual({removed:job.path,branch:"deleted"});
+
+    // A clone of the user has no registration in the repository, so it stays theirs.
+    rmSync(lost.path,{recursive:true});
+    git(home,"clone","-q",at("app"),lost.path);
+    projects.relink(p,lost.checkout,lost.path);
+    expect((await repositories.overview(p)).folders.find(f => f.checkout === lost.checkout)!.copy).toBeUndefined();
+    expect(await codes(repositories,p,gone)).toContain("not-ours");
+    expect(existsSync(lost.path)).toBe(true);
+});
+
+it("knows a copy on a volume that was mounted again with another device number", async () => {
+    const {projects,repositories} = client(), p = projects.open(repository("app")).project.id;
+    const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
+    const copy = await copyAt(repositories,p,job.checkout);
+    // Only the saved numbers change. No volume is really mounted again.
+    for (const file of ["repositories/records.json","projects.json"]) {
+        const path = join(home,".ccc/server",file), saved = readFileSync(path,"utf8");
+        expect(saved).toMatch(/"device": ?"/);
+        writeFileSync(path,saved.replace(/("device": ?)"[^"]*"/g,'$1"1"'));
+    }
+    expect(await codes(repositories,p,copy)).toEqual([]);
+    expect(await remove(repositories,p,copy)).toEqual({removed:job.path,branch:"deleted"});
+    expect(projects.list()[0].checkouts).toHaveLength(1);
+});

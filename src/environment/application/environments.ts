@@ -1,6 +1,6 @@
 import { active, affected, mayRun, record, unseen, usualChoice } from "../domain/environment.js";
 import type { Action, Observation, Operation, Place, Saved, Wish } from "../domain/environment.js";
-import type { FolderIdentity } from "../../project/domain/index.js";
+import type { LeavingFolder } from "../../project/domain/index.js";
 import type { EnvironmentPorts } from "../ports/environments.js";
 
 export interface Target { project: string; checkout?: string; profile?: string }
@@ -183,16 +183,20 @@ export function createEnvironments(ports: EnvironmentPorts) {
             return run("stop",at,requestId,consent);
         },
         /** Disconnecting a folder would take its running container out of sight. Deleting it takes the files of every container
-         *  away that was prepared there or below, also after a move or a disconnection, so the saved operations tell and not the projects. */
-        async beforeDisconnect(path: string, folderStays: boolean) {
-            const isTaken = (root: string, identity?: FolderIdentity) => {
-                if (folderStays) return root === path;
-                if (ports.inside(path,root)) return true;
+         *  away that was prepared there or below, also after a move or a disconnection, so the saved operations tell and not the projects.
+         *  Where the directory of one is found decides. Otherwise it belongs to the connection it was prepared for. */
+        async beforeDisconnect({path,connections,earlier}: LeavingFolder, folderStays: boolean) {
+            const covers = (folder: string, root: string) => folderStays ? root === folder : ports.inside(folder,root);
+            function isTaken({project,checkout,identity}: Operation, root: string) {
                 const now = identity && ports.whereIs({path:root,identity},path);
-                return now !== undefined && ports.inside(path,now);
-            };
-            for (const {project,checkout,container,profile,root,identity} of ports.operations.read()) {
-                if (root === undefined || !isTaken(root,identity)) continue;
+                if (now !== undefined) return covers(path,now);
+                if (covers(path,root) || connections.some(c => c.project === project && c.id === checkout)) return true;
+                // Another folder may have taken the earlier place since then. What was prepared for that one is not of this folder.
+                return !ports.connected(project,checkout) && earlier.some(folder => covers(folder,root));
+            }
+            for (const operation of ports.operations.read()) {
+                const {project,checkout,container,profile,root} = operation;
+                if (root === undefined || !isTaken(operation,root)) continue;
                 const now = await attempted(ports.observe({project,checkout,profile,root,container,left:true}));
                 const isRunning = now?.state === "running" && now.kept;
                 if (active(latest(container)) || isRunning) throw ports.refuse("environment-running","Stop the container of this folder first.");

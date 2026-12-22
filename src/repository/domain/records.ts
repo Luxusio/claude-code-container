@@ -31,7 +31,10 @@ export interface Copy {
     /** Made for the sessions of the project to share. Every other copy belongs to one task. */
     shared?: boolean;
     state: "planned" | "ready" | "removing";
+    /** Its connection. Kept when it ends. */
     checkout?: string;
+    /** Where it was before it was moved. */
+    earlier?: string[];
     /** Commit that was checked as safe when its removal began. */
     last?: string;
     identity?: FolderIdentity;
@@ -39,6 +42,8 @@ export interface Copy {
     registration?: FolderIdentity;
     at: number;
 }
+/** The same directory. The device number of an external volume changes when it is mounted again. */
+export const isSame = (a?: FolderIdentity, b?: FolderIdentity) => a !== undefined && a.inode === b?.inode && a.born === b.born;
 export interface Member { repository: string; head?: string }
 export interface Records {
     repositories: Repository[];

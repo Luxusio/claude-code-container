@@ -46,6 +46,8 @@ sandbox(async t => {
     await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"}); assert.equal(git("show","--format=%s","--name-only"),"메모 고침\n\nnotes.md");
     // A hook that puts everything aside and then refuses. The message stays.
     const hook = join(root,".git/hooks/pre-commit"); writeFileSync(hook,"#!/bin/sh\ngit stash push -q --keep-index; echo 'lint: 1 error' >&2; git stash pop -q; exit 1\n"); chmodSync(hook,0o755);
+    // The state after the commit moves the other rows up, away from the pointer.
+    await panel.locator(".git-group",{hasText:"스테이징됨"}).waitFor({state:"detached"});
     await row("login.ts").hover(); await row("login.ts").getByRole("button",{name:"스테이징"}).click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); await panel.locator(".git-commit textarea").fill("값 바꿈"); await button("커밋…").click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click();
     await sheet.locator(".git-message",{hasText:"lint: 1 error"}).waitFor(); await fits("refused commit"); await shot("side-refused"); await sheet.getByRole("button",{name:"닫기"}).click(); assert.equal(await panel.locator(".git-commit textarea").inputValue(),"값 바꿈"); assert.equal(git("log","-1","--format=%s"),"메모 고침");
     writeFileSync(hook,"#!/bin/sh\nexit 0\n"); await button("커밋…").click(); await sheet.getByText("커밋할 파일 1").waitFor(); await sheet.getByRole("button",{name:"커밋",exact:true}).click(); await sheet.waitFor({state:"detached"});
@@ -93,8 +95,13 @@ sandbox(async t => {
     const other = join(t.home,"series"), there = (...args) => execFileSync("git",args,{cwd:other,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}); git("worktree","add","-q","-b","series",other);
     for (const [name,text] of [["notes.md","series\n"],["main0","series\n"],["main1","series\n"]]) { writeFileSync(join(other,name),text); there("commit","-qam","연속 " + name); }
     put("notes.md","3\n"); git("commit","-qam","메모 3"); const begin = git("rev-parse","HEAD"), pick = () => { try { git("cherry-pick","main..series"); assert.fail("no conflict"); } catch (error) { if (error.code === "ERR_ASSERTION") throw error; } };
+    // The server reads the changed files before the operation, so one state can hold the files from before the cherry-pick.
+    const stopped = async () => {
+        await panel.getByText("Cherry-pick 진행 중").waitFor();
+        await panel.locator(".git-group",{hasText:"충돌 1"}).waitFor();
+    };
     const op = panel.locator(".git-op"), run = async name => { await sheet.getByRole("button",{name,exact:true}).click(); };
-    pick(); await panel.getByText("Cherry-pick 진행 중").waitFor(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
+    pick(); await stopped(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     await panel.locator(".git-commit textarea").fill("직접 해결"); await button("커밋…").click(); await sheet.getByText("2개 더 남아 있습니다").waitFor(); await fits("commit in a series"); await shot("side-series-commit"); await run("커밋"); await sheet.waitFor({state:"detached"});
     await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); await fits("series"); await shot("side-series"); put("main0","MINE\n"); await row("main0").waitFor();
     await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await fits("continue sheet"); await shot("side-series-continue"); await run("계속"); await sheet.locator(".git-message",{hasText:"main0"}).waitFor(); await fits("stopped series"); await shot("side-series-stopped"); await sheet.getByRole("button",{name:"닫기"}).click();
@@ -102,7 +109,7 @@ sandbox(async t => {
     await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await run("계속"); await sheet.waitFor({state:"detached"}); await op.waitFor({state:"hidden"}); assert.equal(git("log","--format=%s",begin + ".."),"연속 main1\n연속 main0\n직접 해결"); git("reset","-q","--hard",begin);
     // An own edit stops the next commit. It can be put aside here, and a commit from a terminal does not make the panel forget anything.
     for (const aside of [true,false]) {
-        pick(); await panel.getByText("Cherry-pick 진행 중").waitFor(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); put("main0","1\nMINE\n"); await row("main0").waitFor();
+        pick(); await stopped(); await row("notes.md").first().click(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).last().click(); await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor(); put("main0","1\nMINE\n"); await row("main0").waitFor();
         await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await run("계속"); await sheet.locator(".git-message",{hasText:"main0"}).waitFor(); await sheet.getByRole("button",{name:"닫기"}).click(); await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor();
         if (aside) { await button("Stash…").click(); await sheet.getByText("stash에 넣을 변경 1").waitFor(); await run("Stash"); await sheet.waitFor({state:"detached"}); await op.getByText(/다음 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); await button("계속").click(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await run("계속"); await sheet.waitFor({state:"detached"}); await op.waitFor({state:"hidden"}); assert.equal(git("log","--format=%s",begin + ".."),"연속 main1\n연속 main0\n연속 notes.md"); assert.equal(git("show","stash@{0}:main0"),"1\nMINE"); git("stash","drop","-q"); }
         else { git("commit","-qam","내 수정"); await op.getByText(/확인할 수 없는 커밋 · [0-9a-f]{8} 연속 main0/).waitFor(); await fits("unsure series"); await shot("side-series-unsure"); await button("계속").click(); await sheet.getByText(/확인할 수 없습니다: [0-9a-f]{8} 연속 main0\./).waitFor(); await sheet.getByText("이어서 처리할 커밋 2").waitFor(); await fits("unsure continue"); await shot("side-series-unsure-continue"); await page.keyboard.press("Escape"); await sheet.waitFor({state:"detached"});
