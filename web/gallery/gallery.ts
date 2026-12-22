@@ -3,6 +3,7 @@ import "../app/app.css";
 import "./gallery.css";
 import { profilePicker } from "../accounts/parts/profile";
 import { remainingUsage, usageProblems, type UsageState } from "../accounts/parts/usage";
+import { runBadge, runRow } from "../automation/parts/run";
 import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { folderPlace } from "../repositories/parts/folder";
@@ -118,6 +119,9 @@ const domain = [
     part("sessions/work",wide(pathBack([shown("up",{title:"상위 작업"})],sessions[0],nothing),workToggle(some,true,nothing),
         h("ul",{class:"work-list"},...sessions.map((s,i) => subtaskCard(s,{work:i ? none : some,open:nothing,pin:nothing,...(i < 4 ? {stop:nothing} : {result:"테스트 12개가 통과했습니다."})})),
             helperCard({id:"h",type:"Explore",state:"running"})))),
+    part("automation/run",line(...["queued","running","resumed","paused","failed","done","stopped","cancelled","answer","approval","limit","time","event",
+        "unconfirmed"].map(status => runBadge({status})),runBadge({status:"event",wait:{reason:"event",cause:"login"}})),
+        runRow({title:"배포 확인",status:"answer",at,open() { /* example */ }})),
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
     part("repositories/folder",wide(folderPlace({path:"/Users/me/app",state:"ready"},{title:"feature/login",marks:[badge("변경 3","wait")]}),

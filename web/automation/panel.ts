@@ -1,351 +1,514 @@
+import "./panel.css";
 import { RequestError, type App, type PanelModule } from "../app/contract";
-import { add, area, button, css, input, select, time } from "./dom";
+import { explain } from "../app/errors";
+import { button, confirm, field, h, iconButton, input, loading, menu, notice, row, section, select, tabs, textarea, timeText, toggle,
+    type Child, type Tone } from "../ui";
 import { visualEditor } from "./editor";
-import { stateText, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary, type Sent, type StepDefinition } from "./model";
+import { parsed, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary,
+    type Sent, type StepDefinition } from "./model";
+import { previewResult, type Preview } from "./preview";
+import { runDetail, runList } from "./runs";
 
-const empty = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
+const blank = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
 const noChoices: Choices = {checkouts:[],repositories:[],profiles:[],accounts:[]};
 const runtimes: Record<string,string> = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+const everyProject = {value:"",label:"모든 프로젝트"};
 interface Accounts { accounts: {id: string; runtime: string; alias: string}[]; profiles: {name: string; accounts: string[]}[] }
+const views = [{id:"edit",label:"화면 편집"},{id:"code",label:"전체 코드"},{id:"preview",label:"미리보기"},{id:"runs",label:"실행 기록"}];
 type View = "edit" | "code" | "preview" | "runs";
 /** What is being edited. `rule` is missing until it was saved once. */
-interface Work { rule?: RuleDetail; requestId: string; name: string; project?: string; draft: Definition; saved: string; problems: Problem[]; sample?: string; startIn?: string }
-
-/** Until the user writes an example, it follows the chosen event. */
-function example({sample,draft:{trigger}}: Work) {
-    const {event} = trigger.settings;
-    return sample ?? JSON.stringify(trigger.type === "schedule" ? {scheduled:Date.now(),late:false} : trigger.type === "issue.assigned" ? {issue:{key:"ABC-123",title:"예시 이슈",url:"",status:"Open",fields:{}},connection:""} : trigger.type !== "event" ? {} : event === "git.changed" ? {checkout:"00000000-0000-4000-8000-000000000000",outside:true,head:"0000000",branch:"main",dirty:false} : String(event).startsWith("session.")
-        ? {session:"00000000-0000-4000-8000-000000000000",runtime:"claude",known:true,exitCode:0} : {},null,2);
+interface Work {
+    rule?: RuleDetail;
+    requestId: string;
+    name: string;
+    project?: string;
+    draft: Definition;
+    saved: string;
+    problems: Problem[];
+    /** Typed text that is not valid now, so that `draft` still has what was there before: the whole document, and output formats by step. */
+    unread?: string;
+    formats: Map<StepDefinition,string>;
+    sample?: string;
+    startIn?: string;
 }
 
+/** Which typed text the draft does not have, in words for the user. */
+function unreadIn({unread,formats,draft}: Work) {
+    if (unread !== undefined) return "자동화 문서의 JSON을 확인하세요. 아직 반영하지 않았습니다.";
+    const step = draft.steps.find(s => formats.has(s));
+    return step && `단계 ${step.id}의 출력 형식 JSON을 확인하세요. 아직 반영하지 않았습니다.`;
+}
+
+/** Until the user writes an example, it follows the chosen event. */
+function example({sample,draft:{trigger:{type,settings:{event}}}}: Work) {
+    if (sample !== undefined) return sample;
+    const id = "00000000-0000-4000-8000-000000000000";
+    let value: Json = {};
+    if (type === "schedule") value = {scheduled:Date.now(),late:false};
+    else if (type === "issue.assigned") value = {issue:{key:"ABC-123",title:"예시 이슈",url:"",status:"Open",fields:{}},connection:""};
+    else if (type === "event" && event === "git.changed") value = {checkout:id,outside:true,head:"0000000",branch:"main",dirty:false};
+    else if (type === "event" && String(event).startsWith("session.")) value = {session:id,runtime:"claude",known:true,exitCode:0};
+    return JSON.stringify(value,null,2);
+}
+function reviewing({id,grants,code = ""}: StepDefinition) {
+    return confirm({title:"코드 검토: " + id,action:"검토함",text:"허용한 작업: " + (grants?.join(", ") || "없음"),effects:h("pre",{class:"auto-review"},code)});
+}
+const sending = (sent: Sent[]) => confirm({title:"비밀 값과 함께 보내는 값",action:"확인함",
+    text:"이 자동화는 확장에 저장한 비밀 값을 아래 값과 함께 사용합니다. 나중에 저장하는 비밀 값도 같습니다. 모르는 서비스나 서버를 가리키는 값이면 취소하세요.\n\n"
+        + sent.map(s => s.title + ": " + s.value + (s.usual ? " (확장 설정: " + s.usual + ")" : "")).join("\n")});
+
 export const mount: PanelModule["mount"] = (root, app: App, scope) => {
-    root.classList.add("auto");
-    add(root,"style","",css);
-    const side = add(root,"nav","auto-list"), main = add(root,"div","auto-main");
-    side.setAttribute("aria-label","자동화 목록");
-    let visible = false, disposed = false, turn = 0, stale = true;
-    let rules: RuleSummary[] = [], projects: {id: string; name: string}[] = [], catalog: Catalog | undefined, choices = noChoices;
-    let work: Work | undefined, view: View = "edit", run: string | undefined;
+    let visible = false, disposed = false, turn = 0, stale = true, busy = false;
+    let rules: RuleSummary[] = [], listed = false, projects: {id: string; name: string}[] = [], catalog: Catalog | undefined, choices = noChoices;
+    let work: Work | undefined, view: View = "edit", run: string | undefined, importing = false;
+    /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
+    let opening: object | undefined;
     let editor: {dispose(): void; show?(problems: Problem[]): void} | undefined;
+    /** The run on screen as it was read, so that an unchanged one is not drawn again. */
+    let shownRuns = "";
     let project = scope.project;
     /** Shared by all forms and filled later. */
-    const accounts: Choices["accounts"] = [];
+    const accounts: Choices["accounts"] = [], replies = new Map<string,string>();
     let accountsKnown = false;
 
+    const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
+    const head = h("header",{class:"auto-top"}), names = h("div",{class:"auto-bar auto-names"}), controls = h("div",{class:"auto-controls"});
+    const body = h("div",{class:"auto-body"}), main = h("div",{class:"auto-main"},head,body);
+    const trouble = h("div",{attrs:{role:"status"}}), told = h("div");
+    /** Where there is no room for both, only one of the list and the opened thing is shown. */
+    const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);
+    root.replaceChildren(h("div",{class:"auto"},split));
+    const show = (part: "list" | "main") => { split.dataset.show = part; };
+    const fill = (host: HTMLElement, ...content: Child[]) => host.replaceChildren(...content.filter((c): c is Node | string => !!c));
+
     const text = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
-    const dirty = () => !!work && text(work) !== work.saved;
-    const failed = (error: unknown) => { if (!disposed) app.say(error instanceof RequestError || error instanceof Error ? error.message : "요청을 처리하지 못했습니다.","error"); };
-    const problemsOf = (error: unknown) => (error instanceof RequestError ? (error.details as {problems?: Problem[]} | undefined)?.problems : undefined);
-    /** A slower answer for something the user already left is dropped. */
-    async function latest<T>(load: () => Promise<T>, show: (value: T) => void) {
-        const mine = ++turn;
-        try { const value = await load(); if (!disposed && mine === turn) show(value); }
-        catch (error) { if (mine === turn) failed(error); }
+    const dirty = () => !!work && (text(work) !== work.saved || !!unreadIn(work));
+    const onScreen = (w: Work | undefined) => work === w && !opening;
+    const failed = (error: unknown, actions?: Parameters<App["failed"]>[1]) => { if (!disposed) app.failed(error,actions); };
+    /** Something to correct, beside the buttons that need it. */
+    const tell = (message = "") => fill(told,message && notice({kind:"input",text:message}));
+    /** Nothing is saved or tried without all that was typed. */
+    function refused(w: Work) {
+        const reason = unreadIn(w);
+        if (reason) tell(reason);
+        return !!reason;
     }
-    let busy = false;
+    function showProblems(problems: Problem[]) {
+        if (!work) return;
+        work.problems = problems;
+        if (view === "edit") editor?.show?.(problems);
+        else if (work.unread === undefined && problems.some(p => !p.warning)) choose("edit");
+        body.querySelector(".ui-notice.input")?.scrollIntoView({block:"nearest"});
+    }
     /** One click, one request. */
     async function once(act: () => Promise<unknown>) {
         if (busy) return;
+        const w = work;
         busy = true;
-        try { await act(); } catch (error) { const p = problemsOf(error); if (p && work) { work.problems = p; editor?.show?.(p); } failed(error); } finally { busy = false; }
+        tell();
+        try { await act(); }
+        catch (error) {
+            const problems = error instanceof RequestError ? (error.details as {problems?: Problem[]} | undefined)?.problems : undefined;
+            if (problems && onScreen(w)) showProblems(problems);
+            failed(error,{check:refresh});
+        } finally { busy = false; }
     }
 
     async function list() {
         ({rules} = await app.request<{rules: RuleSummary[]}>("automationList"));
+        listed = true;
         if (!disposed) drawList();
     }
     /** Follows the list, because the form itself is not drawn again while somebody works in it. */
-    let trouble: HTMLElement | undefined;
     function drawTrouble() {
-        const text = rules.find(r => r.id === work?.rule?.id)?.trouble;
-        if (!trouble) return;
-        trouble.hidden = !text;
-        trouble.textContent = text ? "이 자동화는 지금 스스로 시작하지 못합니다. " + text : "";
+        const reason = rules.find(r => r.id === work?.rule?.id)?.trouble;
+        const message = reason ? "이 자동화는 지금 스스로 시작하지 못합니다. " + reason : "";
+        if (trouble.textContent !== message) fill(trouble,message && notice({kind:"state",text:message}));
+    }
+    function ruleRow(r: RuleSummary) {
+        const state = r.trouble ? "시작하지 못함" : r.enabled ? "켜짐" : "꺼짐";
+        const tone: Tone = r.trouble ? "wait" : r.failed ? "bad" : r.enabled ? "good" : "off";
+        const place = projects.find(p => p.id === r.project)?.name ?? "모든 프로젝트";
+        const made = row({title:r.name,tone,state,stacked:true,selected:work?.rule?.id === r.id,open:() => leave(() => { void open(r.id); }),
+            detail:[state,place,r.open && `진행 ${r.open}`,r.failed && `실패 ${r.failed}`,r.changed && "적용 전 변경 있음",r.next && "다음 " + timeText(r.next)]
+                .filter(Boolean).join(" · ")});
+        made.classList.add("auto-rule");
+        return made;
     }
     function drawList() {
         drawTrouble();
-        side.replaceChildren();
-        const bar = add(side,"div","auto-bar");
-        button(bar,"새 자동화",() => leave(() => openWork({name:"새 자동화",project,draft:empty()})),"auto-primary");
-        button(bar,"가져오기",() => leave(importing));
-        button(bar,"전체 기록",() => leave(() => { close(); view = "runs"; run = undefined; void draw(); }));
-        if (!rules.length) add(side,"p","auto-muted","자동화가 없습니다.");
-        for (const r of rules) {
-            const item = button(side,"",() => leave(() => void open(r.id)),"auto-rule");
-            item.setAttribute("aria-pressed",String(work?.rule?.id === r.id));
-            add(item,"b","",r.name);
-            const place = projects.find(p => p.id === r.project)?.name ?? "모든 프로젝트";
-            if (r.trouble) item.append(" "), add(item,"span","auto-problem","시작하지 못함");
-            add(item,"small","",[r.enabled ? "켜짐" : "꺼짐",place,r.open ? `진행 ${r.open}` : "",r.failed ? `실패 ${r.failed}` : "",r.changed ? "적용 전 변경 있음" : "",r.next ? "다음 " + time(r.next) : ""].filter(Boolean).join(" · "));
-        }
+        const start = button("새 자동화",() => leave(() => openWork({name:"새 자동화",project,draft:blank()})),{icon:"plus",kind:work || importing ? "plain" : "main"});
+        const every = row({title:"전체 기록",selected:!work && !importing,open:() => leave(() => { close(); show("main"); void draw(); })});
+        fill(side,h("div",{class:"auto-bar"},start,button("가져오기",() => leave(openImport),{kind:"quiet"})),every,...rules.map(ruleRow),
+            !listed ? loading() : !rules.length && h("p",{class:"ui-quiet auto-none"},"아직 자동화가 없습니다. 새로 만들거나, 다른 곳에서 복사한 자동화를 가져오세요."));
     }
     async function leave(next: () => void) {
-        if (dirty() && !await app.confirm({title:"저장하지 않은 변경",text:"저장하지 않은 변경을 버릴까요?",action:"버리기",danger:true})) return;
-        next();
+        const sure = !dirty() || await app.confirm({title:"저장하지 않은 변경",text:"저장하지 않은 변경을 버릴까요?",action:"버리기",danger:true});
+        if (sure) next();
     }
-    function close() { editor?.dispose(); editor = undefined; work = undefined; }
-    function openWork(value: {rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]}, keep = false) {
-        const sample = work?.rule?.id === value.rule?.id && work ? work.sample : undefined;
-        work = {requestId:crypto.randomUUID(),problems:[],...value,saved:"",sample};
-        work.saved = value.rule ? text(work) : "";
-        if (!keep) { view = "edit"; run = undefined; }
+    /** Leads to the runs of all rules, unless something else is opened afterwards. */
+    function close() {
+        editor?.dispose();
+        editor = undefined;
+        work = undefined;
+        opening = undefined;
+        importing = false;
+        view = "runs";
+        run = undefined;
+        shownRuns = "";
         drawList();
+        drawHead();
+    }
+    function openWork(value: {rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]}) {
+        const before = work?.rule?.id === value.rule?.id ? work : undefined;
+        const w: Work = {requestId:crypto.randomUUID(),problems:[],formats:new Map(),...value,saved:"",sample:before?.sample,startIn:before?.startIn};
+        w.saved = value.rule ? text(w) : "";
+        work = w;
+        opening = undefined;
+        importing = false;
+        view = "edit";
+        run = undefined;
+        turn++;
+        drawList();
+        show("main");
         // What is on screen still belongs to the rule before.
         main.inert = true;
-        void loadChoices().then(draw);
+        void loadChoices().then(() => {
+            if (work !== w) return;
+            drawHead();
+            void draw();
+        });
     }
-    const adopt = (rule: RuleDetail, keep = false) => openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? empty()),problems:rule.problems},keep);
-    const open = (id: string) => latest(() => app.request<RuleDetail>("automationRead",{rule:id}),rule => adopt(rule));
+    const adopt = (rule: RuleDetail) => openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? blank()),
+        problems:rule.problems});
+    /** A slower answer for something the user already left is dropped. */
+    async function open(id: string) {
+        const mine = opening = {};
+        // Nothing may be typed into what is about to be replaced.
+        main.inert = true;
+        try {
+            const rule = await app.request<RuleDetail>("automationRead",{rule:id});
+            if (!disposed && opening === mine) adopt(rule);
+        } catch (error) {
+            if (disposed || opening !== mine) return;
+            opening = undefined;
+            main.inert = false;
+            // An answer for the rule on screen may have come meanwhile.
+            drawHead();
+            void draw();
+            failed(error,{again:() => leave(() => { void open(id); })});
+        }
+    }
 
+    /** `sent` is what the server has now. Typing may have gone on meanwhile, so the form is drawn again only if it says the same. */
+    function stored(w: Work, rule: RuleDetail, sent: string) {
+        w.rule = rule;
+        w.problems = rule.problems;
+        w.saved = sent;
+        if (opening) return;
+        drawHead(naming());
+        if (!dirty()) void draw();
+    }
     async function save() {
-        const w = work!, {name,project,draft} = w;
+        const w = work!, {name,project,draft} = w, sent = text(w);
         const rule = w.rule ? await app.request<RuleDetail>("automationSave",{rule:w.rule.id,revision:w.rule.revision,name,project,draft})
             : await app.request<RuleDetail>("automationCreate",{requestId:w.requestId,name,project,draft});
-        // Typing went on while the answer was under way. Keep it.
-        if (work === w) { const now = text(w); w.rule = rule; w.problems = rule.problems; w.saved = JSON.stringify([name,project,draft]); if (now === w.saved) void draw(); }
+        if (work === w) stored(w,rule,sent);
         await list();
         return rule;
     }
-    const reviewing = ({id,grants,code}: StepDefinition) => ({title:"코드 검토: " + id,action:"검토함",text:"허용한 작업: " + (grants?.join(", ") || "없음") + "\n\n" + code});
-    const sending = (sent: Sent[]) => ({title:"비밀 값과 함께 보내는 값",action:"확인함",
-        text:"이 자동화는 Extension에 저장한 비밀 값을 아래 값과 함께 사용합니다. 나중에 저장하는 비밀 값도 같습니다. 모르는 서비스나 서버를 가리키는 값이면 취소하세요.\n\n"
-            + sent.map(s => s.title + ": " + s.value + (s.usual ? " (Extension 설정: " + s.usual + ")" : "")).join("\n")});
     async function apply() {
-        let rule = dirty() || !work!.rule ? await save() : work!.rule!;
-        if (rule.problems.some(p => !p.warning)) { app.say("표시된 문제를 먼저 고치세요.","error"); return; }
+        const w = work!;
+        if (refused(w)) return;
+        let rule = dirty() || !w.rule ? await save() : w.rule;
+        const sent = w.saved;
+        if (rule.problems.some(p => !p.warning)) {
+            if (!onScreen(w) || refused(w)) return;
+            showProblems(rule.problems);
+            tell("표시된 문제를 먼저 고치세요.");
+            return;
+        }
         // The settings of an extension may have changed since the form was opened.
         const now = await app.request<RuleDetail>("automationRead",{rule:rule.id});
         if (now.revision === rule.revision) rule = now;
-        if (rule.unread.length) {
-            for (const {step,sent,hash} of rule.unread) {
-                if (!await app.confirm(sent ? sending(sent) : reviewing(rule.definition!.steps.find(s => s.id === step)!))) return;
-                rule = await app.request<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
-            }
+        for (const {step,sent,hash} of rule.unread) {
+            if (!await (sent ? sending(sent) : reviewing(rule.definition!.steps.find(s => s.id === step)!))) return;
+            rule = await app.request<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
         }
         const applied = await app.request<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision});
         // Shown last, because a click on the new buttons does nothing while this one still works.
         await list();
-        adopt(applied);
+        if (work === w) stored(w,applied,sent);
         app.say("적용하고 켰습니다.");
     }
-
-    function toolbar(w: Work) {
-        const bar = add(main,"div","auto-bar");
-        input(bar,"자동화 이름",w.name,v => { w.name = v; });
-        select(bar,"프로젝트",[{id:"",label:"모든 프로젝트"},...projects.map(p => ({id:p.id,label:p.name}))],w.project ?? "",v => { w.project = v || undefined; void loadChoices().then(draw); });
-        button(bar,"저장",() => once(save));
-        button(bar,"적용하고 켜기",() => once(apply),"auto-primary");
-        const {rule} = w;
-        if (rule?.active) button(bar,rule.enabled ? "끄기" : "켜기",() => once(async () => {
+    async function enable(rule: RuleDetail) {
+        await once(async () => {
             const next = await app.request<RuleDetail>("automationEnable",{rule:rule.id,enabled:!rule.enabled});
             Object.assign(rule,{enabled:next.enabled,revision:next.revision});
-            await list(); void draw();
-        }));
-        // Neither the rule nor a start by hand names a project, and a step needs one.
-        if (rule?.enabled && rule.needsProject) select(bar,"시작할 프로젝트",[{id:"",label:"시작할 프로젝트 선택"},...projects.map(p => ({id:p.id,label:p.name}))],w.startIn ?? "",v => { w.startIn = v; });
-        if (rule?.enabled) button(bar,"직접 시작",() => once(async () => {
-            if (rule.needsProject && !w.startIn) throw new Error("시작할 프로젝트를 선택하세요.");
-            let input: Json;
-            try { input = JSON.parse(example(w)) as Json; } catch { throw new Error("미리보기의 예시 내용이 올바른 JSON이 아닙니다."); }
-            if (!await app.confirm({title:"직접 시작",text:"적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + example(w).slice(0,2000),action:"실행"})) return;
-            ({run} = await app.request<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...(rule.needsProject ? {project:w.startIn} : {})}));
-            view = "runs"; void draw();
-        }));
-        if (rule) button(bar,"삭제",() => once(async () => {
-            if (!await app.confirm({title:"자동화 삭제",text:"새 이벤트를 받지 않습니다. 이미 시작한 실행과 기록은 남습니다.",action:"삭제",danger:true})) return;
-            await app.request("automationDelete",{rule:rule.id});
-            close(); await list(); void draw();
-        }),"auto-danger");
-        trouble = add(main,"p","auto-problem");
-        trouble.setAttribute("role","status");
-        drawTrouble();
-        const tabs = add(main,"div","auto-bar");
-        tabs.setAttribute("role","tablist");
-        for (const [id,label] of [["edit","화면 편집"],["code","전체 코드"],["preview","미리보기"],["runs","실행 기록"]] as [View,string][]) {
-            const tab = button(tabs,label,() => { view = id; run = undefined; void draw(); },view === id ? "auto-primary" : "");
-            tab.setAttribute("role","tab"); tab.setAttribute("aria-selected",String(view === id));
-        }
-        if (rule) add(tabs,"span","auto-muted",rule.active ? `적용한 버전 ${rule.active}${rule.draft ? " · 적용 전 변경 있음" : ""}` : "아직 적용하지 않았습니다.");
+            await list();
+        });
+        // Also after a refusal: the switch shows what is true.
+        if (work?.rule === rule) drawHead(naming());
     }
-    function webhook(w: Work) {
-        const {rule} = w;
-        if (w.draft.trigger.type !== "webhook") return;
-        const box = add(main,"section","auto-card");
-        add(box,"b","","Webhook 주소");
-        if (!rule?.webhook) { add(box,"p","auto-muted","저장하면 이 컴퓨터에서만 쓸 수 있는 주소가 만들어집니다."); return; }
-        const moved: HTMLElement[] = [];
-        if (rule.webhook.before) moved.push(
-            add(box,"p","auto-problem","서버가 이전 포트를 쓸 수 없어 주소가 바뀌었습니다. 보통 다른 프로그램이 그 포트를 사용 중일 때 생깁니다. 보내는 쪽에 아래의 새 주소를 넣으세요."),
-            add(box,"p","auto-muted","이전 주소: " + rule.webhook.before));
-        add(box,"pre","",rule.webhook.url);
-        if (rule.webhook.before) moved.push(button(box,"새 주소로 바꿨음",() => once(async () => { rule.webhook = (await app.request<RuleDetail>("automationWebhookMoved",{rule:rule.id})).webhook; void draw(); }),"auto-primary"));
-        add(box,"p","auto-muted","POST로 보내고 X-CCC-Delivery에 전달 ID를 넣으세요. 같은 ID는 한 번만 실행합니다. 서버를 다시 켜도 주소는 보통 그대로입니다. 바뀌면 여기와 Inbox에 표시합니다.");
-        const shown = add(box,"pre"); shown.hidden = true;
-        button(box,rule.webhook.ready ? "비밀 값 다시 만들기" : "비밀 값 만들기",() => once(async () => {
-            if (rule.webhook!.ready && !await app.confirm({title:"비밀 값 다시 만들기",text:"지금 쓰는 비밀 값은 바로 무효가 됩니다.",action:"다시 만들기",danger:true})) return;
-            const {secret} = await app.request<{secret: string}>("automationWebhook",{rule:rule.id});
+    async function start(w: Work, rule: RuleDetail) {
+        const content = example(w);
+        let input: Json;
+        try { input = JSON.parse(content) as Json; }
+        catch { tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return; }
+        const sure = await app.confirm({title:"직접 시작",text:"적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + content.slice(0,2000),action:"실행"});
+        if (!sure) return;
+        const place = rule.needsProject ? {project:w.startIn} : {};
+        const started = await app.request<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place});
+        if (onScreen(w)) choose("runs",started.run);
+    }
+    async function remove(rule: RuleDetail) {
+        const w = work;
+        const sure = await app.confirm({title:"자동화 삭제",text:"새 이벤트를 받지 않습니다. 이미 시작한 실행과 기록은 남습니다.",action:"삭제",danger:true});
+        if (!sure) return;
+        await app.request("automationDelete",{rule:rule.id});
+        const left = !onScreen(w);
+        if (!left) {
+            close();
+            show("list");
+        }
+        await list();
+        if (!left && !work) void draw();
+    }
+
+    function choose(next: View, opened?: string) {
+        view = next;
+        run = opened;
+        drawHead();
+        void draw();
+    }
+    /** Among the runs the unread text waits. The form and the preview need a document. */
+    async function turnTo(next: View) {
+        const w = work;
+        if (w?.unread !== undefined && next !== "code" && next !== "runs") {
+            const sure = await app.confirm({title:"저장하지 않은 변경",action:"버리기",danger:true,
+                text:"전체 코드의 JSON이 올바르지 않아 마지막에 고친 내용을 반영하지 못했습니다. 그 내용을 버릴까요?"});
+            if (!onScreen(w)) return;
+            if (!sure) { drawHead(); return; }
+            w.unread = undefined;
+        }
+        choose(next);
+    }
+    const back = () => {
+        const made = button("← 자동화 목록",() => show("list"),{kind:"quiet"});
+        made.classList.add("auto-back");
+        return made;
+    };
+    const nameOf = (e: Element) => e.getAttribute("aria-label") ?? e.closest("button,label")?.textContent;
+    const naming = () => document.activeElement instanceof HTMLInputElement && names.contains(document.activeElement);
+    /** The keyboard stays on the control that led to the new state. `keepNames` leaves the name alone while somebody types it. */
+    function drawHead(keepNames = false) {
+        const active = document.activeElement, focused = active && head.contains(active) ? nameOf(active) : undefined;
+        buildHead(keepNames);
+        if (focused) [...head.querySelectorAll<HTMLElement>("button,input,select")].find(e => nameOf(e) === focused)?.focus();
+    }
+    function buildHead(keepNames: boolean) {
+        tell();
+        if (!work) return fill(head,back(),h("h2",{},importing ? "자동화 가져오기" : "전체 실행 기록"));
+        const w = work, {rule} = w, options = projects.map(p => ({value:p.id,label:p.name}));
+        if (!keepNames) {
+            const name = input({label:"자동화 이름",value:w.name,max:200,oninput(v) { w.name = v; }});
+            const place = select([everyProject,...options],{label:"프로젝트",value:w.project ?? "",onchange(v) {
+                w.project = v || undefined;
+                void loadChoices().then(() => { if (view === "edit") void draw(); });
+            }});
+            fill(names,name,place);
+            fill(head,back(),names,controls);
+        }
+        const version = !rule ? "저장하지 않음" : !rule.active ? "아직 적용하지 않았습니다." : `적용한 버전 ${rule.active}${rule.draft ? " · 적용 전 변경 있음" : ""}`;
+        const actions: Child[] = [];
+        if (rule?.enabled) {
+            // Neither the rule nor a start by hand names a project, and a step needs one.
+            const missing = () => rule.needsProject && !w.startIn ? "시작할 프로젝트를 선택하세요." : "";
+            const go = button("직접 시작",() => {
+                if (missing()) { tell(missing()); return undefined; }
+                return once(() => start(w,rule));
+            });
+            actions.push(rule.needsProject && select([{value:"",label:"시작할 프로젝트 선택"},...options],{label:"시작할 프로젝트",value:w.startIn ?? "",
+                onchange(v) { w.startIn = v; tell(); }}),go);
+        }
+        // Among the runs nothing is edited, and the main button is the one that a run waits for.
+        if (view !== "runs") {
+            const keep = async () => { if (!refused(w)) await save(); };
+            actions.push(button("저장",() => once(keep)),button("적용하고 켜기",() => once(apply),{kind:"main"}));
+        }
+        const more = rule && iconButton("more","자동화 메뉴");
+        const {root:shown} = tabs("자동화 보기",views,{selected:view,panel:body,onselect:id => { void turnTo(id as View); },
+            onagain() { if (run) choose("runs"); }});
+        fill(controls,
+            h("div",{class:"auto-bar"},!!rule?.active && toggle("켜짐",{checked:rule.enabled,onchange:() => enable(rule)}),h("span",{class:"ui-quiet"},version),
+                h("div",{class:"auto-actions"},...actions,more)),told,trouble,shown);
+        if (more) menu(more,() => [{label:"삭제",danger:true,run:() => void once(() => remove(rule))}]);
+        drawTrouble();
+    }
+
+    /** The address that others send to, and its secret. */
+    function webhook({rule,draft}: Work) {
+        if (draft.trigger.type !== "webhook") return undefined;
+        if (!rule?.webhook) return section("Webhook 주소",[],{hint:"저장하면 이 컴퓨터에서만 쓸 수 있는 주소가 만들어집니다."});
+        const {before} = rule.webhook, secret = h("pre",{hidden:true});
+        const moved = before && notice({kind:"state",title:"주소가 바뀌었습니다",
+            text:"서버가 이전 포트를 쓸 수 없었습니다. 보통 다른 프로그램이 그 포트를 사용 중일 때 생깁니다. 보내는 쪽에 아래의 새 주소를 넣으세요.\n이전 주소: " + before},
+        {next:{label:"새 주소로 바꿨음",run:() => once(async () => {
+            rule.webhook = (await app.request<RuleDetail>("automationWebhookMoved",{rule:rule.id})).webhook;
+            void draw();
+        })}});
+        const renew = button(rule.webhook.ready ? "비밀 값 다시 만들기" : "비밀 값 만들기",() => once(async () => {
+            const sure = !rule.webhook!.ready
+                || await app.confirm({title:"비밀 값 다시 만들기",text:"지금 쓰는 비밀 값은 바로 무효가 됩니다.",action:"다시 만들기",danger:true});
+            if (!sure) return;
+            const made = await app.request<{secret: string}>("automationWebhook",{rule:rule.id});
             // Whoever gets the new secret gets the new address with it. The server sees it the same way.
             rule.webhook = {url:rule.webhook!.url,ready:true};
-            for (const e of moved) e.remove();
-            shown.hidden = false; shown.textContent = "Authorization: Bearer " + secret + "\n(지금만 표시합니다)";
+            if (moved) moved.remove();
+            secret.hidden = false;
+            secret.textContent = "Authorization: Bearer " + made.secret + "\n(지금만 표시합니다)";
         }));
+        return section("Webhook 주소",[moved,h("pre",{},rule.webhook.url),
+            h("p",{class:"ui-quiet"},"POST로 보내고 X-CCC-Delivery에 전달 ID를 넣으세요. 같은 ID는 한 번만 실행합니다. "
+                + "서버를 다시 켜도 주소는 보통 그대로입니다. 바뀌면 여기와 알림에 표시합니다."),secret,h("div",{class:"ui-actions"},renew)]);
     }
     function codeView(w: Work) {
-        add(main,"p","auto-muted","화면 편집과 같은 문서입니다. 여기서 복사하거나 고칠 수 있습니다.");
-        const note = add(main,"p","auto-problem"), host = add(main,"div","auto-code");
-        host.style.height = "60vh";
-        const mine = turn;
-        void import("../editor").then(({edit}) => {
+        const problem = h("div"), host = h("div",{class:"auto-code whole"}), mine = turn;
+        const mark = () => fill(problem,w.unread !== undefined && notice({kind:"input",text:unreadIn(w)!}));
+        mark();
+        fill(body,h("p",{class:"ui-quiet"},"화면 편집과 같은 문서입니다. 여기서 복사하거나 고칠 수 있습니다."),problem,host);
+        import("../editor").then(({edit}) => {
             if (disposed || mine !== turn || !host.isConnected) return;
-            editor = edit(host,"automation.json",JSON.stringify(w.draft,null,2),() => {
-                try { w.draft = parsed((editor as unknown as {text(): string}).text()); note.textContent = ""; } catch { note.textContent = "JSON을 확인하세요. 아직 반영하지 않았습니다."; }
+            const made = edit(host,"automation.json",w.unread ?? JSON.stringify(w.draft,null,2),() => {
+                const source = made.text(), next = parsed(source), before = w.unread;
+                if (next) w.draft = next;
+                w.unread = next ? undefined : source;
+                if ((before === undefined) !== !!next) mark();
             });
+            editor = made;
         }).catch(failed);
     }
-    function parsed(source: string): Definition {
-        const value = JSON.parse(source) as Definition;
-        // The server checks everything else. This is what the form needs to draw it.
-        if (!value?.trigger?.settings || !Array.isArray(value.steps) || !value.steps.every(s => s && typeof s.id === "string" && typeof s.type === "string" && s.input && typeof s.input === "object")) throw new Error("자동화 문서가 아닙니다.");
-        return value;
-    }
-    function importing() {
-        close(); main.replaceChildren(); main.inert = false; drawList(); turn++;
-        add(main,"h3","","자동화 가져오기");
-        add(main,"p","auto-muted","전체 코드에서 복사한 내용을 붙여 넣으세요. 저장하고 코드를 검토해 켜기 전에는 실행하지 않습니다.");
-        let source = "";
-        area(main,"가져올 내용","",v => { source = v; },16);
-        button(main,"열기",() => { try { openWork({name:"가져온 자동화",project,draft:parsed(source)}); } catch (error) { failed(error); } },"auto-primary");
+    function openImport() {
+        close();
+        importing = true;
+        turn++;
+        // A rule may still have been opening.
+        main.inert = false;
+        drawList();
+        drawHead();
+        show("main");
+        const source = textarea({rows:16,code:true,oninput:() => content.error()});
+        const content = field("가져올 내용",source,{hint:"전체 코드에서 복사한 내용을 붙여 넣으세요. 저장하고 코드를 검토해 켜기 전에는 실행하지 않습니다."});
+        fill(body,content.root,h("div",{class:"ui-actions"},button("열기",() => {
+            const draft = parsed(source.value);
+            if (draft) openWork({name:"가져온 자동화",project,draft});
+            else content.error("자동화 문서가 아닙니다. 전체 코드의 내용을 모두 복사했는지 확인하세요.");
+        },{kind:"main"})));
+        source.focus();
     }
     function preview(w: Work) {
-        add(main,"p","auto-muted","예시 이벤트로 실행할 내용을 보여줍니다. 세션 시작이나 외부 쓰기는 하지 않습니다.");
-        area(main,"예시 이벤트 내용",example(w),v => { w.sample = v; },8);
-        const result = add(main,"div");
-        button(main,"미리보기",() => once(async () => {
+        const result = h("div");
+        const sample = textarea({rows:8,code:true,value:example(w),oninput(v) { w.sample = v; content.error(); }});
+        const content = field("예시 이벤트 내용",sample,{hint:"이 이벤트로 실행할 내용을 보여줍니다. 세션을 시작하거나 외부에 쓰지 않습니다."});
+        async function look() {
+            if (refused(w)) return;
             let data: Json;
-            try { data = JSON.parse(example(w)) as Json; } catch { throw new Error("예시 이벤트가 올바른 JSON이 아닙니다."); }
-            const type = w.draft.trigger.type === "event" ? String(w.draft.trigger.settings.event) : w.draft.trigger.type;
-            const names = {ready:"실행 예정",skipped:"건너뜀",stops:"여기서 끝남",waits:"답변이나 시간을 기다림",later:"앞 단계 결과 필요",invalid:"문제 있음",unavailable:"미리보기 불가"};
-            const {matches,steps} = await app.request<{matches: boolean; steps: {step: string; operation: string; effect: string; state: keyof typeof names; input?: Json; shows?: Json; text?: string; calls?: {operation: string; effect: string; input: Json; shows?: Json}[]}[]}>(
-                "automationPreview",{...(w.rule ? {rule:w.rule.id} : {}),project:w.project,draft:w.draft,event:{type,data}});
-            result.replaceChildren();
-            if (!matches) add(result,"p","auto-problem","이 이벤트는 조건에 맞지 않아 실행하지 않습니다.");
-            for (const s of steps) {
-                const box = add(result,"section","auto-card"), head = add(box,"div","auto-head");
-                add(head,"strong","",title(s.operation) + " · " + s.step);
-                add(head,"span","auto-state",names[s.state] + (s.effect === "write" ? " · 쓰기 권한" : "")).dataset.state = s.state === "invalid" ? "failed" : "";
-                if (s.text) add(box,"p",s.state === "invalid" ? "auto-error" : "auto-muted",s.text);
-                if (s.input !== undefined) json(box,"입력",s.input);
-                if (s.shows !== undefined) json(box,"예상 내용",s.shows);
-                for (const c of s.calls ?? []) json(box,"코드가 요청할 작업: " + title(c.operation) + (c.effect === "write" ? " · 쓰기 권한" : ""),c.shows === undefined ? c.input : {입력:c.input,예상:c.shows});
-            }
-        }),"auto-primary");
-        main.append(result);
+            try { data = JSON.parse(sample.value) as Json; }
+            catch { content.error("올바른 JSON이 아닙니다."); return; }
+            const {trigger} = w.draft, type = trigger.type === "event" ? String(trigger.settings.event) : trigger.type;
+            const answer = await app.request<Preview>("automationPreview",{...(w.rule ? {rule:w.rule.id} : {}),project:w.project,draft:w.draft,
+                event:{type,data}});
+            fill(result,...previewResult(answer,title));
+        }
+        fill(body,content.root,h("div",{class:"ui-actions"},button("미리보기",() => once(look))),result);
     }
     const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
     const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
-    const about = ({subject}: Pick<RunSummary,"subject">) => subject ? [subject.key,subject.title].filter(Boolean).join(" ") : "";
-    function json(parent: Node, label: string, value: unknown) { add(parent,"small","auto-muted",label); add(parent,"pre","",typeof value === "string" ? value : JSON.stringify(value,null,2)); }
 
-    async function runs(host: HTMLElement, rule?: string) {
-        const {runs:rows} = await app.request<{runs: RunSummary[]}>("automationRuns",{...(rule ? {rule} : {}),limit:100});
-        if (!host.isConnected) return;
-        host.className = "auto-runs";
-        if (!rows.length) add(host,"p","auto-muted","실행 기록이 없습니다.");
-        for (const r of rows) {
-            const row = button(host,"",() => { run = r.id; void draw(); });
-            add(row,"span","auto-state",stateText(r.status,r.wait)).dataset.state = r.status;
-            // The ID of the event is in the detail. Here it would only hide what the run is about.
-            add(row,"span","",[rule ? "" : r.name,about(r) || startedBy(r.event.type)].filter(Boolean).join(" · "));
-            add(row,"small","auto-muted",time(r.createdAt));
+    /** What is on screen stays until the answer is there, so an update does not flicker. */
+    async function drawRuns(mine: number) {
+        const rule = work?.rule?.id, id = run, place = JSON.stringify([rule,id]);
+        if (!shownRuns.startsWith(place)) {
+            fill(body,loading());
+            shownRuns = "";
         }
-    }
-    async function detail(host: HTMLElement, id: string) {
-        const r = await app.request<RunDetail>("automationRun",{run:id});
-        if (!host.isConnected) return;
-        const act = (action: string, params: object = {}) => once(async () => { await app.request(action,{run:id,...params}); void draw(); });
-        const bar = add(host,"div","auto-bar");
-        button(bar,"← 목록",() => { run = undefined; void draw(); });
-        add(bar,"b","",[r.name,about(r)].filter(Boolean).join(" · "));
-        add(bar,"span","auto-state",stateText(r.status,r.wait)).dataset.state = r.status;
-        if (!r.endedAt) {
-            if (r.status === "paused") button(bar,"계속",() => act("automationResume"),"auto-primary"); else button(bar,"일시정지",() => act("automationPause"));
-            button(bar,"실행 취소",async () => { if (await app.confirm({title:"실행 취소",text:"다음 단계를 실행하지 않고, 맡긴 작업이 아직 진행 중이면 끝냅니다. 이미 연 터미널 세션과 외부 작업은 그대로 남습니다.",action:"실행 취소",danger:true})) void act("automationCancel"); },"auto-danger");
-        }
-        add(host,"p","auto-muted",`규칙 버전 ${r.version} · ${startedBy(r.event.type)} · 이벤트 ${r.event.id} · 실행 ${r.id} · ${time(r.createdAt)}${r.endedAt ? " – " + time(r.endedAt) : ""}`);
-        if (r.message) add(host,"p","auto-muted",r.message);
-        json(host,"이벤트 내용",r.event.data);
-        for (const s of r.steps) {
-            const a = s.activity, box = add(host,"section","auto-card" + (s.id.includes("/") ? " auto-nested" : "")), head = add(box,"div","auto-head");
-            add(head,"strong","",(s.title || title(s.type)) + " · " + s.id);
-            const state = !a ? "실행 전" : a.state === "waiting" ? stateText(a.wait!.reason,a.wait) : {started:r.endedAt ? "결과 확인 안 됨" : "실행 중",ready:"실행 대기",done:a.how === "reconciled" ? "완료 · 이전 결과 확인" : a.how === "confirmed" ? "완료 · 사용자가 확인" : "완료",failed:"실패",skipped:"건너뜀"}[a.state];
-            add(head,"span","auto-state",state).dataset.state = a?.wait?.reason ?? a?.state ?? "";
-            if (!a || a.state === "skipped") continue;
-            const lost = (a.error?.details as {session?: unknown} | undefined)?.session;
-            // A step such as the start of an issue may choose the project itself. A step that waits or failed may name its session too.
-            const {session = a.session ?? lost,project:place = r.project,answer,untrusted} = (a.output ?? {}) as {session?: unknown; project?: unknown; answer?: unknown; untrusted?: unknown};
-            if (a.error) { add(box,"p","auto-error",a.error.message); if (a.error.details !== undefined && lost === undefined) json(box,"자세한 내용",a.error.details); }
-            if (a.note) add(box,"p","auto-muted",a.note);
-            if (a.wait) {
-                if (a.wait.question) add(box,"p","",a.wait.question);
-                if (a.wait.until) add(box,"p","auto-muted","다시 확인: " + time(a.wait.until));
-                const wait = a.wait.id;
-                if (["answer","approval","unconfirmed"].includes(a.wait.reason)) {
-                    const answers = add(box,"div","auto-bar");
-                    for (const c of a.wait.choices ?? []) button(answers,c.label,() => act("automationAnswer",{wait,choice:c.id}));
-                    if (a.wait.reason === "answer") { let reply = ""; input(answers,"답변","",v => { reply = v; }); button(answers,"답변 보내기",() => act("automationAnswer",{wait,text:reply}),"auto-primary"); }
-                }
-            }
-            if (a.state === "failed" && !r.endedAt) button(box,"이 단계부터 다시 실행",() => act("automationRetry",{step:s.id,group:a.group}),"auto-primary");
-            if (untrusted && typeof answer === "string") json(box,"에이전트의 답변 · CCC가 확인하지 않은 글입니다",answer);
-            if (typeof session === "string" && session && typeof place === "string") button(box,"세션 열기",() => app.select({project:place,session}));
-            for (const t of a.target ? [a.target] : a.targets ?? []) add(box,"p","auto-muted",`대상 ${t.branch ?? ""} ${t.head ?? "SHA 확인 안 됨"} · 작업 폴더 ${t.checkout}`);
-            const more = add(box,"details"); add(more,"summary","",`기록 · 시도 ${a.attempts.length}회`);
-            json(more,"입력",a.input);
-            if (a.output !== undefined) json(more,"결과",a.output);
-            json(more,"요청 ID",a.requestId);
-            json(more,"시도",a.attempts.map(t => `${time(t.at)}${t.endedAt ? " – " + time(t.endedAt) : ""} ${{finished:"완료",failed:"실패",waiting:"대기"}[t.result ?? "finished"] ?? ""}${t.result ? "" : " (결과 없음)"} ${t.message ?? ""}`).join("\n"));
+        try {
+            const answer = id ? await app.request<RunDetail>("automationRun",{run:id})
+                : (await app.request<{runs: RunSummary[]}>("automationRuns",{...(rule ? {rule} : {}),limit:100})).runs;
+            // The names of steps and events come with the catalog.
+            const state = place + JSON.stringify(answer) + !!catalog;
+            if (disposed || mine !== turn || shownRuns === state) return;
+            const again = shownRuns.startsWith(place), scroll = again ? body.scrollTop : 0;
+            const opened = again ? [...body.querySelectorAll<HTMLElement>("details[open]")].map(d => d.dataset.key) : [];
+            const act = (action: string, params = {}) => once(async () => { await app.request(action,{run:id,...params}); await draw(); });
+            const content = Array.isArray(answer) ? [runList(answer,!rule,startedBy,next => choose("runs",next))]
+                : runDetail(answer,{app,title,startedBy,replies,act,leave:() => choose("runs")});
+            fill(body,...content);
+            for (const d of body.querySelectorAll("details")) if (opened.includes(d.dataset.key ?? "")) d.open = true;
+            body.scrollTop = scroll;
+            shownRuns = state;
+        } catch (error) {
+            if (disposed || mine !== turn) return;
+            const shown = !shownRuns && explain(error);
+            if (!shown) return failed(error,{again:draw});
+            // Nothing else is on screen, so the failure stands where the runs would be.
+            fill(body,id && h("div",{class:"auto-bar"},button("← 목록",() => choose("runs"),{kind:"quiet"})),notice(shown,{again:draw,check:draw}));
         }
     }
     async function draw() {
-        if (disposed) return;
-        const mine = ++turn, scroll = main.scrollTop;
-        editor?.dispose(); editor = undefined;
-        main.replaceChildren(); main.inert = false;
-        if (work) toolbar(work);
-        if (view === "runs" || !work) {
-            const host = add(main,"div");
-            if (!work) add(host,"h3","","전체 실행 기록");
-            try { await (run ? detail(host,run) : runs(host,work?.rule?.id)); if (mine === turn) main.scrollTop = scroll; } catch (error) { if (mine === turn) failed(error); }
-            return;
-        }
-        if (view === "code") return codeView(work);
-        if (view === "preview") return preview(work);
-        webhook(work);
-        const w = work;
-        if (catalog) { editor = visualEditor(add(main,"div"),w.draft,{catalog,choices,problems:w.problems,changed:() => undefined}); main.scrollTop = scroll; }
+        if (disposed || importing) return;
+        const mine = ++turn;
+        editor?.dispose();
+        editor = undefined;
+        main.inert = !!opening;
+        if (view === "runs" || !work) return drawRuns(mine);
+        const w = work, scroll = shownRuns ? 0 : body.scrollTop;
+        shownRuns = "";
+        if (view === "code") return codeView(w);
+        if (view === "preview") return preview(w);
+        const form = h("div");
+        fill(body,webhook(w),catalog ? form : loading());
+        if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,changed:() => undefined});
+        body.scrollTop = scroll;
     }
-    async function loadChoices() { choices = {...work?.project ? await app.request<Choices>("automationChoices",{project:work.project}).catch(() => noChoices) : noChoices,accounts}; }
+    async function loadChoices() {
+        const place = work?.project;
+        const known = place ? await app.request<Choices>("automationChoices",{project:place}).catch(() => noChoices) : noChoices;
+        // Another project was chosen meanwhile, and its own answer comes.
+        if (place !== work?.project) return;
+        choices = {...known,accounts};
+    }
     /** Looking the logins up takes a while. No form waits for it. */
     async function loadAccounts() {
         accountsKnown = true;
         const known = await app.request<Accounts>("accountList").catch(() => { accountsKnown = false; return undefined; });
         if (!known || disposed) return;
         // The account has to belong to the profile of the step, so the profiles are part of the name.
-        accounts.splice(0,accounts.length,...known.accounts.map(a => ({id:a.id,label:[a.alias,runtimes[a.runtime] ?? a.runtime,known.profiles.filter(p => p.accounts.includes(a.id)).map(p => p.name).join(", ")].filter(Boolean).join(" · ")})));
+        const profiles = (id: string) => known.profiles.filter(p => p.accounts.includes(id)).map(p => p.name).join(", ");
+        accounts.splice(0,accounts.length,...known.accounts.map(a => ({id:a.id,
+            label:[a.alias,runtimes[a.runtime] ?? a.runtime,profiles(a.id)].filter(Boolean).join(" · ")})));
         if (accounts.length && work && !main.contains(document.activeElement)) editor?.show?.(work.problems);
     }
     async function refresh() {
         stale = false;
         if (!accountsKnown) void loadAccounts();
         try {
-            const [given,known] = await Promise.all([app.request<{projects: {id: string; name: string}[]}>("projectList"),app.request<Catalog>("automationCatalog"),list()]);
+            const [given,known] = await Promise.all([app.request<{projects: {id: string; name: string}[]}>("projectList"),
+                app.request<Catalog>("automationCatalog"),list()]);
             if (disposed) return;
-            projects = given.projects; catalog = known;
+            const first = !catalog;
+            projects = given.projects;
+            catalog = known;
             await loadChoices();
             drawList();
-            // Never replace a form that somebody is typing in.
-            if (!work || view === "runs") await draw();
-        } catch (error) { stale = true; failed(error); }
+            // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
+            if (first) drawHead();
+            if (first || !work || view === "runs") await draw();
+        } catch (error) {
+            stale = true;
+            const shown = !disposed && !listed && explain(error);
+            if (shown) { fill(side,notice(shown,{again:refresh,check:refresh})); fill(body); } else failed(error,{again:refresh});
+        }
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = app.onEvents(["automation.run","automation.rules"],() => {
@@ -357,14 +520,24 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const stopAccounts = app.onEvents(["account.changed"],() => { accountsKnown = false; stale = true; });
     function update() {
         if (!visible) return;
-        // An answer that is being typed must not disappear.
-        if (view === "runs" && main.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) timer = setTimeout(update,1000);
+        // The place in an answer that is being typed must not be lost.
+        if (view === "runs" && body.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) timer = setTimeout(update,1000);
         else void refresh();
     }
+    drawList();
+    drawHead();
+    fill(body,loading());
     return {
         setVisible(next) { visible = next; clearTimeout(timer); if (visible && stale) void refresh(); },
         setScope(next) { project = next.project; },
         dirty,
-        dispose() { disposed = true; clearTimeout(timer); stop(); stopAccounts(); editor?.dispose(); root.replaceChildren(); root.classList.remove("auto"); },
+        dispose() {
+            disposed = true;
+            clearTimeout(timer);
+            stop();
+            stopAccounts();
+            editor?.dispose();
+            root.replaceChildren();
+        },
     };
 };
