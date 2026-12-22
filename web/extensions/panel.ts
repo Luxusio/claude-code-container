@@ -155,7 +155,8 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             event.preventDefault();
             void send();
         }},...controls.map(({setting,part}) => setting.type === "secret" && setting.saved
-            ? h("div",{class:"ext-secret"},part.root,button("지우기",() => forget(setting),{kind:"quiet",busy:busy.has(id)})) : part.root),save);
+            ? h("div",{class:"ext-secret"},part.root,button("지우기",() => forget(setting),
+                {kind:"quiet",busy:busy.has(id),data:{acts:"forget/" + setting.key}})) : part.root),save);
     }
     /** These drafts are stored now. What the user typed meanwhile stays one. */
     function settle(id: string, sent: Map<string,string | boolean | undefined>) {
@@ -198,11 +199,11 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     }
     function versionList(e: Extension, off: boolean) {
         return details("버전 " + e.versions.length + "개",e.versions.map(v => {
-            const current = v.revision === e.active;
+            const current = v.revision === e.active, note = e.state === "running" ? " (사용 중)" : " (지금 버전)";
             const restore = () => act(e.id,"extensionRestore",{extension:e.id,revision:v.revision},"이 버전으로 되돌렸습니다.");
-            return row({title:v.version + (current ? " (사용 중)" : ""),detail:timeText(v.at) + " · 식별값 " + v.revision.slice(0,8),stacked:true,actions:[
-                v.ran && !current && button("되돌리기",restore,{busy:off}),
-                v.ran && button("파일로 저장",() => pack(e,v),{kind:"quiet"}),
+            return row({title:v.version + (current ? note : ""),detail:timeText(v.at) + " · 식별값 " + v.revision.slice(0,8),stacked:true,actions:[
+                v.ran && !current && button("되돌리기",restore,{busy:off,data:{acts:"restore/" + v.revision}}),
+                v.ran && button("파일로 저장",() => pack(e,v),{kind:"quiet",data:{acts:"pack/" + v.revision}}),
             ]});
         }));
     }
@@ -255,8 +256,8 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     const builtinCard = ({id,version,settings:items}: List["builtin"][number]) => h("article",{class:"ext-card",data:{id}},
         h("header",{class:"ext-head"},h("h3",{},id),h("span",{class:"ui-quiet"},version),h("span",{class:"ext-states"},badge("기본 기능"))),settings(id,items));
 
-    /** By its name, or a button by what it says. */
-    const focusName = (element: Element) => (element as HTMLInputElement).name || element.textContent;
+    /** By its name, or a button by what it acts on. The label only names a button that is the only one of its kind. */
+    const focusName = (element: HTMLElement) => (element as HTMLInputElement).name || element.dataset.acts || element.textContent;
     /** What the user opened and where they type survives a new card. */
     function takeOver(old: HTMLElement, fresh: HTMLElement) {
         const opened = (element: HTMLElement) => [...element.querySelectorAll("details")].map(d => [d.parentElement!.className + d.querySelector("summary")!
@@ -264,10 +265,12 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
         const before = new Map(opened(old).map(([name,d]) => [name,d.open]));
         for (const [name,d] of opened(fresh)) d.open = before.get(name) ?? d.open;
         const focus = document.activeElement;
-        if (!focus || !old.contains(focus)) return undefined;
+        if (!(focus instanceof HTMLElement) || !old.contains(focus)) return undefined;
         const place = focus instanceof HTMLInputElement && ["text","password"].includes(focus.type) ? focus.selectionStart : null, name = focusName(focus);
         return () => {
-            const again = [...fresh.querySelectorAll<HTMLElement>("input,select,button,summary")].find(element => focusName(element) === name);
+            const same = [...fresh.querySelectorAll<HTMLElement>("input,select,button,summary")].filter(element => focusName(element) === name);
+            // Enter on another button with the same label would act on something the user did not choose.
+            const again = same.length === 1 ? same[0] : undefined;
             again?.focus({preventScroll:true});
             if (place !== null) (again as HTMLInputElement | undefined)?.setSelectionRange(place,place);
         };

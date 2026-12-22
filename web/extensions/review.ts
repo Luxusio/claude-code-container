@@ -10,16 +10,22 @@ export const paths = (lines: string[]) => h("ul",{class:"ext-files"},...lines.ma
 export const doubtful = (names: string[]) => names.length > 0
     && notice({kind:"state",title:"비밀 값이 없는지 확인하세요",text:names.join("\n")});
 
-function changes(waiting: Waiting, base: Waiting | Extension["versions"][number] | undefined): Effect[] {
-    const {files,from,capabilities} = waiting;
+function changes(waiting: Waiting, base: Extension["versions"][number] | undefined, running: boolean): Effect[] {
+    const {files,from,capabilities,approved} = waiting, offered = kindsText(capabilities);
+    // Added again while it is off, or after it failed to start.
+    if (from === undefined && approved) {
+        return [{text:"전에 확인하고 실행한 버전입니다. 계속하면 다시 실행합니다."},
+            ...(offered ? [{text:"제공 기능: " + offered}] : []),
+            {text:"저장한 설정은 그대로 둡니다."}];
+    }
     if (from === undefined) {
-        const offered = kindsText(capabilities);
         return [{text:"처음 실행합니다. 지금까지는 파일만 복사했고 아무것도 실행하지 않았습니다."},
             {text:offered ? "생기는 기능: " + offered : "CCC 화면에 보이는 기능은 없습니다.",...(offered ? {tone:"good" as const} : {})}];
     }
     const gained = kindsText(capabilities.filter(kind => !base?.capabilities.includes(kind)));
     const lost = kindsText(base?.capabilities.filter(kind => !capabilities.includes(kind)) ?? []);
     const list: Effect[] = [];
+    if (!running) list.push({text:"지금 실행 중이 아닌 확장을 이 버전으로 켭니다.",tone:"wait"});
     if (gained) list.push({text:"새로 생기는 기능: " + gained,tone:"good"});
     if (lost) list.push({text:"없어지는 기능: " + lost,tone:"wait"});
     if (!gained && !lost) list.push({text:"기능의 종류는 그대로입니다."});
@@ -40,12 +46,12 @@ function abilities({permissions,added,from}: Waiting, base: Extension["versions"
 }
 const fileLine = (first: boolean) => ({path,change}: FileChange) => first ? path : changeText[change] + " " + path;
 
-/** Everything the user agrees to. Nothing of this version has run yet. */
+/** Everything the user agrees to. */
 export function review(extension: Extension, busy: boolean, {approve,decline}: {approve(): unknown; decline(): unknown}): Child {
-    const {waiting,versions,active} = extension;
+    const {waiting,versions,active,state} = extension;
     if (!waiting) return undefined;
     const {files,from,version,commit,revision} = waiting, first = from === undefined;
-    const base = versions.find(v => v.revision === waiting.base), running = versions.find(v => v.revision === active);
+    const base = versions.find(v => v.revision === waiting.base), running = state === "running" ? versions.find(v => v.revision === active) : undefined;
     const heading = first ? "실행하기 전에 확인하세요" : "업데이트가 있습니다";
     const step = first ? "버전 " + version : from === version ? "버전 " + version + ", 내용만 바뀜" : "버전 " + from + " → " + version;
     const more = [commit && h("p",{class:"ui-quiet"},"커밋 " + commit),h("p",{class:"ui-quiet"},"식별값 " + revision.slice(0,12)),
@@ -53,10 +59,11 @@ export function review(extension: Extension, busy: boolean, {approve,decline}: {
     return h("section",{class:"ext-review",attrs:{"aria-label":extension.name + " " + heading}},
         h("div",{class:"ext-head"},h("h4",{},heading),h("span",{class:"ui-quiet"},step)),
         running && h("p",{},"확인할 때까지 지금 버전 " + running.version + "을 계속 사용합니다."),
-        effects(changes(waiting,base),"바뀌는 점"),
+        effects(changes(waiting,base,!!running),"바뀌는 점"),
         effects(abilities(waiting,base),"이 확장이 할 수 있는 일"),
         doubtful(files?.filter(f => f.doubtful && f.change !== "removed").map(f => f.path) ?? []),
         details(files ? "개발자용 정보와 파일 " + files.length + "개" : "개발자용 정보",more),
-        h("div",{class:"ui-actions"},button(first ? "확인하고 실행" : "업데이트 적용",approve,{kind:"main",busy}),
-            button(first ? "실행하지 않기" : running ? "지금 버전 계속 사용" : "업데이트하지 않기",decline,{kind:"quiet",busy})));
+        h("div",{class:"ui-actions"},button(first ? "확인하고 실행" : "업데이트 적용",approve,{kind:"main",busy,data:{acts:"approve/" + revision}}),
+            button(first ? "실행하지 않기" : running ? "지금 버전 계속 사용" : "업데이트하지 않기",decline,
+                {kind:"quiet",busy,data:{acts:"decline/" + revision}})));
 }

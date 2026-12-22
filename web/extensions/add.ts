@@ -15,7 +15,8 @@ interface Source {
 
 /** Asks for a new extension. `add` sends a request that answers with the new list, and rejects with its failure. */
 export function addExtension(app: App, {kit,add,check}: {kit?: string; add(action: string, params: object): Promise<unknown>; check(): unknown}) {
-    let selected = "folder", main: (state: {blocked?: string}) => void = () => undefined;
+    /** `sent` is the place whose request runs or ran last. The user may look at another one, or close the dialog, before it ends. */
+    let selected = "folder", sent = selected, closed = false, main: (state: {blocked?: string}) => void = () => undefined;
     const update = () => main({blocked:sources[selected].blocked()});
     const text = (name: string, placeholder: string) => {
         const control = input({code:true,placeholder,oninput:update});
@@ -58,21 +59,34 @@ export function addExtension(app: App, {kit,add,check}: {kit?: string; add(actio
         const {text,fields,more} = sources[selected];
         body.replaceChildren(h("p",{class:"ui-quiet"},text),...fields.map(f => f.root),...(more ? [more] : []));
     };
-    const choice = tabs("가져올 곳",Object.entries(sources).map(([id,{label}]) => ({id,label})),{selected,panel:body,onselect(id) {
+    function open(id: string) {
         selected = id;
         show();
         update();
-    }});
+    }
+    const choice = tabs("가져올 곳",Object.entries(sources).map(([id,{label}]) => ({id,label})),{selected,panel:body,onselect:open});
     show();
-    return form({title:"확장 추가",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
-        submit() {
-            for (const f of sources[selected].fields) f.error();
-            return sources[selected].submit();
+    const added = form({title:"확장 추가",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
+        async submit() {
+            sent = selected;
+            for (const f of sources[sent].fields) f.error();
+            await sources[sent].submit();
+            if (closed) app.say("취소하기 전에 시작한 추가가 끝났습니다. 확장 목록에서 확인하세요.");
         },
         failed(error) {
-            const shown = explain(error), {fields} = sources[selected];
+            if (closed) {
+                app.failed(error,{check});
+                return undefined;
+            }
+            if (selected !== sent) {
+                choice.select(sent);
+                open(sent);
+            }
+            const shown = explain(error), {fields} = sources[sent];
             if (shown?.kind !== "input" || fields.length > 1) return shown && notice(shown,{check});
             fields[0].error(shown.text);
             return undefined;
         }});
+    void added.then(() => { closed = true; });
+    return added;
 }

@@ -23,6 +23,7 @@ For work on CCC itself. Authors of extensions read [CCC extensions](GUIDE__exten
 | Script in `scripts/real-tests` | What it covers |
 | --- | --- |
 | `extension-author.mjs` | The packed CCC: guide, example, types and check from a clean installation |
+| `extension-cards.mjs` | Cards and the dialog for adding while something changes behind them: focus, an extension that is off, a request that ends late |
 | `extension-page.mjs` | The panel in the real page: updates, packages, drafts, a silent Git server, a damaged state |
 | `extension-web.mjs` | Pages, isolation, sessions and recovery with a real server |
 | `web-moves.cjs` | Panels and widgets with extension pages that move and get new versions |
