@@ -1,12 +1,12 @@
 import { h, type Child } from "../ui/element";
 import { notice } from "../ui/molecules/notice";
 import { explain } from "./errors";
-import { load } from "./page";
+import { ask } from "./page";
 
 /** Only for the side bar, the session view and the file list, which do not use the parts of `web/ui` yet. Goes with the last of them. */
 export function form(options: {title: string; action: string; danger?: boolean; body: Child[]; submit?(): Promise<void> | void}) {
     const back = document.activeElement;
-    return load(() => import("./questions")).then(m => m.form({...options,back,failed(error) {
+    return ask(m => m.form({...options,back,failed(error) {
         const shown = explain(error);
         return shown && notice(shown);
     }}));

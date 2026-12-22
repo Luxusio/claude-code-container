@@ -1,5 +1,5 @@
 import { RequestError, type App } from "../app/contract";
-import { explain } from "../app/errors";
+import { failure } from "../app/failure";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
 import { button, h } from "../ui";
@@ -14,8 +14,8 @@ export const said = new Error("The state of the container says why.");
  *  `local` chooses the way that needs nothing. The start itself checks again. */
 export function createContainer(app: App, target: () => {project: string; checkout: string; profile: string},
     tell: {changed(state: Container): void; local(): void}) {
-    const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), actions = h("div",{class:"ui-actions"});
-    const root = h("div",{class:"container-state",hidden:true},text,actions);
+    const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
+    const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
     let place = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined, request: string | undefined;
     /** A start that waits for the next state that lasts. */
@@ -27,6 +27,7 @@ export function createContainer(app: App, target: () => {project: string; checko
     function show(next: Container, ...offers: HTMLElement[]) {
         state = next;
         if (text.textContent !== next.text) text.textContent = next.text;
+        trouble.replaceChildren(next.trouble ?? "");
         // While the progress is read again, a button stays the same one under the pointer.
         const labels = offers.map(o => o.textContent).join(), held = actions.contains(document.activeElement);
         if (labels !== offered) {
@@ -52,6 +53,11 @@ export function createContainer(app: App, target: () => {project: string; checko
         waiting?.failed(said);
         waiting = undefined;
     }
+    function refusal(error: unknown): Container {
+        const {code = "",kind} = error as {code?: string; kind?: string};
+        const known = kind !== "defect" && Object.hasOwn(problems,code);
+        return known ? unusable(problems[code]) : {...unusable(""),trouble:failure(app,error,{scope:target()})};
+    }
     /** Calls `run` with the answer unless the user chose another container meanwhile. */
     async function ask<T>(action: string, params: object, run: (answer: T) => void) {
         const mine = turn;
@@ -60,7 +66,7 @@ export function createContainer(app: App, target: () => {project: string; checko
             if (mine === turn) run(answer);
         } catch (error) {
             if (!undecided(error)) request = undefined;
-            if (mine === turn) refuse(unusable(problems[(error as {code?: string}).code ?? ""] ?? explain(error)?.text ?? ""));
+            if (mine === turn) refuse(refusal(error));
         }
     }
     function look() {

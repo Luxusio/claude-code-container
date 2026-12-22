@@ -54,6 +54,7 @@ export interface App {
      *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state. */
     failed(error: unknown, actions?: {again?(): unknown; check?(): unknown}): void;
     say(text: string, kind?: "info" | "error"): void;
+    /** False also if the question cannot be shown. The page says why. Never rejects. */
     confirm(question: {title: string; text: string; action: string; danger?: boolean}): Promise<boolean>;
 }
 export interface Panel {

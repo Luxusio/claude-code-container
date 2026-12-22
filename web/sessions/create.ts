@@ -139,26 +139,26 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const folders = h("fieldset",{class:"together"},h("legend",{},"함께 사용할 폴더"),...[...others.values()].map(o => o.row),
         h("small",{class:"ui-quiet"},"위 작업 사본에서 시작하고, 선택한 폴더도 읽고 바꿀 수 있습니다."));
     runtime.name = "runtime"; environment.name = "environment"; profile.name = "profile"; checkout.name = "checkout"; account.name = "account";
-    const why = h("p",{class:"ui-quiet why",hidden:true,attrs:{role:"status"}}), note = h("p",{class:"ui-quiet"});
+    const why = h("div",{class:"ui-stack ui-quiet why",hidden:true,attrs:{role:"status"}}), note = h("p",{class:"ui-quiet"});
 
     let closed = false;
     /** Until the user has chosen a place, one that does not work gives way to this computer. */
     let open = true;
     const place = () => ({project:project.id,checkout:checkout.value,profile:profile.value});
     const container = createContainer(app,place,{
-        changed({state,label,instead}) {
+        changed({state,label,instead,trouble}) {
             [...environment.options].find(o => o.value === "docker")!.textContent = "Docker 컨테이너" + (label && " (" + label + ")");
-            if (open && state === "blocked") return useLocal(instead + " 이 컴퓨터를 골랐습니다.");
+            if (open && state === "blocked") return useLocal(instead + " 이 컴퓨터를 골랐습니다.",trouble);
             if (state !== "checking") open = false;
             update();
         },
         local() { useLocal(); environment.focus(); },
     });
-    function useLocal(reason = "") {
+    function useLocal(reason = "", trouble?: HTMLElement) {
         open = false;
         wanted.environment = "local";
         start = undefined;
-        why.textContent = reason;
+        why.replaceChildren(reason,trouble ?? "");
         why.hidden = !reason;
         draw();
     }

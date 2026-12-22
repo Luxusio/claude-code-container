@@ -12,6 +12,8 @@ export interface Container {
     text: string;
     /** Why this computer was chosen instead, as the first half of a sentence. */
     instead?: string;
+    /** A failure that has more to say than `text`, for example the number of an internal error. */
+    trouble?: HTMLElement;
 }
 
 const blocked: Record<string,[text: string, instead: string]> = {
