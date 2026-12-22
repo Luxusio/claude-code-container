@@ -177,15 +177,13 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                         ? portFile : undefined;
                     return ports.lifecycleLock(sessionContainerPrefix, () => {
                         let readyContainerId: string | null = null;
-                        startup.start(
-                            fullPath,
-                            prepareDirectories,
+                        startup.start(fullPath, prepareDirectories, {
                             mounts,
-                            selectedPortFile,
+                            clipboardPortFile: selectedPortFile,
                             profile,
                             onRecreate,
-                            recreate => recreateInsideLifecycleLock(recreate, bindGuard),
-                            (containerId, handoff) => {
+                            replacementGuard: recreate => recreateInsideLifecycleLock(recreate, bindGuard),
+                            onReady: (containerId, handoff) => {
                                 requiresLiveVerification = false;
                                 readyContainerId = containerId;
                                 expectedStartupContainerId = containerId;
@@ -194,19 +192,19 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                                     startedByInvocation: invocationStartedContainers.has(containerId),
                                 });
                             },
-                            expectedStartupContainerId,
-                            (containerId) => {
+                            expectedRunningId: expectedStartupContainerId,
+                            onStarted: (containerId) => {
                                 expectedStartupContainerId = containerId;
                                 invocationStartedContainers.add(containerId);
                                 ports.recordSessionOwnStartInHeldLifecycleLock(containerId);
                             },
                             bindGuard,
-                            () => {
+                            onBeforeMutation: () => {
                                 if (startupIntentPublished || invocationStartedContainers.size > 0) return;
                                 ports.beginSessionStartupInHeldLifecycleLock();
                                 startupIntentPublished = true;
                             },
-                        );
+                        });
                         if (!readyContainerId) {
                             throw ports.handoffFailure();
                         }

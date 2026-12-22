@@ -199,7 +199,7 @@ if (mode === 'docker') {
     const home = join(root, 'home', '.ccc');
     for (const directory of ['claude', 'codex', 'opencode', 'opencode-data', 'profiles/default/claude', 'profiles/default/codex']) mkdirSync(join(home, directory), {recursive: true});
     for (const file of ['claude.json', 'profiles/default/claude.json']) { const path = join(home, file); if (!existsSync(path)) writeFileSync(path, '{}'); }
-  }, [], undefined, undefined, undefined, undefined, value => { readyId = value; });
+  }, { mounts: [], onReady: value => { readyId = value; } });
   assert.equal(readyId, id);
   late('prepared-initialize-outside-scope');
   preparedStartup.initialize(id);

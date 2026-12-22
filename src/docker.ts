@@ -40,6 +40,7 @@ import { createNativeContainerDestructiveLifecycle } from "./container/compositi
 import { createNativeContainerImagePreparation } from "./container/composition/container-image-preparation.js";
 import type { ImageTagOutcome } from "./container/ports/container-image-preparation.js";
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
+import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError } from "./container-restart-guidance.js";
 import {
@@ -1601,7 +1602,8 @@ export function prepareProjectContainerStartup(restriction?: { existingContainer
                     helpers.clear();
                     return startProjectContainerLocked({ identity, imageId, helpers, existingContainerId, omitProfiles }, guard, ...args);
                 };
-                return args[10] ? startHeld(args[10])
+                const bindGuard = args[2]?.bindGuard;
+                return bindGuard ? startHeld(bindGuard)
                     : withRuntimeBindGuard(cccHome(), startHeld, { waitMs: 0 });
             }),
             initialize: (id: string) => runWithNativeRuntimeInvocation(invocation, () => {
@@ -1619,65 +1621,42 @@ export function withProjectContainerStateLockAsync<T>(operation: (guard: Runtime
 }
 
 /** Legacy synchronous callers retain guarded startup and helper initialization. */
-export function startProjectContainer(...args: Parameters<ProjectContainerStartup>): string {
+export function startProjectContainer(...[projectPath, ensureDirs, options = {}]: Parameters<ProjectContainerStartup>): string {
     const prepared = prepareProjectContainerStartup();
     let readyId: string | undefined;
-    const onReady = args[7];
-    args[7] = (id, handoff) => { readyId = id; onReady?.(id, handoff); };
-    const startHeld = (guard: RuntimeBindGuard) => {
-        args[10] = guard;
-        return prepared.start(...args);
-    };
-    const result = args[10] ? startHeld(args[10]) : withRuntimeBindGuard(cccHome(), startHeld, { waitMs: 600_000 });
+    const startHeld = (bindGuard: RuntimeBindGuard) => prepared.start(projectPath, ensureDirs, {
+        ...options,
+        bindGuard,
+        onReady: (id, handoff) => { readyId = id; options.onReady?.(id, handoff); },
+    });
+    const result = options.bindGuard ? startHeld(options.bindGuard) : withRuntimeBindGuard(cccHome(), startHeld, { waitMs: 600_000 });
     if (readyId) prepared.initialize(readyId);
     return result;
 }
 
 // === Container Lifecycle ===
 
-type ProjectContainerStartup = (
-    projectPath: string,
-    ensureDirs: () => void,
-    extraMounts?: Array<{
+/** Without a guard, a start that would have to replace a container fails. */
+interface ProjectContainerStartOptions extends Partial<Omit<ContainerStartOptions, "mounts">> {
+    mounts?: Array<{
         readonly?: boolean;
         hostPath: string;
         containerPath: string;
         identity?: BindMountSourceIdentity;
         presence?: RequiredContainerMount["presence"];
-    }>,
-    clipboardPortFile?: string,
-    profile?: string,
-    /**
-     * Fires when the container is recreated (stop+rm+create) due to missing
-     * mounts. Callers should treat this as equivalent to a brand-new container:
-     * the writable layer is fresh, so per-container setup (ensureTools, mise
-     * install, env config) must re-run even if the old container was running.
-     */
-    onRecreate?: () => void,
-    /**
-     * Re-evaluated immediately before replacing an existing container. The
-     * caller must hold the lifecycle lock and deny replacement while another
-     * live or indeterminate CCC session owns the container.
-     */
-    recreateRunningContainer?: (recreate: () => void) => boolean,
-    /** Receives the pinned ID and this lifecycle operation's start authority, under its lock. */
-    onContainerReady?: (containerId: string, handoff: { startedByInvocation: boolean }) => void,
-    /** Existing container ID observed running before this lifecycle operation began. */
-    initiallyRunningContainerId?: string,
-    /** Publishes this invocation's exact started ID before helper setup can fail. */
-    onContainerStarted?: (containerId: string) => void,
-    /** Qualified global bind-publication guard, explicitly handed across the application ports. */
-    bindGuard?: RuntimeBindGuard,
-    /** Publishes intent immediately before this startup operation first mutates retained state or containers. */
-    onBeforeMutation?: () => void,
-) => string;
+    }>;
+}
+type ProjectContainerStartup = (projectPath: string, ensureDirs: () => void, options?: ProjectContainerStartOptions) => string;
 
 function startProjectContainerLocked(
     prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>>; existingContainerId?: string; omitProfiles: boolean },
     bindGuard: RuntimeBindGuard,
-    ...args: Parameters<ProjectContainerStartup>
+    projectPath: string,
+    ensureDirs: () => void,
+    options: ProjectContainerStartOptions = {},
 ): string {
-    const [projectPath, ensureDirs, extraMounts, clipboardPortFile, profile, onRecreate, recreateRunningContainer, onContainerReady, initiallyRunningContainerId, onContainerStarted, , onBeforeMutation] = args;
+    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard, onReady, onStarted, onBeforeMutation } = options;
+    const initiallyRunningContainerId = options.expectedRunningId;
     if (bindGuard.root !== resolve(cccHome())) throw new Error("Container startup requires the current CCC home's bind-publication guard.");
     const { identity, imageId, existingContainerId } = prepared;
     const fullPath = resolve(projectPath);
@@ -1948,12 +1927,12 @@ function startProjectContainerLocked(
     }
     let restartedByInvocation = false;
     const publishStarted = (containerId: string): void => {
-        if (!onContainerStarted) return;
+        if (!onStarted) return;
         const startedIdentity = getContainerIdentity(containerId);
         if (!startedIdentity?.running || startedIdentity.containerId !== containerId) {
             throw new Error("Container identity changed before start authorization handoff; refusing cleanup authority.");
         }
-        onContainerStarted(containerId);
+        onStarted(containerId);
     };
     const finish = (containerId: string, startedByInvocation: boolean): string => {
         assertRetainedTarget(true);
@@ -1964,8 +1943,8 @@ function startProjectContainerLocked(
             assertProjectSources: () => { assertPreparedProjectMountSources(); },
             assertFilesystemSources: () => { assertRequiredFilesystemMountSources(); },
             identity: getContainerIdentity,
-        }).run(containerId, containerName, onContainerReady
-            ? (id) => { assertRetainedTarget(true); onContainerReady(id, { startedByInvocation }); }
+        }).run(containerId, containerName, onReady
+            ? (id) => { assertRetainedTarget(true); onReady(id, { startedByInvocation }); }
             : undefined);
     };
     const existingLifecycle = createNativeContainerExistingLifecycle({
@@ -2041,7 +2020,7 @@ function startProjectContainerLocked(
         debug,
         managedProjectPath: fullPath,
         initiallyRunningContainerId,
-        replacementGuard: existingContainerId === undefined ? recreateRunningContainer : () => false,
+        replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
         onRecreate,
     });
     if (existingLifecycle.kind === "joined") return containerName;

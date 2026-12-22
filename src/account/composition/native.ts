@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { runtimeFacts } from "../../agent/domain/index.js";
 import { accountsInUse, leaseAccount, profileLogin, releaseSession, reserveIdentity } from "../../credentials/adapters/account-routing.js";
-import { keptLogin, mountedLogin, returnOf } from "../../credentials/adapters/kept-login.js";
-import { computerAccount, failedRenewal, giveLogin, isLoginBusy, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot, renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
+import { keptLogin, keptProfiles, mountedLogin, returnOf } from "../../credentials/adapters/kept-login.js";
+import { computerAccount, dropLogin, failedRenewal, giveLogin, isLoginBusy, nativeLoginHost, plainLogin, readLogin, readLoginSnapshot,
+    renewsOnHost, takeLogin, type LoginHost, type Tool } from "../../credentials/adapters/login.js";
 import { quota } from "../../credentials/adapters/quota.js";
 import { formatSessionAccount, ownLogin, sessionAccountVariable, sessionPool } from "../../credentials/domain/session-account.js";
 import type { Quota } from "../../credentials/domain/index.js";
-import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
+import { profilesDir } from "../../home-layout.js";
+import { createProfile, listProfiles, profileExists, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { forgetProfile } from "../adapters/forget.js";
 import { dropHomeMcpServers, homeMcpServers, mcpServersOf } from "../adapters/profile-settings.js";
@@ -13,7 +17,7 @@ import { bindingStore, connectionStore, conversationStore } from "../adapters/st
 import type { Runtime } from "../domain/index.js";
 import type { AccountPorts, FoundLogin, Usage } from "../ports/index.js";
 
-const tools: Record<Runtime, Tool> = {claude:"claude",codex:"codex",antigravity:"agy"};
+const toolOf = (runtime: Runtime): Tool => runtimeFacts[runtime].tool;
 const fresh = 60_000;
 type AskQuota = (tool: Tool, source: string, identity: string, sources: string[]) => Promise<Quota>;
 
@@ -25,7 +29,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
     function read(runtime: Runtime, sources: string[], identity: string): Promise<Usage> {
         const name = key(runtime,identity), known = answers.get(name);
         if (known && Date.now() - known.checkedAt < fresh) return Promise.resolve(known);
-        const running = asking.get(name) ?? ask(tools[runtime],sources[0],identity,sources).then(({state,windows}) => {
+        const running = asking.get(name) ?? ask(toolOf(runtime),sources[0],identity,sources).then(({state,windows}) => {
             const at = Date.now(), last = answers.get(name);
             // A failed lookup says nothing about the limit. What was measured before stays valid until its reset.
             const usage: Usage = state === "ready" || !last?.measuredAt ? {state,windows,checkedAt:at,...(state === "ready" ? {measuredAt:at} : {})}
@@ -37,7 +41,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
         return running;
     }
     async function find(runtime: Runtime, source: string): Promise<FoundLogin | undefined> {
-        const tool = tools[runtime];
+        const tool = toolOf(runtime);
         const renewal = renewsOnHost(tool,source,host) ? "host" as const : "cli" as const;
         const described = (login: {identity: string; expiresAt: number}): FoundLogin => {
             const failedAt = failedRenewal(tool,source,login);
@@ -64,7 +68,7 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             sources:runtime => [...(host.platform === "darwin" ? ["mac"] : []),...(runtime === "antigravity" ? [] : listProfiles().filter(name => name !== "mac"))],
             find,
             async usable(account,profile) {
-                const tool = tools[account.runtime];
+                const tool = toolOf(account.runtime);
                 const shared = account.sources.filter(source => onHost(tool,source,account.identity));
                 // Connected before Codex was installed here, or after `codex logout` and a new sign-in.
                 for (const source of shared) if (source !== "mac" && !keptLogin(source) && mountedLogin(source)?.identity === account.identity)
@@ -89,13 +93,18 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                 try { giveLogin(source); }
                 catch { throw new ServerError("account-renewal","CCC is renewing this login now. Try again in a moment."); }
             },
+            held:keptProfiles,
+            drop(runtime,source) {
+                // The whole folder can be missing for a while, for example on a disk that is not connected. This cannot be undone.
+                if (runtime === "codex" && existsSync(profilesDir()) && !profileExists(source)) dropLogin(source);
+            },
             async freshen(profile) { await plainLogin(profile,undefined,[],host).catch(() => undefined); },
             own(runtime,profile) {
-                if (profile === undefined) return computerAccount(tools[runtime],host);
-                const login = profileLogin(tools[runtime],profile);
+                if (profile === undefined) return computerAccount(toolOf(runtime),host);
+                const login = profileLogin(toolOf(runtime),profile);
                 return login?.stable ? login.identity : undefined;
             },
-            routedElsewhere:(runtime,profile) => profile === "default" && sessionPool(tools[runtime],[],{...process.env,CCC_PROFILE:undefined}) !== undefined,
+            routedElsewhere:(runtime,profile) => profile === "default" && sessionPool(toolOf(runtime),[],{...process.env,CCC_PROFILE:undefined}) !== undefined,
         },
         usage:{
             known:(runtime,identity) => answers.get(key(runtime,identity)),
@@ -109,11 +118,11 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             },
         },
         sessions:{
-            active:runtime => accountsInUse(tools[runtime]),
-            count(runtime,identity,pid,session) { leaseAccount(tools[runtime],identity,pid,session); },
-            ended(runtime,session) { releaseSession(tools[runtime],session); },
+            active:runtime => accountsInUse(toolOf(runtime)),
+            count(runtime,identity,pid,session) { leaseAccount(toolOf(runtime),identity,pid,session); },
+            ended(runtime,session) { releaseSession(toolOf(runtime),session); },
             reserve(runtime,session,choose) {
-                const tool = tools[runtime];
+                const tool = toolOf(runtime);
                 let lease = reserveIdentity(tool,choose);
                 return {
                     // From now on the session's own process counts, also after this server ended.
@@ -124,8 +133,8 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
                     release:() => lease.dispose(),
                 };
             },
-            variables:(profile,{account,usable}) => ({CCC_PROFILE:profile,...(usable === "host" ? {[sessionAccountVariable]:formatSessionAccount({tool:tools[account.runtime],
-                identity:account.identity,sources:account.sources.filter(source => onHost(tools[account.runtime],source,account.identity))})} : {})}),
+            variables:(profile,{account,usable}) => ({CCC_PROFILE:profile,...(usable === "host" ? {[sessionAccountVariable]:formatSessionAccount({
+                tool:toolOf(account.runtime),identity:account.identity,sources:account.sources.filter(source => onHost(toolOf(account.runtime),source,account.identity))})} : {})}),
             ownVariables:profile => ({CCC_PROFILE:profile,[sessionAccountVariable]:ownLogin}),
         },
         digest:value => createHash("sha256").update(value).digest("hex"),
@@ -135,4 +144,4 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
     };
 }
 /** A CLI that renews its own login could also have signed in to another account since. */
-export const stillSignedIn = (runtime: Runtime, profile: string, identity: string) => profileLogin(tools[runtime],profile)?.identity === identity;
+export const stillSignedIn = (runtime: Runtime, profile: string, identity: string) => profileLogin(toolOf(runtime),profile)?.identity === identity;

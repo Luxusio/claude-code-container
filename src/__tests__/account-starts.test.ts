@@ -135,6 +135,20 @@ it("continues exactly the reported conversation, with the account it had, and re
     await expect(start({resumeOf:first.id})).rejects.toMatchObject({code:"account-login"});
 });
 
+it("does not open the conversation of an unknown account with an account that the request names", async () => {
+    // Its CLI had not recorded the account yet when it reported the conversation.
+    rmSync(join(home,".ccc/profiles/work/codex/auth.json"));
+    const first = await start();
+    says(first.id,randomUUID()); end(first.id);
+    logins.codex("work","A",Date.now() + hour);
+    await connect();
+    const {account} = context.services.accounts!.accountOf((await start()).id)!;
+    const count = open.length;
+    await expect(start({resumeOf:first.id})).rejects.toMatchObject({code:"conversation-account"});
+    await expect(start({resumeOf:first.id,account})).rejects.toMatchObject({code:"conversation-account"});
+    expect(open).toHaveLength(count);
+});
+
 it("opens one conversation once, also for two requests at the same time", async () => {
     await connect();
     const first = await start();

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { runtimeFacts } from "../../agent/domain/index.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createAccounts } from "../application/index.js";
 import { nativeAccountPorts, stillSignedIn } from "../composition/native.js";
@@ -15,12 +16,10 @@ const change: z.ZodType<Change> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("separate"),profile,separate:z.boolean()}),
     z.strictObject({kind:z.literal("create"),profile}),
 ]);
-/** Names of the usage rows that the page already knows. */
-const providers = {claude:"claude",codex:"codex",antigravity:"agy"};
 const isRuntime = (value: string): value is Runtime => runtime.safeParse(value).success;
 
-/** `ports` is replaced only by tests with stand-in logins. */
-export const accountFeature = (ports?: (changed: () => void) => AccountPorts): FeatureFactory => context => {
+/** `ports` is replaced only by tests with stand-in logins, `again` (time until logins that could not be put back are tried again) only by tests. */
+export const accountFeature = (ports?: (changed: () => void) => AccountPorts, again = 30_000): FeatureFactory => context => {
     const accounts = createAccounts((ports ?? nativeAccountPorts)(() => context.events.publish({type:"account.changed"})));
     context.services.accounts = {
         profiles:() => accounts.profiles().map(name => ({id:name,name})),
@@ -42,9 +41,18 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
             const found = await accounts.usageById(id);
             return found && {state:found.state,windows:found.windows};
         },
-        usage:async () => (await accounts.usageRows()).map(({runtime,...row}) => ({provider:providers[runtime],...row})),
+        usage:async () => (await accounts.usageRows()).map(({runtime,...row}) => ({provider:runtimeFacts[runtime].tool,...row})),
     };
-    let stop: (() => void) | undefined;
+    let stop: (() => void) | undefined, retry: NodeJS.Timeout | undefined;
+    /** A renewal can outlive the server that started it. Its login is put back as soon as it is over. */
+    function settle() {
+        if (!accounts.settle().length) return;
+        retry = setTimeout(() => {
+            try { settle(); }
+            catch (error) { context.report(error); }
+        },again);
+        retry.unref();
+    }
     return {async start() {
         stop = context.events.subscribe(({type,session,data}) => { if (type === "session.ended" && session && data?.known === true) accounts.ended(session); });
         // Sessions outlive the server that counted them.
@@ -52,8 +60,11 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts): F
             const open = await context.owner.call("list",{project:id}).catch(() => undefined);
             if (open) accounts.recount(open.sessions.filter(s => s.state === "running"));
         }
-        accounts.settle();
-    },stop() { stop?.(); },actions:{
+        settle();
+    },stop() {
+        stop?.();
+        clearTimeout(retry);
+    },actions:{
         accountList:action(z.strictObject({}),() => accounts.list()),
         accountUsage:action(z.strictObject({}),() => accounts.refresh()),
         accountPreview:action(z.strictObject({change}),input => accounts.preview(input.change)),

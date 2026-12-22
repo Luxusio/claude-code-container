@@ -1,6 +1,7 @@
 import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/launch.js";
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
+import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment, sessionPool } from "../../credentials/domain/session-account.js";
 import { preparedContainerVariable } from "../../environment/domain/environment.js";
@@ -40,9 +41,9 @@ export function checkAgentFolder(root: string, cwd: string) {
         + "하위 폴더에서 시작하려면 그 폴더를 프로젝트에 연결하고 컨테이너를 준비하세요.");
 }
 
-/** Antigravity reports no conversation. It opens the last one of the account. */
+/** A CLI that reports no conversation opens the last one of the account. */
 function resumeArguments(provider: Provider, id: string) {
-    if (provider === "antigravity") return ["--continue"];
+    if (!runtimeFacts[provider].reportsConversation) return ["--continue"];
     return [provider === "claude" ? "--resume" : "resume",id];
 }
 
@@ -50,9 +51,8 @@ function resumeArguments(provider: Provider, id: string) {
 export function agentContainer(request: {provider: Provider; cwd: string; profile: string; account?: AccountAssignment}, find: FindContainer = preparedContainer) {
     const {provider,cwd,profile,account} = request;
     const named = profile === "default" ? undefined : profile;
-    const tool = provider === "antigravity" ? "agy" : provider;
     // `ccc` itself chooses the account and with it the container.
-    const routed = !account && !named && sessionPool(tool,[],{...process.env,CCC_PROFILE:undefined}) !== undefined;
+    const routed = !account && !named && sessionPool(runtimeFacts[provider].tool,[],{...process.env,CCC_PROFILE:undefined}) !== undefined;
     return routed ? "routed" : find(cwd,cwd,named).containerId;
 }
 function checkPrompt(provider: Provider, {text,mode}: Prompt) {

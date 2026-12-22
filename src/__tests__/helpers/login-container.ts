@@ -7,7 +7,8 @@ import type { BoundNativeRuntimeRunner } from "../../container-runtime.js";
 export function folderContainer(root: string) {
     for (const path of ["dev/shm","home/ccc"]) mkdirSync(join(root,path),{recursive:true});
     const calls: string[][] = [];
-    const here = (text: string) => text.replaceAll("/dev/shm",join(root,"dev/shm")).replaceAll("/home/ccc",join(root,"home/ccc")).replaceAll("mv -fT","mv -f");
+    const here = (text: string) => text.replaceAll("/dev/shm",join(root,"dev/shm")).replaceAll("/home/ccc",join(root,"home/ccc"))
+        .replaceAll("mv -fT","mv -f").replaceAll("mv -nT","mv -n");
     const command = (args: readonly string[]) => {
         calls.push([...args]);
         const [file,...rest] = args.slice(args[1] === "-i" ? 3 : 2).map(here);

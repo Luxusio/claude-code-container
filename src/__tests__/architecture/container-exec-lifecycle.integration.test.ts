@@ -160,7 +160,7 @@ Object.assign(ports, {
  sessionClaims: () => ['session.lock'], lockName: () => 'session.lock', prepareDeviceBroker: async () => {},
  prepareContainer: () => { prepared(); return {start: (...args) => {
    if (!timerRan || !ownerReleased) throw new Error('startup preceded release');
-   waiterEntered = true; args[7]('pinned-id', {startedByInvocation: false}); return 'ccc-isolated-exec';
+   waiterEntered = true; args[2].onReady('pinned-id', {startedByInvocation: false}); return 'ccc-isolated-exec';
  }, initialize: noop}; },
  beginSessionStartupInHeldLifecycleLock: noop, recordSessionOwnStartInHeldLifecycleLock: noop,
  publishSessionReadyInHeldLifecycleLock: noop, setCleanupEnabled: noop, confirmOwnership: async () => {},
@@ -280,8 +280,8 @@ const ports = {
  setupLock: async (_prefix, operation) => operation(),
  prepareContainer: () => ({
    start(...args) {
-     if (!reused) { args[11]?.(); args[9](target); }
-     args[7](target, {startedByInvocation: !reused}); return 'ccc-isolated-library';
+     if (!reused) { args[2].onBeforeMutation?.(); args[2].onStarted(target); }
+     args[2].onReady(target, {startedByInvocation: !reused}); return 'ccc-isolated-library';
    },
    initialize(id) { if (id !== target) throw new Error('wrong initialized target'); throw startupFailure; }
  }),
@@ -450,8 +450,8 @@ Object.assign(ports,{
  beginSessionStartupInHeldLifecycleLock(){mutationIntents++;begin();},
  prepareContainer:policy=>{assert.equal(policy,undefined);return {start(...args){
    if(retryScenario) {
-     if(++retryStarts===1){args[11]();args[9](oldId);args[7](oldId,{startedByInvocation:true});return 'fixture-project';}
-     expectedAtRetry=args[8];
+     if(++retryStarts===1){args[2].onBeforeMutation();args[2].onStarted(oldId);args[2].onReady(oldId,{startedByInvocation:true});return 'fixture-project';}
+     expectedAtRetry=args[2].expectedRunningId;
      const beforeRetry=store.read(captureNativeSessionOwnership(claim),{prefix:projectId});
      ownTargetAtRetry=beforeRetry?.observation.ownStarted?.containerId===oldId
        &&beforeRetry.observation.lastAcknowledged?.containerId===oldId
@@ -468,15 +468,15 @@ Object.assign(ports,{
        reportContractMatch:unexpected,reportRestart:unexpected,reportRecreation:unexpected,
        reportDeferred:unexpected,throwUnsafeDefer:unexpected,finish:unexpected,
      });
-     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[8],replacementGuard:args[6]}),{kind:'continue-to-create'});
+     assert.deepEqual(lifecycle.run({containerName:'fixture-project',initiallyRunningContainerId:args[2].expectedRunningId,replacementGuard:args[2].replacementGuard}),{kind:'continue-to-create'});
      runtime.runtimeSpawnSync(['run','--name','unexpected-retry-target'],{encoding:'utf8',timeout:1});
      throw new Error('retry creation dispatched without its previous target');
    }
    if(scenario==='stopped-upgrade') {
-     assert.equal(args[6](()=>{args[11]();runtime.runtimeSpawnSync(['rm',oldId],{encoding:'utf8',timeout:30000});}),true);
-     args[11](); args[9](nextId); args[7](nextId,{startedByInvocation:true}); return 'fixture-project';
+     assert.equal(args[2].replacementGuard(()=>{args[2].onBeforeMutation();runtime.runtimeSpawnSync(['rm',oldId],{encoding:'utf8',timeout:30000});}),true);
+     args[2].onBeforeMutation(); args[2].onStarted(nextId); args[2].onReady(nextId,{startedByInvocation:true}); return 'fixture-project';
    }
-   if(scenario==='uncertain-mutation'){args[11]();args[11]();}
+   if(scenario==='uncertain-mutation'){args[2].onBeforeMutation();args[2].onBeforeMutation();}
    throw primary;
  },initialize(){
    if(!retryScenario)throw primary;

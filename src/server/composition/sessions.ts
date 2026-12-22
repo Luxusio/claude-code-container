@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Prompt } from "../../agent/adapters/native.js";
+import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
@@ -75,7 +76,7 @@ export function named(title: string | undefined, runtime: string, otherwise = ru
 
 const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
 
-const reports = (provider: string) => provider === "claude" || provider === "codex";
+const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
 
 export function createSessions(ports: SessionPorts) {
     const {projects,owner} = ports;
