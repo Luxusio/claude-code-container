@@ -121,7 +121,7 @@ it("offers a global default and a choice per project, and refuses a promise Loca
     expect((await ask("environmentList",{project})).effective).toEqual({environment:"local",profile:"default"});
     mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
     expect((await ask("environmentChoose",{project,choice:{environment:"local",profile:"work"}})).refused).toBe("unsupported");
-    expect((await ask("environmentChoose",{project,choice:{environment:"docker",profile:"nobody"}})).refused).toBe("invalid");
+    expect((await ask("environmentChoose",{project,choice:{environment:"docker",profile:"nobody"}})).refused).toBe("unknown-profile");
     expect((await ask("environmentChoose",{project,choice:{environment:"podman",profile:"default"}})).refused).toBe("invalid");
     expect((await ask("environmentChoose",{choice:null})).refused).toBe("invalid");
     expect((await ask("environmentChoose",{project,choice:null})).effective).toEqual({environment:"docker",profile:"default"});
@@ -247,4 +247,11 @@ it("uses class names in the page that no other area uses", () => {
     const styled = new Set([...css.matchAll(/\.([a-z][\w-]*)/g)].map(m => m[1]));
     expect([...styled].filter(name => !name.startsWith("env"))).toEqual([]);
     expect([...text.matchAll(/"((?:danger|warning|state|row|review|env-[a-z]+))"/g)].map(m => m[1]).filter(name => !styled.has(name))).toEqual([]);
+});
+
+it("only looks where nothing changes", () => {
+    server();
+    const looks = Object.entries(features.at(-1)!.actions!).filter(([,action]) => action.reads).map(([name]) => name);
+    // `environmentLeft` forgets containers that no longer run.
+    expect(looks).toEqual(["environmentList","environmentReady","environmentState","environmentOperation","environmentReview"]);
 });
