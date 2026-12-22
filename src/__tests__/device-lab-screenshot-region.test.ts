@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-ignore pure-JS decoder is owned by the MCP adapter
 import { PNG } from "pngjs";
 import { cropScreenshotResult, regionInputError } from "../../device-lab-mcp/src/screenshot-region.mjs";
 const region = { x: 1, y: 1, width: 2, height: 1 };

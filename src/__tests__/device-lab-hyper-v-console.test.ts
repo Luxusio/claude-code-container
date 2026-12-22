@@ -40,8 +40,8 @@ export function requiredDesktopTransferCapabilities(ports: HyperVDesktopTransfer
     void invoke; void direct; void allocateStage; void prepareUpload;
 }
 
-// These assertions must be consumed explicitly against Source and emitted declarations:
-// tsconfig.tests.json does not include this public console consumer.
+// tsconfig.tests.json checks these assertions against Source, like every test it does not exclude by name.
+// The emitted declarations are not covered by that and must be consumed explicitly.
 export function semanticDesktopResultContract(execution: DesktopExecution, outcome: DesktopOutcome): void {
     // @ts-expect-error raw process status belongs to the native receipt owner
     execution.status;

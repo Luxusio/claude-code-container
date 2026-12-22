@@ -52,6 +52,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: Start) => 
     const isLater = ["origin","forkOf","startFolder","otherFolders"].some(name => name in params.refs);
     if (earlier && isLater) throw new TerminalError("bad-request","unrecognized key");
     const {id,refs,requestId,command,label} = params;
+    if (!id) throw new Error("Nobody could find a start without an ID again.");
     const session = {id,project:params.project,requestId,refs,title:label + " 1",mode:command.mode ?? "pty",state:"running",pid:process.pid,args:command.args};
     open.push(session);
     return session;

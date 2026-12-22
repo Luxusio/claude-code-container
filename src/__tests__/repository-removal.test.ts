@@ -41,7 +41,7 @@ function begin(sessions: ReturnType<typeof realSessions>["sessions"], project: s
     if (refused) throw refused;
     return () => { end(); return start; };
 }
-const shell = (project: string, checkout: string): StartSession => ({project,checkout,environment:"local",runtime:"shell",client:id(),cols:80,rows:24,requestId:id()});
+const shell = (project: string, checkout: string): StartSession => ({project,checkout,environment:"local",runtime:"shell",origin:"user",client:id(),cols:80,rows:24,requestId:id()});
 
 async function made({repositories,projects}: ReturnType<typeof client>) {
     const work = repository("work");

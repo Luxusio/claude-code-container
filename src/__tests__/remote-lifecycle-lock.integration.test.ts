@@ -1,10 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawn, spawnSync } from "child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { remoteLifecycleShell, remoteRefreshSessionShell, remoteReleaseSessionShell, remoteSessionReservationShell, remoteStopShell, shellEscapeArg } from "../remote.js";
 import { hashPath } from "../utils.js";
+import { startsManyProcesses, waitLimit } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 function runShell(command: string, home: string, env: NodeJS.ProcessEnv = process.env): Promise<number | null> {
     return new Promise((resolve, reject) => {
@@ -27,8 +30,8 @@ function spawnSignalTarget(command: string, home: string) {
     return { child, completed };
 }
 
-async function waitForFile(file: string, timeoutMs = 2000): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
+async function waitForFile(file: string): Promise<void> {
+    const deadline = Date.now() + waitLimit;
     while (!existsSync(file)) {
         if (Date.now() >= deadline) throw new Error(`timed out waiting for ${file}`);
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -169,13 +172,17 @@ describe.runIf(process.platform !== "win32")("remote lifecycle lock integration"
         const home = mkdtempSync(join(tmpdir(), "ccc-remote-runtime-race-home-"));
         roots.push(home);
         const containerName = "ccc-runtime-race";
-        const holder = runShell(remoteLifecycleShell(containerName, "sleep 0.5"), home);
+        const ready = join(home, "ready");
+        const release = join(home, "release");
+        const holder = runShell(remoteLifecycleShell(containerName, `printf x > '${ready}'; while [ ! -e '${release}' ]; do sleep 0.02; done`), home);
         const runtime = join(home, ".ccc", "remote-runtime");
-        await waitForFile(join(runtime, `lifecycle-${hashPath(containerName)}.lock`));
+        await waitForFile(ready);
         const waiter = runShell(remoteLifecycleShell(containerName, "exit 99"), home);
-        await new Promise((resolve) => setTimeout(resolve, 80));
+        // The waiter writes its candidate once it knows the runtime folder, before it asks for the guard. The holder has removed its own.
+        await vi.waitFor(() => expect(readdirSync(runtime).some(name => name.startsWith(".lifecycle-"))).toBe(true));
         renameSync(runtime, join(home, ".ccc", "displaced-runtime"));
         mkdirSync(runtime, { mode: 0o700 });
+        writeFileSync(release, "");
 
         await expect(Promise.all([holder, waiter])).resolves.toEqual([0, 74]);
     });

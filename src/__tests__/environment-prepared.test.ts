@@ -53,7 +53,7 @@ it("lets an agent of the page join only the prepared container, without replacin
     // Its own image is good enough, so no newer one is downloaded for it.
     ports.prepareContainer({omitProfiles:true});
     expect(n.prepareContainer).toHaveBeenLastCalledWith({omitProfiles:true,joinedContainerId:id});
-    ports.prepareContainer().start("/app",() => undefined,{mounts:[],profile:"work",replacementGuard(recreate) { recreate(); return true; }});
+    ports.prepareContainer().start("/app",() => undefined,{mounts:[],profile:"work",replacementGuard(recreate) { recreate(); return true; },onReady:() => undefined,onStarted:() => undefined});
     const options = n.start.mock.calls[0][2] as ContainerStartOptions, recreate = vi.fn();
     expect(options.profile).toBe("work");
     expect(options.replacementGuard(recreate)).toBe(false);
@@ -181,7 +181,7 @@ it("starts a Docker agent only if its container already runs, and hands its ID o
     const call = vi.fn(async (action: string, request: {command: object}) => action === "list" ? {sessions:[]} : {...request,pid:1,refs:{}});
     const container = vi.fn((): never => { throw new ServerError("environment-not-ready",""); });
     const make = (find: typeof container | (() => {containerId: string})) => createSessions({projects,owner:{call} as unknown as OwnerClient,entry:"/ccc.js",hosted:() => host,host:async () => host,container:find as never});
-    const request = {project,environment:"docker" as const,runtime:"claude" as const,client:randomUUID(),cols:80,rows:24};
+    const request = {project,environment:"docker" as const,runtime:"claude" as const,origin:"user" as const,client:randomUUID(),cols:80,rows:24};
     await expect(make(container).start({...request,requestId:randomUUID()})).rejects.toMatchObject({code:"environment-not-ready"});
     expect(call.mock.calls.filter(([action]) => action === "start")).toEqual([]);
     // Nothing was registered that would have to be closed again.

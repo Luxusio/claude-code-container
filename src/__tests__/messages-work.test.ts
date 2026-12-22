@@ -15,7 +15,7 @@ import type { AccountService, Work } from "../server/presentation/services.js";
 import { ownerClient, type OwnerClient, type OwnerReplies } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
 import { TerminalError, UnansweredRequest } from "../terminal/domain/session.js";
-import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
 let home: string, project: string, checkout: string, more: string;
@@ -49,7 +49,7 @@ afterEach(async () => {
 });
 
 /** One server lifetime, joined like in user-server.ts. */
-async function server(accounts?: Pick<AccountService,"assign">, change: (owner: OwnerClient) => OwnerClient = o => o) {
+async function server(accounts?: Pick<AccountService,"assign">, change: (owner: OwnerConnection) => OwnerClient = o => o) {
     const owner = ownerClient({launcher}), client = randomUUID(), events = createEvents(Date.now,e => { throw e; }), seen: ServerEvent[] = [], projects = nativeProjects(), used = change(owner);
     events.subscribe(e => { seen.push(e); });
     const claim = vi.fn(async () => undefined), container = vi.fn((_root: string, cwd: string) => ({invocation:{} as never,containerId:"c".repeat(64),cwd}));
@@ -258,7 +258,7 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
 it.skipIf(process.platform === "win32")("no longer lists an agent whose session was removed, also in the next server", {timeout:40000}, async () => {
     let s = await server();
     const listed = async () => (await s.sessions.list(project)).sessions.map(x => [x.id,x.source,x.state]);
-    const open = () => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,
+    const open = () => s.sessions.start({project,environment:"local",runtime:"codex",origin:"user",client:s.client,cols:80,rows:24,
         requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"}});
     const phase = (id: string) => s.coordinator.registry.list().find(a => a.id === id)?.phase;
     const stop = async (id: string) => {
@@ -287,7 +287,7 @@ it.skipIf(process.platform === "win32")("no longer lists an agent whose session 
 
 it.skipIf(process.platform === "win32")("forgets agents that were lost with the terminal owner once the list is full", {timeout:90000}, async () => {
     let s = await server();
-    const start = (extra: object) => s.sessions.start({project,environment:"local",runtime:"shell",client:s.client,cols:80,rows:24,
+    const start = (extra: object) => s.sessions.start({project,environment:"local",runtime:"shell",origin:"user",client:s.client,cols:80,rows:24,
         requestId:randomUUID(),...extra});
     const listed = async () => (await s.sessions.list(project)).sessions;
     const busy = async () => (await busySessions({projects:nativeProjects(),sessions:s.sessions} as never)(project)).length;
@@ -338,7 +338,7 @@ it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until th
     expect(await listed()).toEqual([]);
 
     unanswered = true;
-    const start = s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID()});
+    const start = s.sessions.start({project,environment:"local",runtime:"codex",origin:"user",client:s.client,cols:80,rows:24,requestId:randomUUID()});
     await expect(start).rejects.toMatchObject({code:"unconfirmed"});
     expect(await listed()).toEqual([[expect.any(String),"unknown"]]);
     readable = true;
@@ -472,7 +472,7 @@ it.skipIf(process.platform === "win32")("claims no success for a delegated termi
 
 it.skipIf(process.platform === "win32")("uses the login of this computer for local agents without a profile, whatever profile the server has", {timeout:30000}, async () => {
     vi.stubEnv("CCC_PROFILE","work");
-    const s = await server(), request = {project,environment:"local" as const,runtime:"codex" as const,client:s.client,cols:80,rows:24,requestId:randomUUID()};
+    const s = await server(), request = {project,environment:"local" as const,runtime:"codex" as const,origin:"user" as const,client:s.client,cols:80,rows:24,requestId:randomUUID()};
     const {session} = await s.service.start(work());
     expect(await s.service.wait(project,session)).toMatchObject({state:"completed"});
     const opened = await s.sessions.start(request);

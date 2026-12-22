@@ -15,6 +15,7 @@ import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import type { InboxAnswer, InboxService, NewNotice } from "../server/presentation/services.js";
+import { untouchedServer } from "./helpers/server-control.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The real engine, storage and rules. Stand-ins: sessions, Inbox, Git and the extension `fake`. */
@@ -50,7 +51,7 @@ beforeEach(() => {
     extensions.registerBuiltin("fake","1",{
         steps:[{id:"fake/write",title:"",effect:"write",input:object,output:object,execute:(i,c) => execute(i,c),reconcile:(i,c) => lookup(i,c),cancel:(i,c) => cancel(i,c)}],
         triggers:[{id:"fake/issues",title:"",settings:[],output:object,watch(_s,e) { emit = e; watched++; }}]});
-    context = {projects,owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
+    context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:async (p: string) => ({sessions:sessions.filter(s => s.project === p)}),start:async ({requestId,checkout:at}: {requestId: string; checkout?: string}) => open(requestId,undefined,at)} as never,
         services:{extensions:extensions as never,inbox:{raise(n) { notices.set(n.key,n); raised.push(n); return n.key; },close(key) { notices.delete(key); },
             onAnswer(_f,handle,look) { answer = handle; reconcile = look!; }}}};

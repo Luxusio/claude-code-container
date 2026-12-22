@@ -27,7 +27,7 @@ import { writeEnvFile, writeOwnedEnvFile } from '../utils.js';
 
 describe('native owned env-file authority', () => {
     let root: string;
-    let baseline: ReturnType<typeof process.listeners>;
+    let baseline: NodeJS.ExitListener[];
     const resources: Array<ReturnType<typeof writeOwnedEnvFile>> = [];
     const marker = 'generated-test-marker-never-a-host-secret';
     const create = () => {

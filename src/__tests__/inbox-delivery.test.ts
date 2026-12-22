@@ -491,7 +491,7 @@ it("reports of helpers are bounded, and only messages of agents count as an exch
 it("reads the stored notices only when a coordinator has something new to say", async () => {
     const {inbox} = memory(), list = vi.spyOn(inbox,"list");
     const hosts = ["one","two","three"].map(project => ({project,registry:coordinator(() => () => {}).registry}));
-    const asking = hosts[0].registry.open("claude"), notices = agentNotices(inbox,() => hosts);
+    const asking = hosts[0].registry.open("claude"), notices = agentNotices(inbox,() => hosts,async () => true);
     notices.poll();
     const id = hosts[0].registry.attention(asking,"input","Which?");
     notices.poll();

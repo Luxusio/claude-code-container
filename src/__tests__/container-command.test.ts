@@ -196,7 +196,7 @@ describe("container command asynchronous native boundary", () => {
         expect(listeners.indexOf(owned)).toBeLessThan(listeners.indexOf(cleanup));
         child.kill.mockImplementation(target => { order.push(`owned-client:${target}`); return true; });
         // Invoke only fixture-owned handlers; never signal the test host.
-        owned();
+        owned(signal);
         cleanup();
         child.emit("close", null, "SIGKILL");
         expect(await pending).toBe(1);
@@ -214,7 +214,7 @@ describe("container command asynchronous native boundary", () => {
             if (outcome === "throw") throw new Error("already exited");
             return false;
         });
-        process.listeners("SIGTERM").find(listener => !baseline.get("SIGTERM")!.includes(listener))!();
+        process.listeners("SIGTERM").find(listener => !baseline.get("SIGTERM")!.includes(listener))!("SIGTERM");
         expectTerminalRestored(terminal.output());
         const writes = terminal.write.mock.calls.length;
         child.emit("close", 9, null);
@@ -289,7 +289,7 @@ describe("inherited interactive terminal lifetime", () => {
         const listeners = process.listeners(signal);
         const owned = listeners.find(listener => !baseline.get(signal)!.includes(listener) && listener !== cleanup)!;
         expect(listeners.indexOf(owned)).toBeLessThan(listeners.indexOf(cleanup));
-        owned();
+        owned(signal);
         cleanup();
         const writes = terminal.write.mock.calls.length;
         child.emit("close", 0, null);

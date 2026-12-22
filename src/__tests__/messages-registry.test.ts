@@ -18,8 +18,8 @@ function setup(more: Partial<AgentHost> = {}, saved: SavedSession[] = [], earlie
     const clock = {now:1000}, finish: ((ok: boolean | undefined, result: string) => void)[] = [];
     const disk = {texts:[] as {id: string; text: string}[]};
     const host = {id:randomUUID,now:() => clock.now,notify:vi.fn(),launch:vi.fn((...args: Parameters<AgentHost["launch"]>) => { finish.push(args[3]); return vi.fn(); }),
-        keep:vi.fn((texts: typeof disk.texts) => { disk.texts = texts; }),changed:vi.fn(),fact:vi.fn(),...more};
-    return {registry:createRegistry(host,saved,earlier),host,clock,finish,disk};
+        keep:vi.fn((texts: typeof disk.texts) => { disk.texts = texts; }),changed:vi.fn(),fact:vi.fn()};
+    return {registry:createRegistry({...host,...more},saved,earlier),host,clock,finish,disk};
 }
 const code = (code: string) => expect.objectContaining({code});
 
@@ -285,7 +285,7 @@ it("starts a terminal again whose first attempt failed, and admits when it lost 
 it("asks again when the page repeats a refused child, instead of replaying the refusal", async () => {
     const {registry,finish} = setup({place:async () => "local"}), shell = randomUUID(), project = randomUUID();
     const {actions} = createMessageFeature({services:{delegation:{registry:() => registry}},sessions:{list:async () => ({sessions:[{id:shell}]})}} as unknown as FeatureContext);
-    const start = (requestId: string) => actions.delegateStart.run({project,session:shell,requestId,runtime:"codex",mode:"job",task:"x"},{} as never);
+    const start = (requestId: string) => actions!.delegateStart.run({project,session:shell,requestId,runtime:"codex",mode:"job",task:"x"} as never);
     for (let i = 0; i < 8; i++) await start(randomUUID());
     const again = randomUUID();
     await expect(start(again)).rejects.toThrow(code("limit"));

@@ -48,4 +48,11 @@ cp.spawn = function(command, args, options) {
     });
     return child;
 };
+// The product links its finished output and then removes the first name. Hold it in between, as a busy computer can,
+// so that a driver which looks at the helper too early fails every time.
+const originalLinkSync = fs.linkSync;
+fs.linkSync = function(from, to) {
+    Reflect.apply(originalLinkSync, this, arguments);
+    if (path.basename(String(to)).startsWith("clipboard-helper-darwin-")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+};
 require("node:module").syncBuiltinESMExports();

@@ -235,7 +235,8 @@ it("keeps the secret of an extension for names and for its default address, and 
         search:async (given: {token?: string}) => { if (given.token !== "SECRET") throw Object.assign(new Error("refused"),{code:"login"}); return []; }};
     const ask = (own: Record<string,string>) => addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:own},
         {kind:() => ({kind:"x/work",extension:"x",title:"Work",settings,tracker}),shared:() => ({token:"SECRET"}),secrets:() => ({})}).search("",[],1);
-    for (const own of [{},{user:"kim"},{user:"kim@example.com"},{address:"https://mine.example/"}]) await expect(ask(own),JSON.stringify(own)).resolves.toMatchObject({issues:[]});
+    const same: Record<string,string>[] = [{},{user:"kim"},{user:"kim@example.com"},{address:"https://mine.example/"}];
+    for (const own of same) await expect(ask(own),JSON.stringify(own)).resolves.toMatchObject({issues:[]});
     await expect(ask({address:"https://other.example"})).rejects.toMatchObject({code:"login",message:expect.stringMatching(/refused.*이 연결에 저장하세요: 토큰/)});
 });
 it("withholds the secret of an extension from another host name, site or number, whatever the setting is called", async () => {
@@ -252,8 +253,10 @@ it("withholds the secret of an extension from another host name, site or number,
         return seen.at(-1)!.token !== undefined;
     };
     const sites = ["evil.example.com","evil","10.0.0.5","[::1]:80","build:8080/x"].map(site => ({site}));
-    for (const values of [...sites,{hostname:"other"},{marked:"other"},{tenant:2}])
+    const elsewhere: Record<string,string | number>[] = [...sites,{hostname:"other"},{marked:"other"},{tenant:2}];
+    for (const values of elsewhere)
         expect(await gets(values),JSON.stringify(values)).toBe(false);
-    for (const values of [{hostname:"intranet"},{site:"mine.example.com/"},{tenant:1},{size:6},{user:"kim.lee"}])
+    const same: Record<string,string | number>[] = [{hostname:"intranet"},{site:"mine.example.com/"},{tenant:1},{size:6},{user:"kim.lee"}];
+    for (const values of same)
         expect(await gets(values),JSON.stringify(values)).toBe(true);
 });

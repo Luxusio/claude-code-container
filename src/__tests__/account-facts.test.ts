@@ -59,7 +59,8 @@ posix("a renewal is stopped by its own clock only, never by another process that
     } finally { process.kill(-run.pid,"SIGKILL"); }
     const hanging = (await startRenewal(join(home,"hanging"),1,["/bin/sleep","60"],{...options,limit:1}))!;
     await vi.waitFor(() => expect(alive(hanging.pid)).toBe(false),{timeout:20000,interval:50});
-    expect(isRunning(readRenewal(hanging.file)!)).toBe(false);
+    // The ended process stays in the list of the system until its parent takes note of it.
+    await vi.waitFor(() => expect(isRunning(readRenewal(hanging.file)!)).toBe(false),{timeout:20000,interval:50});
     // The clock of a run that ended goes with it.
     const quick = (await startRenewal(join(home,"quick"),1,["/usr/bin/true"],options))!;
     await vi.waitFor(() => expect(readRenewal(quick.file)!.endedAt).toBeDefined(),{timeout:20000});
@@ -223,10 +224,10 @@ it("does not call a login missing whose usage could not be asked for", async () 
     const {apply,service} = accounts();
     await apply({kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"});
     logins.lock();
-    expect(await service.usage()).toMatchObject([{provider:"claude",profile:"personal",state:"failed"}]);
+    expect(await service.usage!()).toMatchObject([{provider:"claude",profile:"personal",state:"failed"}]);
     logins.lock(false);
     rmSync(join(home,"keychain.json"));
-    expect(await service.usage()).toMatchObject([{provider:"claude",profile:"personal",state:"login"}]);
+    expect(await service.usage!()).toMatchObject([{provider:"claude",profile:"personal",state:"login"}]);
 });
 
 it("does not keep the answer from before a sign-out as the present state", async () => {
@@ -235,12 +236,12 @@ it("does not keep the answer from before a sign-out as the present state", async
     const windows = [{label:"5h",remaining:70}];
     const {apply,service} = accounts(async (provider,source) => ({provider,profile:source,windows,state:"ready"}));
     await apply({kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"});
-    expect(await service.usage()).toMatchObject([{state:"ready",windows}]);
+    expect(await service.usage!()).toMatchObject([{state:"ready",windows}]);
     logins.lock();
-    expect(await service.usage()).toMatchObject([{state:"failed",blocked:{reason:"unread"},windows}]);
+    expect(await service.usage!()).toMatchObject([{state:"failed",blocked:{reason:"unread"},windows}]);
     logins.lock(false);
     rmSync(join(home,"keychain.json"));
-    expect(await service.usage()).toMatchObject([{state:"login",blocked:{reason:"login"},windows}]);
+    expect(await service.usage!()).toMatchObject([{state:"login",blocked:{reason:"login"},windows}]);
 });
 
 it("does not call a login missing that lies in a profile with a missing folder", async () => {
@@ -250,7 +251,7 @@ it("does not call a login missing that lies in a profile with a missing folder",
     await apply({kind:"connect",profile:"company",runtime:"codex",source:"work",alias:"office"});
     const start = () => service.assign({session:randomUUID(),profile:"company",runtime:"codex"});
     renameSync(folder,join(home,"elsewhere"));
-    expect(await service.usage()).toMatchObject([{provider:"codex",profile:"office",state:"failed"}]);
+    expect(await service.usage!()).toMatchObject([{provider:"codex",profile:"office",state:"failed"}]);
     expect((await ask("accountList")).accounts).toMatchObject([{blocked:{reason:"missing",profiles:["work"]}}]);
     await expect(start()).rejects.toMatchObject({code:"account-missing",details:{profiles:["work"],retryAt:expect.any(Number)}});
     expect(await service.capacity("company","codex")).toMatchObject({available:false,reason:"missing",profiles:["work"],retryAt:expect.any(Number)});
@@ -260,7 +261,7 @@ it("does not call a login missing that lies in a profile with a missing folder",
     // Removing the profile says that its login is gone.
     rmSync(folder,{recursive:true});
     forgetProfile("work");
-    expect(await service.usage()).toMatchObject([{profile:"office",state:"login"}]);
+    expect(await service.usage!()).toMatchObject([{profile:"office",state:"login"}]);
 });
 
 it("names the alias that an account already has, also if only a profile with a missing folder uses it", async () => {

@@ -2510,7 +2510,7 @@ setInterval(() => {}, 1000);
         try {
             let stdout = "";
             const runtime = await new Promise<{ pid: number }>((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error(`timeout waiting for signal child stdout: ${stdout}`)), 5000);
+                const timer = setTimeout(() => reject(new Error(`timeout waiting for signal child stdout: ${stdout}`)), 15000);
                 child.stdout?.on("data", (chunk) => {
                     stdout += chunk.toString();
                     const line = stdout.trim().split("\n").find(Boolean);

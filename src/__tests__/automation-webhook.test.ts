@@ -37,7 +37,7 @@ function listening(renew = true) {
 const body = Buffer.from('{"issue":{"key":"A-1"}}'), none = "0".repeat(43);
 const signature = (key: string, ...parts: (string | Buffer)[]) =>
     "sha256=" + parts.reduce((mac,part) => mac.update(part),createHmac("sha256",key)).digest("hex");
-async function send(rule: string, headers: IncomingHttpHeaders, content = body) {
+async function send(rule: string, headers: IncomingHttpHeaders, content: Buffer = body) {
     const {status} = await s.webhook.receive({path:rule,headers:{"x-ccc-delivery":randomUUID(),...headers},body:content});
     return status;
 }

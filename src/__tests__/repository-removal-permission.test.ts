@@ -5,12 +5,15 @@ import { nativeGit } from "../repository/adapters/git.js";
 import { nativePlaces } from "../repository/adapters/places.js";
 import { nativeStore } from "../repository/adapters/store.js";
 import { createWorkingCopies } from "../repository/application/working-copies.js";
+import type { Removals } from "../repository/ports/index.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 
 useRepositoryHome();
 
+/** Nothing else removes a folder at the same time here. */
+const removals: Removals = {during:(_path,work) => work(),isRunning:() => false};
 const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects:{located:() => []} as never,
-    sessionsIn:async () => ({here:[],unlocated:[]}),outsideUsers:async () => 0});
+    sessionsIn:async () => ({here:[],unlocated:[]}),outsideUsers:async () => 0,removals});
 const branches = (folder: string) => git(folder,"for-each-ref","--format=%(refname:short)","refs/heads").split("\n");
 /** A repository with one more folder on the new branch `x`. */
 function second() {

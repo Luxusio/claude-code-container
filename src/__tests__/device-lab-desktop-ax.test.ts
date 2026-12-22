@@ -1,5 +1,4 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-// @ts-ignore pure JS MCP dependency
 import { PNG } from "pngjs";
 const fixture = vi.hoisted(() => ({ handlers: [] as any[], calls: [] as any[], png: "", fail: "" }));
 vi.mock("@modelcontextprotocol/sdk/server/index.js", () => ({ Server: class {

@@ -53,7 +53,7 @@ function fixture(packaged = false, directoryName?: string) {
         chmodSync(join(commands, name), 0o755);
     }
     const run = (args: string[] = [], env: NodeJS.ProcessEnv = {}, nodeArgs: string[] = []) => {
-        const invocationEnv = { ...process.env, CCC_RUNTIME: "", FIXTURE_LOG: log, ...env, PATH: env.PATH ?? commands };
+        const invocationEnv: NodeJS.ProcessEnv = { ...process.env, CCC_RUNTIME: "", FIXTURE_LOG: log, ...env, PATH: env.PATH ?? commands };
         if (env.SUDO_UID === undefined) delete invocationEnv.SUDO_UID;
         return spawnSync(process.execPath, [...nodePrefixArgs, ...nodeArgs, join(root, "scripts/install.js"), ...args], {
             encoding: "utf8", timeout: 10000, env: invocationEnv,

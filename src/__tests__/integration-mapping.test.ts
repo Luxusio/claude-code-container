@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Mapping } from "../integration/domain/index.js";
+import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
 
 const mapping: Mapping = {...emptyMapping(),prompt:"/talos:develop {{issue.key}}",solutions:[
     {id:"tmf",name:"TMF",match:["TMF *","TMF-LTS"],project:"p1",repositories:[

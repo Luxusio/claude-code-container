@@ -92,7 +92,7 @@ async function page(runtime: "shell" | "codex", pid: number) {
     const call = async (action: string, request: object) => action === "list" ? {sessions:[]} : {...request,pid,state:"running",cwd:root};
     const host = {coordinator:{open:() => ({id:randomUUID(),key:"k"}),close:vi.fn(),registry:{list:() => []}} as unknown as Coordinator,port:1,watch:vi.fn()};
     const sessions = createSessions({projects,owner:{call} as unknown as OwnerClient,entry:"/ccc.js",hosted:() => host,host:async () => host,container:() => ({invocation:captureNativeRuntimeInvocation("docker"),containerId:id,cwd:"/project/app"})});
-    await sessions.start({project,environment:"docker",runtime,client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+    await sessions.start({project,environment:"docker",runtime,origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
 }
 
 it.skipIf(process.platform === "win32").each([["and stops the container that nobody keeps",false],["and leaves a container that the page keeps",true]] as const)("ends an agent of the page without an error %s",async (_title,kept) => {

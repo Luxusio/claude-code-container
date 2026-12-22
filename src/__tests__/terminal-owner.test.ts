@@ -7,28 +7,28 @@ import { createServer, request } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory, protocol, publishDescriptor } from "../terminal/adapters/state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { recovered, type SessionRecord } from "../terminal/domain/session.js";
 import { TerminalReplay } from "../terminal/domain/replay.js";
-import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
 const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
 const me = randomUUID(), other = randomUUID();
-let home: string, directory: string, clients: OwnerClient[];
+let home: string, directory: string, clients: OwnerConnection[];
 
 function connect() {
     const client = ownerClient({launcher});
     clients.push(client);
     return client;
 }
-const start = (client: OwnerClient, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
+const start = (client: OwnerConnection, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
     refs,command:localShell(home),...more},true);
-const type = (client: OwnerClient, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
-async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a", timeout = 20000) {
+const type = (client: OwnerConnection, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
+async function until(client: OwnerConnection, id: string, text: string, after = 0, project = "a", timeout = 20000) {
     let output = "";
     for (const end = Date.now() + timeout; Date.now() < end;) {
         const part = await client.call("read",{project,id,client:me,after,wait:250});

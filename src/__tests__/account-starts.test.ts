@@ -71,7 +71,7 @@ async function apply(change: object) {
     await accountApply.run({change,stamp,requestId:randomUUID()} as never);
 }
 function start(extra: Partial<StartSession> = {}) {
-    return sessions.start({project,environment:"docker",runtime:"codex",profile:"work",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...extra});
+    return sessions.start({project,environment:"docker",runtime:"codex",profile:"work",origin:"user",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...extra});
 }
 
 it("settles the count of a start that nobody confirmed", {timeout:20000}, async () => {
@@ -221,7 +221,7 @@ it("takes nothing for a conversation whose container was replaced, and asks the 
         await expect(start({runtime:"antigravity",resumeOf:first.id,requestId})).rejects.toMatchObject({code:"conversation-gone"});
     expect(agents.registry.list().map(a => a.id)).toEqual(known);
     expect(sessions.isStarting(project,context.projects.list()[0].checkouts[0].id)).toBe(false);
-    expect(accountsInUse("antigravity")).toEqual([]);
+    expect(accountsInUse("agy")).toEqual([]);
     expect(open).toHaveLength(sent);
 });
 

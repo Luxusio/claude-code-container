@@ -1247,6 +1247,8 @@ require('node:module').syncBuiltinESMExports();`);
         });
         expect(runningStart.isError).not.toBe(true);
 
+        // The start does not wait for the launcher that it opened, so its line can come late.
+        await vi.waitFor(() => expect(readFileSync(logPath, "utf8")).toMatch(/wsb connect --id/), { timeout: 10_000 });
         const logBeforeRefusal = await waitForStableLog(logPath);
         const runningDeleteRefused = await client.callTool({
             name: "delete",
@@ -1699,6 +1701,9 @@ require('node:module').syncBuiltinESMExports();`);
             const result = await client.callTool({ name: "exec", arguments: { deviceId, command: "whoami", timeoutMs: 350 } });
             expect(result.isError).toBe(true);
             expect((result.content as Array<{ text: string }>)[0].text).toContain("owner-device-state-conflict");
+            // The refused call does not wait for the launcher that it started.
+            const connected = () => readFileSync(logPath, "utf8").slice(before.length).includes("wsb connect --id");
+            await vi.waitFor(() => expect(connected()).toBe(true), { timeout: 10_000 });
             const after = await waitForStableLog(logPath);
             expect((after.slice(before.length).match(/wsb connect --id/g) || []).length).toBe(1);
             expect(after.slice(before.length)).not.toContain("wsb exec");

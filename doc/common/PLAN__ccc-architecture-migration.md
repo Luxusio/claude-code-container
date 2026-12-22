@@ -259,7 +259,7 @@ Existing executable commands (not commands newly implemented by this design):
 | New shared core typing | `node node_modules/typescript/bin/tsc --noEmit --allowJs --checkJs --target es2022 --module nodenext --skipLibCheck packages/device-lab/providers/application/start-readiness.mjs` (expand explicit scope in M01) |
 | Relevant portable regressions | direct Vitest with packet-owned existing filenames after artifact preparation; list exact files in packet handoff |
 | Build/package | `npm run build`, `npm run test:packages`, `npm run build:device-lab-mcp` |
-| Existing type contracts | `npm run typecheck:tests`, `npm run typecheck:real-tests`, `npm run typecheck:hyper-v:windows:contracts`; these do not automatically include new core tests |
+| Existing type contracts | `npm run typecheck:tests`, `npm run typecheck:real-tests`, `npm run typecheck:hyper-v:windows:contracts`; `typecheck:tests` includes every new test below `src/__tests__`, the other two only the files they name |
 | PowerShell | `npm run test:hyper-v:static`; Windows parser/Pester lane `npm run test:hyper-v:pester` |
 | Broker durability | `npm run test:durability:device-lab`; `npm run test:durability:device-lab:real:self` |
 | Real providers | `npm run test:level1`, `npm run test:level2`, `npm run test:level3` on appropriate hosts |

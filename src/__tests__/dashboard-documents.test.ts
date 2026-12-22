@@ -161,7 +161,7 @@ it("settings travel in one file: v1 is still read, a review changes nothing and 
     mkdirSync(join(home,".ccc"),{recursive:true}); writeFileSync(join(home,".ccc/config.json"),JSON.stringify({defaultTool:"codex",remote:{key:"private"},inbox:{showRead:true}}));
     const doc = {...JSON.parse(written),folder:"/Users/me/app",nested:{token:"abc"}};
     const start = vi.fn(), register = vi.fn(() => () => {});
-    const one = feature({automations:{start,receive:start} as never,extensions:{registerBuiltin:register,list:() => [],get:() => undefined,changed:() => () => {}}});
+    const one = feature({automations:{start,receive:start} as never,extensions:{registerBuiltin:register,list:() => [],get:() => undefined,hold:vi.fn(),release:vi.fn(),settings:() => ({}),changed:() => () => {}}});
     await one.call("dashboardSave",save(doc));
     const {file,omitted} = await one.call("settingsExport");
     expect(file).toMatchObject({version:2,defaultTool:"codex",inbox:{showRead:true},usage:{warningPercent:20},layouts:[]});

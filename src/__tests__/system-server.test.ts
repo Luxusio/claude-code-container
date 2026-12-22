@@ -16,15 +16,15 @@ import type { InboxService, NewNotice } from "../server/presentation/services.js
 import { installation, nodeProgram } from "../system/adapters/installation.js";
 import type { Readiness } from "../system/domain/update.js";
 import { systemFeature } from "../system/presentation/feature.js";
-import { ownerClient, ownerWorks, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { ownerClient, ownerWorks } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
-import { gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 
 startsManyProcesses();
 
 const local = it.skipIf(process.platform === "win32");
-let home: string, owner: OwnerClient;
+let home: string, owner: OwnerConnection;
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
@@ -87,7 +87,7 @@ local("shows the server, announces an update and holds it for the session that b
         for (let i = 0; i < 2; i++) await expect(ask("systemRestart",{requestId})).rejects.toMatchObject({code:"held"});
         await expect(ask("systemRestart",{requestId:randomUUID()})).rejects.toMatchObject({details:{reason:"sessions",sessions:live}});
         // Answering the notice asks the same question and explains itself in the Inbox.
-        await answers[0]({notice:"n",id:"a",choice:"restart"});
+        await answers[0]({notice:"n",id:"a",choice:"restart"},() => undefined);
         expect(raised[1]).toMatchObject({key:"system-update",choices:[{id:"restart"}]});
         expect(raised[1].text).toContain("- " + project.name + " · Shell 1");
         ready = {release:"1.0.0",owner:"reachable",state:"newer"};
@@ -202,7 +202,7 @@ local("checks that an owner can really open a terminal",async () => {
 });
 
 const alone = (command: string, args: string[]) => ownerClient({launcher:{command,args}});
-const begin = (client: OwnerClient) => client.call("start",{project:"p",client:randomUUID(),size:{cols:80,rows:24},label:"Shell",command:localShell(home),
+const begin = (client: OwnerConnection) => client.call("start",{project:"p",client:randomUUID(),size:{cols:80,rows:24},label:"Shell",command:localShell(home),
     refs:{checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"}},true);
 local("an owner that took long to load still waits for its first request",async () => {
     // macOS examines a newly installed library when it is loaded first. Here only the clock moves on.

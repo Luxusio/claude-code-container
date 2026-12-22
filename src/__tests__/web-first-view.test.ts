@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-// @ts-expect-error A script of the build without types.
 import { firstView } from "../../scripts/lib/first-view.mjs";
 
 let folder = "";

@@ -11,7 +11,7 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
 });
-const rest = () => new Promise(done => setImmediate(done));
+const rest = () => new Promise<void>(done => setImmediate(done));
 interface Asked { after: number; wait?: number; signal: AbortSignal; answer(sequence: number, gap?: boolean): Promise<void> }
 
 /** The poll of the page, a server that answers when the test wants, and a panel that notes when it missed something. */

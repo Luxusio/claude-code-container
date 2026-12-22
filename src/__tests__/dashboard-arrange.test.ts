@@ -16,7 +16,7 @@ it("moving panels keeps every panel once and drops empty groups", () => {
     expect(removePanel({tabs:["one"]},"one")).toEqual({tabs:["one"]});
     const noted: LayoutNode = {split:"row",children:[{tabs:["session"],note:"mine"},{tabs:["git"]}]};
     for (const side of ["left","right","above","below","center"] as const) expect(movePanel(noted,"session",[0],side)).toBe(noted);
-    let root = start, seed = 3; const random = (n: number) => (seed = seed * 48271 % 2147483647) % n;
+    let root: LayoutNode = start, seed = 3; const random = (n: number) => (seed = seed * 48271 % 2147483647) % n;
     for (let i = 0; i < 300; i++) {
         const paths: number[][] = [], walk = (n: LayoutNode, p: number[]) => { if ("tabs" in n) paths.push(p); else (n as {children: LayoutNode[]}).children.forEach((c,k) => walk(c,[...p,k])); };
         walk(root,[]);
