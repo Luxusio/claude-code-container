@@ -2,9 +2,9 @@ import type { PanelModule, Scope } from "../app/contract";
 import { h } from "../app/dom";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
-import { createSurface } from "./surface";
-import { startSession, undecided } from "../sessions/start";
-import { stopSession } from "../sessions/stop";
+import { createSurface } from "../terminal/surface";
+import { startSession, undecided } from "./start";
+import { stopSession } from "./stop";
 
 /** Extra shells next to a session. They are ordinary sessions below it in the tree. */
 export const mount: PanelModule["mount"] = (root,app,first) => {

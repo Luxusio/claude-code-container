@@ -16,7 +16,7 @@ export interface Notice {
     choices?: Choice[];
     reply?: boolean;
     source: {feature: string; id: string};
-    /** The session that caused it on behalf of `session`. One origin cannot push the notices of others out. */
+    /** The session that caused it on behalf of `session`, or the extension that sent it. One origin cannot push the notices of others out. */
     origin?: string;
     at: number;
     /** Grows with every change of the question, so an answer to an earlier wording is refused. */
@@ -30,7 +30,7 @@ export type Incoming = Pick<Notice, "key" | "kind" | "project" | "session" | "ti
 export interface Answer { notice: string; id: string; choice?: string; text?: string }
 
 export const maximumOpen = 1000;
-const keptFinished = 300, keptUnread = 700, keptOfOrigin = 20;
+const keptFinished = 300, keptUnread = 700, keptOfOrigin = 20, finishedOfOrigin = 100;
 const approval: Choice[] = [{id:"approve",label:"승인"},{id:"reject",label:"거절"}];
 
 const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
@@ -57,10 +57,15 @@ export function finish(n: Notice, state: "delivered" | "undelivered" | "closed")
 export function prune(notices: Notice[]) {
     const oldest = (list: Notice[], kept: number) => list.slice(0,Math.max(0,list.length - kept));
     const settled = (n: Notice) => ["delivered","undelivered","closed"].includes(n.state) || n.state === "open" && !needsAnswer(n) && (n.read || n.kind === "completed");
-    const surplus = new Set(oldest(notices.filter(settled),keptFinished));
-    const unread = notices.filter(n => n.state === "open" && !needsAnswer(n) && !settled(n)), origins = new Map<string,Notice[]>();
-    for (const n of unread) if (n.origin) origins.set(n.origin,[...origins.get(n.origin) ?? [],n]);
-    for (const list of origins.values()) for (const n of oldest(list,keptOfOrigin)) surplus.add(n);
-    for (const n of oldest(unread.filter(n => !surplus.has(n)),keptUnread)) surplus.add(n);
+    const surplus = new Set<Notice>();
+    /** First the surplus of each origin, so that what is left of the space belongs to all. */
+    const limit = (list: Notice[], ofOrigin: number, ofAll: number) => {
+        const origins = new Map<string,Notice[]>();
+        for (const n of list) if (n.origin) origins.set(n.origin,[...origins.get(n.origin) ?? [],n]);
+        for (const own of origins.values()) for (const n of oldest(own,ofOrigin)) surplus.add(n);
+        for (const n of oldest(list.filter(n => !surplus.has(n)),ofAll)) surplus.add(n);
+    };
+    limit(notices.filter(settled),finishedOfOrigin,keptFinished);
+    limit(notices.filter(n => n.state === "open" && !needsAnswer(n) && !settled(n)),keptOfOrigin,keptUnread);
     for (let i = notices.length - 1; surplus.size && i >= 0; i--) if (surplus.delete(notices[i])) notices.splice(i,1);
 }

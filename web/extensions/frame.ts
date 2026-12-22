@@ -2,14 +2,12 @@ import type { App, Panel, Scope } from "../app/contract";
 import { RequestError } from "../app/contract";
 
 interface Page { html: string; revision: string; name: string; queries: string[] }
-export interface PageChoice {
+export type PageChoice = {
     extension: string;
-    /** File name from the `page` of a panel or widget. */
-    page: string;
     scope?: Scope;
     /** Settings of this widget in the layout. Never secrets. */
     settings?: Record<string, unknown>;
-}
+} & ({/** File name from the `page` of a widget. */ page: string} | {/** Full ID. Every version names the file of a panel itself. */ panel: string});
 
 // Runs first inside the frame. The page only ever sees this port.
 const bridge = `(()=>{let port,next=0;const waiting=new Map(),queued=[],listeners=new Set();let context={scope:{},settings:{}};
@@ -18,6 +16,7 @@ const fire=()=>{for(const l of listeners)l(context)};
 addEventListener("message",function init(e){if(port||e.source!==parent||!e.ports[0])return;port=e.ports[0];context=e.data;removeEventListener("message",init);
 port.onmessage=({data})=>{if(data.n){const w=waiting.get(data.n);waiting.delete(data.n);if(w)data.error?w.no(Object.assign(new Error(data.error.message),{code:data.error.code})):w.ok(data.value)}else{context=data.context;fire()}};
 for(const m of queued.splice(0))port.postMessage(m);fire()});
+addEventListener("input",()=>send({typed:true}),{once:true,capture:true});
 window.ccc=Object.freeze({query:(name,parameters)=>new Promise((ok,no)=>{const n=++next;waiting.set(n,{ok,no});send({n,name,parameters})}),
 onRefresh:l=>{listeners.add(l);return()=>listeners.delete(l)},get scope(){return context.scope},get settings(){return context.settings}})})()`;
 
@@ -45,8 +44,8 @@ function documentOf(html: string, root: HTMLElement) {
 
 /** Shows a page of an extension. It gets answers to declared read queries and nothing else. */
 export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoice): Panel {
-    const {extension,page} = choice;
-    let scope = choice.scope ?? {}, visible = false, disposed = false, loading = false, running = 0;
+    const {extension} = choice, wanted = "panel" in choice ? {panel:choice.panel} : {page:choice.page};
+    let scope = choice.scope ?? {}, visible = false, disposed = false, loading = false, again = false, typed = false, running = 0;
     let current: Page | undefined, port: MessagePort | undefined, stopEvents: (() => void) | undefined, lifetime = new AbortController();
     let recent: number[] = [];
     const context = () => ({scope:{...scope},settings:{...choice.settings}});
@@ -58,6 +57,8 @@ export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoi
         port = undefined;
         current = undefined;
         running = 0;
+        if (typed && !disposed) app.say("Extension 화면을 다시 불러왔습니다. 그 화면에 입력하던 내용은 남지 않습니다.");
+        typed = false;
     }
     function message(text: string) {
         clear();
@@ -94,29 +95,44 @@ export function mountExtensionPage(root: HTMLElement, app: App, choice: PageChoi
         frame.referrerPolicy = "no-referrer";
         frame.title = next.name;
         frame.style.cssText = "display:block;width:100%;height:100%;border:0;background:transparent;color-scheme:" + scheme;
-        let loaded = false;
+        let place: Window | null = null;
         frame.onload = () => {
-            // The second load means that the page left its own document.
-            if (loaded) return message("Extension 화면이 다른 주소로 이동해 닫았습니다.");
-            loaded = true;
+            // A second load in the same place means that the page left its own document. A frame that was put in
+            // another place of the page starts there anew: a new window, with the document it was given.
+            if (frame.contentWindow === place) return message("Extension 화면이 다른 주소로 이동해 닫았습니다.");
+            if (place) {
+                clear();
+                current = next;
+            }
+            place = frame.contentWindow;
             const channel = new MessageChannel(), {signal} = lifetime;
             port = channel.port1;
-            port.onmessage = event => { if (visible) void answer(channel.port1,next,signal,event.data); else channel.port1.postMessage({n:(event.data as {n?: number})?.n,error:{code:"hidden",message:"숨은 화면은 조회할 수 없습니다."}}); };
+            port.onmessage = ({data}: MessageEvent<{n?: number; typed?: boolean} | undefined>) => {
+                if (data?.typed) typed = true;
+                else if (visible) void answer(channel.port1,next,signal,data);
+                else channel.port1.postMessage({n:data?.n,error:{code:"hidden",message:"숨은 화면은 조회할 수 없습니다."}});
+            };
             frame.contentWindow!.postMessage(context(),"*",[channel.port2]);
         };
         frame.src = url;
         root.replaceChildren(frame);
     }
     async function load() {
+        // Something changed during a request, so its answer may be old already.
+        again = loading;
         if (loading || disposed) return;
         loading = true;
         try {
-            const next = await app.request<Page>("extensionPage",{extension,page});
-            if (disposed) return;
+            const next = await app.request<Page>("extensionPage",{extension,...wanted});
+            if (disposed || again) return;
             if (next.revision === current?.revision) port?.postMessage({context:context()});
             else show(next);
-        } catch (error) { if (!disposed) message((error as Error).message); }
-        finally { loading = false; }
+        } catch (error) {
+            if (!disposed && !again) message((error as Error).message);
+        } finally {
+            loading = false;
+            if (again) void load();
+        }
     }
     return {
         setVisible(next) {

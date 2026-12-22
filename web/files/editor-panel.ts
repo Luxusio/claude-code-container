@@ -8,7 +8,10 @@ import "./files.css";
 type Editor = ReturnType<typeof import("../editor").edit>;
 const same = (a: Scope, b: Scope) => a.project === b.project && a.checkout === b.checkout && a.session === b.session;
 interface Content { revision: string; text?: string }
-interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: "\n" | "\r\n"; saved: string; message: string; outside?: string }
+interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: "\n" | "\r\n";
+    saved: string; message: string;
+    /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
+    outside?: string | null }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
 const watchMs = 4000;
 
@@ -19,7 +22,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const name = h("strong",{class:"clip"}), copy = h("small",{class:"clip"}), save = h("button",{type:"button",class:"primary",data:{action:"save"}},"저장");
     const buffer = h("div",{class:"buffer"}), empty = h("p",{class:"empty"},"파일 패널에서 편집할 파일을 선택하세요.");
     const text = h("span",{}), reread = h("button",{type:"button",data:{action:"reread"}},"디스크 내용으로 바꾸기"), keep = h("button",{type:"button",data:{action:"keep"}},"내 편집으로 덮어쓰기");
-    const status = h("div",{class:"file-status"},text,reread,keep);
+    const again = h("button",{type:"button",data:{action:"recreate"}},"다시 만들기");
+    const status = h("div",{class:"file-status"},text,reread,keep,again);
     status.setAttribute("role","status");
     root.append(h("div",{class:"editor"},h("div",{class:"file-bar"},name,copy,save),empty,buffer,status));
 
@@ -43,16 +47,21 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         copy.hidden = !place;
         copy.textContent = place?.label ?? "";
         copy.title = place?.path ?? "";
-        text.textContent = d ? d.outside ? "다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다." : d.message : "";
-        reread.hidden = keep.hidden = !d?.outside;
-        reread.disabled = keep.disabled = busy;
+        const gone = d?.outside === null, changed = !!d?.outside;
+        const problem = gone ? "파일이 디스크에서 삭제되었거나 이름이 바뀌었습니다. 이 내용으로 다시 만들 수 있습니다."
+            : changed ? "다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다." : undefined;
+        text.textContent = problem ?? d?.message ?? "";
+        reread.hidden = keep.hidden = !changed;
+        again.hidden = !gone;
+        reread.disabled = keep.disabled = again.disabled = busy;
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
     const read = (target: FileTarget, known?: string) => app.request<Content>("fileRead",{...address(target),...(known ? {known} : {})});
     function adopt(d: Document, content: Content, message: string) {
         const next = decode(content.text!);
-        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,outside:undefined,message});
+        // First, because the editor reports this like any other change and that sets a message of its own.
         if (d.editor.text() !== next.text) d.editor.replace(next.text);
+        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,outside:undefined,message});
         draw();
     }
     async function open(target: FileTarget) {
@@ -86,22 +95,22 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             show();
         } catch (error) { if (!late()) { taken(); app.say((error as Error).message,"error"); } }
     }
-    /** `over`: the version on disk that the user decided to replace, also with text that was saved before. */
-    async function store(over?: string) {
-        const d = current();
-        if (!d || busy || (!over && !dirty(d))) return;
+    /** `over`: what the user decided to replace, also with text that was saved before. Null creates the file again. */
+    async function store(over?: string | null) {
+        const d = current(), decided = over !== undefined;
+        if (!d || busy || (!decided && !dirty(d))) return;
         busy = true;
         draw();
         const snapshot = d.editor.text(), wantedText = encode(d,snapshot);
         try {
-            const {revision} = await app.request<Content>("fileWrite",{...address(d.target),text:wantedText,revision:over ?? d.revision});
+            const {revision} = await app.request<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
             // Believe the disk, not the answer.
             const after = await read(d.target);
             if (after.revision !== revision || after.text !== wantedText) throw Object.assign(new Error("저장한 뒤 파일 내용이 다시 바뀌었습니다."),{code:"changed"});
             Object.assign(d,{revision,saved:snapshot,outside:undefined,message:d.editor.text() === snapshot ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
         } catch (error) {
             const {code,message} = error as RequestError;
-            if (code === "changed") await check(d,!!over);
+            if (code === "changed" || code === "file-missing") await check(d,decided);
             else d.message = message;
         } finally { busy = false; draw(); }
     }
@@ -110,12 +119,20 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!d) return;
         try {
             const content = await read(d.target,d.revision);
-            if (content.text === undefined) { if (d.outside) { d.outside = undefined; draw(); } return; }
+            if (content.text === undefined) {
+                if (d.outside !== undefined) {
+                    d.outside = undefined;
+                    draw();
+                }
+                return;
+            }
             if (decided || dirty(d)) { d.outside = content.revision; draw(); }
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
         } catch (error) {
             const {code,message} = error as RequestError;
-            if (code !== "offline" && code !== "aborted") { d.message = message; draw(); }
+            if (code === "offline" || code === "aborted") return;
+            if (code === "file-missing") d.outside = null; else d.message = message;
+            draw();
         }
     }
     function watch() {
@@ -135,6 +152,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // Overwrites exactly the version the user was told about, and no later one.
         void store(d.outside);
     };
+    // Only while there is still no such file. Otherwise the user has to compare again.
+    again.onclick = () => { if (current()?.outside === null) void store(null); };
     root.addEventListener("keydown",event => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void store(); }
     });

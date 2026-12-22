@@ -321,6 +321,44 @@ it("triggers follow a reload and end when the watcher or the extension stops", a
     expect(seen).toEqual([]);
 });
 
+it("a trigger that is registered after the start is watched again after a crash", async () => {
+    const s = server(), code = reporter("a",`setTimeout(() => context.register("triggers",{id:"late",title:"Late",settings:[],output:{},watch(settings,emit,signal) {
+        const timer = setInterval(() => emit({id:process.pid + "-" + Date.now(),data:{}}),20); signal.addEventListener("abort",() => clearInterval(timer)); }}),400);`);
+    await s.connect(writeExtension(join(home,"one"),code,{capabilities:["queries","triggers"]}));
+    const find = () => s.service.get("triggers","test.one/late");
+    await until(() => find(),"late registration");
+    const seen = new Set<number>(), stop = new AbortController();
+    find()!.watch({},event => { seen.add(parseInt(event.id)); },stop.signal);
+    const {pid} = await who(s);
+    await until(() => seen.has(pid),"event before the crash");
+    process.kill(pid,"SIGKILL");
+    // The list of the crashed process does not stay.
+    await until(() => !find(),"the trigger is not there yet");
+    await until(() => find(),"registration after the crash");
+    const next = (await who(s)).pid;
+    expect(next).not.toBe(pid);
+    await until(() => seen.has(next),"event after the crash");
+    stop.abort();
+    await new Promise(done => setTimeout(done,100));
+    seen.clear();
+    await new Promise(done => setTimeout(done,150));
+    expect([...seen]).toEqual([]);
+});
+
+it("a panel is asked for by its ID, whatever file the running version names", async () => {
+    const s = server(), code = (page: string) => reporter(page,`context.register("panels",{id:"board",title:"Board",place:"right",page:"${page}"});`), more = {capabilities:["queries","panels"]};
+    const folder = join(home,"one"), files = (page: string) => { mkdirSync(folder,{recursive:true}); writeFileSync(join(folder,page),"<p>" + page); };
+    files("a.html");
+    await s.connect(writeExtension(folder,code("a.html"),more));
+    const board = () => s.call("extensionPage",{extension:"test.one",panel:"test.one/board"});
+    expect(await board()).toMatchObject({html:"<p>a.html"});
+    files("b.html");
+    writeExtension(folder,code("b.html"),{...more,version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b.html","the next version");
+    expect(await board()).toMatchObject({html:"<p>b.html"});
+    expect(await s.call("extensionPage",{extension:"test.one",panel:"test.one/none"})).toMatchObject({code:"not-found"});
+});
+
 it("built-in modules use the same registry", async () => {
     const s = server(), handle = vi.fn();
     const remove = s.service.registerBuiltin("ccc.demo","1.0.0",{settings:[{id:"limit",key:"limit",title:"Limit",type:"number",default:3}],sessionListeners:[{id:"demo",events:["session.ended"],handle}]});

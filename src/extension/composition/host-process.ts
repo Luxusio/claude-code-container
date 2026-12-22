@@ -42,6 +42,8 @@ interface Item { kind: Kind; id: string; value: Record<string,unknown> }
 const items = new Map<string,Item>();
 const calls = new Map<number,{resolve(value: unknown): void; reject(error: Error): void}>();
 const active = new Map<number,AbortController>();
+/** Watched triggers by request. A trigger may be registered later than it is asked for, or again. */
+const watching = new Map<number,{id: string; begin(): void}>();
 const listeners = new Set<(settings: object) => void>();
 let settings: Readonly<Record<string,unknown>> = {}, stored: Extract<ToExtension,{t: "settings"}>["settings"] = {values:{},secrets:{}}, module: {activate?: unknown; deactivate?: unknown} = {}, ready = false, announced = false, announcedAt = 0, next = 0;
 
@@ -78,6 +80,7 @@ const context = (id: string, version: string) => ({
         const changed = () => { if (kind === "settings") applySettings(); announce(); };
         items.set(key,item);
         changed();
+        if (kind === "triggers") for (const watch of watching.values()) if (watch.id === id) watch.begin();
         return () => { if (items.get(key) === item) { items.delete(key); changed(); } };
     },
     call,signal:ended.signal,
@@ -147,9 +150,13 @@ lines(pipe,value => {
             break;
         }
         case "watch": {
-            const {n,id} = message, controller = new AbortController();
-            active.set(n,controller);
-            const trigger = items.get("triggers\n" + id)?.value as {watch(settings: unknown, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal): void} | undefined;
+            const {n,id} = message, all = new AbortController();
+            active.set(n,all);
+            let current = new AbortController();
+            all.signal.addEventListener("abort",() => {
+                watching.delete(n);
+                current.abort();
+            });
             const told = new Set<string>();
             const problem = (error: unknown) => {
                 const {message} = describeError(error);
@@ -157,8 +164,9 @@ lines(pipe,value => {
                 told.add(message);
                 send({t:"problem",message:"시작 조건 " + id + ": " + message});
             };
-            const emit = (event: {id: string; data: unknown}) => {
-                if (controller.signal.aborted) return;
+            type Emit = (event: {id: string; data: unknown}) => void;
+            const emitUntil = (signal: AbortSignal): Emit => event => {
+                if (signal.aborted) return;
                 // One unusable event is skipped and reported. Throwing here would usually end the whole process.
                 try {
                     const own = String(event.id ?? "");
@@ -166,7 +174,16 @@ lines(pipe,value => {
                     send({t:"emit",n,event:{id:own,data:event.data}});
                 } catch (error) { problem(error); }
             };
-            try { trigger?.watch(message.settings,emit,controller.signal); } catch (error) { problem(error); }
+            const begin = () => {
+                // The trigger that was watched before is no longer the registered one.
+                current.abort();
+                current = new AbortController();
+                const {signal} = current;
+                const trigger = items.get("triggers\n" + id)?.value as {watch(settings: unknown, emit: Emit, signal: AbortSignal): void} | undefined;
+                try { trigger?.watch(message.settings,emitUntil(signal),signal); } catch (error) { problem(error); }
+            };
+            watching.set(n,{id,begin});
+            begin();
         }
     }
 },() => end(1));

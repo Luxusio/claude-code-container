@@ -140,6 +140,7 @@ sandbox(async t => {
 
     // Drag the editor below the files, then reload: same arrangement, same view.
     await l('[data-tool="files"]').click();
+    await t.delay(100); // a new panel gets its size with the next frame
     const from = await tab("editor").boundingBox(), to = await l('[data-panel="files"]').boundingBox();
     await page.mouse.move(from.x + 12,from.y + 12);
     await page.mouse.down();

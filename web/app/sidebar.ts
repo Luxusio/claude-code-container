@@ -4,6 +4,8 @@ import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
 import type { Row } from "./tree";
 
+const nothing = {read:"＋ 버튼으로 작업할 폴더를 연결하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
+
 export function createSidebar(store: Store, actions: {newProject(): void; newSession(project: string): void}) {
     const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page").sort((a,b) => Number(b.id === "inbox") - Number(a.id === "inbox"))
@@ -58,14 +60,15 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
         if (query && !rows.length && !old.length && !p.name.toLowerCase().includes(query)) return [];
         const ready = p.checkouts.some(c => c.state === "ready");
         return [h("div",{class:"project"},h("button",{type:"button",title:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => go({project:p.id})},
-            icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음")),
+            icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},"폴더 없음"),
+            store.listed(p.id) === "failed" && h("small",{class:"warn",title:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인")),
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
             ...rows.map(row => sessionRow(p.id,row)),...section(p.id,"보관한 세션",old.map(row => sessionRow(p.id,row)))];
     }
     function draw() {
         const view = store.view(), selected = "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
         const query = search.value.trim().toLowerCase();
-        const state = JSON.stringify([selected,query,[...open],store.ready(),store.projects().map(p => [p,store.sessions(p.id)])]);
+        const state = JSON.stringify([selected,query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         if (state === drawn) return;
         drawn = state;
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
@@ -73,7 +76,7 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
         const list = projects.filter(p => !p.archived).flatMap(p => projectRows(p,query));
         tree.replaceChildren(...list,...section("projects","보관한 프로젝트",hidden.filter(p => p.name.toLowerCase().includes(query)).map(p =>
             h("button",{type:"button",class:"session",data:{key:"p:" + p.id},onclick:() => { go({project:p.id}); void store.loadSessions(p.id); }},icon("folder"),h("span",{class:"clip"},p.name)))));
-        if (store.ready() && !list.length) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : "＋ 버튼으로 작업할 폴더를 연결하세요."));
+        if (!list.length) tree.append(h("p",{class:"empty"},projects.length && query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed()]));
         for (const button of root.querySelectorAll<HTMLElement>("[data-key]")) if (button.dataset.key === selected) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");
         if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }

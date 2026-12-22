@@ -34,8 +34,11 @@ export function coreOperations(context: Pick<FeatureContext,"projects" | "sessio
             const {id} = await sessions.start({...input,client,cols:80,rows:24,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
             return {id};
         },
-        // Prefixed, so an extension cannot replace or close a notice of something else.
-        "notices.raise":(extension,{key,...notice}) => ({id:(services.inbox ?? absent()).raise({...notice,key:"extension:" + extension + ":" + key,source:{feature:"extension",id:extension}})}),
+        // Prefixed, so an extension cannot replace or close a notice of something else. As one origin it cannot push the others out either.
+        "notices.raise":(extension,{key,...notice}) => {
+            const origin = "extension:" + extension;
+            return {id:(services.inbox ?? absent()).raise({...notice,key:origin + ":" + key,origin,source:{feature:"extension",id:extension}})};
+        },
         "automations.start":(extension,{rule,requestId,input}) => services.automations?.start(rule,"extension:" + extension + ":" + requestId,input) ?? absent(),
     };
     return async (manifest: Manifest, operation: string, input: unknown): Promise<unknown> => {

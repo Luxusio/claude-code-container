@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
+    readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 
@@ -11,14 +12,18 @@ const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 const missing = () => new ServerError("file-missing","The file no longer exists. Refresh the list.");
 const linked = () => new ServerError("file-link","CCC does not follow links here. Open the target through its own project.");
 
-/** Turns a relative path of the page into a path below `root`. A link anywhere on the way is refused,
- *  because it could lead into another project. */
-function locate(root: string, path: string) {
+function partsOf(path: string) {
     const parts = path === "" ? [] : path.split("/");
     if (path.includes("\0") || parts.some(p => !p || p === "." || p === "..") || (process.platform === "win32" && /[\\:]/.test(path)))
         throw new ServerError("file-outside","Select a file inside this folder.");
     // Hooks and configuration in there run programs. The Git panel is the way to change a repository.
     if (parts.some(p => /^(\.git[. ]*|git~\d+)$/i.test(p))) throw new ServerError("file-refused","Git's own data is not edited here.");
+    return parts;
+}
+/** Turns a relative path of the page into a path below `root`. A link anywhere on the way is refused,
+ *  because it could lead into another project. */
+function locate(root: string, path: string) {
+    const parts = partsOf(path);
     let target: string, real: string;
     // The registered folder may be written in another letter case on this file system.
     try { target = join(realpathSync.native(root),...parts); real = realpathSync.native(target); }
@@ -67,7 +72,7 @@ function read(at: string, name: string, verify: () => void) {
         if (now.ino !== stat.ino || now.dev !== stat.dev) throw linked();
         verify();
         if (stat.size > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be opened.");
-        return {mode:stat.mode & 0o7777,bytes:readFileSync(fd)};
+        return {mode:stat.mode & 0o7777,names:stat.nlink,bytes:readFileSync(fd)};
     } finally { closeSync(fd); }
 }
 function open(root: string, path: string) {
@@ -98,18 +103,58 @@ export function readText(root: string, path: string, known?: string) {
     catch { throw new ServerError("file-binary","Only UTF-8 text files can be edited."); }
 }
 
-/** Replaces the file in one step, only while it still has the revision the user edited.
+const changed = (now: string) => new ServerError("changed","Another program changed this file. Compare before you save.",{revision:now});
+/** Creates a file that must not exist, for example one that was deleted while the user edited it. */
+function create(root: string, path: string, wanted: Buffer) {
+    const parts = partsOf(path), {folder,name} = parted(path);
+    // Its folder may have gone with it. Each one is made inside of a folder that was checked.
+    for (let depth = 0; depth < parts.length - 1; depth++) within(root,parts.slice(0,depth).join("/"),at => {
+        try { mkdirSync(join(at,parts[depth])); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    });
+    within(root,folder,(at,verify) => {
+        const target = join(at,name);
+        let fd: number;
+        verify();
+        try { fd = openSync(target,"wx",0o666); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            const now = digest(read(at,name,verify).bytes);
+            // The same save again, after its answer was lost.
+            if (now === digest(wanted)) return;
+            throw changed(now);
+        }
+        try {
+            try { writeFileSync(fd,wanted); fsyncSync(fd); }
+            finally { closeSync(fd); }
+        } catch (error) {
+            unlinkSync(target);
+            throw error;
+        }
+    });
+}
+
+/** Replaces the file in one step, only while it still has the revision the user edited. Null means that there is no file.
  *  Repeating the same save is harmless: the file then already has the wanted content. */
-export function writeText(root: string, path: string, text: string, expected: string) {
+export function writeText(root: string, path: string, text: string, expected: string | null) {
     const wanted = Buffer.from(text,"utf8"), revision = digest(wanted);
     if (wanted.length > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
-    const changed = (now: string) => new ServerError("changed","Another program changed this file. Compare before you save.",{revision:now});
+    if (expected === null) create(root,path,wanted); else replace(root,path,wanted,expected);
+    if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
+    return {revision};
+}
+function replace(root: string, path: string, wanted: Buffer, expected: string) {
     locate(root,path);
     const {folder,name} = parted(path);
     within(root,folder,(at,verify) => {
         const before = read(at,name,verify), current = digest(before.bytes);
-        if (current === revision) return;
+        if (current === digest(wanted)) return;
         if (current !== expected) throw changed(current);
+        // Replacing needs only the folder, so it would pass over the protection of the file and leave its other names behind.
+        // Writing through a second name could reach a file of another project.
+        try { accessSync(join(at,name),constants.W_OK); }
+        catch { throw new ServerError("file-readonly","This file is write-protected. Nothing was saved."); }
+        if (before.names > 1) throw new ServerError("file-shared","This file has other names (hard links). Nothing was saved.");
         const temporary = join(at,"." + name.slice(0,80) + "." + randomUUID().slice(0,8) + ".ccc");
         const fd = openSync(temporary,"wx",0o600);
         try {
@@ -123,6 +168,4 @@ export function writeText(root: string, path: string, text: string, expected: st
             throw error;
         }
     });
-    if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
-    return {revision};
 }

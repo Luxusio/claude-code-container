@@ -13,6 +13,8 @@ export const createFileFeature: FeatureFactory = ({projects}) => {
     return {actions:{
         fileList:action(z.strictObject({...place,folder:z.string().max(4096)}),input => listFolder(root(input),input.folder)),
         fileRead:action(z.strictObject({...place,path,known:revision.optional()}),input => readText(root(input),input.path,input.known)),
-        fileWrite:action(z.strictObject({...place,path,text:z.string(),revision}),input => writeText(root(input),input.path,input.text,input.revision)),
+        /** `revision`: null creates a file that must not exist. */
+        fileWrite:action(z.strictObject({...place,path,text:z.string(),revision:revision.nullable()}),
+            input => writeText(root(input),input.path,input.text,input.revision)),
     }};
 };

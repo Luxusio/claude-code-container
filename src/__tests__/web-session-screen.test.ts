@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { treeRows, type TreeSession } from "../../web/app/tree.js";
-import { parse } from "../../web/app/store.js";
+import { createStore, parse } from "../../web/app/store.js";
 import { decode, encode } from "../../web/files/text.js";
-import { createInput, droppedPath, pastedText, type InputPorts } from "../../web/terminal/input.js";
+import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputPorts } from "../../web/terminal/input.js";
 
 const s = (id: string, parent?: string, extra: Partial<TreeSession> = {}): TreeSession => ({id,parent,state:"running",source:"ccc",...extra});
 const shape = (rows: {id: string; depth: number}[]) => rows.map(r => r.depth + r.id);
@@ -101,6 +101,62 @@ it("drops input when another window takes over, and starts anew after a claim", 
     input.push("y");
     await idle();
     expect(send).toHaveBeenCalledExactlyOnceWith("y",2,1);
+});
+
+it("tells the user about every input that was dropped because another window took over", async () => {
+    let release = () => {};
+    const send = vi.fn<InputPorts["send"]>(async () => ({}));
+    const {input,problem} = terminal(send,() => new Promise(done => { release = () => done("/x.png"); }));
+    input.push("typed before the input right was known");
+    input.revoke(input.mark());
+    expect(problem).toHaveBeenLastCalledWith("undelivered");
+    input.claimed(1);
+    problem.mockClear();
+    input.push(new Blob([],{type:"image/png"}));
+    await idle();
+    input.revoke(input.mark());
+    release();
+    await idle();
+    expect(problem).toHaveBeenLastCalledWith("undelivered");
+    expect(send).not.toHaveBeenCalled();
+});
+
+it("tells keys of the user from what the terminal sends by itself", () => {
+    const own = ["[I","[O","[?1;2c","[>0;276;0c","[0n","[?2026;2$y","[4;2$y","[8;24;80t","]11;rgb:1717/1717/1919\x1b\\","]4;1;rgb:0/0/0\x1b\\","P1$r0m\x1b\\","P0$r\x1b\\"];
+    for (const data of own) expect(automaticAnswer("\x1b" + data),data).toBe(true);
+    // Shift+F3 looks like an answer about the cursor. It is a key.
+    const keys = ["\x03","a","한","\r","\x1b","\x1b[A","\x1bOP","\x1b[1;2R","\x1b[15~","\x1b[1;5C","\x1b[200~x\x1b[201~","\x1b[<0;1;1M","\x1bc","\x1b[Z"];
+    for (const data of keys) expect(automaticAnswer(data),data).toBe(false);
+});
+
+it("pastes the text of copied cells and the picture of a copied image", () => {
+    const picture = {name:"image.png",type:"image/png"}, file = {name:"내 사진.png",type:"image/png"};
+    expect(pastedContent("cell1\tcell2",[picture])).toEqual({text:"cell1\tcell2"});
+    expect(pastedContent("",[picture])).toEqual({images:[picture]});
+    expect(pastedContent(" \n",[picture])).toEqual({images:[picture]});
+    // A file manager gives the name of the file as text.
+    expect(pastedContent("내 사진.png",[file])).toEqual({images:[file]});
+    expect(pastedContent("내 사진.png\rimage.png",[file,picture])).toEqual({images:[file,picture]});
+    expect(pastedContent("text",[{name:"a.pdf",type:"application/pdf"}])).toEqual({text:"text"});
+});
+
+it("says that a session is gone only after its list was read", async () => {
+    vi.stubGlobal("location",{hash:"#p/one/s"});
+    vi.stubGlobal("window",{addEventListener() {},setTimeout:() => 0});
+    try {
+        let answer: () => Promise<{sessions: object[]}> = () => Promise.reject(new Error("owner"));
+        const request = async (action: string) => action === "projectList" ? {projects:[{id:"one",name:"one",archived:false,checkouts:[]}]} : answer();
+        const failed = vi.fn(), store = createStore({request,online:() => true} as never,{on() {}} as never,failed);
+        expect(store.listed()).toBe("loading");
+        const loading = store.load();
+        await vi.waitFor(() => expect(store.projects()).toHaveLength(1)); // before the sessions are known
+        await loading;
+        expect(failed).toHaveBeenCalledOnce();
+        expect([store.listed(),store.listed("one")]).toEqual(["read","failed"]);
+        answer = async () => ({sessions:[]});
+        await store.load();
+        expect(store.listed("one")).toBe("read");
+    } finally { vi.unstubAllGlobals(); }
 });
 
 it("inserts a path like a dropped file, without a line end", () => {

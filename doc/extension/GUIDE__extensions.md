@@ -46,8 +46,9 @@ A process boundary contains errors. It does not limit what the code may access: 
 - An automation step that queues work elsewhere and answers with `wait` needs `cancel`. CCC calls it when the user cancels or pauses the run.
 - Trigger watches move to a new version by themselves. They end when the extension is turned off.
 - Issue trackers and repository providers of extensions are kinds of connections in the integration area, next to the built-in ones. See [integrations](../integration/GUIDE__integrations.md).
-- Show pages only with `mountExtensionPage` from [web/extensions/frame.ts](../../web/extensions/frame.ts).
+- After a crash CCC starts the process again and lists what it registers then. A watched trigger may be registered late or again: it is watched as soon as it exists.
+- Show pages only with `mountExtensionPage` from [web/extensions/frame.ts](../../web/extensions/frame.ts). Name a panel by its ID, because each version names its own file. The page may move a panel or widget in the document.
 
 ## Tests
 
-`npx vitest run src/__tests__/extension-lifecycle.test.ts src/__tests__/extension-install.test.ts src/__tests__/extension-recovery.test.ts` uses real processes and a local Git server. `scripts/real-tests/extension-web.mjs` uses a built server and Chromium. `scripts/real-tests/extension-page.mjs` checks the panel inside the real page, next to the style sheets of all other panels.
+`npx vitest run src/__tests__/extension-lifecycle.test.ts src/__tests__/extension-install.test.ts src/__tests__/extension-recovery.test.ts` uses real processes and a local Git server. `scripts/real-tests/extension-web.mjs` uses a built server and Chromium. `scripts/real-tests/extension-page.mjs` checks the panel inside the real page, next to the style sheets of all other panels. `scripts/real-tests/web-moves.cjs` moves panels and widgets with extension pages and loads new versions.

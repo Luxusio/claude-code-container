@@ -71,11 +71,41 @@ it("saves only over the version the user edited, keeps encoding marks and mode, 
     const {details} = refused as {details: {revision: string}};
     await call("fileWrite",{...at,path,text:"mine",revision:details.revision});
     expect(readFileSync(file,"utf8")).toBe("mine");
-    // Replacing the file does not write through a second name of it.
+    // A save neither writes through a second name of the file nor separates the two.
     linkSync(file,join(home,"b/second.ts"));
-    await call("fileWrite",{...at,path,text:"again",revision:(await call("fileRead",{...at,path})).revision});
-    expect(readFileSync(join(home,"b/second.ts"),"utf8")).toBe("mine");
+    const {revision} = await call("fileRead",{...at,path});
+    await expect(call("fileWrite",{...at,path,text:"again",revision})).rejects.toMatchObject({code:"file-shared"});
+    for (const name of [file,join(home,"b/second.ts")]) expect(readFileSync(name,"utf8")).toBe("mine");
     expect(readdirSync(join(home,"a/src"))).toEqual(["한글.ts"]);
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("does not replace a write-protected file", async () => {
+    const {call,at} = setup();
+    const file = join(home,"a/src/한글.ts"), path = "src/한글.ts", {revision} = await call("fileRead",{...at,path});
+    chmodSync(file,0o444);
+    await expect(call("fileWrite",{...at,path,text:"mine",revision})).rejects.toMatchObject({code:"file-readonly"});
+    expect(readFileSync(file,"utf8")).toBe("\uFEFFconst a = 1;\r\n");
+});
+
+it("creates a deleted file again with its folders, but never over one that came back", async () => {
+    const {call,at} = setup();
+    const path = "src/한글.ts", file = join(home,"a",path), {revision} = await call("fileRead",{...at,path});
+    rmSync(join(home,"a/src"),{recursive:true});
+    await expect(call("fileWrite",{...at,path,text:"mine",revision})).rejects.toMatchObject({code:"file-missing"});
+    const made = await call("fileWrite",{...at,path,text:"mine",revision:null});
+    expect(readFileSync(file,"utf8")).toBe("mine");
+    // The answer was lost and the page asks again.
+    expect(await call("fileWrite",{...at,path,text:"mine",revision:null})).toEqual(made);
+    await expect(call("fileWrite",{...at,path,text:"other",revision:null})).rejects.toMatchObject({code:"changed",details:made});
+    expect(readFileSync(file,"utf8")).toBe("mine");
+    symlinkSync(join(home,"b"),join(home,"a/linked"));
+    symlinkSync(join(home,"b/none.txt"),join(home,"a/dangling.txt"));
+    await expect(call("fileWrite",{...at,path:"linked/new.txt",text:"x",revision:null})).rejects.toMatchObject({code:"file-link"});
+    await expect(call("fileWrite",{...at,path:"linked/deep/new.txt",text:"x",revision:null})).rejects.toMatchObject({code:"file-link"});
+    await expect(call("fileWrite",{...at,path:"dangling.txt",text:"x",revision:null})).rejects.toThrow();
+    await expect(call("fileWrite",{...at,path:"../b/new.txt",text:"x",revision:null})).rejects.toMatchObject({code:"file-outside"});
+    await expect(call("fileWrite",{...at,path:".git/hooks/x",text:"x",revision:null})).rejects.toMatchObject({code:"file-refused"});
+    expect(readdirSync(join(home,"b"))).toEqual(["private.txt"]);
 });
 
 it("opens text up to its limit and nothing else", async () => {
