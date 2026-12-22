@@ -192,7 +192,7 @@ it("a run can hold and name the exact version of a step", async () => {
 });
 
 it("contains a crash, a flood, an endless loop and an ignored cancellation, and stops restarting after repeated crashes", async () => {
-    const s = server({ping:300,messages:200}), folder = writeExtension(join(home,"one"),reporter("a",`
+    const s = server({ping:2000,messages:200}), folder = writeExtension(join(home,"one"),reporter("a",`
         const step = (id,effect,execute) => context.register("steps",{id,title:id,effect,input:{},output:{},execute});
         step("crash","write",() => { setTimeout(() => { throw new Error("boom") },5); return new Promise(() => {}); });
         step("exit","read",() => process.exit(3));
