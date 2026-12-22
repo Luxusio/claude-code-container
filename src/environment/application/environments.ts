@@ -1,4 +1,5 @@
-import { active, affected, record, unseen, usualChoice, type Action, type Observation, type Operation, type Place, type Saved, type Wish } from "../domain/environment.js";
+import { active, affected, mayRun, record, unseen, usualChoice } from "../domain/environment.js";
+import type { Action, Observation, Operation, Place, Saved, Wish } from "../domain/environment.js";
 import type { EnvironmentPorts } from "../ports/environments.js";
 
 export interface Target { project: string; checkout?: string; profile?: string }
@@ -25,6 +26,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
         reading.set(at.container,running);
         return running;
     }
+    /** Undefined if the look itself failed. */
+    const attempted = <T>(look: Promise<T>) => look.catch((error): undefined => { ports.report(error); });
     const latest = (container: string) => ports.operations.read().find(o => o.container === container);
     function shown(operation?: Operation) {
         if (!operation) return null;
@@ -154,12 +157,15 @@ export function createEnvironments(ports: EnvironmentPorts) {
         prepare: (target: Target, requestId: string) => run("prepare",place(target,true),requestId),
         stop: (target: Target, requestId: string, consent: Consent) => run("stop",place(target),requestId,consent),
         replace: (target: Target, requestId: string, consent: Consent) => run("replace",place(target),requestId,consent),
-        /** Containers of folders the page no longer shows, which would run on with nobody to end them. */
+        /** Containers of folders the page no longer shows, which would run on with nobody to end them, or of which nobody knows whether they do. */
         async left() {
             const found = [];
             for (const at of abandoned()) {
-                const now = await review(at,"stop"), {state,kept} = now.container, operation = latest(at.container);
-                if (state === "running" && (kept || !now.sessions.length)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
+                // One that cannot be looked at must not hide the others.
+                const seen = await attempted(review(at,"stop")), now = seen ?? {container:{state:"unverified" as const},sessions:[]};
+                const {state,kept} = now.container, operation = latest(at.container);
+                const staysRunning = state === "running" && (kept || !now.sessions.length);
+                if (staysRunning || mayRun(seen?.container)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
                 // Stopped, or it ends with its last session. Not asked about again.
                 else if (!active(operation) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {
                     const i = all.findIndex(o => o.id === operation?.id);
@@ -173,11 +179,18 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (!at) throw ports.refuse("changed","This container is no longer listed. Check again.");
             return run("stop",at,requestId,consent);
         },
-        /** Disconnecting the folder would take its running container out of sight. */
-        async beforeDisconnect(root: string) {
-            for (const {project,checkout,container,profile} of ports.operations.read().filter(o => o.root === root)) {
-                const now = await ports.observe({project,checkout,profile,root,container,left:true});
-                if (active(latest(container)) || (now.state === "running" && now.kept)) throw ports.refuse("environment-running","Stop the container of this folder first.");
+        /** Disconnecting a folder would take its running container out of sight. Deleting it takes the files of every container
+         *  away that was prepared there or below, also after a disconnection, so the saved operations tell and not the projects. */
+        async beforeDisconnect(path: string, folderStays: boolean) {
+            const isTaken = (root: string) => folderStays ? root === path : ports.inside(path,root);
+            for (const {project,checkout,container,profile,root} of ports.operations.read()) {
+                if (root === undefined || !isTaken(root)) continue;
+                const now = await attempted(ports.observe({project,checkout,profile,root,container,left:true}));
+                const isRunning = now?.state === "running" && now.kept;
+                if (active(latest(container)) || isRunning) throw ports.refuse("environment-running","Stop the container of this folder first.");
+                // If the folder stays, `left` lists the container. Only a folder that is deleted needs the answer.
+                if (!folderStays && mayRun(now))
+                    throw ports.refuse("environment-unknown","CCC could not find out whether the container of this folder still runs.");
             }
         },
         start() { for (const operation of ports.operations.read()) if (active(operation)) watch(operation.id); },

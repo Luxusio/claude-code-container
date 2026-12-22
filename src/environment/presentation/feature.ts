@@ -5,6 +5,7 @@ import { listProfiles } from "../../profile.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
+import { inside } from "../../server/adapters/session-folders.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { socketAllowed } from "../adapters/container.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
@@ -25,6 +26,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         settings:settingsStore(),operations:store,
         projects:() => projects.list(true).map(p => p.id),
         roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
+        inside,
         profiles:listProfiles,
         extended:id => context.services.extensions?.get("environments",id) !== undefined,
         place(id,checkoutId,name,fresh) {
@@ -74,10 +76,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentLeft:action(z.strictObject({}),() => environments.left()),
             environmentStopLeft:action(z.strictObject({name:z.string().min(1).max(300),...consent}),({name,requestId,container,accepted}) => environments.stopLeft(name,requestId,{container,accepted})),
         },
-        async beforeDisconnect(project,checkout) {
-            const path = projects.list(true).find(p => p.id === project)?.checkouts.find(c => c.id === checkout)?.path;
-            if (path) await environments.beforeDisconnect(path);
-        },
+        beforeDisconnect:(path,folderStays) => environments.beforeDisconnect(path,folderStays),
         start:() => environments.start(),
         stop:() => environments.end(),
     };

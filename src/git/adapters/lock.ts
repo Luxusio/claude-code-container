@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -9,16 +9,31 @@ import { featureDirectory, persistentDirectory } from "../../server/adapters/jso
 import { recorder } from "./process.js";
 
 const name = (common: string) => "git-" + createHash("sha256").update(common).digest("hex");
-const runs = (common: string) => join(persistentDirectory(),"repositories",name(common) + ".run.json");
-const run = z.object({cwd:z.string(),pid:z.int().positive(),started:z.string()});
+const directory = () => join(persistentDirectory(),"repositories"), suffix = ".run.json";
+const runs = (common: string) => join(directory(),name(common) + suffix);
+const run = z.object({cwd:z.string(),pid:z.int().positive(),started:z.string(),removes:z.string().optional()});
+function recorded(file: string) {
+    try { return run.parse(JSON.parse(readFileSync(file,"utf8"))); } catch { return undefined; }
+}
+function isAlive({pid,started}: z.infer<typeof run>) {
+    if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return false;
+    // The number may belong to a later process by now.
+    const now = readStableProcessStart(pid);
+    return !now || now === started;
+}
 /** Git that changes this repository right now, even if the server that started it has ended. */
 export function surviving(common: string): {cwd: string} | undefined {
-    let found;
-    try { found = run.parse(JSON.parse(readFileSync(runs(common),"utf8"))); } catch { return undefined; }
-    if (probeDeviceRuntimeProcessLiveness(found.pid) === "exited") return undefined;
-    // The number may belong to a later process by now.
-    const started = readStableProcessStart(found.pid);
-    return started && started !== found.started ? undefined : found;
+    const found = recorded(runs(common));
+    return found && isAlive(found) ? found : undefined;
+}
+/** Folders that Git deletes right now, in any repository, even if the server that started it has ended. */
+export function foldersBeingRemoved(): string[] {
+    let files: string[];
+    try { files = readdirSync(directory()).filter(file => file.endsWith(suffix)); } catch { return []; }
+    return files.flatMap(file => {
+        const found = recorded(join(directory(),file));
+        return found?.removes !== undefined && isAlive(found) ? [found.removes] : [];
+    });
 }
 
 /**
@@ -29,9 +44,12 @@ export function surviving(common: string): {cwd: string} | undefined {
 export async function withRepositoryLock<T>(common: string, work: () => Promise<T>, busy: () => Error, waitMs: number): Promise<T> {
     const file = join(featureDirectory("repositories"),name(common) + ".lock"), end = performance.now() + waitMs;
     const record = {
-        begin(cwd: string, pid: number) {
+        begin(cwd: string, pid: number, removes?: string) {
             // Without a start time the process has already ended. Git runs in any case, so a full disk must not break this off.
-            try { const started = readStableProcessStart(pid); if (started) writeJsonFileAtomically(runs(common),{cwd,pid,started}); } catch { /* not recorded */ }
+            try {
+                const started = readStableProcessStart(pid);
+                if (started) writeJsonFileAtomically(runs(common),{cwd,pid,started,removes});
+            } catch { /* not recorded */ }
         },
         end() { rmSync(runs(common),{force:true}); },
     };

@@ -2,6 +2,8 @@ export interface RemovalFacts {
     unfinished: boolean;
     /** The folder at this path is not the one CCC made. */
     replaced: boolean;
+    /** An earlier removal deleted the Git links but not all files, so nobody can tell any more what the rest is. */
+    remains: boolean;
     broken: boolean;
     locked: boolean;
     operation?: string;
@@ -14,11 +16,16 @@ export interface RemovalFacts {
     sessions: number;
     lastFolder: boolean;
 }
+/** Also for a session that starts after the look. */
+export const inUse = "End the sessions and the container that use this folder first.";
 const checks: [code: string, message: string, applies: (f: RemovalFacts) => boolean][] = [
     ["unfinished","This working copy is still being prepared. Wait until that has ended.",f => f.unfinished],
     ["not-ours","A different folder is at this path now. CCC removes only copies it made.",f => f.replaced],
+    // No panel has words of its own for this one, so it is in the language of the page.
+    ["remains","정리가 중간에 끊겨 Git 연결은 지워지고 일부 파일만 남았습니다. "
+        + "남은 파일을 확인하고 이 폴더를 직접 지운 뒤 다시 정리하세요. 나머지는 CCC가 마칩니다.",f => f.remains],
     ["links-broken","The Git links of this folder do not match its path. Repair them with Git first.",f => f.broken],
-    ["in-use","End the sessions and the container that use this folder first.",f => f.sessions > 0],
+    ["in-use",inUse,f => f.sessions > 0],
     ["locked","This worktree is locked. Unlock it with Git first.",f => f.locked],
     ["operation","Finish or abort the running Git operation first.",f => f.operation !== undefined],
     ["dirty","This folder has changes that are not committed.",f => f.changes > 0],
