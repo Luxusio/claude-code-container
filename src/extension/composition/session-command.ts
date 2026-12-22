@@ -17,7 +17,7 @@ function checked<T extends SessionCommand>(value: T, name: string): T {
 /** Turns a runtime or environment of an extension into one command of this computer. The session keeps that version. */
 export async function extendedCommand(extensions: ExtensionService | undefined, request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}) {
     const {session,project,checkout,path} = request, place = {project,checkout,path}, signal = AbortSignal.timeout(30000);
-    const missing = (id: string) => new ServerError("extension-missing",id + "을 제공하는 Extension이 꺼져 있습니다. 설정에서 켜거나 다른 항목을 선택하세요.");
+    const missing = (id: string) => new ServerError("extension-missing",id + "을 제공하는 확장이 꺼져 있습니다. 설정에서 켜거나 다른 항목을 선택하세요.");
     const runtime = request.runtime.includes("/") ? extensions?.get("runtimes",request.runtime) ?? (() => { throw missing(request.runtime); })() : undefined;
     const environment = request.environment.includes("/") ? extensions?.get("environments",request.environment) ?? (() => { throw missing(request.environment); })() : undefined;
     const inner = runtime ? checked(await runtime.command(place,signal),runtime.title) : {argv:["/bin/sh","-i"]};

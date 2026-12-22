@@ -1,6 +1,6 @@
 import type { App } from "../app/contract";
 import type { Session } from "../app/store";
-import { startSession } from "./start";
+import { startSession, type StartChoice } from "./start";
 
 const reasons: Record<string,string> = {
     "conversation-unknown":"이 세션의 CLI가 대화 ID를 알려 주지 않아 이어갈 대화를 알 수 없습니다. 새 세션을 열고 CLI의 목록에서 직접 고르세요.",
@@ -28,17 +28,26 @@ export function resumeTitle({refs:{runtime,environment}}: Session) {
     return "새 세션에서 같은 폴더와 이 컴퓨터에 지금 로그인된 계정으로 이어갑니다. 대화를 시작한 계정과 다른 것이 확인되면 열지 않습니다.";
 }
 
+/** What has to be equal so that the CLI finds the conversation: tool, folders, environment and profile. */
+export function samePlace({project,refs}: Session): StartChoice {
+    const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = refs, others = checkouts.filter(c => c !== cwdRef);
+    return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
+}
+/** Why the conversation of a session could not be opened. */
+export function whyNot({refs:{runtime,environment = "local"}}: Session, error: unknown) {
+    const {code = "",message} = error as {code?: string; message: string};
+    return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code] ?? message;
+}
+
 let busy = false;
 /** Opens the conversation of an ended session in a new one: same CLI, folder, environment, profile and account. */
 export async function resumeSession(app: App, session: Session) {
     if (busy) return;
     busy = true;
-    const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = session.refs, others = checkouts.filter(c => c !== cwdRef);
     try {
-        const {project,id} = await startSession({project:session.project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile,resumeOf:session.id})();
+        const {project,id} = await startSession({...samePlace(session),resumeOf:session.id})();
         app.select({project,session:id});
     } catch (error) {
-        const {code = "",message} = error as {code?: string; message: string};
-        app.say((runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code] ?? message,"error");
+        app.say(whyNot(session,error),"error");
     } finally { busy = false; }
 }

@@ -35,6 +35,10 @@ function contrast(front: string, ...layers: string[]) {
     return (high + 0.05) / (low + 0.05);
 }
 
+/** Names under which the page of an extension gets some of these colors, see web/extensions/frame.ts. */
+const forFrames = new Set([...(/const colors = \[([^\]]*)\]/.exec(files.get("extensions/frame.ts")!)?.[1] ?? "").matchAll(/"([^"]+)"/g)]
+    .map(([,name]) => "ccc-" + name));
+
 /** Where text and controls of any panel can lie. A pointer or a selection lies above it. */
 const surfaces = ["bg","bg-side","bg-bar","bg-raised","bg-field","group"].flatMap(s => [[s],[s,"hover"],[s,"active"],[s,"chip"]])
     .concat([["bg-filter"],["bg-code"],["tab"],["tab-shown"]]);
@@ -43,22 +47,25 @@ function pairs(text: string) {
     const found: [string,string][] = [], alone: string[] = [];
     for (const [,rule] of bare(text).matchAll(/\{([^{}]*)\}/g)) {
         const front = /(?:^|[;\s])color:\s*"?var\(--([a-z0-9-]+)/.exec(rule)?.[1];
-        const back = /(?:^|[;\s])background(?:-color)?:\s*"?var\(--([a-z0-9-]+)/.exec(rule)?.[1];
+        const back = /(?:^|[;\s])background(?:-?[cC]olor)?:\s*"?var\(--([a-z0-9-]+)/.exec(rule)?.[1];
         if (front && back) found.push([front,back]); else if (front) alone.push(front);
     }
     return {found,alone};
 }
 /** Colors that are only used on one ground, written in another rule. */
 const grounds: Record<string,string[][]> = {
-    "on-main":[["main"],["main-hover"],["green"]],"on-danger":[["danger"],["danger-hover"]],"on-alert":[["alert"]],
+    "on-main":[["main"],["main-hover"],["green"],["yellow"]],"on-danger":[["danger"],["danger-hover"]],"on-alert":[["alert"]],
     "on-diff-added":[["diff-added"],["bg-raised"],["bg-code"]],"on-diff-removed":[["diff-removed"],["bg-raised"],["bg-code"]],
-    "editor-text":[["editor"],["editor-selected"]],
+    "editor-text":[["bg"],["editor-selected"]],
 };
 /** [front, ground, least]. Text that a library draws, and everything that is no text. */
 const others: [string,string[],number][] = [
-    ...["terminal-text"].flatMap((c): [string,string[],number][] => [[c,["terminal"],4.5],[c,["terminal-selected"],4.5]]),
-    ...["keyword","name","function","constant","type","operator","comment","string"].map((c): [string,string[],number] => ["code-" + c,["editor"],4.5]),
-    ["muted",["editor-side"],4.5],["red",["editor"],4.5],["focus",["editor"],3],["terminal-cursor",["terminal"],3],
+    ...["terminal-text"].flatMap((c): [string,string[],number][] => [[c,["terminal"],4.5],[c,["terminal-selection"],4.5]]),
+    ...["keyword","name","function","constant","type","operator","comment","string"].flatMap(c =>
+        // The current line, the same word elsewhere, and what is selected.
+        [["bg"],["bg","hover"],["bg","chip"],["bg","hover","chip"],["editor-selected"],["editor-selected","hover"]]
+            .map((g): [string,string[],number] => ["code-" + c,g,4.5])),
+    ["red",["editor-selected"],4.5],["terminal-cursor",["terminal"],3],
     // Names of branches and tags stand in the row of their commit.
     ...[1,2,3,4].flatMap(n => [["group"],["group","hover"],["selected"]].map((g): [string,string[],number] => ["lane-" + n,g,4.5])),
     ...[5,6,7,8].flatMap(n => [["group"],["selected"]].map((g): [string,string[],number] => ["lane-" + n,g,3])),
@@ -74,7 +81,7 @@ const others: [string,string[],number][] = [
     ...[["selected"],["bg","active"],["bg-side","active"],["bg-raised","active"],["group","yellow-soft"],["alert"]]
         .map((g): [string,string[],number] => ["focus",g,3]),
     // Search in the editor.
-    ["text",["editor-side"],4.5],["text",["editor-side","active"],4.5],["border-field",["editor-side"],3],["border-control",["editor-side"],3],
+    ["text-strong",["match"],4.5],["on-main",["yellow"],4.5],["yellow",["match"],3],
     ["border-field",["bg-field"],3],["border-field",["bg-code"],3],["focus",["bg-code"],3],["focus",["tab-shown"],3],["focus",["terminal"],3],
     ["knob",["off"],3],["on-main",["green"],3],["meter-fill",["meter"],3],["yellow",["meter"],3],["main",["bg"],3],["danger",["bg"],3],
 ];
@@ -84,7 +91,7 @@ it("every color has a value in both themes", () => {
     expect(names(dark).length).toBeGreaterThan(60);
     expect(names(light)).toEqual(names(dark));
     const used = new Set([...files.values()].flatMap(text => [...bare(text).matchAll(/var\(--([a-z0-9-]+)\)/g)].map(([,name]) => name)));
-    const unknown = [...used].filter(name => !dark.has(name)
+    const unknown = [...used].filter(name => !dark.has(name) && !forFrames.has(name)
         && ![...files.values()].some(text => text.includes("--" + name + ":") || text.includes(`"--${name}"`)));
     expect(unknown).toEqual([]);
 });
@@ -104,7 +111,7 @@ it.each(themes)("text has a contrast of 4.5 and controls of 3 in the %s theme", 
         const through = rgba(tokens.get(back) ?? "#000")[3] < 1;
         for (const ground of through ? [["bg",back],["bg-side",back],["bg-raised",back]] : [[back]]) check(front,ground,4.5);
     }
-    for (const front of new Set(all.flatMap(p => p.alone))) {
+    for (const front of new Set(all.flatMap(p => p.alone).map(name => forFrames.has(name) ? name.slice(4) : name))) {
         const only = grounds[front] ?? (/^(code|lane|on)-/.test(front) ? [] : front === "text-side" ? [["bg-side"],["bg-side","active"]] : surfaces);
         for (const ground of only) check(front,ground,4.5);
     }
@@ -140,7 +147,7 @@ it.each(themes)("the edge of every button and field has a contrast of 3 in the %
     const control = /(?:^|[ (,>])(?:button|input|select|textarea)|\.(?:ui-button|ui-input|plain|filter)$/;
     const edges = rules.filter(({selector}) => control.test(selector) && !/disabled/.test(selector))
         .flatMap(({file,selector,rule}) => [...rule.matchAll(/(?:^|[;\s])border:[^;]*var\(--([a-z0-9-]+)\)/g)].map(([,color]) => ({file,selector,color})));
-    expect(edges.map(e => e.file)).toEqual(expect.arrayContaining(["app/app.css","terminal/terminal.css","files/files.css","git/style.ts"]));
+    expect(edges.map(e => e.file)).toEqual(expect.arrayContaining(["app/app.css","ui/atoms/atoms.css","git/style.ts"]));
     const low = edges.filter(({color}) => ["bg","bg-side","bg-bar","bg-raised","group"].some(g => contrast(tokens.get(color)!,tokens.get(g)!) < 3));
     expect(low).toEqual([]);
 });
@@ -148,7 +155,7 @@ it.each(themes)("the edge of every button and field has a contrast of 3 in the %
 it("the editor names the colors of the search itself", () => {
     // Otherwise the library draws edges of its own there, which no check here sees.
     const text = files.get("editor.ts")!;
-    for (const [part,color] of [["cm-textfield","border-field"],["cm-button","border-control"],["cm-panels","editor-side"]])
+    for (const [part,color] of [["cm-textfield","border-field"],["cm-button","border-control"],["cm-panels","bg-bar"]])
         expect(text).toMatch(new RegExp(`"\\.${part}":\\{[^}]*var\\(--${color}\\)`));
 });
 

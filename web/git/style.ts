@@ -21,6 +21,7 @@ button.primary,button.primary:hover:not(:disabled){background:var(--main);border
 .git-main.nofile{grid-template-rows:minmax(0,1fr) 0}.git-main.nofile>.git-diff{display:none}
 .git-main>section{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--border)}
 .git-main>.git-diff{grid-column:1/-1;border-top:1px solid var(--border);border-right:0}
+.git-main:not(.chosen)>.git-chosen,.git-main.chosen>.git-work{display:none}
 .git-head{padding:5px 8px;border-bottom:1px solid var(--border);min-height:35px}.git-head input{flex:1 1 90px}.git-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;min-width:0}
 .git-head button[aria-pressed=true]{background:var(--selected)}
 .git-list{position:relative;flex:1;min-height:0;overflow:auto}.git-sizer{position:relative}
@@ -62,7 +63,14 @@ button.primary,button.primary:hover:not(:disabled){background:var(--main);border
 .git-tabs{display:flex}.git-main,.git-main.nofile{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.git-main>section{border-right:0}
 .git-main>.git-diff{grid-column:auto}
 .git-main[data-tab=refs]>:not(.git-refs),.git-main[data-tab=graph]>:not(.git-history),.git-main[data-tab=work]>:not(.git-work):not(.git-diff){display:none}
-.git-main[data-tab=work]:not(.nofile){grid-template-rows:minmax(0,45%) minmax(0,55%)}
+.git-main[data-tab=work]>.git-work{display:flex}
+.git-main.chosen[data-tab=graph]>.git-chosen{display:flex;border-top:1px solid var(--border-strong)}
+.git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile)>.git-diff{display:flex}
+.git-main[data-tab=work][data-shown=commit]>.git-diff{display:none}
+.git-main[data-tab=work][data-shown=row]:not(.nofile){grid-template-rows:minmax(0,45%) minmax(0,55%)}
+.git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile) .git-detail{display:none}
+.git-main.chosen[data-tab=graph]{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+.git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile){grid-template-rows:minmax(0,3fr) minmax(0,3fr) minmax(0,4fr)}
 .git-graph .author,.git-graph .when,.git-graph code{display:none}.git-sides{grid-template-columns:minmax(0,1fr);flex:none}.git-sides pre{max-height:130px}.git-fact span{flex-basis:84px}
 .git-bar select{flex:1 1 120px}.git-bar .git-space{display:none}
 }

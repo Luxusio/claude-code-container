@@ -57,6 +57,9 @@ export interface FeatureContext {
     server: ServerControl;
     /** Asks every feature before a folder is taken from a project. Throws the first refusal. Disconnects nothing. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** Keeps sessions of every project from starting in a folder that is about to be removed, or below it, until the returned
+     *  function is called. Throws while one is starting. Ask `sessionsIn` afterwards: it then finds every session there. */
+    holdFolder?(path: string): () => void;
     /** Address of this server for webhooks of this computer, without the private page key. */
     origin(): string;
     /** Reports a background problem without failing the server. */
@@ -69,6 +72,8 @@ export interface Feature {
     actions?: Record<string,Action>;
     /** Answers `POST <origin>/hooks/<name>/<path>`. Requests of a browser never get here. */
     hooks?: Record<string,(request: HookRequest) => Promise<{status: number; body: unknown}>>;
+    /** A body over the limit of the server was refused. Nobody knows who sent it, so this may only tell the user. */
+    hookTooLarge?: Record<string,(path: string) => void>;
     /** The user disconnects a folder from its project. Throw to refuse while something of this feature still runs there. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
     /** Called once all features exist. Recover saved work here. */

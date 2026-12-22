@@ -1,6 +1,7 @@
 import type { App } from "../app/contract";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
+import { relations } from "../app/tree";
 import { forget, terminalFor } from "../terminal/pool";
 
 const questions = {
@@ -8,10 +9,17 @@ const questions = {
     unknown:{title:"확인되지 않은 프로세스를 종료할까요?",text:"아직 실행 중이면 종료하고 목록에서 제거합니다. 하위 세션과 작업 파일은 그대로 둡니다.",action:"종료하고 제거",danger:true},
     ended:{title:"목록에서 제거할까요?",text:"이 세션의 출력 기록이 사라집니다. 하위 세션과 작업 파일은 그대로 둡니다.",action:"제거"},
 };
+/** What goes on although this session ends. */
+export function goesOn(session: Session) {
+    const {known,work} = relations(page().store.sessions(session.project)), listed = known.get(session.id);
+    // The helpers inside the program end with it.
+    const count = listed ? work({...listed,subagents:[]}).running : 0;
+    return count ? " 하위 작업 " + count + "개는 계속 실행됩니다." : "";
+}
 /** Ends the program, or removes an ended session from the list. */
 export async function stopSession(app: App, session: Session) {
     const question = session.state === "running" || session.state === "unknown" ? questions[session.state] : questions.ended;
-    if (!await app.confirm(question)) return false;
+    if (!await app.confirm({...question,text:question.text + goesOn(session)})) return false;
     try {
         await terminalFor(session.project,session.id,page().terminal,session.mode !== "pipe").stop();
         forget(session.id);

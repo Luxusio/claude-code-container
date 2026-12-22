@@ -5,8 +5,7 @@ export type Choice = "system" | Theme;
 
 /** Panels that still have dark colors of their own. They keep the dark tokens until they use tokens only.
  *  `src/__tests__/web-theme.test.ts` says when one has to leave the list. */
-export const staysDark: ReadonlySet<string> = new Set(["graph","dashboard","settings-file","automation","extensions","accounts",
-    "integrations","messages","repositories","environments","system"]);
+export const staysDark: ReadonlySet<string> = new Set(["integrations"]);
 
 const name = "ccc-theme";
 const root = document.documentElement, bright = matchMedia("(prefers-color-scheme:light)");
@@ -32,13 +31,16 @@ function apply() {
     root.dataset.theme = chosen !== "system" ? chosen : bright.matches ? "light" : "dark";
     for (const listener of [...listeners]) listener();
 }
+/** Returns whether the browser keeps it. If not, it holds until the page is closed. */
 export function chooseTheme(choice: Choice) {
+    let kept = true;
     chosen = choice;
     try {
         if (choice === "system") localStorage.removeItem(name);
         else localStorage.setItem(name,choice);
-    } catch { /* It holds until the page is closed. */ }
+    } catch { kept = false; }
     apply();
+    return kept;
 }
 apply();
 bright.addEventListener("change",apply);

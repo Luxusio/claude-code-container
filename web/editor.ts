@@ -1,7 +1,6 @@
 import { EditorView, basicSetup } from "codemirror";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState } from "@codemirror/state";
-import { oneDarkTheme } from "@codemirror/theme-one-dark";
 import { tags as t } from "@lezer/highlight";
 import { javascript } from "@codemirror/lang-javascript";
 import { markdown } from "@codemirror/lang-markdown";
@@ -23,14 +22,30 @@ const code = syntaxHighlighting(HighlightStyle.define([
     {tag:t.strong,fontWeight:"bold"},{tag:t.emphasis,fontStyle:"italic"},{tag:t.strikethrough,textDecoration:"line-through"},
     {tag:t.invalid,color:"var(--red)"},
 ]));
+/** Everything the libraries draw, as far as it has a color. Without a rule here they bring one of their own. */
 const surface = EditorView.theme({
-    "&":{backgroundColor:"var(--editor)",color:"var(--editor-text)"},
-    ".cm-gutters":{backgroundColor:"var(--editor-side)",color:"var(--muted)",border:"none"},
+    "&":{backgroundColor:"var(--bg)",color:"var(--editor-text)"},
+    ".cm-gutters":{backgroundColor:"var(--bg-bar)",color:"var(--muted)",border:"none"},
     ".cm-content":{caretColor:"var(--focus)"},
     ".cm-cursor, .cm-dropCursor":{borderLeftColor:"var(--focus)"},
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
         {backgroundColor:"var(--editor-selected)"},
-    ".cm-panels":{backgroundColor:"var(--editor-side)",color:"var(--text)"},
+    ".cm-activeLine":{backgroundColor:"var(--hover)"},
+    ".cm-activeLineGutter":{backgroundColor:"var(--active)",color:"var(--text)"},
+    ".cm-selectionMatch":{backgroundColor:"var(--chip)"},
+    "&.cm-focused .cm-matchingBracket":{backgroundColor:"var(--active)",outline:"1px solid var(--border-control)"},
+    "&.cm-focused .cm-nonmatchingBracket":{backgroundColor:"var(--alert)",outline:"1px solid var(--red)"},
+    ".cm-foldPlaceholder":{backgroundColor:"var(--bg-raised)",border:"1px solid var(--border-control)",color:"var(--text-soft)"},
+    ".cm-specialChar":{color:"var(--red)"},
+    ".cm-tooltip":{backgroundColor:"var(--bg-raised)",border:"1px solid var(--border-strong)",color:"var(--text)"},
+    ".cm-tooltip.cm-tooltip-autocomplete ul li[aria-selected]":{background:"var(--selected)",color:"var(--text-strong)"},
+    // One color for the whole match. The colors of the code are not readable on its ground.
+    ".cm-searchMatch, .cm-searchMatch span":{backgroundColor:"var(--match)",color:"var(--text-strong)"},
+    ".cm-searchMatch":{outline:"1px solid var(--yellow)"},
+    ".cm-searchMatch.cm-searchMatch-selected, .cm-searchMatch.cm-searchMatch-selected span":{backgroundColor:"var(--yellow)",color:"var(--on-main)"},
+    ".cm-panels":{backgroundColor:"var(--bg-bar)",color:"var(--text)"},
+    ".cm-panels.cm-panels-top":{borderBottom:"1px solid var(--border)"},
+    ".cm-panels.cm-panels-bottom":{borderTop:"1px solid var(--border)"},
     ".cm-textfield":{backgroundColor:"var(--bg-field)",border:"1px solid var(--border-field)",fontSize:"var(--size-small)"},
     ".cm-panel.cm-search label":{fontSize:"var(--size-small)"},
     // Buttons of the page are `flex`, which would give each one a line of its own.
@@ -50,20 +65,20 @@ const words = EditorState.phrases.of({
     "Completions":"자동 완성","Selection deleted":"선택한 내용을 지움","Control character":"제어 문자",
     "Diagnostics":"문제","No diagnostics":"문제 없음",
 });
-/** What the library draws itself: search, tooltips, brackets, the current line. */
-const widgets = () => theme() === "dark" ? oneDarkTheme : [];
+/** For what the libraries choose by the brightness alone. */
+const brightness = () => EditorView.darkTheme.of(theme() === "dark");
 
 export function edit(parent: HTMLElement, filename: string, doc: string, update: () => void) {
     const ext = filename.split(".").pop()?.toLowerCase() ?? "";
     const language = /^[cm]?[jt]sx?$/.test(ext) ? javascript({typescript:ext.includes("t"),jsx:ext.endsWith("x")})
         : ext === "json" ? json() : ext === "md" ? markdown() : [];
     const look = new Compartment();
-    const view = new EditorView({parent,doc,extensions:[surface,words,look.of(widgets()),code,basicSetup,language,EditorView.lineWrapping,
+    const view = new EditorView({parent,doc,extensions:[surface,words,look.of(brightness()),code,basicSetup,language,EditorView.lineWrapping,
         // Any other \r belongs to the file. Text from the clipboard brings none.
         EditorState.lineSeparator.of("\n"),EditorView.clipboardInputFilter.of(text => text.replace(/\r\n?/g,"\n")),
         EditorView.contentAttributes.of({"aria-label":"파일 내용"}),
         EditorView.updateListener.of(change => { if (change.docChanged) update(); })]});
-    const recolor = onTheme(() => view.dispatch({effects:look.reconfigure(widgets())}));
+    const recolor = onTheme(() => view.dispatch({effects:look.reconfigure(brightness())}));
     return {
         text: () => view.state.doc.toString(),
         /** Takes over content from the disk. Undo still leads back to the earlier text. */

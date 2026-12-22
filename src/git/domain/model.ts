@@ -170,6 +170,8 @@ export interface Preview {
         remoteUrl?: string;
         /** Files that are lost: ignored ones of a working copy, or edits that Git was told to hide. */
         ignored?: string[];
+        /** Tags in submodules and clones of a working copy that alone hold commits. */
+        tags?: string[];
     };
 }
 export interface Outcome {

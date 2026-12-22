@@ -3,18 +3,20 @@ import type { Prompt } from "../../agent/adapters/native.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { cleanName } from "../../agent/domain/name.js";
-import { isProvider, type Provider } from "../../agent/domain/session.js";
+import { isProvider, type Beginning, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { listSessions, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
+import { listSessions, startTerminal, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { alreadyEnded } from "../../terminal/application/sessions.js";
+import type { Origin } from "../../terminal/domain/index.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import { settleStart } from "../adapters/jobs.js";
+import { foldersOf, inside } from "../adapters/session-folders.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { AccountService } from "../presentation/services.js";
 import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer, type StartingAgent } from "./agent-start.js";
@@ -35,9 +37,13 @@ export interface StartSession {
     account?: string;
     /** Continues exactly the conversation of this ended session in a new one, with the account it had. */
     resumeOf?: string;
+    /** Opens a copy of the conversation of this session, which goes on unchanged, with the account it had. */
+    forkOf?: string;
     /** Opens the CLI with the login of the profile itself, so the user can sign in there. */
     signIn?: boolean;
     parent?: string;
+    /** Who asked. Every caller says it for itself, never for the request it passes on. */
+    origin: Origin;
     client: string;
     cols: number;
     rows: number;
@@ -80,6 +86,7 @@ export function named(title: string | undefined, runtime: string, otherwise = ru
 const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
 
 const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
+const forks = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].forks;
 
 export function createSessions(ports: SessionPorts) {
     const {projects,owner} = ports;
@@ -95,14 +102,30 @@ export function createSessions(ports: SessionPorts) {
         }
     }
     /** Folders of starts that no list shows yet. */
-    const starting = new Set<{project: string; checkouts: string[]}>();
-    /** The folders stay connected until the returned function is called. */
-    function reserve(project: string, checkouts: string[]) {
-        const entry = {project,checkouts};
+    interface Start { project: string; checkouts: string[]; folders: string[] }
+    const starting = new Set<Start>();
+    /** Folders that are being taken from their project or removed. Each tells whether a start would use it. */
+    const leaving = new Set<(start: Start) => boolean>();
+    /** The folders stay connected until the returned function is called. The session starts in the first one, or in `folder` inside of it. */
+    function reserve(project: string, checkouts: string[], folder?: string) {
+        const connected = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
+        const entry = {project,checkouts,folders:foldersOf(connected,{checkouts,cwdRef:checkouts[0],folder})};
+        // Korean, because the page would explain this code with sessions that must end first.
+        if ([...leaving].some(uses => uses(entry)))
+            throw new ProjectError("in-use","이 폴더를 프로젝트에서 제거하는 중이라 세션을 시작하지 않았습니다. 폴더 목록을 확인한 뒤 다시 시도하세요.");
         starting.add(entry);
         return () => { starting.delete(entry); };
     }
     const isStarting = (project: string, checkout: string) => [...starting].some(s => s.project === project && s.checkouts.includes(checkout));
+    function keepOut(uses: (start: Start) => boolean) {
+        if ([...starting].some(uses)) throw new ProjectError("in-use","이 폴더에서 세션이 시작되고 있습니다. 먼저 끝내세요.");
+        leaving.add(uses);
+        return () => { leaving.delete(uses); };
+    }
+    /** Nothing starts in this connected folder until the returned function is called. Every earlier start is in the list by then. */
+    const hold = (project: string, checkout: string) => keepOut(start => start.project === project && start.checkouts.includes(checkout));
+    /** The same for a folder that will be deleted: for every project, and also for the folders below it. */
+    const holdFolder = (path: string) => keepOut(start => start.folders.some(folder => inside(path,folder)));
     /** Requests that opened a session here. The owner forgets them when it ends, soon after its last session. */
     const answered = new Set<string>();
     function remember(requestId: string) {
@@ -116,13 +139,29 @@ export function createSessions(ports: SessionPorts) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
         const hosted = await terminals(project);
         const agents = ports.hosted(project)?.coordinator.registry.list() ?? [];
-        const links = new Map(agents.map(a => [a.id,{phase:a.phase,peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
+        const links = new Map(agents.map(a => [a.id,{phase:a.phase,job:a.mode === "job",peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
         const ended = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty" && (s.state === "exited" || s.state === "lost"));
-        const known = ended.length ? conversationsOf(ended) : undefined;
-        const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known!.has(s.id)).map(s => s.id));
+        const agentTerminals = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty");
+        const known = agentTerminals.length ? conversationsOf(agentTerminals) : new Map<string,string>();
+        const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known.has(s.id)).map(s => s.id));
+        const about = new Map(agents.map(a => [a.id,a]));
+        /** Who asked, what it is a copy of, and the helpers inside its CLI. */
+        const relations = (id: string, refs?: OwnerReplies["start"]["refs"]) => {
+            const agent = about.get(id), kept = beginnings.get(id);
+            const origin = refs?.origin ?? agent?.origin ?? kept?.origin, forkOf = refs?.forkOf ?? agent?.forkOf ?? kept?.forkOf;
+            return {...(origin ? {origin} : {}),...(forkOf ? {forkOf} : {}),...(pinned.has(id) ? {pinned:true as const} : {}),
+                ...(agent?.subagents?.length ? {subagents:agent.subagents} : {})};
+        };
+        /** Whether the user can copy the conversation. An agent's own session is not theirs to copy. */
+        const forkable = (s: OwnerReplies["start"]) => {
+            if (!agentTerminals.includes(s) || relations(s.id,s.refs).origin === "agent") return {};
+            return {fork:!forks(s.refs.runtime) ? "unsupported" as const : known.has(s.id) ? "ready" as const : "unknown" as const};
+        };
         const activities = new Map(agents.map(a => [a.id,a.activity]));
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
         const names = ports.names?.read(project,ports.hosted(project) && new Set([...hosted,...agents].map(s => s.id))) ?? new Map<string,string>();
+        const pinned = ports.names?.pinned(project) ?? new Set<string>();
+        const beginnings = ports.names?.beginnings(project) ?? new Map<string,Beginning>();
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
         const more = (id: string, title: string, live: boolean) => {
             const activity = live ? activities.get(id) : undefined;
@@ -132,11 +171,12 @@ export function createSessions(ports: SessionPorts) {
             ...hosted.map(s => ({
                 ...s,...more(s.id,s.title,s.state === "running"),
                 ...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,
+                ...relations(s.id,s.refs),...forkable(s),
                 ...(links.has(s.id) ? {agent:links.get(s.id)} : {}),
             })),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
             ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,...more(a.id,labels[a.provider],true),
-                refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
+                refs:{runtime:a.provider,parent:a.parent},parent:a.parent,...relations(a.id),state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
                 agent:links.get(a.id)})),
         ]};
     }
@@ -148,15 +188,17 @@ export function createSessions(ports: SessionPorts) {
         try { await (ports.claim ?? protectShell)(session.cwd,profile === "default" ? undefined : profile,session.pid,session.id); }
         catch { throw new ServerError("not-protected","The session runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
     }
-    /** The conversation of an ended session. Other choices than it had would open it elsewhere, or not at all. */
+    /** The conversation of an ended session, or of any session to copy. Other choices than it had would open it elsewhere, or not at all. */
     async function conversation(request: StartSession, checkout: string, profile: string) {
-        const {project} = request, all = await terminals(project), earlier = all.find(s => s.id === request.resumeOf);
+        const {project,forkOf} = request, all = await terminals(project), earlier = all.find(s => s.id === (forkOf ?? request.resumeOf));
         if (!earlier) throw new ServerError("conversation-unknown","This session is no longer listed, so CCC cannot tell which conversation it had.");
         const {runtime,environment,cwdRef,folder} = earlier.refs;
         if (runtime !== request.runtime || environment !== request.environment || earlier.refs.profile !== profile || cwdRef !== checkout || folder !== request.folder)
             throw new ServerError("unsupported","A conversation continues only with the CLI, profile, environment and folder it had.");
         const known = conversationsOf(all), id = known.get(earlier.id);
-        if (reports(runtime) && id === undefined) throw new ServerError("conversation-unknown","The CLI of this session never reported a conversation.");
+        if ((forkOf || reports(runtime)) && id === undefined) throw new ServerError("conversation-unknown","The CLI of this session never reported a conversation.");
+        // Nobody writes to the original, so it may be open.
+        if (forkOf) return id;
         if ((id !== undefined && [...opening.values()].includes(id)) || all.some(s => (s.state === "running" || s.state === "unknown") && (s.id === earlier.id || (id !== undefined && known.get(s.id) === id))))
             throw new ServerError("conversation-open","This conversation is still open in a running session.");
         if (id === undefined) {
@@ -171,7 +213,7 @@ export function createSessions(ports: SessionPorts) {
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
-        const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id));
+        const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id),request.folder);
         try { return await openIn(request,{project,checkout,cwd,others}); }
         finally { release(); }
     }
@@ -180,9 +222,10 @@ export function createSessions(ports: SessionPorts) {
         const {project,checkout,cwd,others} = place;
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
         const profile = sessionProfile(request);
-        const {environment,runtime,parent,requestId,resumeOf,signIn} = request;
-        const special = resumeOf !== undefined || signIn;
-        if (special && (!isProvider(runtime) || request.prompt !== undefined || (resumeOf && signIn)))
+        const {environment,runtime,parent,origin,requestId,resumeOf,forkOf,signIn} = request;
+        const special = [resumeOf,forkOf,signIn].filter(Boolean).length;
+        const possible = isProvider(runtime) && request.prompt === undefined && special === 1 && (!forkOf || forks(runtime));
+        if (special && !possible)
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
         if (signIn && (environment !== "docker" || request.account))
             throw new ServerError("unsupported","Sign in on this computer with the CLI itself. Select Docker for the login of a profile.");
@@ -190,10 +233,10 @@ export function createSessions(ports: SessionPorts) {
             throw new ServerError("invalid","The parent session is not in this project.");
         if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
-            environment,profile,runtime,...(parent ? {parent} : {})};
+            environment,profile,runtime,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
         const label = (title?: string) => named(request.title,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
-        const start = (id: string, command: Command, title?: string) => owner.call("start",{project:project.id,client:request.client,id,requestId,
-            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},true);
+        const start = (id: string, command: Command, title?: string) => startTerminal(owner,{project:project.id,client:request.client,id,requestId,
+            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},() => ports.names?.began(project.id,id,{origin,forkOf}));
 
         if (runtime.includes("/") || environment.includes("/")) {
             // Agents exchange messages over a link that only the built-in environments provide.
@@ -222,15 +265,15 @@ export function createSessions(ports: SessionPorts) {
             return start(id,{...dockerTerminal(container,id,env),cwd:checkout.path,mode:"pty"} as Command);
         }
         const {account,prompt,folder} = request;
-        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,account,prompt});
+        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
-        const resume = resumeOf === undefined ? undefined : await conversation(request,checkout.id,profile);
-        if (resumeOf && environment === "local") ports.accounts?.()?.checkComputer?.(resumeOf,runtime);
-        const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs));
+        const earlier = forkOf ?? resumeOf, resume = earlier === undefined ? undefined : await conversation(request,checkout.id,profile);
+        if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
+        const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(forkOf ? {forkOf} : {})});
         // A rule or an issue has named it already.
         if (prompt && !request.title) ports.names?.given(project.id,id,prompt.text);
-        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,resumeOf);
+        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,earlier);
         let agent: StartingAgent | undefined;
         try {
             agent = await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn});
@@ -255,11 +298,18 @@ export function createSessions(ports: SessionPorts) {
     return {
         list,
         reserve,
+        hold,
+        holdFolder,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,
         async rename(project: string, session: string, title: string) {
             if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");
             ports.names?.rename(project,session,title);
+        },
+        /** Lists a session that an agent started like one of the user, or no longer. */
+        async pin(project: string, session: string, pinned: boolean) {
+            if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");
+            ports.names?.pin(project,session,pinned);
         },
         /** Safe to repeat with the same request ID, also after a server change. */
         async start(request: StartSession) {
@@ -279,6 +329,7 @@ export function createSessions(ports: SessionPorts) {
                 remember(request.requestId);
                 const r = earlier.refs;
                 if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== sessionProfile(request) || r.folder !== request.folder
+                    || (r.forkOf !== undefined && r.forkOf !== request.forkOf)
                     || (request.checkouts ?? []).some(c => !r.checkouts.includes(c))
                     || (request.checkout !== undefined && r.cwdRef !== request.checkout)
                     || (request.account !== undefined && ports.accounts?.()?.accountOf(earlier.id)?.account !== request.account)) throw new TerminalError("conflict","This request ID already started a different session.");

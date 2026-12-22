@@ -68,6 +68,7 @@ await sandbox(async ({serve,home}) => {
         await shows("도구가 받음");
 
         // Link, permission, child.
+        await page.evaluate(() => { for (const part of document.querySelectorAll(".msgs details")) part.open = true; });
         await page.getByLabel("연결할 세션").selectOption(codex.id);
         await page.getByRole("button",{name:"연결",exact:true}).click();
         await until(async () => await page.getByRole("button",{name:"해제"}).count() === 1,"link");

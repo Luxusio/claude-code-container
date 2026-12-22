@@ -16,10 +16,15 @@ export interface OperationErrors {
     conflict(): Error;
     unconfirmed(): Error;
     repeat(code: string | undefined, message: string): Error;
-    describe(error: unknown): {code?: string; message: string};
+    /** What to answer from now on if this error says for certain that nothing was done. Undefined for every other error. */
+    refusal(error: unknown): {code: string; message: string} | undefined;
     /** The cause of this refusal can go away, so the same request may work later. */
     passes?(code: string | undefined): boolean;
 }
+/** What really happened to a write. Undefined: nobody can tell. */
+export type Reconcile<T> = () => Promise<{result: T} | "not-done" | undefined>;
+/** For writes whose outcome cannot be looked up. Repeating one without a known outcome is refused. */
+export const nobodyCanTell = async (): Promise<undefined> => undefined;
 const kept = 2000;
 
 /** Writes that must not happen twice: commits, pushes, clones, merge requests, automation steps.
@@ -31,8 +36,8 @@ export function createOperations(store: OperationStore, now: () => number, error
     const mine = (e?: Executor) => e?.pid === self.pid && e.started === self.started;
     const elsewhere = ({executor}: OperationRecord) => executor !== undefined && !mine(executor) && lives(executor);
     const running = new Map<string,{meaning: string; task: Promise<unknown>}>();
-    async function attempt<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T> {
-        const open = (r: OperationRecord) => r.state === "started" || r.state === "failed" && !!reconcile && !!errors.passes?.(r.code);
+    async function attempt<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: Reconcile<T>): Promise<T> {
+        const open = (r: OperationRecord) => r.state === "started" || r.state === "failed" && reconcile !== nobodyCanTell && !!errors.passes?.(r.code);
         const look = () => store.update(records => {
             const found = records.find(r => r.id === id);
             if (found) {
@@ -61,7 +66,7 @@ export function createOperations(store: OperationStore, now: () => number, error
         const finish = (change: Partial<OperationRecord>) => store.update(records => { Object.assign(records.find(r => r.id === id) ?? {},change); });
         if (earlier) {
             if (!refused && elsewhere(earlier)) throw errors.unconfirmed();
-            const known = await reconcile?.();
+            const known = await reconcile();
             if (known === undefined) {
                 if (!refused) throw errors.unconfirmed();
                 finish({state:"failed"});
@@ -72,16 +77,16 @@ export function createOperations(store: OperationStore, now: () => number, error
         let result: T;
         try { result = await write(); }
         catch (error) {
-            const {code,message} = errors.describe(error);
-            // An unknown outcome stays "started", so nobody treats it as safe to repeat.
-            if (code !== "unconfirmed") finish({state:"failed",code,message});
+            const refused = errors.refusal(error);
+            // Anything else may have taken effect. It stays "started", so nobody treats it as safe to repeat.
+            if (refused) finish({state:"failed",...refused});
             throw error;
         }
         finish({state:"done",result});
         return result;
     }
     return {
-        run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T> {
+        run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: Reconcile<T>): Promise<T> {
             const current = running.get(id);
             if (current) return current.meaning === meaning ? current.task as Promise<T> : Promise.reject(errors.conflict());
             const task = attempt(id,meaning,write,reconcile).finally(() => running.delete(id));

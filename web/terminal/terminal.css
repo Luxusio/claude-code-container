@@ -1,6 +1,6 @@
 .term{height:100%;display:flex;flex-direction:column;min-width:0;background:var(--terminal)}
-.term .bar{display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid var(--border);background:var(--bg-bar);flex:none;flex-wrap:wrap;font-size:12px}
-.term .bar button{font-size:12px;padding:3px 8px;white-space:nowrap}
+.term .bar{display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid var(--border);background:var(--bg-bar);flex:none;flex-wrap:wrap;font-size:var(--size-small)}
+.term .bar button{font-size:var(--size-small);min-height:var(--target);padding:3px 8px;white-space:nowrap}
 .term .bar .grow{flex:1;min-width:0}
 .term .tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;min-width:0;flex:1}
 .term .tabs [aria-pressed=true]{background:var(--active);color:var(--text-strong)}
@@ -12,5 +12,4 @@
 .term .term-screen .xterm{flex:none;margin-bottom:auto}
 .term .term-screen .xterm .xterm-viewport{background:none}
 .term .term-screen .xterm-helper-textarea{min-height:0}
-.term .note{flex:none;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:5px 12px;font-size:12px;color:var(--yellow);border-top:1px solid var(--border);background:var(--bg-bar)}
-.term .note button{border:1px solid var(--yellow);padding:2px 9px;font-size:12px}
+.term .note{flex:none;background:var(--bg-bar)}
