@@ -33,7 +33,7 @@ const own = /^[AC] (\/home\/ccc\/(?:\.ccc-session-[^/]+|\.ccc-mac-[^/]+|ccc-kept
 /** Moves the work of sessions out of a stopped container that is about to be removed. Nothing but its own files tells whether
  *  it has any. Throws if some would be lost, unless the user asked to remove the container in any case. */
 export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, profile: string, force = false): void {
-    const run = (args: string[], timeout = 60_000) => {
+    const run = (args: string[], timeout = 30_000) => {
         const {error, status, stdout} = spawnSync(args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout, killSignal: "SIGKILL" });
         return { ok: !error && status === 0, output: String(stdout ?? "") };
     };

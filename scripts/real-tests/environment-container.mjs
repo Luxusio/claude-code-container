@@ -89,7 +89,8 @@ async function serve() {
     for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
     const url = await until(() => { if (child.exitCode) throw new Error(text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },"server");
     const post = async (action,params = {}) => {
-        const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
+        // Synchronous programs of this test can hold it up for longer than the server keeps an idle connection.
+        const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Connection:"close",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
         const value = await response.json();
         if (response.status !== 200) throw Object.assign(new Error(action + ": " + JSON.stringify(value)),{code:value.code,details:value.details});
         return value;

@@ -379,6 +379,7 @@ cp.spawnSync = (command, argv, options) => {
   const prefix = ['--config','/fixture/config','--host','unix:///fixture/engine.sock','--tls=false','--tlscacert=','--tlscert=','--tlskey='];
   assert.deepEqual(argv.slice(0,prefix.length), prefix);
   const args = argv.slice(prefix.length);
+  if (args[0] === 'diff') return {status:0,stdout:''}; // No work of a session.
   assert.ok(args[0] === 'stop' || args[0] === 'rm');
   assert.deepEqual(args, [args[0],id]);
   assert.equal(options.shell,false); assert.equal(options.stdio,'inherit');
