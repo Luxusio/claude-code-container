@@ -3,6 +3,7 @@ import { dirname, join, relative } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import { kindOf } from "../failure/domain/index.js";
+import { panels } from "../../web/app/panels.js";
 
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
@@ -135,4 +136,8 @@ it("notices imports that go up and circles", () => {
     expect(upwards(files)).toEqual(["ui/atoms/a.ts -> ui/molecules/m.ts","ui/molecules/m.ts -> git/parts/g.ts","git/parts/g.ts -> git/panel.ts",
         "inbox/parts/i.ts makes a request"]);
     expect(circles(files)).toEqual(["git","inbox"]);
+});
+
+it("names the pages as the user knows them", () => {
+    expect(panels.filter(p => p.entry === "page").map(p => p.title).sort()).toEqual(["대시보드","세션 관계","알림","자동화"]);
 });
