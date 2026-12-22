@@ -254,7 +254,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog button[type=submit]").click();
     await l("dialog").waitFor({state:"detached"});
     assert.deepEqual([requests.length,new Set(requests).size,(await sessions("two")).length],[2,1,before + 1]);
-    // Cancelled while the answer was on its way.
+    // The dialog cannot be closed while the answer is on its way, so no session starts behind the user's back.
     let release;
     const held = new Promise(done => { release = done; });
     answers.sessionStart = async route => { const response = await route.fetch(); await held; await route.fulfill({response}); };
@@ -263,9 +263,11 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog select[name=environment]").selectOption("local");
     await l("dialog button[type=submit]").click();
     await t.until(async () => (await sessions("two")).length === before + 2,"the start arrived");
-    await l("dialog").getByRole("button",{name:"취소"}).click();
+    assert.equal(await l("dialog").getByRole("button",{name:"취소"}).getAttribute("aria-disabled"),"true");
+    await page.keyboard.press("Escape");
+    assert(await l("dialog").isVisible());
     release();
-    await l("#alert").getByText(/취소하기 전에 Shell \d+ 세션이 시작되었습니다/).waitFor();
+    await l("dialog").waitFor({state:"detached"});
     // Messages that wait for an agent mark its session in the tree, and the mark goes when they are delivered.
     let queued = 2;
     answers.sessionList = async route => {
