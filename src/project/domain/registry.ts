@@ -8,7 +8,7 @@ export type CheckoutState = "ready" | "missing" | "replaced";
 export type Observe = (path: string) => FolderIdentity | undefined;
 
 export type ProjectErrorCode = "unknown-project" | "unknown-checkout" | "folder-missing" | "folder-replaced" | "folder-outside"
-    | "folder-taken" | "folder-invalid" | "archived" | "in-use" | "state-newer" | "state-unreadable";
+    | "folder-taken" | "folder-invalid" | "folder-unreadable" | "archived" | "in-use" | "state-newer" | "state-unreadable";
 export class ProjectError extends Error {
     constructor(readonly code: ProjectErrorCode, message: string) {
         super(message);

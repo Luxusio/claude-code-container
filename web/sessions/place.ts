@@ -34,9 +34,10 @@ export function containerOf({ready,reason = "",code = ""}: Ready): Container {
     return unusable(text,instead);
 }
 
-/** The main button of a new session. */
-export function startButton(environment: string, container: Container, folder: boolean): Main {
+/** The main button of a new session. `missing`: the name of the chosen tool, if this computer does not have it. */
+export function startButton(environment: string, container: Container, folder: boolean, missing = ""): Main {
     if (!folder) return {action:"시작",blocked:"사용할 수 있는 폴더가 없습니다."};
+    if (missing) return {action:"시작",blocked:missing + "가 이 컴퓨터에 설치되어 있지 않습니다."};
     if (environment !== "docker" || container.state === "ready") return {action:"시작"};
     if (container.state === "checking") return {action:"시작",blocked:"컨테이너 확인 중"};
     if (container.state === "blocked") return {action:"시작",blocked:"Docker 컨테이너를 사용할 수 없습니다."};

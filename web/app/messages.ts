@@ -7,6 +7,7 @@ const known: Record<string,string> = {
     "folder-outside":"프로젝트 안의 폴더를 선택하세요.",
     "folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다.",
     "folder-invalid":"폴더의 전체 경로를 입력하세요.",
+    "folder-unreadable":"이 폴더를 읽을 수 없습니다. 시스템 설정에서 접근 권한을 확인하세요.",
     archived:"보관한 프로젝트입니다. 먼저 복원하세요.",
     "in-use":"이 폴더에서 실행 중인 세션을 먼저 종료하세요. 마지막 폴더는 연결을 해제할 수 없습니다.",
     "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",

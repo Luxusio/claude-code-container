@@ -3,10 +3,19 @@ import { runtimes, sessionState } from "./labels";
 import { search } from "./search";
 import type { Store } from "./store";
 
-export interface Command { label: string; hint: string; /** A drawing, or the sign of a tool that sessions run. */ icon?: string; logo?: string; run(): void }
+export interface Command {
+    label: string;
+    hint: string;
+    /** A drawing, or the sign of a tool that sessions run. */
+    icon?: string;
+    logo?: string;
+    /** `back`: what had the focus before. A dialog that the command opens returns it. */
+    run(back?: Element | null): void;
+}
 
 /** Sessions first, because going to one is the most frequent use. The current project comes before the others. */
-export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" | "show">, newSession: (project: string) => void): Command[] {
+export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" | "show">,
+    newSession: (project: string, back?: Element | null) => void): Command[] {
     const view = store.view(), here = "project" in view ? view.project : undefined;
     const projects = store.projects().filter(p => !p.archived).sort((a,b) => Number(b.id === here) - Number(a.id === here));
     const sessions = projects.flatMap(p => store.rows(p.id).active.flatMap(({session:s}) => {
@@ -16,7 +25,7 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
         const logo = Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension";
         return [{label:name,hint:p.name + (tone === "running" ? "" : " · " + label),logo,run:() => store.show({project:p.id,session:s.id})}];
     }));
-    return [...sessions,...projects.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:() => newSession(p.id)})),
+    return [...sessions,...projects.map(p => ({label:"새 세션",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
         ...projects.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
 }
 
@@ -44,7 +53,7 @@ export function openCommands(all: Command[], back: Element | null) {
     function run(command: Command | undefined) {
         if (!command) return;
         dialog.close("run");
-        command.run();
+        command.run(back);
     }
     function draw() {
         list.replaceChildren(...found.map((command,i) => h("li",{id:"command-" + i,role:"option",ariaSelected:String(i === at),onclick:() => run(command)},

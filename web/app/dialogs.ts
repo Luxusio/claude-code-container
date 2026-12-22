@@ -12,6 +12,8 @@ interface FormOptions {
     /** For a main button that depends on what is chosen. Asked again whenever `opened` got its `update` called. */
     main?(): Main;
     opened?(update: () => void): void;
+    /** What gets the focus at the end. Default: what has it now. */
+    back?: Element | null;
 }
 
 /** A modal dialog with one form. `submit` keeps it open by throwing; the message is shown inside, unless it is empty. */
@@ -29,7 +31,7 @@ export function form(options: FormOptions) {
             if (reason.textContent !== blocked) reason.textContent = blocked;
             accept.disabled = busy || !!blocked;
         }
-        const back = document.activeElement;
+        const back = options.back ?? document.activeElement;
         const content = h("form",{method:"dialog",onsubmit:async (event: SubmitEvent) => {
             event.preventDefault();
             if (accept.disabled) return;
@@ -60,7 +62,7 @@ export function form(options: FormOptions) {
         options.opened?.(update);
         update();
         dialog.showModal();
-        (content.querySelector<HTMLElement>("input,select") ?? accept).focus();
+        (content.querySelector<HTMLElement>("input,select,[autofocus]") ?? accept).focus();
     });
 }
 export const confirm: App["confirm"] = ({title,text,action,danger}) => form({title,action,danger,body:[h("p",{},text)]});

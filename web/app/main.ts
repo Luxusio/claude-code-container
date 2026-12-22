@@ -12,7 +12,7 @@ import { load, setPage } from "./page";
 import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
-import { createStore } from "./store";
+import { createStore, type Session } from "./store";
 import { createToolbar } from "./toolbar";
 import { createUsage } from "./usage";
 import { workspacePanels } from "./workspace";
@@ -61,10 +61,18 @@ const app: App = {
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
 const failed = (error: unknown) => app.say(error instanceof Error ? error.message : "화면을 불러오지 못했습니다.","error");
-const newSession = (project: string, like?: Parameters<Awaited<ReturnType<typeof creating>>["createSession"]>[2]) => void creating().then(m => m.createSession(app,project,like)).catch(failed);
+let making = false;
+/** One dialog at a time. It may still be on its way when the user asks again. */
+function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<void>) {
+    if (making) return;
+    making = true;
+    void creating().then(run).catch(failed).finally(() => { making = false; });
+}
+const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
+const newSession = (project: string, like?: Session, back?: Element | null) => create(m => m.createSession(app,project,like,back));
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
 
-const sidebar = createSidebar(store,{newProject:() => void creating().then(m => m.createProject(app)).catch(failed),newSession});
+const sidebar = createSidebar(store,{newProject,newSession});
 const usage = createUsage(app);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
@@ -220,29 +228,29 @@ function commands(): Command[] {
     const go = (id: string) => () => store.show({page:id});
     const usable = !toolbar.root.hidden;
     const tool = (icon: string) => (t: PanelEntry) => ({label:t.title,hint:"도구",icon,run:() => openTool(t.id)});
-    return [...(usable ? [...tools.flatMap(t => tool(t.id)(t)),...external.map(tool("extension"))] : []),
+    return [...(usable ? [...tools.filter(t => toolbar.offers(t.id)).map(t => tool(t.id)(t)),...external.map(tool("extension"))] : []),
         ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
-        {label:"프로젝트 추가",hint:"폴더 연결",icon:"plus",run:() => void creating().then(m => m.createProject(app)).catch(failed)},
+        {label:"프로젝트 추가",hint:"폴더 연결",icon:"plus",run:newProject},
         {label:"기본 설정",hint:"설정",icon:"account",run:go("settings")},
         ...panels.filter(p => p.entry === "settings").map(p => ({label:p.title,hint:"설정",icon:"account",run:go(p.id)}))];
 }
 /** With a Korean layout some systems name the letter on the key instead of K. */
-const isK = (event: KeyboardEvent) => event.key.toLowerCase() === "k" || event.key.charCodeAt(0) > 127 && event.code === "KeyK";
+const isK = (event: KeyboardEvent) => event.key.toLowerCase() === "k" || event.code === "KeyK" && (event.key.charCodeAt(0) > 127 || event.key === "Process");
 document.addEventListener("keydown",event => {
-    if (event.isComposing || document.querySelector("dialog[open]")) return;
+    if (document.querySelector("dialog[open]")) return;
     const typing = (event.target as Element).closest?.(".term-screen,.cm-editor");
     // Shells and editors use Ctrl+K themselves. The command key is free there too.
     if ((event.metaKey || event.ctrlKey && !typing) && !event.altKey && !event.shiftKey && isK(event)) {
         event.preventDefault();
         event.stopPropagation();
         const back = document.activeElement;
-        // What is typed before the list is there must not reach a terminal.
+        // What is typed before the list is there must not reach a terminal. This also completes an open syllable, which stays there.
         if (back instanceof HTMLElement) back.blur();
-        const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,newSession),...commands()],back);
+        const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),...commands()],back);
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }
-    if (event.key === "Escape" && !typing) document.body.classList.remove("menu");
+    if (event.key === "Escape" && !typing && !event.isComposing) document.body.classList.remove("menu");
 },true);
 document.querySelector(".content")!.addEventListener("pointerdown",() => document.body.classList.remove("menu"));
 window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });

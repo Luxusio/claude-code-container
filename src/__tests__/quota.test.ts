@@ -94,3 +94,14 @@ it("previews settings without writing and rejects stale or untrusted changes", a
     expect(read()).toEqual({...original,defaultTool:"codex",inbox:current.inbox,usage:current.usage});
     expect(await call("pageOptions",{})).toMatchObject({defaultTool:"codex",profiles:[{id:"default",name:"default"}]});
 });
+
+it.skipIf(process.platform === "win32")("names the agents that a start on this computer would not find", async () => {
+    const {call} = page(async () => []);
+    vi.stubEnv("PATH",join(home,"bin"));
+    expect((await call("pageOptions",{})).missing).toEqual(["claude","codex","antigravity"]);
+    mkdirSync(join(home,"bin"));
+    for (const name of ["codex","agy"]) writeFileSync(join(home,"bin",name),"",{mode:0o755});
+    // Not a program that could be started.
+    writeFileSync(join(home,"bin/claude"),"",{mode:0o644});
+    expect((await call("pageOptions",{})).missing).toEqual(["claude"]);
+});

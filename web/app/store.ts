@@ -22,7 +22,7 @@ export interface Session {
     agent?: {phase: string; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};
-export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; refreshSeconds: number }
+export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number }
 
 /** A damaged link opens the Inbox. */
 export function parse(hash: string): View {
@@ -41,7 +41,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     /** What the last attempt to read the sessions of a project, or under "" the projects, came to. */
     const reads = new Map<string,"read" | "failed">();
     let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0;
-    let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",refreshSeconds:10};
+    let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",missing:[],refreshSeconds:10};
 
     function changed() {
         const now = JSON.stringify([projects,[...sessions],[...reads],view,loaded,visits]);

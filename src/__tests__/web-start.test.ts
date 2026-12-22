@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { changeSetting } from "../../web/app/setting.js";
+import { typedFolder } from "../../web/app/folders.js";
+import { watchChanges } from "../../web/git/count.js";
 import { firstPlace, remember, remembered } from "../../web/app/last.js";
 import { containerOf, startButton, unusable } from "../../web/sessions/place.js";
 
@@ -34,6 +36,7 @@ describe("the container of a new session", () => {
         for (const reason of ["unavailable","unverified","profile-missing","something-new"]) expect(button({ready:false,reason}).blocked).toBeTruthy();
         expect(startButton("local",unusable("x"),true)).toEqual({action:"시작"});
         expect(startButton("local",unusable("x"),false).blocked).toBeTruthy();
+        expect(startButton("local",unusable("x"),true,"Codex").blocked).toBe("Codex가 이 컴퓨터에 설치되어 있지 않습니다.");
     });
     it("names the reason for choosing this computer", () => {
         expect(containerOf({ready:false,reason:"unavailable",code:"engine-missing"}).instead).toBe("Docker가 설치되어 있지 않아");
@@ -66,5 +69,59 @@ describe("a changed setting", () => {
         expect(busy).toHaveBeenCalledTimes(6);
         await expect(changeSetting({request:refused} as never,"seconds",30)).rejects.toMatchObject({code:"invalid"});
         expect(refused).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("a typed folder", () => {
+    it("may start with ~, and says why it names nothing", () => {
+        expect(typedFolder(" /a/b ")).toEqual({path:"/a/b"});
+        expect(typedFolder("~/work/shop-api","/Users/kim")).toEqual({path:"/Users/kim/work/shop-api"});
+        expect(typedFolder("~","/Users/kim")).toEqual({path:"/Users/kim"});
+        expect(typedFolder("~/","/Users/kim")).toEqual({path:"/Users/kim"});
+        expect(typedFolder("~\\work","C:\\Users\\kim")).toEqual({path:"C:\\Users\\kim\\work"});
+        for (const text of ["","work/shop-api","./x","~other/x"]) expect(typedFolder(text,"/Users/kim"),text).toHaveProperty("blocked");
+        expect(typedFolder("~/work")).toHaveProperty("blocked");
+    });
+});
+
+describe("the number of changed files", () => {
+    const failure = (code: string) => Object.assign(new Error(code),{code});
+    function watch() {
+        vi.useFakeTimers();
+        vi.stubGlobal("window",globalThis);
+        const request = vi.fn(async (): Promise<unknown> => ({stamp:"1",changes:[{path:"a"}],truncated:false}));
+        const shown: unknown[] = [];
+        const look = watchChanges({request,onEvents:() => () => undefined} as never,count => { shown.push(count); });
+        look({project:"p",checkout:"c"},true);
+        return {request,shown,pass:(ms: number) => vi.advanceTimersByTimeAsync(ms)};
+    }
+    afterEach(() => { vi.useRealTimers(); });
+    it("stays through one failure, tells of a lasting one, and comes back soon", async () => {
+        const {request,shown,pass} = watch();
+        await pass(0);
+        expect(shown).toEqual([undefined,1]);
+        request.mockRejectedValueOnce(failure("git-slow"));
+        await pass(10000);
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(shown).toEqual([undefined,1]);
+        await pass(3000);
+        expect(request).toHaveBeenCalledTimes(3);
+        for (let i = 0; i < 2; i++) request.mockRejectedValueOnce(failure("git-slow"));
+        await pass(13000);
+        expect(shown.at(-1)).toBe("failed");
+        await pass(6000);
+        expect(shown.at(-1)).toBe(1);
+    });
+    it("asks a folder without a repository rarely, and does not call that a failure", async () => {
+        const {request,shown,pass} = watch();
+        await pass(0);
+        request.mockRejectedValue(failure("not-a-repository"));
+        await pass(10000);
+        expect(shown.at(-1)).toBeUndefined();
+        await pass(59000);
+        expect(request).toHaveBeenCalledTimes(2);
+        await pass(1000);
+        expect(request).toHaveBeenCalledTimes(3);
+        expect(shown).not.toContain("failed");
     });
 });

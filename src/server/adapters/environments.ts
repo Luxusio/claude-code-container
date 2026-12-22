@@ -1,5 +1,8 @@
 import { accessSync, constants, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, posix, relative, sep } from "node:path";
+import { nativeArguments } from "../../agent/adapters/native.js";
+import type { Provider } from "../../agent/domain/session.js";
 import { getRuntimeInvocation } from "../../container-runtime.js";
 import { getContainerName, getManagedProjectContainerIdentity } from "../../docker.js";
 import { dockerProblem, engineProblem } from "../../environment/adapters/container.js";
@@ -10,6 +13,7 @@ import { locksDir } from "../../home-layout.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { withContainerLifecycleLockAsync } from "../../session.js";
 import { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } from "../../session/domain/session-claims.js";
+import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { getProjectId } from "../../utils.js";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { ServerError } from "./errors.js";
@@ -66,4 +70,13 @@ export function executable(name: string, env: Record<string,string>) {
         } catch { /* next */ }
     }
     throw new ServerError("runtime-missing",name + " is not installed on this computer.");
+}
+const agents: Provider[] = ["claude","codex","antigravity"];
+/** Agents whose program a start on this computer would not find now. */
+export function missingAgents() {
+    const env = terminalEnvironment(homedir());
+    return agents.filter(provider => {
+        const [program] = nativeArguments(provider,"");
+        try { executable(program,env); return false; } catch { return true; }
+    });
 }

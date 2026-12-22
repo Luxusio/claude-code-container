@@ -1,0 +1,9 @@
+/* The start screen and the choice of a folder. Loaded with them, because most pages open without. */
+.start{max-width:620px;margin:0 auto;padding:clamp(20px,9vh,90px) 18px 24px}
+.start h1{font-size:var(--size-head);margin-bottom:6px}.start>p{color:var(--muted);margin-bottom:18px}
+.start .actions{display:flex;align-items:center;gap:10px;margin-top:14px}.start .problem{margin-top:10px}
+.folders{display:grid;gap:8px;margin:10px 0}.folders .where{display:flex;gap:6px}.folders .where input{flex:1}
+.folders ul{list-style:none;margin:0;padding:4px;height:min(300px,38vh);overflow:auto;border:1px solid var(--border-field);border-radius:var(--radius-card)}
+.folders li button{width:100%;min-height:32px}.folders li svg{color:var(--folder)}.folders li small{margin-left:auto;white-space:nowrap}
+.folders li [aria-busy=true]{background:var(--active)}.folders li [aria-busy=true]::after{content:"여는 중…";margin-left:auto;font-size:var(--size-small);color:var(--muted)}.folders li [aria-busy=true] small{display:none}
+.folders li p{padding:8px;color:var(--muted)}
