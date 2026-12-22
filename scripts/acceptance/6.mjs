@@ -17,7 +17,7 @@ import { gitlab, jira } from "../real-tests/integration-standins.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)),"../..");
 process.env.PW ??= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
 process.env.BIN ??= join(homedir(),"Library/Caches/ms-playwright/chromium-1247/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
-const {sandbox,center,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
+const {sandbox,accept,center,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
 const began = Date.now(), token = "test-" + randomUUID();
 
 // Clauses ----------------------------------------------------------------------------------------------------------
@@ -93,7 +93,7 @@ await sandbox(async t => {
             return Object.fromEntries(all.map(r => [r.event.data.issue.key,r]).sort(([a],[b]) => a < b ? -1 : 1));
         }
         const brief = async () => Object.fromEntries(Object.entries(await state()).map(([key,r]) => [key,r.status + (r.wait?.cause ? "/" + r.wait.cause : "")]));
-        const settled = async (wanted, what) => { let now; await until(async () => { now = await brief(); return Object.entries(wanted).every(([k,v]) => now[k] === v); },what,15000).catch(() => { throw new Error(what + ": wanted " + JSON.stringify(wanted) + ", got " + JSON.stringify(now)); }); return now; };
+        const settled = async (wanted, what) => { let now; await until(async () => { now = await brief(); return Object.entries(wanted).every(([k,v]) => now[k] === v); },what).catch(() => { throw new Error(what + ": wanted " + JSON.stringify(wanted) + ", got " + JSON.stringify(now)); }); return now; };
         const records = async () => Object.fromEntries((await api("integrationState")).records.map(r => [r.key,r]));
         const starts = () => existsSync(join(home,"argv")) ? readFileSync(join(home,"argv"),"utf8").trim().split("\n").map(l => l.split("|")) : [];
         const startsOf = key => starts().filter(([,prompt]) => prompt === "/talos:develop " + key).length;
@@ -117,15 +117,15 @@ await sandbox(async t => {
         const show = id => l(`aside [data-key="v:${id}"]`).click();
         const settings = async (section, tab) => { await l("#settings").click(); await l(`[data-section="${section}"]`).click(); if (tab) await page.getByRole("tab",{name:tab,exact:true}).click(); };
         const issues = l(".ccc-integrations section:not([hidden])"), item = text => issues.locator(".ig-item").filter({hasText:text}).first();
-        const notice = text => l("article.dash-card").filter({hasText:text}).first();
-        const accept = async () => { await l("dialog button[type=submit]").click(); await l("dialog").waitFor({state:"detached"}); };
+        const notice = text => l("article.inbox-card").filter({hasText:text}).first();
+        const agree = async () => { await l(accept).click(); await l("dialog").waitFor({state:"detached"}); };
         /** Opens one run of the main rule in the page. */
         async function openRun(key) {
             await show("automation");
             await l(".auto-rule").filter({hasText:"이슈 개발"}).click();
             await auto.getByRole("tab",{name:"실행 기록",exact:true}).click();
             await l(".auto-runs button").filter({hasText:key + " 이슈"}).click();
-            await l(".auto-main").getByText("이벤트 내용").waitFor();
+            await l(".auto-main").getByText("이벤트 내용과 ID").waitFor();
         }
         async function answer(key, text) {
             await show("inbox");
@@ -180,7 +180,8 @@ await sandbox(async t => {
         let before;
         await clause("preview","previews of mapping and rule start nothing (sessions, programs, copies, runs, outside writes)",["setup"],async () => {
             await until(async () => (await records())["AB-1"] === undefined,"nothing started yet");
-            before = await world();
+            // No session yet, so a program below the server is one of its short looks at folders and tools, and it ends.
+            before = await until(async () => { const now = await world(); return !now.below && now; },"a server at rest");
             await page.getByRole("tab",{name:"솔루션 매핑"}).click();
             await issues.getByLabel("솔루션 필드 값").fill("TMF 5.1");
             await issues.getByRole("button",{name:"미리보기",exact:true}).click();
@@ -218,7 +219,7 @@ await sandbox(async t => {
             await l(".auto-main .auto-card").filter({hasText:"issue-start"}).getByText("실행 예정").waitFor();
             await shot("4-rule-preview");
             await t.delay(700);
-            await until(async () => JSON.stringify(await world()) === JSON.stringify(before),"unchanged world",3000).catch(async () => assert.deepEqual(await world(),before));
+            await until(async () => JSON.stringify(await world()) === JSON.stringify(before),"unchanged world").catch(async () => assert.deepEqual(await world(),before));
             return JSON.stringify(before) + ", Jira was only read (" + (tracker.requests.length - read) + " requests)";
         });
 
@@ -255,7 +256,7 @@ await sandbox(async t => {
             deliver = async id => { const r = await fetch(server.origin + "/hooks/automation/" + rule,{method:"POST",headers:{"X-CCC-Delivery":id,Authorization:"Bearer " + secret},body:JSON.stringify({issue:{key:"AB-9"}})}); assert.equal(r.status,202); return (await r.json()).runs; };
             const [a,b] = await Promise.all([deliver("event-1"),deliver("event-1")]);
             assert.deepEqual(a,b); [webhookRun] = a;
-            await until(async () => (await detail(webhookRun)).status === "time","started issue",15000);
+            await until(async () => (await detail(webhookRun)).status === "time","started issue");
             await until(() => startsOf("AB-9"),"CLI");
             assert.deepEqual([(await runs("이슈 알림")).length,(await sessions()).length,startsOf("AB-9"),copies()],[1,1,1,2]);
         });
@@ -270,7 +271,7 @@ await sandbox(async t => {
         await clause("restart-answer","server killed while runs wait for an answer, a place or a time: same runs, same questions, the repeated events add nothing",["limit-runs","twice"],async () => {
             const was = await state(), session = (await sessions())[0], polls = tracker.requests.filter(r => r.path.endsWith("/search")).length;
             await replace(day);
-            await until(() => tracker.requests.filter(r => r.path.endsWith("/search")).length > polls,"Jira reports the same assignments again",15000);
+            await until(() => tracker.requests.filter(r => r.path.endsWith("/search")).length > polls,"Jira reports the same assignments again");
             assert.deepEqual(await deliver("event-1"),[webhookRun]);
             await t.delay(1000);
             const now = await state();
@@ -285,7 +286,7 @@ await sandbox(async t => {
             await notice("AB-1 개발을 시작할까요?").waitFor();
             await shot("6-inbox-next-day");
             await answer("AB-1","네");
-            await until(async () => (await records())["AB-1"]?.state === "started","session of AB-1",15000);
+            await until(async () => (await records())["AB-1"]?.state === "started","session of AB-1");
             const run = (await state())["AB-1"], asked = run.createdAt, replied = run.steps[0].activity.attempts.at(-1).endedAt;
             assert(replied - asked > 24 * 3600000,"answered " + (replied - asked) / 3600000 + " h later");
             await until(() => startsOf("AB-1"),"CLI");
@@ -421,10 +422,10 @@ await sandbox(async t => {
         // 8. The work ends, the next issue takes the place ------------------------------------------------------------
         await clause("place-free","the session of AB-1 ends: its run asks for approval and AB-2 starts once",["restart-waits","commit-killed"],async () => {
             if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
-            await l(center + " .xterm").click();
+            await l(center + " .xterm:visible").click();
             await page.keyboard.press("Control+d");
             await settled({"AB-1":"approval"},"approval");
-            await until(() => startsOf("AB-2"),"CLI of AB-2",15000);
+            await until(() => startsOf("AB-2"),"CLI of AB-2");
             assert.deepEqual([startsOf("AB-1"),startsOf("AB-2"),(await records())["AB-2"].main],[1,1,"running"]);
             await t.delay(1500);
             return "1.5 s later the run of AB-2 says " + (await brief())["AB-2"];
@@ -433,7 +434,7 @@ await sandbox(async t => {
             await show("inbox");
             await notice("AB-1 병합 요청을 만들까요?").waitFor();
             await shot("13a-inbox-after-git");
-            const places = await l("article.dash-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
+            const places = await l("article.inbox-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
             assert(places.every(([x],i) => x === places[0][0] && (!i || places[i][1] > places[i - 1][1])),"cards at [x, y, width]: " + JSON.stringify(places));
         });
         await clause("restart-approval","server killed while the approval is open, second night: the same approval, no merge request yet",["place-free"],async () => {
@@ -450,7 +451,7 @@ await sandbox(async t => {
             await show("inbox");
             const card = notice("AB-1 병합 요청을 만들까요?");
             await shot("13-approval");
-            await card.locator(".dash-actions button.main").first().click();
+            await card.getByRole("button",{name:"승인",exact:true}).click();
             await until(() => posts() === 1,"creation");
             await settled({"AB-1":"unconfirmed"},"unclear merge request");
             assert.deepEqual([lab.merges.length,posts()],[1,1]);
@@ -464,7 +465,7 @@ await sandbox(async t => {
             assert.equal(posts(),1);
             lab.faults.length = 0;
             await show("inbox");
-            await l("article.dash-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
+            await l("article.inbox-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
             await settled({"AB-1":"done"},"finished run");
             const step = (await state())["AB-1"].steps.at(-1).activity;
             assert.deepEqual([lab.merges.length,posts(),lab.merges[0].source,lab.merges[0].target,step.how,step.output.requests[0].id],[1,1,"feature/AB-1","develop","reconciled","1"]);
@@ -483,11 +484,11 @@ await sandbox(async t => {
             await l(`.tree [data-key="s:${(await records())["AB-2"].session}"]`).click();
             await l(center + " .stage").waitFor();
             if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
-            await l(center + " .xterm").click();
+            await l(center + " .xterm:visible").click();
             await page.keyboard.press("Control+d");
             await settled({"AB-2":"approval"},"approval of AB-2");
             await show("inbox");
-            await notice("AB-2 병합 요청을 만들까요?").locator(".dash-actions button.main").first().click();
+            await notice("AB-2 병합 요청을 만들까요?").getByRole("button",{name:"승인",exact:true}).click();
             await settled({"AB-2":"done"},"finished AB-2");
             assert.deepEqual([lab.merges.length,posts()],[2,2]);
         });
@@ -499,7 +500,7 @@ await sandbox(async t => {
             assert.equal(await issues.getByLabel("솔루션 필드 값").inputValue(),"QMS 2");
             await addSolution("QMS","QMS *");
             await issues.getByRole("button",{name:"매핑 저장"}).click();
-            await until(() => startsOf("AB-3"),"CLI of AB-3",15000);
+            await until(() => startsOf("AB-3"),"CLI of AB-3");
             assert.equal((await records())["AB-3"].main,"running");
             await t.delay(1500);
             await openRun("AB-3"); await shot("16b-run-after-mapping");

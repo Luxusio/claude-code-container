@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { terminalSessions } from "../terminal/application/sessions.js";
 import type { TerminalHost } from "../terminal/ports/host.js";
-import { createInput } from "../../web/terminal/input.js";
+import { createInput, type Input } from "../../web/terminal/input.js";
 import { explore, type Bounds, type Rules } from "./models/terminal-input.js";
 
 const twoTabs: Bounds = {tabs:2,texts:1,faults:1,claims:1}, twoFaults: Bounds = {tabs:1,texts:3,faults:2,claims:0};
@@ -15,16 +15,16 @@ describe("every order of typed input, lost answers, replaced servers and claims"
     it("keeps every promise if a tab types before its claim was answered", () => {
         expect(rulesOf({late:false},claiming)).toEqual([]);
     });
-    // Not kept yet. Remove `.fails` together with the change.
-    it.fails("keeps every promise if a request of an ended server arrives late", () => {
-        expect(rulesOf({late:true},twoTabs,twoFaults)).toEqual([]);
+    it("keeps every promise if a request of an ended server arrives late", () => {
+        expect(rulesOf({late:true},twoTabs,twoFaults,claiming)).toEqual([]);
     });
-    it("would keep all of them if the page claimed again after a lost answer", () => {
-        expect(rulesOf({late:true,fence:true},twoTabs,twoFaults,claiming)).toEqual([]);
+    it("keeps every promise with a terminal owner of an earlier version, which cannot tell what arrived", () => {
+        expect(rulesOf({late:true,older:true},twoTabs,twoFaults,claiming)).toEqual([]);
     });
     it.each([
-        ["reads-from-before",{late:false},twoFaults,"A text that was called undelivered is not written."],
-        ["no-sequence",{late:true},twoFaults,"The texts of a tab are written in the order in which they were typed."],
+        // Behind a fence the claim alone keeps the order. An owner without one still needs the count.
+        ["no-sequence",{late:true,older:true},twoFaults,"The texts of a tab are written in the order in which they were typed."],
+        ["no-fence",{late:true},twoFaults,"A text that was called undelivered is not written."],
         ["no-lease",{late:false},twoTabs,"Only the tab with the current claim writes."],
         ["sent-again",{late:false},twoFaults,"A text is written at most once."],
         ["lost-is-undelivered",{late:false},twoFaults,"A text that was called undelivered is not written."],
@@ -66,8 +66,77 @@ it("tells that a text was not written, also after a claim that a read reported f
     release();
     await settled();
     expect(problem.mock.calls.map(([kind]) => kind)).toEqual(["unknown"]);
-    (await read())();
-    expect(input.lease()).toBe(lease);
-    expect(written).toEqual(["one"]);
+    (await read())(); // says nothing about the doubt: the request may still be on its way
+    expect(input.lease()).toBeUndefined();
+    const doubt = input.doubt()!;
+    input.settle(doubt,sessions.fence("p",id,"tab",doubt.lease,doubt.sequence));
     expect(problem.mock.calls.map(([kind]) => kind)).toEqual(["unknown","undelivered"]);
+    // Now it arrives after all.
+    expect(() => sessions.input("p",id,"tab","two",doubt.lease,doubt.sequence)).toThrow(expect.objectContaining({code:"stale-lease"}));
+    lose = false;
+    input.push("three");
+    await settled();
+    expect(written).toEqual(["one","three"]);
+});
+
+/** An input whose last request has no answer. */
+async function doubted() {
+    const problem = vi.fn(), ask = vi.fn();
+    const send = async () => { throw Object.assign(new Error(),{code:"unconfirmed"}); };
+    const input = createInput({problem,ask,send,settle:async () => {},image:async () => ""});
+    input.claimed(1);
+    input.push("a");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+    return {input,doubt:input.doubt()!,problems:() => problem.mock.calls.map(([kind]) => kind)};
+}
+it("does not call everything arrived if a text was dropped while the last one was checked", async () => {
+    const {input,doubt,problems} = await doubted();
+    input.push("b");
+    expect(input.settle(doubt,{lease:2,arrived:true})).toBe(false);
+    expect(problems()).toEqual(["unknown","offline","undelivered"]);
+    const quiet = await doubted();
+    expect(quiet.input.settle(quiet.doubt,{lease:2,arrived:true})).toBe(true);
+    expect(quiet.problems()).toEqual(["unknown"]);
+});
+it("says that nobody can tell what became of the last text if the terminal ends before it answered", async () => {
+    const {input,problems} = await doubted();
+    input.revoke(input.mark());
+    expect(input.doubt()).toBeUndefined();
+    expect(problems()).toEqual(["unknown","undecided"]);
+});
+it("does not take what the terminal sends by itself for a dropped text of the user", async () => {
+    const {input,doubt,problems} = await doubted();
+    input.report("\x1b[O");
+    expect(input.settle(doubt,{lease:2,arrived:true})).toBe(true);
+    expect(problems()).toEqual(["unknown"]);
+});
+it("reports a failed request only for text of the user, also for text that waited behind it", async () => {
+    const run = async (waiting: (input: Input) => void) => {
+        const problem = vi.fn(), ask = vi.fn();
+        let fail: (error: Error) => void = () => {};
+        const input = createInput({problem,ask,send:() => new Promise((_,reject) => { fail = reject; }),settle:async () => {},image:async () => ""});
+        input.claimed(1);
+        waiting(input);
+        fail(Object.assign(new Error(),{code:"unconfirmed"}));
+        await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+        const revoked = input.doubt()!;
+        const result = input.settle(revoked,{lease:2,arrived:revoked.typed});
+        return [result,problem.mock.calls.map(([kind]) => kind)];
+    };
+    // A report waits behind a key that arrived.
+    expect(await run(input => { input.push("a"); input.report("\x1b[O"); })).toEqual([true,["unknown"]]);
+    // Only a report is lost.
+    expect(await run(input => input.report("\x1b[O"))).toEqual([true,[]]);
+    // A key waits behind a lost report.
+    expect(await run(input => { input.report("\x1b[O"); input.push("a"); })).toEqual([false,["unknown","undelivered"]]);
+});
+it("names what is known about each text if the terminal ends during the check", async () => {
+    const {input,problems} = await doubted();
+    input.report("\x1b[O");
+    input.revoke(input.mark());
+    expect(problems()).toEqual(["unknown","undecided"]);
+    const waiting = createInput({problem:() => { throw new Error("nothing of the user is lost"); },ask() {},send:async () => ({}),
+        settle:async () => {},image:async () => ""});
+    waiting.report("\x1b[I"); // the input right is not known yet
+    waiting.revoke(waiting.mark());
 });

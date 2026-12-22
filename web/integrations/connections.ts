@@ -29,11 +29,12 @@ export function connectionsView(host: Host): View {
     let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [];
     /** By the names that the server uses for what it refuses. */
     const fields = new Map<string,Field>();
-    function named(name: string, made: Field) {
+    function known(name: string, made: Field) {
         fields.set(name,made);
         made.root.addEventListener("input",() => made.error());
         return made.root;
     }
+    const named = ({name}: {name: string}) => "‘" + name + "’ 연결";
     const suggested = (kind: Kind) => kind.startsWith("jira-") ? "Jira" : kindName(kind,kinds);
     function edit(next: Draft | undefined) {
         draft = next;
@@ -52,7 +53,7 @@ export function connectionsView(host: Host): View {
             return h("div",{class:"ui-field"},toggle(title,{checked:(value ?? initial) === true,onchange:put}),hint && h("small",{class:"ui-quiet"},hint));
         if (type === "choice") {
             const options = [{value:"",label:usual || "선택"},...choices.map(c => ({value:c,label:c}))], chosen = String(value ?? "");
-            return named("settings." + key,field(title,select(withValue(options,chosen),{value:chosen,onchange:put}),{hint}));
+            return known("settings." + key,field(title,select(withValue(options,chosen),{value:chosen,onchange:put}),{hint}));
         }
         if (type === "secret") {
             const entry = input({type:"password",value:secrets[key],max:8000,placeholder:saved.includes(key) ? change : "",oninput(entered) {
@@ -64,7 +65,7 @@ export function connectionsView(host: Host): View {
         const number = type === "number", entry = input({type:number ? "number" : "text",value:String(value ?? ""),max:8000,placeholder:usual,
             oninput:entered => put(!number ? entered : entered.trim() ? Number(entered) : undefined)});
         if (number) entry.step = "any";
-        return named("settings." + key,field(title,entry,{hint}));
+        return known("settings." + key,field(title,entry,{hint}));
     }
     /** Shows a mistake at its field. Anything else is shown below the form. */
     function refused(error: unknown) {
@@ -78,15 +79,17 @@ export function connectionsView(host: Host): View {
         const builtin = !isAdded(d.kind), {kind,name} = d;
         const place = builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings};
         for (const f of fields.values()) f.error();
-        const saved = await host.request<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place}).catch(refused);
-        if (!saved) return;
-        // Trying again changes this connection and adds no second one.
-        d.id = saved.id;
-        const {id,baseUrl,place:lead} = saved, entered = builtin ? {token:d.secret} : {secrets:d.secrets};
-        if (builtin ? d.secret : Object.keys(d.secrets).length) await host.request("integrationTokenSet",{id,baseUrl,place:lead,...entered});
-        edit(undefined);
+        const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
+        const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
+            const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
+            // Trying again changes this connection and adds no second one.
+            d.id = id;
+            if (secret) await send("integrationTokenSet",{id,baseUrl,place:lead,...entered});
+            return true;
+        }).catch(refused);
+        if (!done) return;
+        if (draft === d) edit(undefined);
         await host.reload();
-        host.say("연결을 저장했습니다.");
     }
     function builtinFields(d: Draft, kind: BuiltinKind) {
         const set = (key: "baseUrl" | "email" | "secret") => (value: string) => { d[key] = value; touched = true; };
@@ -94,7 +97,7 @@ export function connectionsView(host: Host): View {
         const email = input({value:d.email,max:200,oninput:set("email")});
         email.inputMode = "email";
         return [
-            named("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."})),
+            known("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."})),
             kind === "jira-cloud" && field("계정 이메일",email).root,
             field("토큰",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")}),
                 {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
@@ -134,13 +137,13 @@ export function connectionsView(host: Host): View {
     }
     async function removeToken(c: Connection, what: string) {
         if (!await host.confirm({title:what + " 삭제",text:c.name + "에 저장한 값을 지웁니다. 다시 입력할 때까지 이슈를 확인하지 못합니다.",action:"삭제",danger:true})) return;
-        await host.request("integrationTokenSet",{id:c.id});
+        await host.carryOut(named(c),what + "을 지웠습니다.",send => send("integrationTokenSet",{id:c.id}));
         await host.reload();
     }
     async function remove(c: Connection) {
         const text = c.name + "의 토큰, 조건, 대기 중인 이슈를 지웁니다. 실행 중인 세션은 유지합니다.";
         if (!await host.confirm({title:"연결 삭제",text,action:"삭제",danger:true})) return;
-        await host.request("integrationConnectionRemove",{id:c.id});
+        await host.carryOut(named(c),"연결을 지웠습니다.",send => send("integrationConnectionRemove",{id:c.id}));
         if (draft?.id === c.id) edit(undefined);
         await host.reload();
     }
@@ -149,10 +152,11 @@ export function connectionsView(host: Host): View {
         const [tone,text] = status(c), stored = added ? c.saved!.length > 0 : c.token;
         const check = () => host.act(() => test(c),{place,again:check});
         const {id,kind,name,baseUrl} = c;
+        const correct = () => edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []});
         return h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),badge(text,tone)),
             h("div",{class:"ui-actions"},button("연결 확인",check,{blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),
-                button("수정",() => edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []})),
+                button("수정",correct),
                 stored && button(what + " 삭제",() => host.act(() => removeToken(c,what),{place}),{kind:"quiet"}),
                 button("연결 삭제",() => host.act(() => remove(c),{place}),{kind:"quiet"})),
             place);

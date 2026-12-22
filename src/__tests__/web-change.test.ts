@@ -123,8 +123,6 @@ describe("a change that outlives its panel", () => {
 });
 
 describe("App.request", () => {
-    /** Others own these panels. Their changes still end with the panel. */
-    const waiting = ["integrations/"];
     /** Only looks for the user, but the server may change something of its own on the way: a login is renewed, a dead container is
      *  forgotten. Nobody who closed the panel waits for that. */
     const lookups = new Set(["accountUsage","environmentLeft"]);
@@ -195,8 +193,6 @@ describe("App.request", () => {
         expect(kinds.get("repositoryAdd")).toBe("action");
         expect(kinds.get("fileRead")).toBe("reading");
         for (const name of lookups) expect(kinds.get(name)).toBe("action");
-        const found = unproven(), left = (path: string) => waiting.some(w => path.startsWith(w));
-        expect(found.filter(f => !left(f))).toEqual([]);
-        for (const w of waiting) expect(found.some(f => f.startsWith(w)),w + " has nothing left to move, so take it off the list").toBe(true);
+        expect(unproven()).toEqual([]);
     },60000);
 });

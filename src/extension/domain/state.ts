@@ -14,11 +14,11 @@ export interface Version {
     ran: boolean;
     contributions: Described[];
     /** Where exactly these files came from, for example the commit. */
-    source?: Source;
+    source: Source;
     /** Private files of the source that did not get into the copy. */
-    omitted?: string[];
+    omitted: string[];
     /** Files in the copy whose names may stand for secret values. */
-    doubtful?: string[];
+    doubtful: string[];
 }
 export interface Problem { code: string; message: string; at: number; revision?: string }
 export interface Installed {

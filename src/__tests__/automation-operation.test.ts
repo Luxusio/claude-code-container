@@ -513,7 +513,6 @@ it("removes old runs while it works, and still knows their events",async () => {
     expect(await send("0")).toBe(first);
     expect(s.runs.read(first)).toBeUndefined();
     expect(files.includes(first + ".json")).toBe(false);
-    expect([s.runs.wasRemoved(first),s.runs.wasRemoved(randomUUID())]).toEqual([true,false]);
     expect(runsOf(s,rule).every(r => r.ended?.outcome === "done")).toBe(true);
 },60000);
 

@@ -50,6 +50,9 @@ const outcomes: Partial<Record<Phase,SessionWords>> = {
     cancelled:words("ended","ended","취소됨","작업이 취소되었습니다."),
 };
 const noResult = words("ended","ended","종료됨 · 결과 미확인","프로그램은 끝났지만 작업의 결과를 확인하지 못했습니다.");
+const readingResult = words("ended","ended","종료됨 · 결과 확인 중","프로그램이 끝났고 CCC가 작업의 결과를 읽고 있습니다.");
+/** Phases of a task whose result the coordinator has not told yet. It reads the result only after the end of the process. */
+const undecided: Phase[] = ["open","running","cancelling"];
 const lost = words("ended","failed","연결 유실","터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다. 자동으로 다시 시작하지 않습니다.");
 const unknown = words("unknown","unknown","상태 미확인","프로세스가 아직 실행 중일 수 있지만 화면에 다시 연결할 수 없습니다. 자동으로 다시 시작하지 않습니다.");
 const marked = words("ended","ended","완료로 표시함","사용자가 완료로 표시한 세션입니다.");
@@ -80,7 +83,8 @@ function known(facts: SessionFacts): SessionWords {
     const outcome = job && phase !== undefined && Object.hasOwn(outcomes,phase) ? outcomes[phase as Phase] : undefined;
     if (outcome) return outcome;
     if (state === "lost") return lost;
-    if (job && phase !== undefined) return noResult;
+    if (job && phase === "unknown") return noResult;
+    if (job && undecided.includes(phase as Phase)) return readingResult;
     return completed ? marked : closed(facts);
 }
 /** The words, the tone and the sentence for a session, wherever one is shown. Nothing else writes them. */

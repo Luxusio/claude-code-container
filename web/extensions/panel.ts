@@ -177,12 +177,11 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
         let content: PackageContent;
         try { content = await app.request<PackageContent>("extensionFiles",{extension:id,revision}); }
         catch (error) { return app.failed(error); }
-        const {files,omitted} = content;
+        const {files} = content;
         await form({title:name + " " + version + "을 파일로 저장",action:"이 내용으로 저장",wide:true,body:[
             h("p",{},"받는 사람은 아래 파일의 내용을 모두 볼 수 있습니다. CCC에 저장한 설정은 들어가지 않습니다."),
             doubtful(files.filter(f => f.doubtful).map(f => f.path)),
             paths(files.map(f => f.path + " · " + f.size.toLocaleString("ko-KR") + "바이트")),
-            omitted.length > 0 && h("p",{class:"ui-quiet"},"개인 파일이라 제외: " + omitted.join(", ")),
         ],submit:() => save(id,revision),failed(error) {
             const shown = explain(error);
             return shown && notice(shown);

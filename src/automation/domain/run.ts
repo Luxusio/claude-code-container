@@ -38,7 +38,7 @@ export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: st
 
 /** What is stored. The state of a run is only ever computed from this list. */
 export type Fact = {at: number} & (
-    | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]; revisions?: Record<string,string>}
+    | {type: "created"; rule: string; name: string; version: number; project?: string; event: RunEvent; definition: Definition; chain: string[]; revisions: Record<string,string>}
     | {type: "admitted"}
     /** Stored before the step does anything. */
     | {type: "started"; path: string; operation: string; operationVersion?: string; requestId: string; input: JsonObject; target?: Target}
@@ -127,7 +127,7 @@ export interface Run {
 export function fold(id: string, facts: Fact[]): Run {
     const first = facts[0];
     if (first?.type !== "created") throw new Error("Damaged run: " + id);
-    const {rule,name,version,project,event,definition,chain,revisions = {}} = first;
+    const {rule,name,version,project,event,definition,chain,revisions} = first;
     const run: Run = {id,rule,name,version,project,event,definition,chain,revisions,createdAt:first.at,admitted:false,paused:false,retried:false,activities:{}};
     for (const fact of facts.slice(1)) apply(run,fact);
     return run;

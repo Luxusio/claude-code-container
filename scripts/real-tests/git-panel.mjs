@@ -47,7 +47,8 @@ const bundle = async minify => (await build({stdin:{contents:`import "./web/app/
         catch { throw signal?.aborted ? new RequestError("aborted","") : new RequestError("unconfirmed","연결이 끊겼습니다.",undefined,{kind:"unsure",action}); }
         if (!r.ok) throw new RequestError(v.code,v.message,v.details,{...v,action}); return v; };
     (async () => { while (alive) try { const r = await (await fetch("/api",{method:"POST",body:JSON.stringify({action:"eventList",after,wait:5000})})).json(); if (r.sequence === undefined) throw 0; after = r.sequence; if (r.events.length || r.gap) for (const l of listeners) { const e = r.events.filter(e => l.types.includes(e.type)); if (e.length || r.gap) l.handle(e,r.gap); } } catch { await new Promise(r => setTimeout(r,200)); } })();
-    const app = {request,onEvents(types,handle) { const l = {types,handle}; listeners.add(l); return () => listeners.delete(l); },open() {},select(s) { window.selected = s; },say() {},confirm:async q => window.confirm(q.text)};
+    // The panel is always in front of the user here. What the page says otherwise is checked by git-faults.cjs.
+    const app = {request,change:async ({run}) => ({value:await run(request),told:false}),onEvents(types,handle) { const l = {types,handle}; listeners.add(l); return () => listeners.delete(l); },open() {},select(s) { window.selected = s; },say() {},confirm:async q => window.confirm(q.text)};
     window.panel = mount(root,app,scope); window.panel.setVisible(true); };`,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",target:"es2022",write:false,minify,plugins:[pageStyles]})).outputFiles[0].text;
 const script = await bundle(false);
 console.log("  panel, minified",Math.round((await bundle(true)).length / 1024) + " KiB");
