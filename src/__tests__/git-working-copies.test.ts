@@ -341,6 +341,8 @@ it("keeps a new copy without files if a filter of the user fails", async () => {
     save("a","1\n");
     const head = save(".gitattributes","a filter=broken\n");
     box.git("config","--global","filter.broken.smudge","false");
+    // Git reads a file again that was written in the same second as its index. That way has to work, however fast this computer is.
+    box.git("config","--global","filter.broken.clean","cat");
     box.git("config","--global","filter.broken.required","true");
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
     expect(done).toMatchObject({state:"done",branch:"job",head,note:expect.stringContaining("git reset --hard")});
