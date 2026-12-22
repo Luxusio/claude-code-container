@@ -42,6 +42,16 @@ it("names an icon button and changes only what is asked for", () => {
     expect(element.getAttribute("aria-disabled")).toBe("true");
 });
 
+it("tells whether a button that switches a filter is on, and leaves other buttons without that state", () => {
+    const made = button("통신",undefined,{pressed:true});
+    expect(made.getAttribute("aria-pressed")).toBe("true");
+    setButton(made,{pressed:false});
+    expect(made.getAttribute("aria-pressed")).toBe("false");
+    setButton(made,{busy:true});
+    expect(made.getAttribute("aria-pressed")).toBe("false");
+    expect(button("저장").getAttribute("aria-pressed")).toBeNull();
+});
+
 it("connects a field with its name, its hint and its error", () => {
     const control = input(), {root,error} = field("이름",control,{hint:"짧게"}), element = inPage(control);
     const label = inPage(root).all.find(e => e.tag === "label")!;
@@ -81,4 +91,10 @@ it("never chooses an option that is blocked, and puts no action inside a line th
     expect(select([{value:"a",label:"A",blocked:"꺼짐"},{value:"b",label:"B"}],{value:"a"}).value).toBe("b");
     const line = inPage(row({title:"x",open() { /* open */ },actions:[button("닫기")]}));
     expect(line.children.map(c => (c as typeof line).tag)).toEqual(["button","button"]);
+});
+
+it("links a line only to a web page, in a new tab that knows nothing of this one", () => {
+    const main = (href: string) => inPage(row({title:"x",href})).children[0] as ReturnType<typeof inPage>;
+    expect(main("https://example.org/1")).toMatchObject({tag:"a",href:"https://example.org/1",target:"_blank",rel:"noopener noreferrer"});
+    expect(main("javascript:alert(1)").tag).toBe("div");
 });

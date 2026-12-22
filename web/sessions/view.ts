@@ -7,7 +7,12 @@ import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
 import { resumeLabel, resumeSession, resumeTitle } from "./resume";
+import { relations } from "../app/tree";
+import { button } from "../ui";
+import { forkBlocked, forkSession } from "./fork";
+import { pathBack } from "./parts/session";
 import { stopSession } from "./stop";
+import { createWork } from "./work";
 import "./view.css";
 
 const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
@@ -50,7 +55,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const {store} = page();
     const surface = createSurface(app);
     const bar = h("div",{class:"bar"}), body = h("div",{class:"session-info",hidden:true});
-    const terminal = h("div",{class:"term"},bar,body,...surface.nodes);
+    const path = h("div",{hidden:true}), work = createWork(app);
+    const terminal = h("div",{class:"term"},path,bar,work.root,body,...surface.nodes);
     const project = h("div",{class:"project-view",hidden:true});
     root.append(terminal,project);
 
@@ -69,9 +75,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             own && s.refs.profile !== "default" ? h("span",{class:"badge"},s.refs.profile) : "",checkout ? h("span",{class:"quiet clip grow",title:[checkout,...others].map(c => c.path).join("\n")},folderName(checkout.path) + (others.length ? " 외 " + others.length + "개 폴더" : "")) : h("span",{class:"grow"}),
             ...(own ? [s.resumable === true && h("button",{type:"button",data:{action:"resume"},title:resumeTitle(s),onclick:() => void resumeSession(app,s)},resumeLabel(s)),
                 ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
+                s.fork && button("포크",() => void forkSession(app,s),{kind:"quiet",blocked:forkBlocked(s),data:{action:"fork"}}),
                 h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 보관하지 않은 끝난 세션부터 출력과 함께 제거하고, 보관한 세션은 직접 제거할 때까지 둡니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
-                h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select({project:s.project}); }},ended ? "제거" : "종료")]
-                .filter(b => b !== false) : []));
+                h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select(after(s)); }},ended ? "제거" : "종료")]
+                .filter(b => !!b) : []));
+    }
+    /** Where the user goes on when a session is removed: to the one it came from. */
+    const after = ({project,parent}: Session) => ({project,...(parent && store.session(project,parent) ? {session:parent} : {})});
+    function drawPath(s: Session) {
+        const above = relations(store.sessions(s.project)).above(s), now = JSON.stringify([s.id,s.title,above.map(a => [a.id,a.title])]);
+        path.hidden = !above.length;
+        if (path.dataset.shown === now) return;
+        path.dataset.shown = now;
+        path.replaceChildren(...(above.length ? [pathBack(above,s,id => app.select({project:s.project,session:id}))] : []));
     }
     function draw() {
         if (!visible) return;
@@ -93,12 +109,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         if (!s) {
             surface.show(undefined);
+            path.hidden = true;
+            work.show();
             bar.replaceChildren();
             body.hidden = false;
             body.replaceChildren(h("p",{class:"empty"},absent[store.listed(scope.project)]));
             return;
         }
         if (changed) sessionBar(s,p);
+        drawPath(s);
+        work.show(s);
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
@@ -111,6 +131,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) { visible = next; surface.setVisible(next); if (next) draw(); },
         setScope(next) { scope = next; draw(); },
-        dispose() { off(); surface.dispose(); },
+        dispose() { off(); work.dispose(); surface.dispose(); },
     };
 };

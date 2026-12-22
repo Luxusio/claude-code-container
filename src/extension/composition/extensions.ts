@@ -15,10 +15,12 @@ import { admit, ExtensionError, manifestFile, parseManifest, readOperations, wri
 import type { LifecyclePorts } from "../ports/index.js";
 
 export interface ExtensionOptions { launcher?: Launcher; limits?: Partial<Limits> }
+/** Bytes of a page. */
+export const pageLimit = 1024 * 1024;
 const minute = 60000;
 const timeouts: Record<string,number> = {execute:30 * minute,run:5 * minute,preview:minute,reconcile:minute,createMergeRequest:minute};
 
-function parse(files: SourceFile[]) {
+export function parse(files: SourceFile[]) {
     const file = files.find(f => f.path === manifestFile);
     if (!file) throw new ExtensionError("manifest-invalid",manifestFile + " 파일이 없습니다.");
     const manifest = parseManifest(new TextDecoder().decode(file.bytes),{sdk:sdkVersion,platform:process.platform,queries:readOperations});
@@ -68,8 +70,14 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
     },registry);
 
     async function read({source}: Installed, signal: AbortSignal) {
-        if (source.type === "folder") { const {files} = await readFolder(source.path); return {source,files}; }
-        if (source.type === "git") { const {files,commit} = await readRepository(source.url,source.ref,signal); return {source:{...source,commit},files}; }
+        if (source.type === "folder") {
+            const {files,omitted} = await readFolder(source.path);
+            return {source,files,omitted};
+        }
+        if (source.type === "git") {
+            const {files,omitted,commit} = await readRepository(source.url,source.ref,signal);
+            return {source:{...source,commit},files,omitted};
+        }
         throw new ExtensionError("unsupported","패키지 파일로 설치했습니다. 새 파일을 선택하세요.");
     }
     const renew = (id: string, automatic = false) => lifecycle.renew(id,read,automatic ? {revision:revisionOf} : undefined);

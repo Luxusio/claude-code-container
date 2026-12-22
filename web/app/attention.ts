@@ -2,6 +2,7 @@ import type { App, ServerEvent } from "./contract";
 import { iconButton } from "./dom";
 import { activities, nameOf } from "./labels";
 import { page } from "./page";
+import { waits } from "./tree";
 import type { Session, Store } from "./store";
 import "./activity.css";
 
@@ -13,7 +14,6 @@ const listeners = new Set<() => void>();
 const retry = 3000;
 /** The tools that say what they do. */
 const reporting = new Set(["claude","codex"]);
-const waits = (s: Session) => s.activity?.state === "waiting" && !s.completed;
 const everySession = (store: Store) => store.projects().filter(p => !p.archived).flatMap(p => store.sessions(p.id));
 
 /** Turns the notices of this browser on and off. It appears with the first agent that says what it does. */

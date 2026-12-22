@@ -7,25 +7,27 @@ const pictures=process.argv[2];
 const page1={id:"11111111-1111-4111-8111-111111111111",name:"앱",checkouts:[{id:"21111111-1111-4111-8111-111111111111",path:"/work/app",state:"ready"},{id:"22111111-1111-4111-8111-111111111111",path:"/work/api",state:"ready"}]};
 const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=window.bad=1>",checkouts:[{id:"41111111-1111-4111-8111-111111111111",path:"/work/two",state:"ready"}]};
 (async()=>{
- const {outputFiles}=await build({stdin:{contents:`import {mount} from "./web/environments/panel";import {RequestError} from "./web/app/contract";window.panel=mount;window.RequestError=RequestError;`,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",target:"es2022"});
+ const {pageStyles}=await import("../lib/page-styles.mjs");
+ const {outputFiles}=await build({stdin:{contents:`import "./web/app/tokens.css";import {mount} from "./web/environments/panel";import {RequestError} from "./web/app/contract";window.panel=mount;window.RequestError=RequestError;`,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",target:"es2022",plugins:[pageStyles]});
  const browser=await chromium.launch({executablePath:process.env.BIN,headless:true});
  try{
   const page=await browser.newPage({viewport:{width:900,height:900}}),errors=[];
   page.on("pageerror",e=>errors.push(String(e)));page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
   // A loopback address, as for the real page. Other origins have no crypto.randomUUID.
-  await page.route("http://127.0.0.1/",route=>route.fulfill({contentType:"text/html",body:'<!doctype html><html lang="ko"><body style="margin:0;background:#19191a;color:#e2e2e5;font:14px sans-serif"><div id="root"></div></body></html>'}));
+  await page.route("http://127.0.0.1/",route=>route.fulfill({contentType:"text/html",body:'<!doctype html><html lang="ko"><style>[hidden]{display:none!important}*{box-sizing:border-box}</style><body style="margin:0;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)"><div id="root"></div></body></html>'}));
   await page.goto("http://127.0.0.1/");
   await page.addScriptTag({content:outputFiles[0].text});
   await page.evaluate(({projects})=>{
-   const w=window;w.log=[];w.said=[];
+   const w=window;w.log=[];w.said=[];w.failures=[];
    const id="a".repeat(64);
    w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
    let own=null,standard={environment:"docker",profile:"default"};
-   w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},open(){},select(){},async confirm(){return true;},
+   w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
      w.log.push([action,params]);
+     if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});
      const s=w.server;
-     if(w.fail){const f=w.fail;w.fail=undefined;throw new w.RequestError(...f);}
+     if(w.fail?.[0]===action){const [,code,kind]=w.fail;w.fail=undefined;throw new w.RequestError(code,"",undefined,{kind,action});}
      if(action==="projectList")return{projects};
      if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:own??standard};
      if(action==="environmentChoose"){if(params.project)own=params.choice;else standard=params.choice;return{};}
@@ -41,7 +43,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
     }};
    w.view=w.panel(document.getElementById("root"),w.app,{project:projects[0].id});
   },{projects:[page1,page2]});
-  const root=page.locator("#root"),button=name=>root.getByRole("button",{name,exact:true}),count=a=>page.evaluate(a=>window.log.filter(l=>l[0]===a).length,a);
+  const root=page.locator("#root"),dialog=page.locator("dialog"),button=name=>root.getByRole("button",{name,exact:true}),press=name=>dialog.getByRole("button",{name,exact:true}).click(),count=a=>page.evaluate(a=>window.log.filter(l=>l[0]===a).length,a);
   const picture=async name=>{if(pictures)await page.screenshot({path:join(pictures,name+".png"),fullPage:true});};
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(()=>window.log.length),0,"a hidden panel asks nothing");
@@ -52,14 +54,19 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   assert.equal(await page.evaluate(()=>window.bad),undefined);
   console.log("PASS empty state, Local limits, mise note, project names as text");
 
-  await root.getByLabel("실행 환경").nth(1).selectOption("local");
+  await root.getByLabel("이 프로젝트 (앱)").selectOption("local");
   await page.waitForFunction(()=>window.log.some(l=>l[0]==="environmentChoose"));
   assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local",profile:"default"});
+  await root.locator('[data-key="own-profile"]').waitFor({state:"hidden"});
+  await page.evaluate(()=>{window.fail=["environmentChoose","busy","state"];});
+  await root.getByLabel("이 프로젝트 (앱)").selectOption("docker");
+  await page.waitForFunction(()=>window.failures.length===1);
+  assert.equal(await root.getByLabel("이 프로젝트 (앱)").inputValue(),"local","a choice that was not saved is not shown as saved");
   console.log("PASS project choice overrides the global default");
 
   await button("준비").click();
   await root.getByText(/이미지 준비 중/).waitFor();
-  assert(await button("새로 고침").isDisabled());
+  await root.getByText(/이미지 준비 중/).waitFor();
   const states=await count("environmentState");
   await page.waitForTimeout(2300);
   assert((await count("environmentOperation"))>=2);
@@ -75,19 +82,19 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.evaluate(()=>{window.server.sessions=[{key:"s1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"s2",tool:"claude",from:"terminal",conversation:"kept"}];window.emit([],true);});
   await root.getByText("실행 중인 세션 2개").waitFor();
   await button("교체").click();
-  await root.getByText("컨테이너를 교체할까요?").waitFor();
-  const text=await root.innerText();
+  await dialog.getByText("컨테이너를 교체할까요?").waitFor();
+  const text=await dialog.innerText();
   for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 임시 파일 3개","/home/ccc/<b>x</b> · 2개"])assert(text.includes(part),part);
   await picture("replace");
   assert.equal(await count("environmentReplace"),0);
-  await button("취소").click();
+  await press("취소");
   assert.equal(await count("environmentReplace"),0);
   await button("중지").click();
-  await page.evaluate(()=>{window.fail=["changed","x"];window.server.sessions.push({key:"s3",tool:"codex",from:"terminal",conversation:"kept"});});
-  await button("세션을 끝내고 중지").click();
-  await root.getByText("끝나는 세션 3개").waitFor();
-  await root.getByText(/확인하는 사이에/).waitFor();
-  await button("세션을 끝내고 중지").click();
+  await page.evaluate(()=>{window.fail=["environmentStop","changed","state"];window.server.sessions.push({key:"s3",tool:"codex",from:"terminal",conversation:"kept"});});
+  await press("세션을 끝내고 중지");
+  await dialog.getByText("끝나는 세션 3개").waitFor();
+  await dialog.getByText(/확인하는 사이에/).waitFor();
+  await press("세션을 끝내고 중지");
   const sent=await page.evaluate(()=>window.log.filter(l=>l[0]==="environmentStop").map(l=>l[1]));
   assert.deepEqual(sent.map(s=>s.accepted),[["s1","s2"],["s1","s2","s3"]]);
   assert.notEqual(sent[0].requestId,sent[1].requestId);
@@ -97,22 +104,23 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
 
   // Keyboard use. Real key presses, and background events that must not take the focus away.
   const focused=()=>page.evaluate(()=>{const e=document.activeElement;return e===document.body?"BODY":e.dataset.key??e.tagName;});
-  await page.evaluate(()=>{window.mark=document.querySelector("[role=status]");window.view.setVisible(false);window.view.setVisible(true);});
+  await page.evaluate(()=>{window.mark=document.querySelector(".container-status [role=status]");window.view.setVisible(false);window.view.setVisible(true);});
   await button("시작").focus();await page.keyboard.press("Enter");
   await root.getByText(/준비 중 · /).waitFor();
-  assert.equal(await focused(),"status");
+  assert.equal(await focused(),"prepare","a button that is blocked meanwhile keeps the focus");
+  assert.match(await button("시작").getAttribute("aria-description"),/작업이 끝난 뒤/);
   await page.evaluate(()=>{window.complete();window.server.sessions=[{key:"k1",title:"Shell",tool:"shell",from:"page",conversation:"lost"}];});
   await root.getByText("실행 중인 세션 1개").waitFor();
-  assert.equal(await page.evaluate(()=>window.mark===document.querySelector("[role=status]")&&document.querySelectorAll("[role=status]").length===1),true,"one lasting status element");
+  assert.equal(await focused(),"status","the button is gone");
+  assert.equal(await page.evaluate(()=>window.mark===document.querySelector(".container-status [role=status]")&&document.querySelectorAll(".container-status [role=status]").length===1),true,"one lasting status element");
   for(const purpose of [["중지","stop"],["교체","replace"]]){
    await button(purpose[0]).focus();await page.keyboard.press("Enter");
-   await root.getByText(/할까요\?/).waitFor();
-   assert.equal(await focused(),"question");
-   await page.keyboard.press("Tab");assert.equal(await focused(),"confirm");
-   await page.keyboard.press("Tab");await page.keyboard.press("Enter");
+   await dialog.getByText(/할까요\?/).waitFor();
+   assert.equal(await page.evaluate(()=>document.activeElement.textContent),"취소","the safe answer comes first");
+   await page.keyboard.press("Enter");await dialog.waitFor({state:"detached"});
    assert.equal(await focused(),purpose[1],"cancelling returns to the button");
   }
-  await root.getByLabel("프로젝트").focus();
+  await root.getByLabel("프로젝트",{exact:true}).focus();
   await page.evaluate(()=>{window.select=document.activeElement;window.server.sessions=[];window.emit([{type:"session.ended",project:"11111111-1111-4111-8111-111111111111"}],false);});
   await root.getByText("실행 중인 세션 0개").waitFor();
   assert.equal(await page.evaluate(()=>document.activeElement===window.select),true,"a selector survives a session event");
@@ -126,21 +134,121 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
   assert.match(await root.innerText(),/\/work\/<b>old<\/b> · work/);
   await button("중지").nth(1).click();
-  await root.getByText("끝나는 세션 1개").waitFor();
-  assert.equal(await focused(),"question");
+  await dialog.getByText("끝나는 세션 1개").waitFor();
+  await dialog.getByText("/work/<b>old</b> · 프로필 work",{exact:true}).waitFor();
   await picture("left");
-  await button("세션을 끝내고 중지").click();
+  await press("세션을 끝내고 중지");
   await root.getByText("중지하는 중",{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>{const {requestId,...rest}=window.log.find(l=>l[0]==="environmentStopLeft")[1];return rest;}),{name:"ccc-old",container:"c".repeat(64),accepted:["o1"]});
   await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
   await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
+  assert.equal(await dialog.count(),0);
+  // The answer is lost. Nothing is sent again, and the user can look at the present state.
+  await page.evaluate(()=>{window.failures.length=0;});
+  await button("중지").click();await dialog.waitFor();
+  await page.evaluate(()=>{window.fail=["environmentStop","unconfirmed","unsure"];});
+  const stops=await count("environmentStop");
+  await dialog.getByRole("button",{name:/중지$/}).click();await dialog.waitFor({state:"detached"});
+  assert.deepEqual(await page.evaluate(()=>window.failures),[["unconfirmed",["check"]]]);
+  assert.equal(await count("environmentStop"),stops+1);
+
+  // The review takes a moment. Meanwhile the user looks at another container or leaves the panel.
+  const released=async()=>{await page.evaluate(()=>window.release());await page.waitForTimeout(200);};
+  const slowly=async(name,action="environmentReview")=>{await page.evaluate(a=>{window.slow=a;},action);await name.click();await page.waitForFunction(()=>window.release);};
+  await slowly(button("중지"));
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await released();
+  assert.equal(await dialog.count(),0,"no question about a container that is not shown");
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page1.id);
+  await slowly(button("교체"));
+  await page.evaluate(()=>{window.failures.length=0;window.fail=["environmentReview","busy","state"];window.view.setVisible(false);});
+  await released();
+  assert.deepEqual(await page.evaluate(()=>window.failures),[],"nothing is said about it on another page");
+  await page.evaluate(()=>window.view.setVisible(true));
+  await slowly(button("교체"));
+  await page.evaluate(()=>window.view.setVisible(false));
+  await released();
+  assert.equal(await dialog.count(),0,"no question over another page");
+  await page.evaluate(()=>window.view.setVisible(true));
+  // An update of the panel itself does not suppress it.
+  await slowly(button("중지"));
+  await page.evaluate(()=>window.emit([],true));
+  await released();
+  await dialog.getByText("앱 · /work/app · 프로필 default",{exact:true}).waitFor();
+  // The refusal comes after the user tried to cancel.
+  const accept=dialog.getByRole("button",{name:/중지$/});
+  await slowly(accept,"environmentStop");
+  await page.evaluate(()=>{window.fail=["environmentStop","busy","state"];});
+  await page.keyboard.press("Escape");await page.keyboard.press("Escape");
+  await dialog.getByRole("button",{name:"취소"}).click({force:true});
+  await released();
+  await dialog.locator(".ui-notice").waitFor();
+  await press("취소");
+  await dialog.waitFor({state:"detached"});
+  // Only the browser tab is hidden. The user comes back to the question, or to the reason why there is none.
+  const tab=hidden=>page.evaluate(hidden=>{
+   Object.defineProperty(document,"hidden",{configurable:true,get:()=>hidden});
+   window.view.setVisible(!hidden);
+   document.dispatchEvent(new Event("visibilitychange"));
+  },hidden);
+  await slowly(button("중지"));
+  await tab(true);await released();await tab(false);
+  await dialog.getByText("컨테이너를 중지할까요?").waitFor();
+  await press("취소");await dialog.waitFor({state:"detached"});
+  await slowly(button("중지"));
+  await page.evaluate(()=>{window.failures.length=0;window.fail=["environmentReview","engine-unavailable","outside"];});
+  await tab(true);await released();await tab(false);
+  assert.deepEqual(await page.evaluate(()=>window.failures),[["engine-unavailable",["again","check"]]]);
+  // The user turned to another project and page. Trying again leads back to the container it was about.
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await page.evaluate(()=>{window.view.setVisible(false);void window.offered.again();});
+  await dialog.getByText("앱 · /work/app · 프로필 default",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.opened),["environments",{project:page1.id,profile:"default"}]);
+  assert.equal(await root.getByLabel("프로젝트",{exact:true}).inputValue(),page1.id);
+  // Another page came to the front while the tab was hidden, as after a click on a notice of the browser.
+  await tab(true);
+  assert.equal(await dialog.count(),1);
+  await page.evaluate(()=>{Object.defineProperty(document,"hidden",{configurable:true,get:()=>false});document.dispatchEvent(new Event("visibilitychange"));});
+  await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>window.view.setVisible(true));
+  // Only the last press counts.
+  await page.evaluate(()=>{
+   window.held=[];
+   const {request}=window.app;
+   window.app.request=async(action,params)=>{
+    if(action==="environmentReview")await new Promise(done=>window.held.push(done));
+    return request(action,params);
+   };
+  });
+  await button("중지").click();await button("교체").click();
+  await page.waitForFunction(()=>window.held.length===2);
+  await page.evaluate(()=>window.held.splice(0).forEach(done=>done()));
+  await dialog.getByText("컨테이너를 교체할까요?").waitFor();
+  await page.waitForTimeout(200);
+  assert.equal(await dialog.count(),1,"one question at a time");
+  // The user leaves. A question goes with them, but not a change that is being sent: its failure has to be seen.
+  await page.evaluate(()=>window.view.setVisible(false));
+  await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>window.view.setVisible(true));
+  await button("중지").click();
+  await page.waitForFunction(()=>window.held.length===1);
+  await page.evaluate(()=>window.held.pop()());
+  await dialog.waitFor();
+  await slowly(accept,"environmentStop");
+  await page.evaluate(()=>{window.fail=["environmentStop","busy","state"];window.view.setVisible(false);});
+  await released();
+  await dialog.locator(".ui-notice").waitFor();
+  await press("취소");await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>window.view.setVisible(true));
+  console.log("PASS a hidden tab keeps the question, trying again leads back, one question at a time, and it goes when the user leaves");
+  console.log("PASS a late question does not open elsewhere, names its container and shows a late refusal");
   console.log("PASS a container of a disconnected folder is shown and stopped");
 
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"stopped",id:"b".repeat(64),outdated:true,socket:true},newSocket:true,operation:{id:"x",action:"prepare",state:"failed",phase:"starting",at:1,code:"replace-needed",message:"<i>raw</i>"}});window.emit([],true);});
   await root.getByText(/시작하려면 교체하세요/).waitFor();
   assert.equal(await button("시작").count(),0);
   assert.match(await root.innerText(),/Docker 전체를 제어할 수 있습니다/);
-  assert.equal(await root.locator("i").count(),0);
+  assert.equal(await root.locator("i:not([class])").count(),0);
   await picture("outdated");
   await page.evaluate(()=>{Object.assign(window.server,{container:{state:"unavailable",reason:"engine"},operation:null});window.emit([],true);});
   await root.getByText("Docker 사용 불가").waitFor();

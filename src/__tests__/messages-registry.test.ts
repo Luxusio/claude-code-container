@@ -520,6 +520,33 @@ it("tries to save again until it works", async () => {
     } finally { host.shutdown(); vi.useRealTimers(); }
 });
 
+it("tells a parent that its child ended although that could not be stored at once", async () => {
+    vi.useFakeTimers();
+    let broken = false, saved: SavedCoordinator | undefined, texts: SavedMessages["texts"] = [];
+    const finish: ((ok: boolean, result: string) => void)[] = [];
+    const store = {save(value: SavedCoordinator) { if (broken) throw new Error("no folder"); saved = structuredClone(value); },
+        report:vi.fn(),resume:() => vi.fn(),
+        texts:{read:() => texts,keep(value: typeof texts) { if (broken) throw new Error("no folder"); texts = value; }}};
+    const host = coordinator((_key,_provider,_task,done) => { finish.push(done); return vi.fn(); },20000,store);
+    try {
+        vi.spyOn(host.server,"address").mockReturnValue({address:"127.0.0.1",family:"IPv4",port:1});
+        const {id:parent} = host.open("claude",undefined,"local");
+        const job = await host.registry.delegate(parent,{provider:"codex",task:"x"}), {id:terminal} = host.open("claude",parent,"local");
+        broken = true;
+        finish[0](true,"done");
+        host.close(terminal);
+        const ends = [job,terminal].map(id => ({id:"ended:" + id,from:id,state:"queued"}));
+        expect(host.registry.messages(parent)).toMatchObject(ends);
+        broken = false;
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(saved).toMatchObject({messages:ends});
+        // The next server still has the words.
+        expect(texts.map(t => t.id)).toEqual(ends.map(e => e.id));
+        expect(host.registry.inbox(parent).messages).toMatchObject([
+            {from:job,text:expect.stringContaining("completed")},{from:terminal,text:expect.stringContaining("closed")}]);
+    } finally { host.shutdown(); vi.useRealTimers(); }
+});
+
 it("answers a repeated request only once the terminal is open", async () => {
     let fail!: (error: Error) => void;
     const made = setup({terminal:({provider,parent,requestId}) => {
@@ -556,4 +583,44 @@ it("does not forget the parent of a new child, nor its limits", async () => {
     expect(registry.list()).toHaveLength(256);
     expect(registry.list().find(s => s.id === child)).toMatchObject({parent,create:{enabled:false}});
     expect(registry.list().some(s => s.id === parent)).toBe(true);
+});
+
+it("takes a link or a permission back at once, says when that is not stored, and gives nothing that it cannot store", () => {
+    let stored = true;
+    const {registry} = setup({changed:() => stored});
+    const a = registry.open("claude",undefined,"local"), b = registry.open("codex",a,"local"), c = registry.open("codex",undefined,"local");
+    const of = (id: string) => registry.list().find(s => s.id === id)!.create!, wide = of(a);
+    registry.link(a,c,true);
+    registry.send(a,c,"x","m1");
+    stored = false;
+    for (const other of [b,c]) {
+        expect(() => registry.link(a,other,false)).toThrow(code("not-saved"));
+        expect(registry.connected(a,other)).toBe(false);
+        expect(() => registry.link(a,other,true)).toThrow(code("unavailable"));
+        expect(registry.connected(a,other)).toBe(false);
+    }
+    expect(registry.messages()).toMatchObject([{id:"m1",state:"undeliverable",reason:"unlinked"}]);
+
+    expect(() => registry.permit(a,{...wide,children:8})).toThrow(code("unavailable"));
+    expect(of(a)).toEqual(wide);
+    // Only the part that takes something back applies, also for the sessions below.
+    expect(() => registry.permit(a,{...wide,children:8,runtimes:["codex"]})).toThrow(code("not-saved"));
+    expect(of(a)).toEqual({...wide,runtimes:["codex"]});
+    expect(of(b).runtimes).toEqual(["codex"]);
+    stored = true;
+    registry.link(a,b,true);
+    expect(registry.connected(a,b)).toBe(true);
+    expect(registry.permit(a,{...wide,children:8})).toBe(false);
+    expect(of(a).children).toBe(8);
+});
+
+it("lets agents ask however many questions were answered before, and keeps only the latest of them", () => {
+    const {registry} = setup(), agent = registry.open("claude"), quiet = registry.open("codex");
+    const open = registry.attention(quiet,"input","Still open?");
+    for (let i = 0; i < 2100; i++) registry.respond(registry.attention(agent,"input","Question " + i + "?"));
+    const kept = registry.notifications();
+    expect(kept.length).toBeLessThan(400);
+    expect([kept[0].text,kept.at(-1)]).toEqual(["Question 2099?",expect.objectContaining({id:open,status:"new"})]);
+    for (let i = 0; i < 8; i++) registry.attention(agent,"input","Open " + i + "?");
+    expect(() => registry.attention(agent,"input","One more?")).toThrow(code("limit"));
 });

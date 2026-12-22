@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
-import { refusal } from "../../automation/domain/index.js";
+import { refusal as startRefusal } from "../../automation/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
 import { ServerError } from "../adapters/errors.js";
@@ -16,9 +16,10 @@ export const nativeOperations = () => createOperations(store,Date.now,{
     conflict:() => new ServerError("conflict","This request ID was already used for something else."),
     unconfirmed:() => new ServerError("unconfirmed","CCC cannot tell whether this was carried out. Check the current state before trying again."),
     repeat:(code,message) => new ServerError(code ?? "failed",message),
-    passes:code => { const known = refusal(code); return known !== undefined && known.means !== "final"; },
-    // The text of an unexpected error can contain an address with a password.
-    describe:error => error instanceof CccError ? {code:error.code,message:error.message}
-        : {code:"internal",message:"CCC failed because of an internal error."},
+    passes:code => { const known = startRefusal(code); return known !== undefined && known.means !== "final"; },
+    refusal(error) {
+        const certain = error instanceof CccError && error.kind !== "unsure" && error.kind !== "defect";
+        return certain ? {code:error.code,message:error.message} : undefined;
+    },
 },{pid:process.pid,started:readStableProcessStart(process.pid) ?? undefined},executor => survivor(executor) !== "gone",
     milliseconds => new Promise(next => setTimeout(next,milliseconds)));

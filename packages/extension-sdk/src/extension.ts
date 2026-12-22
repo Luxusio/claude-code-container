@@ -1,4 +1,5 @@
-import type { Contributions } from "./contributions.js";
+import type { Contributions, Setting } from "./contributions.js";
+import type { CoreCall } from "./operations.js";
 
 /** The minor version grows with additions, the major version with breaking changes. */
 export const sdkVersion = "1.0";
@@ -48,10 +49,10 @@ export interface ExtensionContext {
     /** Current values with defaults and secrets, of settings that are registered. Read them when needed: they can change. */
     readonly settings: Readonly<Record<string, unknown>>;
     onSettings(listener: (settings: Readonly<Record<string, unknown>>) => void): () => void;
-    /** Returns the removal. Everything is removed when the extension is disabled. */
-    register<K extends keyof Contributions>(kind: K, contribution: Contributions[K]): () => void;
+    /** Returns the removal. Everything is removed when the extension is disabled. The `key` of a setting is its ID. */
+    register<K extends keyof Contributions>(kind: K, contribution: K extends "settings" ? Setting : Contributions[K]): () => void;
     /** Core operations. The server checks the granted permissions on each call. */
-    call(operation: string, input?: unknown): Promise<unknown>;
+    readonly call: CoreCall;
     /** Aborted when this version ends. */
     readonly signal: AbortSignal;
 }

@@ -4,13 +4,14 @@ import type { LayoutDocument } from "./layout.js";
 /** Reads of this area. The widgets for notices and issues use the read requests of Inbox and Integration. */
 export const queries = ["recentSessions","graph","usage","changedRepositories","automationRuns"] as const;
 export type Query = typeof queries[number];
-type Setting = {key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string};
+/** Never a secret: the layout can be exported. */
+type Setting = {key: string; title: string; type: "text" | "number" | "boolean" | "choice"; choices?: string[]; default?: string | number | boolean; description?: string};
 export interface WidgetInfo { id: string; title: string; minimum: [number, number]; settings: Setting[]; source: {query: string} | {page: string} | {automation: true} }
 
 export const builtinWidgets: WidgetInfo[] = [
     {id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"}},
     {id:"ccc.attention",title:"확인이 필요한 작업",minimum:[3,2],settings:[],source:{query:"attention"}},
-    {id:"ccc.sessionGraph",title:"세션 그래프",minimum:[4,3],settings:[],source:{query:"graph"}},
+    {id:"ccc.sessionGraph",title:"세션 관계",minimum:[4,3],settings:[],source:{query:"graph"}},
     {id:"ccc.usage",title:"계정 잔여량",minimum:[3,2],settings:[],source:{query:"usage"}},
     {id:"ccc.changedRepositories",title:"변경된 저장소",minimum:[4,2],settings:[],source:{query:"changedRepositories"}},
     {id:"ccc.automationRuns",title:"자동화 실행",minimum:[4,2],settings:[],source:{query:"automationRuns"}},

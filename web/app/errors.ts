@@ -30,9 +30,10 @@ export const titlesByCode: [start: string, title: string][] = [["offline","서�
 export const steps: Record<string,Next> = {};
 const features = new Map<string,Record<string,Words | Entry>>();
 /** Texts and next steps of a feature by code, for the requests whose names start with `prefix`. */
-export function register(prefix: string, texts: Record<string,Words | Entry>) {
+export function register<T extends Record<string,Words | Entry>>(prefix: string, texts: T): T {
     if (features.has(prefix)) throw new Error("Texts for " + prefix + " exist already.");
     features.set(prefix,texts);
+    return texts;
 }
 function registered(action: string | undefined, code: string): Entry | undefined {
     const [,texts] = [...features].filter(([prefix]) => action?.startsWith(prefix)).sort(([a],[b]) => b.length - a.length)[0] ?? [];
@@ -67,8 +68,13 @@ const lines = (...values: [string,string | undefined][]) => values.filter(([,val
 
 const cancelled = (error: unknown) => error instanceof RequestError ? error.code === "aborted" : error instanceof DOMException && error.name === "AbortError";
 
-/** The only place that turns a failure into words. Nothing for what the user cancelled. */
-export function explain(error: unknown): Explained | undefined {
+/** The only place that turns a failure into words. Nothing for what the user cancelled.
+ *  `about` comes before the text of every kind. */
+export function explain(error: unknown, about = ""): Explained | undefined {
+    const shown = describe(error);
+    return shown && about ? {...shown,text:about + " " + shown.text} : shown;
+}
+function describe(error: unknown): Explained | undefined {
     if (cancelled(error)) return undefined;
     if (!(error instanceof RequestError)) {
         const {incident,at,name,places} = defectOf(error);
@@ -86,10 +92,12 @@ export function explain(error: unknown): Explained | undefined {
 }
 /** One sentence about a refusal. `own`: what its feature says about the code. */
 export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {
-    // A Korean message names the very thing it is about.
+    const say = (words: Words) => typeof words === "string" ? words : words(details);
+    // First, because an English message can hold a Korean name of a branch, a folder or a project.
+    if (own !== undefined) return say(own);
+    // Without a text of the feature, a Korean message names the very thing it is about.
     if (/[가-힣]/.test(original)) return original;
-    const words = own ?? (Object.hasOwn(common,code) ? common[code] : general[kind] + " (" + code + ")");
-    return typeof words === "string" ? words : words(details);
+    return say(Object.hasOwn(common,code) ? common[code] : general[kind] + " (" + code + ")");
 }
 /** Whether a code has more than the general sentence of its kind. */
 export const hasText = (code: string) => Object.hasOwn(common,code) || [...features.values()].some(texts => Object.hasOwn(texts,code));

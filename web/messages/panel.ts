@@ -1,9 +1,9 @@
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { setText } from "../app/dom";
 import { failure } from "../app/failure";
-import { runtimes } from "../app/labels";
 import { badge, button, checkbox, empty, h, input, loading, select, setButton, setOptions, textarea, timeText,
     type Child, type Tone } from "../ui";
+import { phases, runtimes, toolName as nameOf } from "../sessions/parts/state";
 import "./panel.css";
 
 type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
@@ -16,14 +16,11 @@ interface View {
     others: Other[];
     messages: Message[];
 }
-/** An extension names its own runtimes. */
-const nameOf = (runtime: string) => runtimes[runtime] ?? runtime;
 const agents = ["claude","codex","antigravity"];
 const places: Record<string,string> = {local:"이 컴퓨터",docker:"Docker 컨테이너"};
 const states: Record<State,string> = {queued:"대기 중",received:"도구가 받음",processed:"처리함",failed:"처리하지 못함",undeliverable:"전달되지 않음",unconfirmed:"읽었는지 모름"};
 const reasons: Record<string,string> = {ended:"읽기 전에 세션이 끝났습니다.",unlinked:"읽기 전에 연결이 해제되었습니다.",expired:"3일 동안 읽지 않아 지웠습니다.",lost:"서버가 바뀔 때 본문을 읽지 못했습니다. 다시 보내세요."};
 const unsure: Record<string,string> = {ended:"확인하기 전에 세션이 끝났습니다.",unlinked:"확인하기 전에 연결이 해제되었습니다.",expired:"3일 동안 확인되지 않았습니다.",lost:"확인하기 전에 서버가 바뀌었습니다."};
-const phases: Record<string,string> = {open:"열려 있음",running:"작업 중",completed:"완료",failed:"실패",cancelling:"취소하는 중",cancelled:"취소됨",unknown:"결과 미확인"};
 
 const tones: Partial<Record<State,Tone>> = {queued:"wait",unconfirmed:"wait",processed:"good",failed:"bad",undeliverable:"bad"};
 

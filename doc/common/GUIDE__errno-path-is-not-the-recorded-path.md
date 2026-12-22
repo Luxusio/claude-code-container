@@ -246,7 +246,7 @@ each scan TWICE — the workspace, which is relaxed, and the source, which is no
 Both names therefore appear on both lists above, and the source scans still
 abort. They are create-time
 protection — `assertWorkspaceBranch` runs at `src/index.ts:1172`, which sits
-after the create/open branch in `prepareWorktreeUnlocked` and therefore executes
+after the create/open branch in `prepareWorktree` and therefore executes
 on both arms, so `branchRepositories` is reached on the creation path.
 
 An earlier version of this paragraph asserted the opposite, on the strength of

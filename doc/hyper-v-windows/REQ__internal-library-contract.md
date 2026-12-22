@@ -8,7 +8,7 @@ status: current
 
 ## Purpose
 
-`src/hyper-v-windows/` is the package-ready TypeScript boundary between a
+`packages/hyper-v/src/` is the package-ready TypeScript boundary between a
 Windows Hyper-V host and higher-level consumers. It has two public layers:
 
 ```text
@@ -723,7 +723,7 @@ cleanup. Neither lifecycle nor low-level knows the Device Lab artifact layout.
 
 ## Import and extraction constraints
 
-`src/hyper-v-windows/**` MAY import Node standard-library modules and its own
+`packages/hyper-v/src/**` MAY import Node standard-library modules and its own
 subtree. It MUST NOT import `device-lab*`, `device-lab-broker`, MCP routes,
 broker state, or legacy CCC ownership contracts. The lifecycle layer may import
 the low-level layer; the reverse dependency is forbidden.
@@ -791,7 +791,7 @@ Slice-2A fake-executor and adapter tests MUST additionally prove:
 23. the production broker no longer imports or invokes legacy 2A generators.
 
 Static boundary tests MUST reject forbidden import direction and Device
-Lab-specific public terminology under `src/hyper-v-windows/`. Typecheck/build
+Lab-specific public terminology under `packages/hyper-v/src/`. Typecheck/build
 MUST emit declarations through the internal entrypoint. Integrity checks MUST
 cover any package-owned PowerShell asset and its manifest digest.
 
@@ -817,7 +817,7 @@ an explicit skip and does not count as the Windows hardware proof.
 ## Standalone real-host verification contract
 
 The package MUST provide one discoverable real-host command that validates the
-compiled public `dist/hyper-v-windows/index.js` boundary without starting or
+compiled public `packages/hyper-v/dist/index.js` boundary without starting or
 importing Device Lab, its broker, MCP, image acquisition, networking, or guest
 setup. The command MUST build the isolated library when source/build inputs are
 present and use the packaged compiled boundary when they are absent. Non-Windows

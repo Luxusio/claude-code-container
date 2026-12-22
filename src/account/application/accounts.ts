@@ -165,7 +165,7 @@ export function createAccounts(ports: AccountPorts) {
             effects.push({fact:"own-folders"},{fact:"antigravity-separate"},{fact:"container-replaced"},{fact:"running-stay"});
         } else {
             if (!profiles.valid(change.profile)) throw refuse("invalid","Use up to 64 lowercase letters, digits, dots, hyphens or underscores.");
-            if (change.profile === "mac" || profiles.list().includes(change.profile)) throw refuse("conflict","This profile name is already in use.");
+            if (change.profile === "mac" || profiles.list().includes(change.profile)) throw refuse("name-taken","This profile name is already in use.");
             effects.push({fact:"folder-created"},{fact:"antigravity-separate"});
         }
         return {effects,login,stamp:ports.digest(JSON.stringify([change,state,login?.identity,effects]))};

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { factsOf } from "../../agent/domain/index.js";
 import { collectQuota } from "../../credentials/adapters/quota.js";
 import type { Provider as QuotaProvider, Quota } from "../../credentials/domain/quota.js";
-import { applySettings, portableSettings, previewSettings } from "../../home/presentation/settings.js";
+import { applySettings, portableSettings, previewSettings, settingsProblem } from "../../home/presentation/settings.js";
 import { listProfiles } from "../../profile.js";
 import { missingAgents } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -27,7 +27,7 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
             return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),
                 defaultTool,missing:missingAgents(),refreshSeconds:inbox.refreshSeconds};
         }),
-        pageSettings:reading(z.strictObject({}),() => portableSettings()),
+        pageSettings:reading(z.strictObject({}),() => ({...portableSettings(),...settingsProblem()})),
         pageSettingsPreview:reading(z.strictObject({candidate:z.unknown()}),({candidate}) => {
             try { return previewSettings(candidate); } catch { throw invalid(); }
         }),

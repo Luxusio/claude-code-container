@@ -29,8 +29,7 @@ kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .group{margin:18px 0 4px 8px;color:var(--muted);font-size:var(--size-small);font-weight:550;display:flex;align-items:center;justify-content:space-between}
 .tree{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
 .project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--folder)}
-.tree .session,.tree .archive,.gone{height:var(--target);font-size:var(--size-small);gap:7px}
-.gone{display:flex;align-items:center;color:var(--muted);font-style:italic}
+.tree .session,.tree .archive{height:var(--target);font-size:var(--size-small);gap:7px}
 .tree .archive{color:var(--muted);padding-left:24px}
 .session small{margin-left:auto;font-size:var(--size-small);white-space:nowrap}.session small+.count{margin-left:0}
 .count{margin-left:auto;font-size:var(--size-small);background:var(--yellow-soft);color:var(--yellow);padding:0 6px;border-radius:var(--radius-small)}

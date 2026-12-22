@@ -50,6 +50,9 @@ function environment() {
     return Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.test(key)));
 }
 
+/** It named the error itself. What it printed before that explains the error. */
+const told = new Set(["activation-failed","crashed"]);
+
 /** One process. It is ended for a wrong protocol, too many messages, or no sign of life. */
 export function extensionProcess(options: ProcessOptions) {
     const {limits} = options, {command,args} = options.launcher ?? defaultLauncher();
@@ -149,7 +152,13 @@ export function extensionProcess(options: ProcessOptions) {
     },() => kill("protocol","잘못되었거나 너무 큰 메시지를 보내 종료했습니다."));
     pipe.on("data",(chunk: Buffer) => count(chunk.length));
     pipe.on("error",() => undefined);
-    for (const stream of [child.stdout!,child.stderr!]) stream.on("data",(chunk: Buffer) => { count(chunk.length); if (!reason) options.printed(chunk.toString("utf8")); });
+    for (const stream of [child.stdout!,child.stderr!]) stream.on("data",(chunk: Buffer) => {
+        count(chunk.length);
+        if (!reason || told.has(reason.code)) options.printed(chunk.toString("utf8"));
+    });
+    /** Everything that it printed has arrived. A program it left behind may keep the pipe open, so this does not wait long. */
+    const streamsClosed = new Promise<void>(done => { child.on("close",() => done()); });
+    const drained = Promise.race([streamsClosed,exited.then(() => new Promise<void>(done => { setTimeout(done,500).unref(); }))]);
 
     function finish(exit: string) {
         if (closed) return;
@@ -172,12 +181,12 @@ export function extensionProcess(options: ProcessOptions) {
     send({t:"start",directory:options.directory,main:options.main,id:options.id,version:options.version,settings:options.settings});
 
     return {
-        started,exited,pid:child.pid,
+        started,exited,drained,pid:child.pid,
         /** Rejects as soon as it is cancelled. Code that ignores the cancellation is ended, or with `lenient` only its late answer is dropped. */
         invoke(kind: string, id: string, method: string, args: unknown[], cancelled: AbortSignal, lenient = false) {
             return new Promise<unknown>((resolve,reject) => {
-                if (closed || reason) return reject(new ExtensionError("extension-stopped","Extension이 실행 중이 아닙니다."));
-                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","Extension이 처리 중인 요청이 너무 많습니다."));
+                if (closed || reason) return reject(new ExtensionError("extension-stopped","확장이 실행 중이 아닙니다."));
+                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","확장이 처리 중인 요청이 너무 많습니다."));
                 const n = ++next;
                 send({t:"invoke",n,kind,id,method,args}); // Nothing is pending yet if this refuses the size.
                 const cancel = () => {

@@ -1,0 +1,60 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { nativeGit } from "../repository/adapters/git.js";
+import { nativePlaces } from "../repository/adapters/places.js";
+import { createWorkingCopies } from "../repository/application/working-copies.js";
+import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
+
+useRepositoryHome();
+
+const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,projects:{list:() => []} as never,sessionsIn:async () => [],outsideUsers:async () => 0});
+const branches = (folder: string) => git(folder,"for-each-ref","--format=%(refname:short)","refs/heads").split("\n");
+/** A repository with one more folder on the new branch `x`. */
+function second() {
+    const folder = repository("work"), copy = at("copy");
+    git(folder,"worktree","add","--quiet","-b","x",copy);
+    const link = nativeGit.link(copy);
+    if (link.kind !== "worktree") throw new Error("Not a worktree");
+    return {folder,copy,link,common:link.common,head:git(folder,"rev-parse","HEAD")};
+}
+
+it("gives permission to remove only for what the user saw", async () => {
+    const {folder,copy,link,common,head} = second(), folders = service(), options = {links:link,branch:"x"};
+    writeFileSync(join(common,"info/exclude"),"*.log\n");
+    writeFileSync(join(copy,"a.log"),"x");
+    const seen = await folders.look(copy,options), code = (...args: Parameters<typeof folders.clear>) => folders.clear(...args).refused?.code;
+    expect(code(common,seen,{head})).toBe("changed");
+    expect(code(common,seen,{head:"0".repeat(40),contents:seen.contents})).toBe("changed");
+    expect(code(common,seen,{head,contents:seen.contents,missing:true})).toBe("changed");
+    // Nobody has looked into a folder that came back after the plan to forget it.
+    expect(code(common,await folders.look(copy,{gone:common}),{})).toBe("changed");
+    writeFileSync(join(copy,"new.txt"),"x");
+    expect(code(common,await folders.look(copy,options),{head,contents:seen.contents})).toBe("dirty");
+    rmSync(join(copy,"new.txt"));
+
+    const {removal} = folders.clear(common,await folders.look(copy,options),{head,contents:seen.contents});
+    await folders.remove(removal!);
+    expect([nativePlaces.exists(copy),branches(folder)]).toEqual([false,["main"]]);
+},120000);
+
+it("takes back only what the same call has made, and only once", async () => {
+    const {folder,copy,common,head} = second(), folders = service();
+    const failed = folders.maker(common);
+    await expect(failed.addBranch("x",head)).rejects.toThrow();
+    await expect(failed.addFolder(copy,"main")).rejects.toMatchObject({code:"folder-in-way"});
+    // Git would fill an empty folder of the user.
+    mkdirSync(at("empty"));
+    await expect(failed.addFolder(at("empty"),async () => {})).rejects.toMatchObject({code:"folder-in-way"});
+    await failed.takeBack(true);
+    expect([nativePlaces.exists(copy),nativePlaces.exists(at("empty")),branches(folder)]).toEqual([true,true,["main","x"]]);
+
+    const own = folders.maker(common);
+    await own.addBranch("y",head);
+    await own.addFolder(at("mine"),"y");
+    await own.takeBack(true);
+    expect([nativePlaces.exists(at("mine")),branches(folder)]).toEqual([false,["main","x"]]);
+    git(folder,"worktree","add","--quiet","-b","y",at("mine"));
+    await own.takeBack(true);
+    expect([nativePlaces.exists(at("mine")),branches(folder)]).toEqual([true,["main","x","y"]]);
+},120000);

@@ -14,6 +14,14 @@ async function until(check, what, timeout = 10000) {
 }
 const hide = text => String(text).replace(/http:\/\/127\.0\.0\.1:\d+\/\w+/g,"[page]");
 
+/** Smallest text and target of DESIGN__work-first section 7. Returns what is smaller. */
+const small = panel => panel.evaluate(root => [...root.querySelectorAll("*")].filter(e => e.checkVisibility()).flatMap(e => {
+    const {width,height} = e.getBoundingClientRect(), text = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
+    // A box inside its label is as large as the label.
+    const target = e.matches("button,select,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
+    return (text && parseFloat(getComputedStyle(e).fontSize) < 12) || target ? [e.tagName + "." + e.className + " " + e.textContent.slice(0,40)] : [];
+}));
+
 async function sandbox(run, extra = {}) {
     // A Unix socket path is limited to about 100 bytes.
     const home = realpathSync(mkdtempSync("/tmp/ccc-w-")), bin = join(home,"bin");
@@ -25,7 +33,7 @@ async function sandbox(run, extra = {}) {
     const problems = [];
     let last;
     const t = {
-        home, problems, until, delay,
+        home, problems, until, delay, small,
         folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
         program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + source); chmodSync(join(bin,name),0o755); },
         ownerPid() { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
@@ -119,4 +127,4 @@ async function sandbox(run, extra = {}) {
     }
 }
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,center,below,alive};
+module.exports = {sandbox,center,below,alive,small};

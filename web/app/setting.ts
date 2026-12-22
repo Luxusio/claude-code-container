@@ -1,6 +1,8 @@
 import type { App } from "./contract";
 
 export interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number};
+    /** Why the stored settings cannot be used as they are. */
+    problem?: string;
     /** Missing in older files. The server then uses its default. */
     sessions?: {nameFromPrompt: boolean} }
 export const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];

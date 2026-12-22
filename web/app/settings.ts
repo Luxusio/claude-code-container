@@ -94,6 +94,12 @@ function general(root: HTMLElement, app: App): Panel {
             fill(stored);
             controls.hidden = false;
             first.remove();
+            // The file cannot be written either until the user repairs it.
+            controls.inert = stored.problem !== undefined;
+            if (stored.problem) {
+                last = undefined;
+                return say(stored.problem);
+            }
             if (last && fields[last.name].get(stored) !== last.now) last = undefined;
             say(last ? changed(last) : "",!!last);
         } catch (error) {

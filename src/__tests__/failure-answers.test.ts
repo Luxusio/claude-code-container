@@ -99,7 +99,7 @@ it("tells the user about a name they typed, and does not call that an error of C
     const call = sessionApi({projects:{list:() => [{id}]} as unknown as Projects,owner:{} as OwnerClient,sessions:{} as Sessions,
         events:createEvents(Date.now,() => undefined),changed:async () => undefined});
     for (const name of [" ","x".repeat(201)]) expect(await call({action:"projectRename",project:id,name})).toMatchObject({status:400,
-        body:{code:"invalid",kind:"input",message:expect.stringContaining("200자")}});
+        body:{code:"invalid",kind:"input",message:expect.stringContaining("200자"),details:{field:"name"}}});
 });
 
 it("says after a defect whether something may have changed", async () => {
