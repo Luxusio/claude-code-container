@@ -375,3 +375,8 @@ it("built-in modules use the same registry", async () => {
     mkdirSync(join(home,"empty"));
     expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:400,code:"folder-invalid"});
 });
+
+it("marks exactly the requests that change nothing, so that an error of CCC there does not say that something may have changed", () => {
+    const {actions} = server().feature, reading = Object.entries(actions!).filter(([,a]) => a.reads).map(([name]) => name).sort();
+    expect(reading).toEqual(["extensionContributed","extensionExport","extensionFiles","extensionList","extensionPage","extensionQuery"]);
+});

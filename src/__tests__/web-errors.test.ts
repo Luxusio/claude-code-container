@@ -7,6 +7,8 @@ import "../../web/repositories/panel.js";
 // They register the texts of their area.
 import "../../web/accounts/words.js";
 import { explainCode } from "../../web/environments/words.js";
+// They register the texts of their area.
+import "../../web/extensions/words.js";
 
 const secret = "ghp_VerySecretToken1234567890";
 const failure = (code: string, more: ConstructorParameters<typeof RequestError>[3] = {}, details?: unknown) => new RequestError(code,"",details,more);
@@ -91,17 +93,17 @@ it("explains a code that a finished operation left like the same failure of a re
 const withoutText = `
     abort-failed activation-failed activation-timeout branch-failed cancel-ignored cancelled changing code commit-failed confirm conflicts
     container contribution-refused conversation-account conversation-open conversation-unknown crashed delivery-missing disabled diverged
-    duplicate ended events-dropped exists extension-error extension-missing extension-stopped failed fetch-failed fetch-first flood git-refused
-    git-slow gone hang held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing
-    lost-commits main manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote
-    not-a-repository not-allowed not-configured not-connected not-linked not-permitted not-readable not-saved nothing nothing-staged options
-    other-account others-staged output outside overlap overwrites package-invalid package-too-large package-unsafe permission-denied
-    permission-review place-unknown project-needed protocol push-refused raced redirected refused replay repository-invalid resolve-failed
-    review-needed running same sessions setting-invalid several-addresses stage-failed staged stash-failed stash-partial step-missing stopped
-    switch-refused target-folder time-limit timeout too-large unauthorized uncertain unknown-operation unknown-session unknown-state unreachable
-    unstage-failed untrusted up-to-date upload-incomplete whole-file worktree-failed
+    duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first flood git-refused git-slow gone hang
+    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing lost-commits main
+    manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
+    not-allowed not-configured not-connected not-linked not-permitted not-readable not-saved nothing nothing-staged options other-account
+    others-staged output outside overlap overwrites package-invalid package-too-large package-unsafe permission-denied permission-review
+    place-unknown project-needed protocol push-refused raced redirected refused replay repository-invalid resolve-failed review-needed running
+    same sessions setting-invalid several-addresses stage-failed staged stash-failed stash-partial step-missing stopped switch-refused
+    target-folder time-limit timeout too-large unauthorized uncertain unknown-operation unknown-session unknown-state unreachable unstage-failed
+    untrusted up-to-date upload-incomplete whole-file worktree-failed
 `.trim().split(/\s+/);
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => code !== "aborted" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(122);
+    expect(withoutText.length).toBeLessThanOrEqual(121);
 });

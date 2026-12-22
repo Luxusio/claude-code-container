@@ -272,12 +272,12 @@ it("removes an interrupted copy that can never be completed, once it holds nothi
 it("sets the upstream also when the first attempt ended right after creating the branch", async () => {
     const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p");
     const added = await add(repositories,p,url), request = {requestId:id(),project:p,repositories:[{repository:added.repository,mode:"fork" as const,branch:"develop"}]};
-    const slow = "--set-upstream-to=origin";
-    mkdirSync(at("slow-" + slow));writeFileSync(at("slow-" + slow,"develop"),"");
+    const slow = at("slow---set-upstream-to");
+    writeFileSync(slow,"");
     const {child,answer} = other(["prepare",request]);
     await until(() => existsSync(at("reached")));
     child.kill("SIGKILL");await answer;
-    rmSync(at("slow-" + slow),{recursive:true});
+    rmSync(slow);
     const original = dirname(readdirSync(at(".ccc/repositories")).map(n => at(".ccc/repositories",n,"one/.git/HEAD"))[0]);
     await until(() => !execFileSync("/bin/ps",["-axo","command"],{encoding:"utf8"}).includes(at("bin/git")));
     git(home,"--git-dir=" + original,"config","--unset","branch.develop.merge");

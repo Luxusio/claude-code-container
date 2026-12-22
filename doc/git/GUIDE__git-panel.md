@@ -81,9 +81,10 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   missing folder also holds the commits of its submodules, so it stays while one of them exists nowhere else.
 - Commits in a submodule or an ignored clone that only tags hold do not refuse the removal. The sheet names every such tag
   and asks. Those that the submodule of the repository itself also has are not lost and not named.
+  The same goes for the commit that the repository records for its submodule, if it was checked out there, not made there.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
-  only its confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.
+  only its words and confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.
 - A branch that a rebase or bisect in any working copy still needs is not deleted.
 - A stash of chosen files takes whole files. It is refused while other files are staged, because Git would store those
   too. Applying brings the staged part back as staged where that fits, and says so where it does not.

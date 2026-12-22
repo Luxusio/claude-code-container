@@ -15,7 +15,8 @@ interface Overview { folders: Folder[]; repositories: Repository[]; others: Othe
 interface Candidate { ref: string; sha: string }
 interface Facts {
     path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; unpushed: number; submoduleWork: string[]; nested: string[];
-    files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; objections: {code: string}[];
+    files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string;
+    objections: {code: string}[];
 }
 interface Remote { id: string; name: string; cloneUrl: string }
 
@@ -341,13 +342,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     }
 
     /** All reasons at once, each with what it is about. */
-    function refused({objections,commits,unpushed,files,submoduleWork,nested}: Facts, folder?: Folder) {
+    function refused({objections,commits,unpushed,files,submoduleWork,nested,release}: Facts, folder?: Folder) {
         const lines = objections.map(({code}) => explain(new RequestError(code,"",undefined,{action:"repositoryClean"}))!.text);
         const subjects = commits.slice(0,5).map(c => c.sha.slice(0,8) + " " + c.subject).join(", ");
         if (commits.length) lines.push("커밋: " + subjects + (unpushed > 5 ? " 외 " + (unpushed - 5) + "개" : ""));
         if (files.length) lines.push("파일: " + some(files));
         if (submoduleWork.length) lines.push("서브모듈: " + submoduleWork.join(", "));
         if (nested.length) lines.push("안에 있는 폴더: " + some(nested));
+        if (release) lines.push(release);
         const inGit = folder && objections.some(({code}) => ["dirty","unpushed","operation"].includes(code));
         return notice({kind:"state",title:"아직 정리할 수 없습니다",text:lines.join("\n")},{close:() => show(),
             next:inGit ? {label:"Git 열기",run:() => openGit(folder.checkout)} : undefined});
@@ -357,7 +359,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             newBranch ? {text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다.",tone:"wait"} : {text:"브랜치는 남습니다.",tone:"good"}];
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
-        if (tags.length) items.push({tone:"bad",text:"다음 태그에만 있는 커밋도 함께 지워지고, 원격에 그 태그가 없으면 되찾을 수 없습니다: " + tags.join(", ")});
+        if (tags.length) items.push({tone:"bad",text:"다음 태그나 서브모듈 기록에만 남은 커밋도 함께 지워지고, 원격에 없으면 되찾을 수 없습니다: " + tags.join(", ")});
         return effects(items);
     }
     const openGit = (checkout: string) => app.open("git",{project:scope.project,checkout});

@@ -520,6 +520,33 @@ it("tries to save again until it works", async () => {
     } finally { host.shutdown(); vi.useRealTimers(); }
 });
 
+it("tells a parent that its child ended although that could not be stored at once", async () => {
+    vi.useFakeTimers();
+    let broken = false, saved: SavedCoordinator | undefined, texts: SavedMessages["texts"] = [];
+    const finish: ((ok: boolean, result: string) => void)[] = [];
+    const store = {save(value: SavedCoordinator) { if (broken) throw new Error("no folder"); saved = structuredClone(value); },
+        report:vi.fn(),resume:() => vi.fn(),
+        texts:{read:() => texts,keep(value: typeof texts) { if (broken) throw new Error("no folder"); texts = value; }}};
+    const host = coordinator((_key,_provider,_task,done) => { finish.push(done); return vi.fn(); },20000,store);
+    try {
+        vi.spyOn(host.server,"address").mockReturnValue({address:"127.0.0.1",family:"IPv4",port:1});
+        const {id:parent} = host.open("claude",undefined,"local");
+        const job = await host.registry.delegate(parent,{provider:"codex",task:"x"}), {id:terminal} = host.open("claude",parent,"local");
+        broken = true;
+        finish[0](true,"done");
+        host.close(terminal);
+        const ends = [job,terminal].map(id => ({id:"ended:" + id,from:id,state:"queued"}));
+        expect(host.registry.messages(parent)).toMatchObject(ends);
+        broken = false;
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(saved).toMatchObject({messages:ends});
+        // The next server still has the words.
+        expect(texts.map(t => t.id)).toEqual(ends.map(e => e.id));
+        expect(host.registry.inbox(parent).messages).toMatchObject([
+            {from:job,text:expect.stringContaining("completed")},{from:terminal,text:expect.stringContaining("closed")}]);
+    } finally { host.shutdown(); vi.useRealTimers(); }
+});
+
 it("answers a repeated request only once the terminal is open", async () => {
     let fail!: (error: Error) => void;
     const made = setup({terminal:({provider,parent,requestId}) => {

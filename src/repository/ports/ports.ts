@@ -80,7 +80,7 @@ export interface Places {
     digest(text: string): string;
 }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
-export interface ProjectView { id: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
     connect(project: string, path: string): ProjectView;
@@ -99,10 +99,14 @@ export interface Ports {
     operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
+    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */
+    sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this connected folder. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
+    holdFolder?(path: string): () => void;
     changed(project: string): void;
     clock: {id(): string; now(): number};
 }
