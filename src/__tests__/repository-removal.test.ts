@@ -172,6 +172,51 @@ it("keeps the branch of a removal in the Git panel if only that branch has its c
     expect(git(work,"rev-parse","task")).toBe(own);
 },60000);
 
+const holders = ["refs/remotes/origin/task","refs/heads/other","refs/tags/v1"];
+const lostHolders = (["Git","repositories"] as const).flatMap(panel => holders.map(holder => ({panel,holder})));
+it.each(lostHolders)("keeps the branch if $holder had its commits too, but went away after a removal broke off in the $panel panel", async ({panel,holder}) => {
+    const feature = client(), {work,project,job,copy,clean} = await made(feature);
+    git(job.path,"commit","-q","--allow-empty","-m","own work");
+    const own = git(job.path,"rev-parse","HEAD"), look = () => feature.repositories.inspect(project,copy);
+    git(work,"update-ref",holder,own);
+    breaking(`rm "$last/.git" "$last/a.txt"; exit 1`);
+    const begun = panel === "Git" ? gitPanel(feature).remove(job.path) : clean();
+    expect((await refusal(begun)).code).toBe("git-failed");
+    breaking("true");
+    rmSync(job.path,{recursive:true});
+    expect(await look()).toMatchObject({missing:true,branchEnd:"deleted",objections:[]});
+    git(work,"update-ref","-d",holder);
+    expect(await look()).toMatchObject({missing:true,branchEnd:"kept",objections:[]});
+    expect(await clean()).toEqual({removed:job.path,branch:"kept"});
+    expect(git(work,"for-each-ref","--format=%(refname)","--contains",own)).toBe("refs/heads/task");
+    expect((await feature.repositories.overview(project)).others).toEqual([]);
+},60000);
+
+it("looks for the other place of the commits again when the folder is gone, whatever the user was told", async () => {
+    const {repositories} = client(), {work,project,job,copy} = await made(client());
+    git(job.path,"commit","-q","--allow-empty","-m","own work");
+    const own = git(job.path,"rev-parse","HEAD");
+    git(work,"branch","other",own);
+    const {head,contents,branchEnd} = await repositories.inspect(project,copy);
+    expect(branchEnd).toBe("deleted");
+    breaking(`"${realGit}" -C "${work}" update-ref -d refs/heads/other`);
+    const answer = await repositories.clean({requestId:id(),project,copy,head,contents,deletesBranch:true});
+    expect(answer).toEqual({removed:job.path,branch:"kept"});
+    expect([existsSync(job.path),git(work,"rev-parse","task")]).toEqual([false,own]);
+},60000);
+
+it("does not delete a branch after the user was told that it stays", async () => {
+    const {repositories} = client(), {project,copy,job,rest} = await made(client());
+    git(job.path,"checkout","-q","--detach");
+    const {head,contents,branchEnd} = await repositories.inspect(project,copy), request = {project,copy,head,contents};
+    expect(branchEnd).toBe("kept");
+    git(job.path,"checkout","-q","task");
+    expect((await refusal(repositories.clean({...request,requestId:id(),deletesBranch:false}))).code).toBe("changed");
+    expect(existsSync(job.path)).toBe(true);
+    expect(await repositories.clean({...request,requestId:id(),deletesBranch:true})).toEqual({removed:job.path,branch:"deleted"});
+    expect(rest()).toEqual(nothing);
+},60000);
+
 it("leaves the branch alone after a complete removal in the Git panel, and a whole copy as it was", async () => {
     const feature = client(), {work,job,copy,codes} = await made(feature), panel = gitPanel(feature);
     breaking("exit 1");

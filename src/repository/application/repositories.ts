@@ -4,6 +4,8 @@ import type { WorkingCopies } from "./working-copies.js";
 
 export interface Wanted { repository: string; mode: "shared" | "fork"; base?: string; branch?: string }
 export interface Prepared { repository: string; checkout: string; path: string; branch: string; base: string }
+/** What the user was shown before the removal. */
+export interface Seen { head?: string; contents?: string; deletesBranch?: boolean }
 interface Member { checkout: ProjectView["checkouts"][number]; link: GitLink; repository?: Repository; copy?: Copy }
 
 export function createRepositories(ports: Omit<Ports,"sessionsIn" | "startingIn" | "vacate">, folders: WorkingCopies) {
@@ -326,6 +328,16 @@ export function createRepositories(ports: Omit<Ports,"sessionsIn" | "startingIn"
         return member;
     }
 
+    /** What becomes of the branch when the copy goes. Undefined if there is none. `checked`: the commit that the check of the copy found,
+     *  if the branch may go at all. Never taken from an earlier look, because the other places of its commits can be gone since then. */
+    async function branchEnd({repository,path}: Copy, name: string, checked: string | undefined): Promise<"deleted" | "kept" | undefined> {
+        const {common} = store.read().repositories.find(r => r.id === repository)!;
+        const found = places.exists(common) ? await git.branch(common,name) : undefined;
+        if (!found) return undefined;
+        if (found.sha !== checked || !found.kept) return "kept";
+        const usedElsewhere = (await git.worktrees(common)).some(w => w.branch === name && w.path !== path);
+        return usedElsewhere ? "kept" : "deleted";
+    }
     /** What the user should see before a copy is removed. */
     async function inspect(copy: Copy) {
         const planned = copy.state === "planned";
@@ -354,7 +366,10 @@ export function createRepositories(ports: Omit<Ports,"sessionsIn" | "startingIn"
             changes:(files ? files.length : (copy.state === "removing" ? status?.edits : status?.changes) ?? 0) + seen.hidden.length,
             // The first commit of a copy that was never complete is not work of it.
             unpushed:planned && status?.head === copy.start ? 0 : seen.facts.unpushed};
-        return {copy:copy.id,path:copy.path,branch:status?.branch ?? copy.branch,head:status?.head,base:copy.base,newBranch,
+        const branch = status?.branch ?? copy.branch;
+        // Without the folder only the commit counts that was checked when the removal began.
+        const checked = newBranch ? status?.head ?? copy.last : undefined;
+        return {copy:copy.id,path:copy.path,branch,head:status?.head,base:copy.base,branchEnd:await branchEnd(copy,branch,checked),
             ...facts,files:[...files ?? [],...seen.hidden].slice(0,20),commits:seen.commits,
             ignored:seen.ignored.slice(0,200),ignoredCount:seen.ignored.length,contents:seen.contents,
             submodules:seen.submodules,objections:objections(facts)};
@@ -365,13 +380,13 @@ export function createRepositories(ports: Omit<Ports,"sessionsIn" | "startingIn"
         if (!copy || copy.project !== project) throw new RepositoryError("not-ours","CCC removes only working copies it made.");
         return copy;
     }
-    async function clean(copy: Copy, head: string | undefined, contents: string | undefined) {
+    async function clean(copy: Copy, {head,contents,deletesBranch}: Seen) {
         // Waiting for the lock would remove the copy as soon as it is complete.
         if (making.has(copy.id)) throw new RepositoryError("unfinished","This working copy is still being prepared. Wait until that has ended.");
         const repository = store.read().repositories.find(r => r.id === copy.repository)!;
-        await guarded(repository,async () => {
+        const branch = await guarded(repository,async () => {
             const current = copyOf(copy.id);
-            if (!current) return;
+            if (!current) return undefined;
             const connected = current.checkout && projects.list(true).some(p => p.id === copy.project && p.checkouts.some(c => c.id === current.checkout)) ? current.checkout : undefined;
             // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
             if (connected) await ports.beforeDisconnect?.(copy.project,connected);
@@ -380,22 +395,30 @@ export function createRepositories(ports: Omit<Ports,"sessionsIn" | "startingIn"
             const moved = !seen.missing && current.state !== "removing" && seen.head !== head;
             // Ignored files are deleted with the folder, so the user must have seen the names of all of them.
             const unseen = seen.ignoredCount > 0 && seen.contents !== contents;
-            if (moved || unseen) throw new RepositoryError("changed","This working copy changed since you looked at it. Check it again.",seen);
+            // The user was told that the branch stays.
+            const untold = deletesBranch === false && seen.branchEnd === "deleted";
+            if (moved || unseen || untold) throw new RepositoryError("changed","This working copy changed since you looked at it. Check it again.",seen);
             const isRegistered = async () => (await git.worktrees(repository.common)).some(w => w.path === copy.path);
             // The folder went away after a removal had begun. Everything in it was checked then.
             if (seen.missing && current.state === "removing" && await isRegistered()) await folders.remove(repository.common,copy.path,true);
             if (!seen.missing) {
                 // Git itself refuses changed and untracked files here. Submodules were checked one by one above.
-                await folders.remove(repository.common,copy.path,seen.submodules || current.state !== "ready",{last:seen.newBranch ? seen.head : undefined});
+                const force = seen.submodules || current.state !== "ready";
+                await folders.remove(repository.common,copy.path,force,{last:seen.branchEnd === "deleted" ? seen.head : undefined});
             }
-            // Only if the check above did not count the branch as a place that keeps the commits.
+            let end = seen.branchEnd;
             const last = seen.head ?? current.last;
-            if (seen.newBranch && last) await git.deleteBranch(repository.common,copy.branch,last);
+            if (end === "deleted" && last) {
+                // Removing the folder can take minutes, so the other places of the commits are looked up again.
+                const goes = await branchEnd(current,copy.branch,last) === "deleted";
+                end = goes && await git.deleteBranch(repository.common,copy.branch,last) ? "deleted" : "kept";
+            }
             if (connected) projects.disconnect(copy.project,connected);
             store.update(records => { records.copies = records.copies.filter(c => c.id !== copy.id); });
+            return end;
         });
         ports.changed(copy.project);
-        return {removed:copy.path};
+        return {removed:copy.path,branch};
     }
 
     return {
@@ -447,11 +470,13 @@ export function createRepositories(ports: Omit<Ports,"sessionsIn" | "startingIn"
             ports.changed(project);
             return {checkout:copyOf(id)!.checkout!};
         },
-        clean({requestId,project,copy,head,contents}: {requestId: string; project: string; copy: string; head?: string; contents?: string}) {
-            return operations.run(requestId,JSON.stringify(["repositories.clean",project,copy,head,contents]),
-                async () => clean(ownCopy(project,copy),head,contents),
+        /** The answer names the end of the branch, if it is known. */
+        clean({requestId,project,copy,...seen}: {requestId: string; project: string; copy: string} & Seen) {
+            const {head,contents,deletesBranch} = seen;
+            return operations.run(requestId,JSON.stringify(["repositories.clean",project,copy,head,contents,deletesBranch]),
+                async () => clean(ownCopy(project,copy),seen),
                 // The copy is recorded until its removal is complete.
-                async () => copyOf(copy) ? "not-done" : {result:{removed:""}});
+                async () => copyOf(copy) ? "not-done" : {result:{removed:"",branch:undefined}});
         },
         /** Checks that the new folder really is the same repository. Never changes Git links. */
         async relink(project: string, checkout: string, path: string) {

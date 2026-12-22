@@ -49,13 +49,13 @@ The Git panel uses the same service for the place, the inspection, the objection
 
 A start and a removal of the same copy exclude each other. `remove` first closes the folder and everything below it to new sessions (`vacate` in `src/server/composition/sessions.ts`, refused as `busy`), then asks once more who uses it, and only then starts Git. Folders count, not only connections: a session of the main folder that was started in a subfolder keeps a worktree there. Git goes on deleting when the server ends, so the running Git is recorded with the folder it deletes (`src/git/adapters/lock.ts`), and the next server refuses starts there until that Git has ended. This holds for both panels, delegated work and automations. A `ccc` command that starts in a terminal after that question is not kept out.
 
-A removal that breaks off stays in the state `removing`, unless Git left the copy whole. It does not matter which panel began it. The Git panel removes only the folder, so after a complete removal there the branch stays. If it broke off and the repositories panel finishes it, the branch goes too, unless only that branch has its commits. Repeating it accepts missing files, but still refuses new or changed ones. If Git's links are already gone, nothing can compare the rest with the commit, so the answer is `remains`: the user deletes the folder, and the next removal drops the registration, the branch and the connection.
+A removal that breaks off stays in the state `removing`, unless Git left the copy whole. It does not matter which panel began it. The Git panel removes only the folder, so after a complete removal there the branch stays. If it broke off and the repositories panel finishes it, the branch goes too, unless only that branch has its commits. This is looked up again at the end, because another branch, remote branch or tag that held them when the removal began can be gone since then. `repositoryInspect` answers `branchEnd` (`deleted`, `kept`, or nothing if there is no such branch), and the panel says so before and after. `repositoryClean` takes back what the user was told as `deletesBranch`: if that was `false` and the branch would go now, it answers `changed`. Repeating it accepts missing files, but still refuses new or changed ones. If Git's links are already gone, nothing can compare the rest with the commit, so the answer is `remains`: the user deletes the folder, and the next removal drops the registration, the branch and the connection.
 
 An interrupted copy can be removed without completing it. Its files are compared one by one with its commit, so nothing new, edited or staged in it is lost. While CCC or Git still prepares it, the answer is `unfinished`.
 
 A moved copy that is connected again stays a copy if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it is checked out there and still points at the checked commit. With a detached HEAD or another branch it stays.
 
-If the folder is already gone, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`.
+If the folder is already gone and no removal had begun, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`.
 
 A program that is not a CCC session but has its working directory in the copy is not detected.
 
@@ -91,6 +91,6 @@ On Windows without the right to make file links, a branch that Git has packed st
 ## Check
 
 ```sh
-npx vitest run src/__tests__/repository-working-copies.test.ts src/__tests__/repository-safety.test.ts
+npx vitest run src/__tests__/repository-working-copies.test.ts src/__tests__/repository-safety.test.ts src/__tests__/repository-removal.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/repository-panel.mjs
 ```

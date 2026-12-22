@@ -111,6 +111,11 @@ async function hiddenEdits({read}: View, path: string, rows: Entry[]) {
 /** Other names of a branch, made with `git symbolic-ref`. They lead nowhere without it. */
 const aliases = async ({read}: View, branch: string) => (await read(["for-each-ref","--format=%(refname:lstrip=2) %(symref)","refs/heads"])).split("\n")
     .filter(row => row.endsWith(" refs/heads/" + branch)).map(row => row.slice(0,row.indexOf(" ")));
+/** Every ref that keeps commits when this branch is deleted. */
+async function placesWithout(git: View, branch?: string) {
+    const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
+    return [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
+}
 const ignoredIn = async ({read}: View) => (await read(["status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=all"])).split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3));
 function modules(root: string): string[] {
     if (!existsSync(root)) return [];
@@ -264,8 +269,7 @@ export const nativeGit: Git = {
     leftovers:(path, branch) => {
         const link = linked(path);
         return view(link,path,async git => {
-            const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
-            const places = [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
+            const places = await placesWithout(git,branch);
             // A branch without a commit has no HEAD, but its folder can still hold files.
             const started = (await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])).code === 0;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
@@ -336,6 +340,15 @@ export const nativeGit: Git = {
         return (await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)","refs/heads"])).split("\n").filter(Boolean).flatMap(row => {
             const [ref,sha,upstream,...path] = row.split("\t"), folder = path.join("\t");
             return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:real(folder) ?? folder} : {})}] : [];
+        });
+    },
+    async branch(common, name) {
+        const found = await run(["--git-dir=" + common,"rev-parse","--verify","--quiet","refs/heads/" + name + "^{commit}"],common);
+        if (found.code === 1) return undefined;
+        const sha = output(found).trim();
+        return view({directory:common,common},undefined,async git => {
+            const {unpushed} = await lonely(git,[sha],await placesWithout(git,name),0);
+            return {sha,kept:unpushed === 0};
         });
     },
     async createBranch(common, name, start) { output(await change(common,["branch","--no-track",name,start])); },

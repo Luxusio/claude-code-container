@@ -93,24 +93,36 @@ await sandbox(async t => {
             await page.locator('[data-tool="repositories"]').click();
         },
     };
-    for (const [name,begin] of Object.entries(begins)) {
-        const half = await fork("half-" + name), cache = join(half.path,"cache"), clean = cleanOf("half-" + name);
+    // `holder`: another branch that has the commit of the copy when the removal begins, and is gone when it is finished.
+    const breaks = Object.entries(begins).flatMap(([name,begin]) => [{name,begin,holder:false},{name,begin,holder:true}]);
+    for (const {name,begin,holder} of breaks) {
+        const branch = "half-" + name + (holder ? "-lost" : ""), half = await fork(branch), cache = join(half.path,"cache");
+        const clean = panel.locator(".repos-folder").filter({has:page.getByText(half.path,{exact:true})}).getByRole("button",{name:"정리"});
+        if (holder) {
+            execFileSync("git",["-C",half.path,"commit","-q","--allow-empty","-m","own work"],{env:{HOME:home,PATH:"/usr/bin:/bin"}});
+            git("branch","other",branch);
+        }
         mkdirSync(cache);
         writeFileSync(join(cache,"x"),"x");
         chmodSync(cache,0o500);
-        await begin("half-" + name);
+        await begin(branch);
         chmodSync(cache,0o700);
         await clean.click();
         await panel.getByText(/일부 파일만 남았습니다.*직접 지운 뒤 다시 정리하세요/).waitFor();
-        if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,`half-removed-${name}.png`)});
+        if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,`${branch}.png`)});
         rmSync(half.path,{recursive:true});
+        if (holder) git("branch","-D","other");
         await clean.click();
+        const told = holder ? branch + " 브랜치는 남습니다." : branch + " 로컬 브랜치도 지웁니다.";
+        await page.locator("dialog[open]").getByText(told).waitFor();
+        if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,`${branch}-dialog.png`)});
         await agree();
-        await panel.getByText(/작업 사본을 정리했습니다/).waitFor();
+        await panel.getByText("작업 사본을 정리했습니다. " + branch + (holder ? " 브랜치는 남겼습니다." : " 로컬 브랜치도 지웠습니다.")).waitFor();
         await clean.waitFor({state:"detached"});
-        assert.equal(git("branch","--list","half-" + name),"");
-        assert.ok(!git("worktree","list").includes("work--half-" + name));
-        console.log("ok  the repositories panel finishes a removal that broke off in the panel: " + name);
+        assert.equal(git("branch","--list","--format=%(refname:short)",branch),holder ? branch : "");
+        assert.ok(!git("worktree","list").includes("work--" + branch));
+        const kept = holder ? ", and keeps the only branch with its commit" : "";
+        console.log("ok  the repositories panel finishes a removal that broke off in the panel: " + name + kept);
     }
 
     // Git goes on without the server. The next one starts nothing in that folder.

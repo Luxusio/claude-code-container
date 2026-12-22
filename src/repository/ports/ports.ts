@@ -52,6 +52,8 @@ export interface Git {
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
     worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    /** A local branch. `kept`: another branch, remote branch or tag holds its commits too. */
+    branch(common: string, name: string): Promise<{sha: string; kept: boolean} | undefined>;
     createBranch(common: string, name: string, start: string): Promise<void>;
     follow(common: string, name: string, upstream: string): Promise<void>;
     /** Only if the branch still points at `at`. */

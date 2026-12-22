@@ -180,7 +180,7 @@ describe("finishing on this computer", () => {
         await remove(repositories,p,await copyAt(repositories,p,job.checkout));
         // `main` belongs to the user and stays, so its commits are not lost with the folder.
         const copy = await copyAt(repositories,p,target.checkout);
-        expect(await repositories.inspect(p,copy)).toMatchObject({newBranch:false,objections:[]});
+        expect(await repositories.inspect(p,copy)).toMatchObject({branchEnd:"kept",objections:[]});
         await remove(repositories,p,copy);
         git(work,"switch","-q","main");
         expect(existsSync(join(work,"done.txt"))).toBe(true);
@@ -387,7 +387,7 @@ describe("cleaning a copy", () => {
             expect(await codes(repositories,p,copy)).toEqual(["unpushed"]);
             git(job.path,"switch","-q","--detach");
             const seen = await repositories.inspect(p,copy);
-            expect(seen).toMatchObject({newBranch:false,objections:[]});
+            expect(seen).toMatchObject({branchEnd:"kept",objections:[]});
             if (cut) {
                 // The server ends right after the folder is gone.
                 writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`"${realGit}" "$@"; code=$?\ncase " $* " in *" worktree remove "*) exit 1;; esac\nexit $code\n`));
