@@ -51,8 +51,8 @@ export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "inp
 export class TerminalError extends CccError {
     declare readonly code: TerminalErrorCode;
     /** `incident`: number of a defect in the log of the terminal owner. */
-    constructor(code: TerminalErrorCode, message: string, readonly incident?: string) {
-        super(code,message);
+    constructor(code: TerminalErrorCode, message: string, readonly incident?: string, details?: object) {
+        super(code,message,{details});
         this.name = "TerminalError";
     }
 }

@@ -96,7 +96,8 @@ export function textOf(own: Words | undefined, code: string, kind: Kind, origina
     // First, because an English message can hold a Korean name of a branch, a folder or a project.
     if (own !== undefined) return say(own);
     // Without a text of the feature, a Korean message names the very thing it is about.
-    if (/[가-힣]/.test(original)) return original;
+    // One that names a file is English, and the path in it can be Korean.
+    if (typeof details.file !== "string" && /[가-힣]/.test(original)) return original;
     return say(Object.hasOwn(common,code) ? common[code] : general[kind] + " (" + code + ")");
 }
 /** Whether a code has more than the general sentence of its kind. */

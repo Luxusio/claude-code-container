@@ -37,7 +37,7 @@ const mine = (uid: number) => !process.getuid || uid === process.getuid();
 export function assertPrivateDirectory(directory: string) {
     const stat = lstatSync(directory);
     if (!stat.isDirectory() || !mine(stat.uid) || (process.platform !== "win32" && (stat.mode & 0o077)))
-        throw new TerminalError("state-unreadable","Expected a private directory owned by this user: " + directory);
+        throw new TerminalError("state-unreadable","Expected a private directory owned by this user: " + directory,undefined,{file:directory});
 }
 export function preparePrivateDirectory(directory: string) {
     if (!existsSync(directory)) {
@@ -52,7 +52,7 @@ export function preparePrivateDirectory(directory: string) {
 function readPrivate(path: string, limit: number): unknown {
     const found = readPrivateJson(path,limit);
     if (found.kind === "missing") return undefined;
-    if (found.kind !== "value") throw new TerminalError("state-unreadable","This terminal state file is " + found.kind + ": " + path);
+    if (found.kind !== "value") throw new TerminalError("state-unreadable","This terminal state file is " + found.kind + ": " + path,undefined,{file:path});
     return found.value;
 }
 
