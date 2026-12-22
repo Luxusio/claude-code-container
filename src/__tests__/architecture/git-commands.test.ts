@@ -109,10 +109,11 @@ it("refuses at run time what the types refuse, so that a cast does not help", as
 });
 
 it("lets no other file start Git", async () => {
+    // The rules read types, so they work only for a file that exists.
     const lint = new ESLint({cwd:root});
     const found = async (code: string, file: string) => (await lint.lintText(code,{filePath:join(root,file)}))[0].messages.map(m => m.ruleId);
     const calls = ['spawn("git",[]);','child.execFileSync("git",["status"]);','execSync("git status");','execSync(`git -C ${x} status`);','runner("git",[]);'];
-    for (const call of calls) expect(await found(call,"src/files/adapters/x.ts"),call).toEqual(["no-restricted-syntax"]);
+    for (const call of calls) expect(await found(call,"src/files/adapters/checkout-files.ts"),call).toEqual(["no-restricted-syntax"]);
     for (const file of ["src/git/adapters/process.ts","src/worktree.ts"]) expect(await found(calls[0],file)).toEqual([]);
-    expect(await found('spawn("gitk"); z.literal("git"); /x/.exec(git);',"src/files/adapters/x.ts")).toEqual([]);
+    expect(await found('spawn("gitk"); z.literal("git"); /x/.exec(git);',"src/files/adapters/checkout-files.ts")).toEqual([]);
 });
