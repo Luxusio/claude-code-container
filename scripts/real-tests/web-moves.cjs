@@ -9,8 +9,9 @@ const { sandbox, center } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), kit = t.folder("kit");
-    const html = name => `<!doctype html><p id=name>${name}</p><p id=out>-</p><textarea id=note></textarea><a id=away href="data:text/html,away">away</a>
-        <script>const mark = Math.random(); document.getElementById("name").textContent += " " + mark; ccc.onRefresh(() => { out.textContent = "project " + (ccc.scope.project || "none"); });</script>`;
+    const html = name => `<!doctype html><p id=name>${name}</p><p id=out>-</p><textarea id=note></textarea><div id=part></div><a id=away href="data:text/html,away">away</a>
+        <script>part.attachShadow({mode:"open"}).innerHTML = "<input id=inside>";
+        const mark = Math.random(); document.getElementById("name").textContent += " " + mark; ccc.onRefresh(() => { out.textContent = "project " + (ccc.scope.project || "none"); });</script>`;
     /** Each version keeps the panel and the widget, and may name another file and title. */
     function version(number, page, title = "Kit 화면") {
         writeFileSync(join(kit,page),html(page + " v" + number));
@@ -144,10 +145,10 @@ sandbox(async t => {
     }
     // Some moves take so long that the browser sees the frame without a place and takes the focus from the field in it.
     const drawn = value => t.until(async () => await note.evaluate(e => e.ownerDocument.documentElement.checkVisibility()) === value,"drawn: " + value);
-    const undrawn = async meanwhile => {
+    const undrawn = async (meanwhile, field = note) => {
         await panel.evaluate(element => { element.style.display = "none"; });
         await drawn(false);
-        await t.until(() => note.evaluate(e => e.ownerDocument.activeElement !== e),"the field without the focus");
+        await t.until(() => field.evaluate(e => e.getRootNode().activeElement !== e),"the field without the focus");
         await meanwhile?.();
         await panel.evaluate(element => { element.style.display = ""; });
         await drawn(true);
@@ -156,6 +157,16 @@ sandbox(async t => {
     await note.evaluate(e => e.setSelectionRange(1,1));
     await undrawn();
     await goesOn("C","ACB","typing goes on at its place after the frame was not drawn");
+    // A web component keeps its field in a shadow root. The document only knows the component.
+    const inside = frame.locator("#inside");
+    await inside.click();
+    await page.keyboard.press("1");
+    await undrawn(undefined,inside);
+    await t.delay(500);
+    await page.keyboard.press("2");
+    await t.delay(100);
+    assert.equal(await inside.inputValue(),"12","typing goes on in a web component after the frame was not drawn");
+    await note.click();
     // Who leaves the field, or the page, does not get it back.
     await note.evaluate(e => e.blur());
     await panel.evaluate(async element => {
