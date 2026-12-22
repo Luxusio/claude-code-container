@@ -306,7 +306,10 @@ await sandbox(async t => {
         const from = page.calls.length, at = Date.now(), beats = await beating();
         // Two rounds of the lists that are read every 10 s, so that one more or less changes the rate by half as much.
         await t.delay(20000 - (Date.now() - at));
-        const calls = tally(page.calls.slice(from)), perMinute = Math.round((page.calls.length - from) * 60000 / (Date.now() - at));
+        const took = Date.now() - at, calls = tally(page.calls.slice(from)), {gitStatus = 0,...others} = calls;
+        const perMinute = Math.round(Object.values(others).reduce((sum,n) => sum + n,0) * 60000 / took);
+        // The Git panel waits 3 s after each answer, and longer after a slow one. So its rate follows the load, but one panel has a highest one.
+        assert(gitStatus <= Math.ceil(took / 3000),"gitStatus " + gitStatus + " times in " + took + " ms");
         await page.cdp.send("HeapProfiler.collectGarbage");
         return {contributions:await contributed(),processes:processes(),beats:beats.map(b => b.pid),asked,calls,perMinute,listeners:(await page.cdp.send("Memory.getDOMCounters")).jsEventListeners,
             connections:run("/usr/sbin/lsof","-nP","-a","-p",String(serverPid),"-iTCP","-sTCP:ESTABLISHED","-Fn").split("\n").filter(line => line.startsWith("n")).length};
