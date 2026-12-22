@@ -27,12 +27,17 @@ setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
 /** What the page reads by itself fails again with every poll. That is told once, and taken back when all of it can be read. */
-let unreadable: (() => void) | undefined;
-const store = createStore(connection,events,error => { if (connection.online()) unreadable ??= tell(error); });
+let closeLast: (() => void) | undefined, closeUnread: (() => void) | undefined;
+const store = createStore(connection,events,error => {
+    if (closeUnread || !connection.online()) return;
+    closeLast = undefined;
+    app.failed(error);
+    closeUnread = closeLast;
+});
 store.on(() => {
     if (store.failing()) return;
-    unreadable?.();
-    unreadable = undefined;
+    closeUnread?.();
+    closeUnread = undefined;
 });
 
 const message = h("span",{id:"status",class:"clip"}), alert = h("div",{id:"alert",hidden:true});
@@ -57,7 +62,18 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
-    failed(error,ways) { tell(error,ways); },
+    failed(error,{again,check} = {}) {
+        const shown = explain(error);
+        if (!shown) return;
+        const {next} = shown;
+        // The same failure does not pile up.
+        const close: () => void = toast(notice(shown,{
+            again:again && (() => { close(); return again(); }),
+            check:check && (() => { close(); return check(); }),
+            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope); }},
+        }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
+        closeLast = close;
+    },
     // Never moves the focus: the user may be typing or composing somewhere else.
     say(text,kind = "info") {
         clearTimeout(quiet);
@@ -69,19 +85,6 @@ const app: App = {
     confirm,
     sessionName:(project,session) => store.session(project,session)?.title,
 };
-/** Returns the way to close it. */
-function tell(error: unknown, {again,check}: Parameters<App["failed"]>[1] = {}) {
-    const shown = explain(error);
-    if (!shown) return;
-    const {next} = shown;
-    // The same failure does not pile up.
-    const close: () => void = toast(notice(shown,{
-        again:again && (() => { close(); return again(); }),
-        check:check && (() => { close(); return check(); }),
-        next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope); }},
-    }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
-    return close;
-}
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
 const failed = (error: unknown) => app.failed(error);

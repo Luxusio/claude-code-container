@@ -64,6 +64,8 @@ try {
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
     await more.focus(); await page.keyboard.press("Enter");
     await page.getByRole("menu").waitFor();
+    // The browser tells of the opening a moment later. Only then the first entry gets the focus.
+    await page.waitForFunction(() => document.activeElement.closest("[role=menu]"));
     assert.match(await focused(),/이름 바꾸기/);
     await page.keyboard.press("ArrowDown"); assert.match(await focused(),/마지막 폴더입니다/);
     await page.keyboard.press("Enter");
