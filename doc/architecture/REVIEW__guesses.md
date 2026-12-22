@@ -35,20 +35,19 @@ Sorted by damage. Unless another file is named, the tests are in `src/__tests__/
 Common cause of 3, 5, 6, 7, 9, 10 and 12: one value stood for "there is nothing" and for "nobody could tell". These functions
 now return or throw the two apart, so a caller cannot mix them up by accident.
 
-## 2. Open
+## 2. Open, in files that another worktree has changed
 
-Sorted by damage. All of them are read, not run, and were compared again with the code at the end of 2026-12-22.
+Sorted by damage. All of them are read, not run.
 
-### 2.1 `src/terminal/composition/owner-process.ts` `shutdown`
+### 2.1 `src/terminal/composition/owner-process.ts` `shutdown` (worktrees `messages`, `system`)
 
 - Guess: `(journalOwner(directory) ?? id) === id`. A journal that cannot be read belongs to this owner.
 - Wrong: a successor's journal is damaged or unreadable for a moment. The old owner deletes or overwrites it, and the list
   of running shells is lost.
-- Known: the next owner already sets an unreadable journal aside when it starts (`earlier`). Only the ending one mixes the cases up.
 - Proposal: `journalOwner` returns `{state:"missing"} | {state:"unreadable"} | {state:"owner",id}`. Write or delete only for
   `missing` and for the own `id`. Rename an `unreadable` one to `<name>.unreadable-<time>` and never delete it.
 
-### 2.2 `src/terminal/adapters/node-pty.ts` `signal`, `foreground`, `hangUp`
+### 2.2 `src/terminal/adapters/node-pty.ts` `signal`, `foreground`, `hangUp` (worktrees `acceptance2`, `messages`, `system`)
 
 - Guess: every error of `process.kill` means that the process is gone, and a failed `ps` means that there is no foreground job.
 - Wrong: a job started with `sudo` gives `EPERM`. The session is reported as ended while the job runs.
@@ -56,7 +55,15 @@ Sorted by damage. All of them are read, not run, and were compared again with th
   `{job?: number} | undefined`, undefined if `ps` gave no answer. `hangUp` returns true only if the shell exited, the job was
   known and it is `gone`. False already means "not confirmed" for its caller.
 
-### 2.3 `src/git/adapters/remotes.ts` push
+### 2.3 `src/server/adapters/jobs.ts` `settleStart` (worktree `system`): solved there
+
+- Guess: five looks, one second apart, do not show the session, so it never started.
+- Wrong: the owner is busy for longer. The job is reported as failed and its account is given back, then the CLI starts. The
+  user starts the job again and it runs twice.
+- Commit `61f23360` of `claude/ccc-system` removes the function. The job now waits until the owner confirms the start or
+  shows that nothing was opened. Nothing is left to do after that branch is merged.
+
+### 2.4 `src/git/adapters/remotes.ts` push (worktree `git`)
 
 - Guess: without a porcelain line, exit code 1 is a clear refusal. After it, "원격은 그대로입니다" is said even if the remote gave
   no answer.
@@ -66,21 +73,20 @@ Sorted by damage. All of them are read, not run, and were compared again with th
   `if (now !== here) throw clear && now !== undefined ? refused(...) : new ServerError("unconfirmed",...)`.
   A local hook that stopped the push then needs the answer of the remote, which is the fact.
 
-### 2.4 `src/git/adapters/repository.ts` `handled`
+### 2.5 `src/git/adapters/repository.ts` `handled` (worktree `git`)
 
-- Guess: with `moved`, a commit with the same author and time is the cherry-picked one, even if its subject differs. The
-  subject has to be the same only if an earlier commit of the source has that author and time too.
-- Wrong: a commit that is no copy has the same author and second. The step counts as done and a commit is left out.
+- Guess: with `moved`, one commit with the same author and time is the cherry-picked one, even if its subject differs.
+- Wrong: a script made two commits in one second. The step counts as done and a commit is left out.
 - Proposal: `yes` only by the panel's own mark, by Git's line of `-x` or revert, or by the same patch ID. Replace the line
   `if (moved) return ... ? "yes" : "unknown"` by a comparison of the patch IDs of `like`, and return `unknown` if none is equal.
 
-### 2.5 `src/integration/adapters/checkout.ts`
+### 2.6 `src/integration/adapters/checkout.ts` (worktree `git`, since 14:50)
 
 - Guess: every failure of Git means that there is no remote, no branch or no such ref.
 - Wrong: the repository is damaged or slow. `hasBranch` says no, and the issue gets a second branch; a merge request is
   offered without its repository.
-- Proposal: this patch. It was tested against an earlier state of the file. Keep the present type of the patterns of
-  `refs`. Its callers already pass the error on.
+- Proposal: this patch. It was tested here before the other worktree changed the file. It needs the new type of the patterns
+  of `refs` kept as it is there. Its callers already pass the error on.
 
 ```diff
 diff --git a/src/integration/adapters/checkout.ts b/src/integration/adapters/checkout.ts
@@ -134,7 +140,7 @@ index 491424d0..abbf4a25 100644
 Test, in a temporary repository: a folder without a repository gives `{}`. A detached HEAD gives no branch. A damaged
 `.git/config`, a missing folder and a missing Git throw `failed`, also in `hasBranch`.
 
-### 2.6 `src/repository/adapters/git.ts` `origin`, `ancestor`
+### 2.7 `src/repository/adapters/git.ts` `origin`, `ancestor` (worktrees `git`, `repository`)
 
 - Guess: every exit code except 0 means "no".
 - Wrong: a repository that cannot be read has "no" address, or a commit is "not merged". It is refused or shown wrongly, but
@@ -142,21 +148,22 @@ Test, in a temporary repository: a folder without a repository gives `{}`. A det
 - Proposal: accept only exit code 1 of `config --get`, `symbolic-ref --quiet` and `merge-base --is-ancestor` as "no". Throw
   the usual failure for every other code.
 
-### 2.7 `src/terminal/adapters/owner-client.ts` `ownerStatus`
+### 2.8 `src/terminal/adapters/owner-client.ts` `ownerStatus` (worktrees `acceptance2`, `messages`, `system`)
 
 - Guess: `message.startsWith("Expected a private")` tells an unsafe folder from a damaged address.
 - Wrong: another wording of that message makes CCC go on in a folder that other users can write to.
 - Proposal: call `if (existsSync(directory)) assertPrivateDirectory(directory);` before the `try`. The `catch` then needs no text.
 
-### 2.8 Smaller ones
+### 2.9 Smaller ones
 
 | Where | Guess and result | Proposal |
 |---|---|---|
-| `web/accounts/panel.ts` | Shows "로그인 필요" for a login that could not be read. | The list has `unread:true`. Show "로그인을 읽지 못함" and no button to sign in. With `missingSources`, name those profiles and say that their folder is missing. Otherwise give the hint to unlock the Keychain. |
+| `web/accounts/panel.ts` (`panel-dashboard`) | Shows "로그인 필요" for a login that could not be read. | The list now has `unread:true`. Show "로그인을 읽지 못함" and no button to sign in. With `missingSources`, name those profiles and say that their folder is missing. Otherwise give the hint to unlock the Keychain. |
 | `web/dashboard/widgets.ts` `usageOf` | Shows the state only if there are no numbers. After a sign-out the server answers "login" with the old windows, and the widget still shows only "70%". | Draw the meters and the state: `...meters,...(state !== "ready" \|\| !meters.length ? [h("p",{class:"ui-quiet"},quota.get(state) ?? "잔여량 미제공")] : [])`. |
 | `web/sessions/create.ts` `drawAccounts` | Blocks every account that is not `ready` with "로그인 필요". | With `unread:true` show "로그인을 읽지 못함" as the reason. |
-| `src/terminal/application/sessions.ts` | 20 seconds of silence mean a closed window. Only the right to type moves. | Keep it. The lease is given back when the window answers. |
-| `src/server/adapters/session-folders.ts` | A terminal of the user works in the first folder of the project. | Store the folder at the start, and show "unknown" without it. |
+| `src/terminal/application/sessions.ts` (`messages`, `system`) | 20 seconds of silence mean a closed window. Only the right to type moves. | Keep it. The lease is given back when the window answers. |
+| `src/server/adapters/session-folders.ts` (`messages`, `repository`) | A terminal of the user works in the first folder of the project. | Store the folder at the start, and show "unknown" without it. |
+| `scripts/real-tests/account-panel.mjs` line 172 (`panel-dashboard`) | Not a guess: it expects a start without `origin:"user"`, which the server adds now. | Add `origin:"user"` to the expected value. All other steps passed with that change. |
 
 ## 3. Unavoidable
 
