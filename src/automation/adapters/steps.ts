@@ -16,7 +16,7 @@ interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; promp
 /** A step of CCC itself also knows the session it waited for, and can say that it waits for a container or a job. */
 type OwnStep = Omit<AutomationStep,"execute" | "reconcile" | "cancel"> & Pick<Operation,"execute" | "reconcile" | "cancel">;
 type Waiting = Extract<StepOutcome,{wait: unknown}>;
-const places = {checkout:folder,checkouts:{type:"array",title:"함께 쓸 폴더",description:"local에서만 쓸 수 있습니다.",items:folder,maxItems:63}};
+const places = {checkout:folder,checkouts:{type:"array",title:"함께 쓸 폴더",description:"이 컴퓨터에서 실행할 때만 쓸 수 있습니다.",items:folder,maxItems:63}};
 /** Text of a model that fits into a text of a later step, see `insert` in the templates. The last part says what came out. */
 const longestAnswer = 20000, controlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const projectOf = (context: Pick<StepContext,"project">) => {
@@ -124,7 +124,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const checked = (value: unknown) => {
         const input = value as Job;
         if (input.environment === "local" && (input.profile || input.account)) throw new ServerError("invalid","프로필과 계정은 docker에서만 고를 수 있습니다. local은 이 컴퓨터의 로그인을 씁니다.");
-        if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 local에서만 쓸 수 있습니다.");
+        if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 이 컴퓨터에서 실행할 때만 쓸 수 있습니다.");
         return input;
     };
     /** Where a job is now. It is asked for by its session, so it works in every later server too. */
@@ -191,7 +191,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const wait: OwnStep = {
         id:"session.wait",title:"세션을 기다리기",effect:"read",
         input:{type:"object",additionalProperties:false,required:["session"],properties:{session:{...uuid,title:"세션"},
-            until:{type:"string",title:"기다릴 때",description:"ended: 세션이 끝날 때까지. completed: 작업을 완료로 표시할 때까지. 그 전에 세션이 끝나도 다음으로 갑니다.",enum:["ended","completed"]}}},
+            until:{type:"string",title:"기다릴 때",description:"고르지 않으면 세션이 끝날 때까지 기다립니다. 완료로 표시하기 전에 세션이 끝나도 다음으로 갑니다.",enum:["ended","completed"]}}},
         output:{type:"object",properties:{session:uuid,state:{type:"string"},exitCode:{type:"integer"}}},
         async execute(value,context) {
             const {session,until} = value as {session: string; until?: "ended" | "completed"};
@@ -208,13 +208,13 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const prepare: OwnStep = {
         id:"repository.prepare",title:"작업 사본 준비",effect:"write",
         input:{type:"object",additionalProperties:false,required:["repositories"],properties:{repositories:{type:"array",title:"저장소",minItems:1,maxItems:50,items:{type:"object",additionalProperties:false,
-            required:["repository","mode"],properties:{repository:{type:"string",title:"저장소","x-ccc-choices":"repositories"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",description:"fork에서만 쓸 수 있습니다.",maxLength:250},branch:{type:"string",title:"새 브랜치",description:"fork에서만 쓸 수 있습니다.",maxLength:250}}}}}},
+            required:["repository","mode"],properties:{repository:{type:"string",title:"저장소","x-ccc-choices":"repositories"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",description:"새 작업 사본을 만들 때만 쓸 수 있습니다.",maxLength:250},branch:{type:"string",title:"새 브랜치",description:"새 작업 사본을 만들 때만 쓸 수 있습니다.",maxLength:250}}}}}},
         output:{type:"object",properties:{folders:{type:"array",title:"작업 폴더 ID",items:uuid},checkouts:{type:"array",items:{type:"object",properties:{repository:{type:"string"},checkout:uuid,path:{type:"string"},branch:{type:"string"},base:{type:"string"}}}}}},
         async preview(value,context) {
             const known = repositories().list(projectOf(context)), {repositories:wanted} = value as {repositories: {repository: string; mode: string; base?: string; branch?: string}[]};
             const missing = wanted.find(w => !known.some(k => k.id === w.repository));
             if (missing) throw new ServerError("invalid","프로젝트에 없는 저장소입니다: " + missing.repository.slice(0,100));
-            if (wanted.some(w => w.mode === "shared" && (w.base || w.branch))) throw new ServerError("invalid","기준 브랜치와 새 브랜치는 fork에서만 정할 수 있습니다.");
+            if (wanted.some(w => w.mode === "shared" && (w.base || w.branch))) throw new ServerError("invalid","기준 브랜치와 새 브랜치는 새 작업 사본을 만들 때만 정할 수 있습니다.");
             return {repositories:wanted.map(w => ({...w,name:known.find(k => k.id === w.repository)!.name}))};
         },
         async execute(value,context) {

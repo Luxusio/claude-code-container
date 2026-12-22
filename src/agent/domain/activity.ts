@@ -19,10 +19,15 @@ export function follow(state: ActivityState | undefined, event: ActivityEvent, n
         case "PermissionRequest": return "waiting";
         case "Notification": return waitingNotifications.includes(notification) ? "waiting" : state;
         // A tool that ran after the user was asked shows that the user answered. A failed one shows it as well.
+        // Without a state, see `afterAbsence`, it shows that the agent works.
         case "PostToolUse":
-        case "PostToolUseFailure": return state === "waiting" ? "working" : state;
+        case "PostToolUseFailure": return state === "waiting" || state === undefined ? "working" : state;
         case "Stop":
         case "StopFailure":
         case "Interrupt": return "ready";
     }
 }
+
+/** What is still true after a time in which no event could arrive. Work may have ended or come to a question meanwhile.
+ *  The other states only change when the user types. That goes through CCC, except in a terminal of the user, whose next event tells. */
+export const afterAbsence = (activity: Activity | undefined) => activity?.state === "working" ? undefined : activity;

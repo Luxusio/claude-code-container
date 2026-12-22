@@ -11,6 +11,8 @@ const notJson = "JSON을 확인하세요. 아직 반영하지 않았습니다.";
 const words: Record<string,Record<string,string>> = {
     runtime:{claude:"Claude",codex:"Codex",antigravity:"Antigravity",shell:"Shell"},
     environment:{local:"이 컴퓨터",docker:"Docker 컨테이너"},
+    until:{ended:"세션이 끝날 때",completed:"완료로 표시할 때"},
+    mode:{shared:"지금 폴더 함께 쓰기",fork:"새 작업 사본"},
 };
 const isObject = (v: Json | undefined): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 function objectFrom(source: string) {

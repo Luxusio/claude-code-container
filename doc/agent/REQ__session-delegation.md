@@ -217,7 +217,9 @@ the event, and the type of a notification, to `/activity` of the coordinator.
 `src/agent/domain/activity.ts` holds the rules. An open question from
 `notify_operator` counts as waiting until it is answered or the user gives the
 session a prompt. Jobs report only such questions. The state is saved with the
-coordinator. While no server runs, events are lost and the last state stays.
+coordinator. While no server runs, events are lost. A new server therefore does
+not take over `working`: the session shows only that it runs until the next event
+says more. The other states change only when the user types, so they stay.
 Background hooks have no fixed order, so two events within a moment can arrive
 swapped on a very busy computer. The next event corrects that.
 

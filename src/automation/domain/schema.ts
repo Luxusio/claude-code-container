@@ -55,8 +55,9 @@ function eventChoosesCommand(text: string) {
     if (/^\s*(\{\{|-)/.test(text)) return true;
     return /^\s*\//.test(text) && references(text).length > 0 && !/^\s*\/[^\s{}/][^\s{}]*\s/.test(text);
 }
-/** Problems of one written input against the schema of its step. */
+/** Problems of one written input against the schema of its step. A field has the name that the form shows. */
 export function mismatches(value: Json, target: Schema, at: (path: string[]) => Schema | undefined, name = ""): string[] {
+    const inside = (key: string, field?: Schema) => (name ? name + " › " : "") + (field?.title ?? key);
     const label = name || "입력", actual = inferred(value,at);
     if (!fits(actual,target)) return [`${label}: ${kinds(target)!.join("/")} 형식이 필요합니다. 연결한 값은 ${kinds(actual)!.join("/")}입니다.`];
     const problems: string[] = [];
@@ -64,13 +65,13 @@ export function mismatches(value: Json, target: Schema, at: (path: string[]) => 
     if (target["x-ccc-fixed-start"] && typeof value === "string" && eventChoosesCommand(value))
         problems.push(`${label}: ${value.trimStart().startsWith("/") ? "/ 뒤의 명령 이름은 전부 직접 써야 합니다." : "고정된 문구로 시작해야 합니다."}`);
     if (isObject(value)) {
-        for (const key of target.required ?? []) if (!Object.hasOwn(value,key) || value[key] === "") problems.push(`${name ? name + "." : ""}${key}: 값이 필요합니다.`);
+        for (const key of target.required ?? []) if (!Object.hasOwn(value,key) || value[key] === "") problems.push(`${inside(key,target.properties?.[key])}: 값이 필요합니다.`);
         for (const [key,item] of Object.entries(value)) {
             const field = target.properties && Object.hasOwn(target.properties,key) ? target.properties[key] : undefined;
-            if (field) problems.push(...mismatches(item,field,at,name ? name + "." + key : key));
-            else if (target.properties && target.additionalProperties === false) problems.push(`${name ? name + "." : ""}${key}: 이 단계가 받지 않는 값입니다.`);
+            if (field) problems.push(...mismatches(item,field,at,inside(key,field)));
+            else if (target.properties && target.additionalProperties === false) problems.push(`${inside(key)}: 이 단계가 받지 않는 값입니다.`);
         }
     }
-    if (Array.isArray(value) && target.items) value.forEach((item,i) => problems.push(...mismatches(item,target.items!,at,`${label}.${i}`)));
+    if (Array.isArray(value) && target.items) value.forEach((item,i) => problems.push(...mismatches(item,target.items!,at,`${label} › ${i + 1}`)));
     return problems;
 }

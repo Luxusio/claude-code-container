@@ -1,5 +1,5 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
-import { follow, type Activity, type ActivityEvent } from "../domain/activity.js";
+import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
@@ -25,7 +25,7 @@ const originOf = (caller: string | undefined, {work}: ChildRequest) => caller ? 
 const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
 
 export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earlier: SavedMessages = {records:[],texts:[]}) {
-    const sessions: Session[] = saved.map(s => ({...s,peers:s.peers.slice()}));
+    const sessions: Session[] = saved.map(s => ({...s,peers:s.peers.slice(),activity:afterAbsence(s.activity)}));
     const find = (id: string | undefined) => sessions.find(s => s.id === id);
     const messages = createMessages(host,earlier,(to,count) => { const s = find(to); if (s) s.retrieved += count; },
         (to,count) => { const s = find(to); if (s) s.lost = Math.max(0,(s.lost ?? 0) + count) || undefined; });
