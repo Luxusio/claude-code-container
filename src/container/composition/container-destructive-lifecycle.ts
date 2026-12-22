@@ -42,7 +42,7 @@ export function createNativeContainerDestructiveLifecycle(
                 return commandObservation(stopped);
             }),
             remove: (id) => inRuntime(() => {
-                rescueWork(runtimeSpawnSync, id, force);
+                rescueWork(runtimeSpawnSync, id, invocation!.runtime, force);
                 const removed = runtimeSpawnSync(["rm", id], { stdio: "inherit", timeout: 30_000, killSignal: "SIGKILL" });
                 return commandObservation(removed);
             }),

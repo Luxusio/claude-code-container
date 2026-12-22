@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { posix } from "node:path";
-import type { BoundNativeSpawnSync } from "../../container-runtime.js";
+import type { BoundNativeSpawnSync, RuntimeName } from "../../container-runtime.js";
+import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
 import { emptyContainer } from "./session-folder.js";
 
@@ -9,13 +11,21 @@ export function reportUnsaved(whose: string) {
 }
 
 interface Mount { Destination: string; Source: string }
-/** The container itself knows best which folders of this computer it has. Settings can have changed since it was created. */
-function mountsOf(spawnSync: BoundNativeSpawnSync, container: string): Mount[] {
+/** The container itself knows best what it was created with. Settings and the current folder can be different by now. */
+function inspect<T>(spawnSync: BoundNativeSpawnSync, container: string, field: ".Mounts" | ".Config.Labels"): T | undefined {
     try {
-        const {error, status, stdout} = spawnSync(["container", "inspect", "--format", "{{json .Mounts}}", container],
+        const {error, status, stdout} = spawnSync(["container", "inspect", "--format", `{{json ${field}}}`, container],
             { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000, killSignal: "SIGKILL" });
-        return error || status !== 0 ? [] : JSON.parse(stdout) as Mount[] ?? [];
-    } catch { return []; }
+        return error || status !== 0 ? undefined : JSON.parse(stdout) as T ?? undefined;
+    } catch { return undefined; }
+}
+/** How the user removes exactly this container. `ccc rm` takes its container from the current folder and profile, and `ccc clean`
+ *  runs anywhere. So the command names both. Without them, or if the folder is gone, only the engine can name the container. */
+function removal(spawnSync: BoundNativeSpawnSync, container: string, runtime: RuntimeName): string {
+    const labels = inspect<Record<string, string>>(spawnSync, container, ".Config.Labels");
+    const workspacePath = labels?.["ccc.project.path"], profile = labels?.["ccc.profile"];
+    if (!workspacePath || profile === undefined || !existsSync(workspacePath)) return `remove it with \`${runtime} rm ${container}\`.`;
+    return `run in ${formatContainerLifecycleCommandHint({ workspacePath, runtime, profile, operation: "rm", force: true })}`;
 }
 /** Undefined: only the container has this folder. */
 function hostPlace(folder: string, mounts: Mount[]): string | undefined {
@@ -36,7 +46,7 @@ export function reportKept(lines: string[], whose: string, spawnSync: BoundNativ
         folders.set(folder, [...folders.get(folder) ?? [], path.slice(folder.length + 1).slice(0, 80)]);
     }
     if (!folders.size) return;
-    const mounts = mountsOf(spawnSync, container);
+    const mounts = inspect<Mount[]>(spawnSync, container, ".Mounts") ?? [];
     for (const [folder, names] of folders) {
         const place = hostPlace(folder, mounts);
         if (removed && !place) continue;
@@ -51,7 +61,7 @@ const own = /^[AC] (\/home\/ccc\/(?:\.ccc-session-[^/\n]+|\.ccc-mac-[^/\n]+|(?:\
 
 /** Moves the work of sessions out of a stopped container that is about to be removed. Nothing but its own files tells whether
  *  it has any. Throws if some would be lost, unless the user asked to remove the container in any case. */
-export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, force = false): void {
+export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, runtime: RuntimeName, force = false): void {
     const run = (args: string[], timeout = 30_000) => {
         const {error, status, stdout} = spawnSync(args,
             { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 });
@@ -74,6 +84,6 @@ export function rescueWork(spawnSync: BoundNativeSpawnSync, container: string, f
     if (paths?.length === 0) return;
     const found = paths ? `The container still has work of earlier sessions in ${paths.slice(0, 3).join(", ")}. `
         : "CCC could not check whether the container still has work of earlier sessions. ";
-    if (!force) throw new Error(found + "It was not removed. Copy what you need out of it, then remove it with `ccc rm --force`.");
+    if (!force) throw new Error(found + "It was not removed. Copy what you need out of it, then " + removal(spawnSync, container, runtime));
     console.error(`[ccc] ${found}${paths ? "This work is" : "If it has any, this work is"} removed with the container.`);
 }

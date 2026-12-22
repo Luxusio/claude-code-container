@@ -127,10 +127,15 @@ it("never links what belongs to a running process of the profile, such as the Co
     } finally { for (const child of running) child.kill("SIGKILL"); }
 });
 
-it("gives Antigravity the settings of the profile and its own login", async () => {
-    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+function antigravityLogin() {
     const security = join(home,"bin/agy-login");
-    writeFileSync(security,"#!/bin/sh\necho '" + JSON.stringify({token:{access_token:"access-agy",refresh_token:"refresh-agy",token_type:"Bearer",expiry:new Date(Date.now() + hour).toISOString()},id_token_email:"a@example.invalid"}) + "'",{mode:0o700});
+    writeFileSync(security,"#!/bin/sh\necho '" + JSON.stringify({token:{access_token:"access-agy",refresh_token:"refresh-agy",token_type:"Bearer",
+        expiry:new Date(Date.now() + hour).toISOString()},id_token_email:"a@example.invalid"}) + "'",{mode:0o700});
+    return security;
+}
+
+it("gives Antigravity the settings of the profile and its own login", async () => {
+    const security = antigravityLogin();
     const gemini = box.path("/home/ccc/.gemini");
     mkdirSync(join(gemini,"antigravity-cli"),{recursive:true}); mkdirSync(box.path("/home/ccc/.agents"),{recursive:true});
     for (const name of ["settings.json","GEMINI.md","oauth_creds.json","google_accounts.json","antigravity-cli/settings.json","antigravity-cli/antigravity-oauth-token"]) writeFileSync(join(gemini,name),name);
@@ -143,17 +148,37 @@ it("gives Antigravity the settings of the profile and its own login", async () =
     writeFileSync(join(session,".gemini/antigravity-cli/keybindings.json"),"keys");
     writeFileSync(join(session,".gemini/trusted.json"),"trust");
     writeFileSync(join(session,".gemini/antigravity-cli/conversations/1"),"turn");
-    // Its home is that of the session. The container's own would end with the container.
-    writeFileSync(join(session,"report.md"),"report");
     staged.dispose();
-    const kept = second(session) + "-home";
-    expect(readFileSync(join(gemini,kept,"report.md"),"utf8")).toBe("report");
-    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("report.md of this session did not get its own name in the profile."));
     expect(readdirSync(box.path("/home/ccc")).sort()).toEqual([".agents",".ccc-mac-" + loginIdentity("a@example.invalid","agy"),".gemini"]);
     expect(existsSync(session)).toBe(false);
     expect([readFileSync(join(gemini,"antigravity-cli/keybindings.json"),"utf8"),readFileSync(join(gemini,"trusted.json"),"utf8")]).toEqual(["keys","trust"]);
     expect(existsSync(join(gemini,"antigravity-cli/conversations"))).toBe(false);
     expect(readFileSync(box.path("/home/ccc/.ccc-mac-" + loginIdentity("a@example.invalid","agy") + "/conversations/1"),"utf8")).toBe("turn");
+});
+
+it("gives what an Antigravity session left in its home to the next one of the account, and copies nothing to this computer", async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {}), host = {...logins.host,security:antigravityLogin()};
+    const identity = loginIdentity("a@example.invalid","agy"), gemini = box.path("/home/ccc/.gemini"), store = box.path("/home/ccc/.ccc-mac-" + identity);
+    const start = () => stageLogin({tool:"agy",identity,shared:true},"container",box.runner,host);
+    const cached = "go/pkg/mod/lib/a.go", found: boolean[] = [];
+    for (let n = 0; n < 3; n++) {
+        const staged = await start(), session = folder(staged);
+        found.push(existsSync(join(session,cached)));
+        mkdirSync(join(session,cached,".."),{recursive:true});
+        writeFileSync(join(session,cached),"package");
+        staged.dispose();
+        expect(existsSync(session)).toBe(false);
+    }
+    expect(found).toEqual([false,true,true]);
+    expect([existsSync(join(gemini,"ccc-kept")),warn.mock.calls]).toEqual([false,[]]);
+    expect(filesOf(join(store,"home"))).toEqual({[cached]:"package"});
+    // Two at the same time that both create a name. Only the second one needs another place.
+    const both = [await start(),await start()];
+    for (const [n,staged] of both.entries()) writeFileSync(join(folder(staged),"report.md"),"report " + n);
+    for (const staged of both) staged.dispose();
+    expect(readFileSync(join(store,"home/report.md"),"utf8")).toBe("report 0");
+    expect(filesOf(join(gemini,"ccc-kept"))).toEqual({[join(second(folder(both[1])).slice("ccc-kept/".length),"report.md")]:"report 1"});
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("report.md of this session did not get its own name in the profile."));
 });
 
 it("keeps only the login in shared memory and removes what a stopped container left behind", async () => {

@@ -20,6 +20,8 @@ const tools = ["claude","codex","agy"] as const;
 const recognized: Record<Tool, string> = {agy:cli + "/conversations",claude:"projects",codex:"sessions"};
 /** Link in the folder of an Antigravity session to the settings that it uses. */
 const settings = ".ccc-gemini";
+/** What the sessions of one Antigravity account left in their home, below the folder that the container keeps per account. */
+const accountHome = "home";
 
 const holdsPipes = (path: string) => `[ -n "$(/usr/bin/find -H "${path}" -maxdepth 2 '(' -type s -o -type p ')' 2>/dev/null)" ]`;
 const skipEnded = (tool: Tool) => `case "$n" in ${sessionFolders[tool].ended.join("|")}) continue;; esac; `;
@@ -71,22 +73,23 @@ const functions = [
 ].join("; ") + "; ";
 
 /** Moves what the CLI created itself. Links lead to the profile already. */
-function keep(from: string, to: string, tool?: Tool, second = to + "/ccc-kept/$id"): string {
+function keep(from: string, to: string, tool?: Tool, kept = to): string {
     const rewritten = tool ? sessionFolders[tool].rewritten : [];
-    const copy = (to || second) + "/.ccc-keep-$id";
+    const copy = to + "/.ccc-keep-$id";
     // An earlier CCC added a process number to the name of a copy.
     return `for p in "${copy}" "${copy}"-*; do wipe "$p"; done; for f in "${from}"/*; do n="\${f##*/}"; `
         + 'if [ -L "$f" ] || [ ! -e "$f" ] || [ -S "$f" ] || [ -p "$f" ]; then continue; fi; '
         + (tool ? skipEnded(tool) : "")
         + (rewritten.length ? `case "$n" in ${rewritten.join("|")}) save "$f" "${to}" "${to}/ccc-kept/latest" newest; continue;; esac; ` : "")
-        + `save "$f" "${to}" "${second}"; done; `;
+        + `save "$f" "${to}" "${kept}/ccc-kept/$id"; done; `;
 }
 const keepAll = (tool: Tool) => tool === "agy"
     // An earlier CCC did not write the link.
     ? `g="$(/usr/bin/readlink "$session/${settings}")" || g=${gemini}; ` + keep("$session/.gemini","$g",tool)
         + keep(`$session/${cli}`,"$g/antigravity-cli",tool)
-        // The home of the CLI. That of the container would end with the container.
-        + keep("$session","",undefined,"$g/ccc-kept/$id-home")
+        // The home of the CLI, also with caches such as ~/go. It stays with the account, so later sessions use it again,
+        // and CCC finds it before the container is removed.
+        + keep("$session",`$store/${accountHome}`,undefined,"$g")
     : keep("$session","$store",tool);
 
 const named = `id="\${session##*.ccc-session-}"; over="${home}/.ccc-over-$id"; `;
@@ -139,8 +142,9 @@ export function prepareFolder(tool: Tool, shared: boolean): string {
         ...(files.length ? [`for f in ${files.join(" ")}; do /bin/ln -s "$3/$f" "$2/$f"; done`] : []),
         ...(tool !== "agy" ? [link('"$3"',"$2",tool)] : []),
         ...(tool === "agy" && shared ? [`if [ -e ${home}/.agents ]; then /bin/ln -s ${home}/.agents "$2/.agents"; fi`] : []),
-        // This folder is the home of the CLI. It also sees what is in the home of the container.
-        ...(tool === "agy" ? [link(`"${own}"`,"$2/.gemini",tool),link(`"${own}/antigravity-cli"`,inside,tool),link(home,"$2")] : []),
+        // This folder is the home of the CLI. It also sees what earlier sessions of the account left there, and the home of the container.
+        ...(tool === "agy" ? [link(`"${own}"`,"$2/.gemini",tool),link(`"${own}/antigravity-cli"`,inside,tool),
+            link(`"$3/${accountHome}"`,"$2"),link(home,"$2")] : []),
         `/bin/ln -s "$1/${secret}" "$2/${loginFiles[tool]}"`,
     ].join("; ");
 }

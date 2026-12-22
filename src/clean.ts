@@ -106,7 +106,7 @@ const nativePorts: CleanPorts = {
             },
             rescueWork: (containerId: string) => {
                 try {
-                    rescueWork(runner.spawnSync, containerId);
+                    rescueWork(runner.spawnSync, containerId, invocation.runtime);
                     return { kind: "saved" };
                 } catch (error) {
                     return { kind: "left", reason: error instanceof Error ? error.message : String(error) };

@@ -77,7 +77,7 @@ ends. CCC never deletes work of a session because its name is taken:
 | Files that the CLI itself writes again and again: `settings.json`, `config.toml`, histories (`rewritten` in the table) | Only the newest version, in `ccc-kept/latest/`, so they do not pile up |
 | A folder in which a program had a socket or pipe | Moves to `ccc-kept/<day>-<session ID>/`, so later sessions do not share it |
 | Logins, caches, databases, logs and process state (`ended` in the table), names with a leading dot | Ends with the session |
-| Files in the home folder of Antigravity (`~`) | Move to `ccc-kept/<day>-<session ID>-home/` in `~/.gemini`. The next session does not see them in its `~` |
+| Files in the home folder of Antigravity (`~`), also caches such as `~/go` | Stay in the container, in `~/.ccc-mac-<login hash>/home/`. The next session of this account in this container has them in its `~` again. If two sessions at the same time created the same name, the later one goes to `ccc-kept/<day>-<session ID>/` in `~/.gemini` |
 
 The profile folder is `~/.ccc/profiles/<name>/claude` or `codex`, for Antigravity `~/.gemini` and
 `~/.gemini/antigravity-cli`. CCC names the place when it uses `ccc-kept`. This message is only information: it can come late or be
@@ -91,9 +91,10 @@ in this container tries again. The session does not wait for that. The login is 
 
 Before CCC removes a container (a replacement at the start, `ccc rm`, `ccc clean`, the environment page), it looks in the
 container for work of sessions. If there is any, it starts the container once and moves it, also the conversations that
-Antigravity keeps per account: to `ccc-kept/<day>-<container ID>/account-<login hash>/`. They are not lost then,
-but CCC cannot continue them. If something is left or CCC cannot tell, the container stays and
-the message names the folders. `ccc clean` then goes on with the other containers. `ccc rm --force` and the confirmed
+Antigravity keeps per account and the files of its home folder: to `ccc-kept/<day>-<container ID>/account-<login hash>/`.
+They are not lost then, but CCC cannot continue the conversations, and sessions in a new container do not see the files. CCC cannot
+tell a cache from work, so this copy also has caches such as `~/go`. If something is left or CCC cannot tell, the container stays and
+the message names the folders and the command that removes exactly this container. `ccc clean` then goes on with the other containers. `ccc rm --force` and the confirmed
 replacement on the page also try to move the work first, then remove the container in any case and say what was still in it.
 `ccc @<branch> rm` does not look for work yet.
 

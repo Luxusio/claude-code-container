@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import { createClean } from "../clean/application/clean.js";
 import type { CleanPorts, CleanRuntimePorts } from "../clean/ports/clean.js";
 import type { CleanOutcome, CleanProgress, ContainerInfo } from "../clean/domain/clean.js";
+import { formatContainerLifecycleCommandHint } from "../container-restart-guidance.js";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation } from "../runtime/ports/container-runtime-invocation.js";
 
 // Mock child_process before importing
@@ -487,6 +488,22 @@ describe("cleanContainers", () => {
                 expect(args).toContain(resolve("/fixture/b/store"));
             }
         } finally { runtime._resetRuntimeCacheForTest(); }
+    });
+
+    it("names the project folder and profile of a container that stays because of its work", async () => {
+        const id = "111111111111", project = process.cwd();
+        selectInvocation("podman");
+        spawnSyncMock.mockImplementation((_command, args) => {
+            if (args[0] === "ps") return makeResult(0, `${id}\tccc-other-aabbcc112233\tExited`);
+            if (args.includes("diff")) return makeResult(0, "A /home/ccc/.ccc-session-1\n");
+            if (args.includes("{{json .Config.Labels}}")) return makeResult(0, JSON.stringify({ "ccc.project.path": project, "ccc.profile": "work" }));
+            return makeResult(0);
+        });
+        await expect(cleanContainers({ yes: true })).rejects.toThrow("process.exit called");
+        const command = formatContainerLifecycleCommandHint({ workspacePath: project, runtime: "podman", profile: "work", operation: "rm", force: true });
+        expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/^Skipping ccc-other-aabbcc112233: .*\.ccc-session-1/));
+        expect(console.log).toHaveBeenCalledWith(expect.stringContaining(command));
+        expect(spawnSyncMock.mock.calls.filter(([, args]) => args[0] === "rm")).toEqual([]);
     });
 
     it("captures the current console callee separately for each publication", async () => {

@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, 
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import type { BoundNativeSpawnSync } from "../container-runtime.js";
+import { formatContainerLifecycleCommandHint } from "../container-restart-guidance.js";
 import { reportKept, rescueWork } from "../credentials/adapters/kept-work.js";
 import { folderContainer } from "./helpers/login-container.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-let home: string, box: ReturnType<typeof folderContainer>, calls: string[], broken: string | undefined, many: string, mounts: object[];
+let home: string, box: ReturnType<typeof folderContainer>, calls: string[], broken: string | undefined, many: string, mounts: object[], labels: object | null;
 let warn: MockInstance<typeof console.error>;
 beforeEach(() => {
     home = temporaryHome();
@@ -16,6 +17,7 @@ beforeEach(() => {
     broken = undefined;
     many = "";
     mounts = [".claude",".codex",".gemini"].map(name => ({Destination:"/home/ccc/" + name,Source:"/Users/me/" + name}));
+    labels = null;
     warn = vi.spyOn(console,"error").mockImplementation(() => {});
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
@@ -23,7 +25,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursi
 const inside = (name: string) => box.path("/home/ccc/" + name);
 /** Docker with one stopped container. Its scripts run in the folder. */
 const docker = ((args: string[],options: {maxBuffer?: number}) => {
-    if (args[0] === "container") return {status:0,stdout:JSON.stringify(mounts)};
+    if (args[0] === "container") return {status:0,stdout:JSON.stringify(args[3].includes("Labels") ? labels : mounts)};
     calls.push(args[0]);
     if (args[0] === broken) return {status:1,stdout:""};
     if (args[0] === "diff") {
@@ -47,7 +49,7 @@ function stoppedSession() {
 
 it("does not start a container without work of sessions before its removal", () => {
     mkdirSync(inside(".claude"));
-    rescueWork(docker,"0123456789abcdef");
+    rescueWork(docker,"0123456789abcdef","docker");
     expect(calls).toEqual(["diff"]);
 });
 
@@ -55,7 +57,7 @@ it("moves work of sessions into the profile before a container is removed", () =
     stoppedSession();
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     writeFileSync(inside(".ccc-mac-one/conversations/1"),"turn");
-    rescueWork(docker,"0123456789abcdef");
+    rescueWork(docker,"0123456789abcdef","docker");
     expect(calls).toEqual(["diff","start","exec","stop","diff"]);
     expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
     const [folder] = readdirSync(inside(".gemini/ccc-kept"));
@@ -66,9 +68,9 @@ it("moves work of sessions into the profile before a container is removed", () =
 it.each(["diff","start","exec","stop"])("refuses the removal if it cannot prove that no work is left: %s fails", command => {
     stoppedSession();
     broken = command;
-    expect(() => rescueWork(docker,"0123456789abcdef")).toThrow(/It was not removed\. .*ccc rm --force/);
+    expect(() => rescueWork(docker,"0123456789abcdef","docker")).toThrow("It was not removed. Copy what you need out of it, then remove it with `docker rm 0123456789abcdef`.");
     // The user asked for the removal in any case.
-    expect(() => rescueWork(docker,"0123456789abcdef",true)).not.toThrow();
+    expect(() => rescueWork(docker,"0123456789abcdef","docker",true)).not.toThrow();
     expect(existsSync(inside(command === "stop" || command === "diff" ? ".claude/notes.md" : ".ccc-session-1/notes.md"))).toBe(true);
 });
 
@@ -76,10 +78,10 @@ const said = () => warn.mock.calls.flat().join("\n");
 
 it.each([false,true])("checks a container with very many changed files like any other, forced: %s", force => {
     many = "A /home/ccc/.npm/_cacache/content-v2/sha512/00/11/of-some-package\n".repeat(30_000);
-    rescueWork(docker,"0123456789abcdef",force);
+    rescueWork(docker,"0123456789abcdef","docker",force);
     expect([calls,said()]).toEqual([["diff"],""]);
     stoppedSession();
-    rescueWork(docker,"0123456789abcdef",force);
+    rescueWork(docker,"0123456789abcdef","docker",force);
     expect(calls).toEqual(["diff","diff","start","exec","stop","diff"]);
     expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
 });
@@ -87,7 +89,7 @@ it.each([false,true])("checks a container with very many changed files like any 
 it("still moves the work if the container is removed in any case and the check fails", () => {
     stoppedSession();
     broken = "diff";
-    rescueWork(docker,"0123456789abcdef",true);
+    rescueWork(docker,"0123456789abcdef","docker",true);
     expect(calls).toEqual(["diff","start","exec","stop","diff"]);
     expect(readFileSync(inside(".claude/notes.md"),"utf8")).toBe("only copy");
     expect(said()).toContain("CCC could not check whether the container still has work of earlier sessions. If it has any, this work is removed");
@@ -99,19 +101,36 @@ it("moves what an Antigravity session left in its home out of the container, and
     writeFileSync(inside(".ccc-mac-one/conversations/1"),"turn");
     symlinkSync(inside(".ccc-mac-one/conversations"),inside(".ccc-session-1/.gemini/antigravity-cli/conversations"));
     writeFileSync(inside(".ccc-session-1/report.md"),"only copy");
-    rescueWork(docker,"0123456789abcdef");
+    rescueWork(docker,"0123456789abcdef","docker");
     expect(readdirSync(inside(""))).toEqual([".gemini"]);
-    expect(readFileSync(inside(".gemini/ccc-kept/1-home/report.md"),"utf8")).toBe("only copy");
+    const [folder] = readdirSync(inside(".gemini/ccc-kept"));
+    expect(readFileSync(inside(`.gemini/ccc-kept/${folder}/account-one/home/report.md`),"utf8")).toBe("only copy");
     expect(warn.mock.calls.flat()).toEqual([
-        expect.stringContaining("report.md of an earlier session did not get its own name in the profile. It is kept in /Users/me/.gemini/ccc-kept/1-home."),
         expect.stringMatching(/account-one of an earlier session .* It is kept in \/Users\/me\/\.gemini\/ccc-kept\/[\d-]+-0123456789ab\.$/),
     ]);
+});
+
+it("names the project folder and the profile of the container that stays, not those of the caller", () => {
+    stoppedSession();
+    broken = "start";
+    const project = join(home,"its project");
+    mkdirSync(project);
+    labels = {"ccc.project.path":project,"ccc.profile":"work"};
+    const refused = () => rescueWork(docker,"0123456789abcdef","podman");
+    expect(refused).toThrow(formatContainerLifecycleCommandHint({workspacePath:project,runtime:"podman",profile:"work",operation:"rm",force:true}));
+    labels = {"ccc.project.path":project,"ccc.profile":""};
+    expect(refused).toThrow(formatContainerLifecycleCommandHint({workspacePath:project,runtime:"podman",operation:"rm",force:true}));
+    // A command of CCC could not reach the container from here.
+    labels = {"ccc.project.path":join(home,"gone"),"ccc.profile":"work"};
+    expect(refused).toThrow("then remove it with `podman rm 0123456789abcdef`.");
+    labels = {"ccc.project.path":project};
+    expect(refused).toThrow("then remove it with `podman rm 0123456789abcdef`.");
 });
 
 it("does not call a place in the container kept if the container goes away", () => {
     mkdirSync(inside(".ccc-session-9"));
     writeFileSync(inside(".ccc-session-9/n.md"),"of an unknown kind");
-    rescueWork(docker,"0123456789abcdef",true);
+    rescueWork(docker,"0123456789abcdef","docker",true);
     expect(warn.mock.calls).toEqual([[
         "[ccc] The container still has work of earlier sessions in /home/ccc/ccc-kept. This work is removed with the container."]]);
 });
@@ -120,7 +139,7 @@ it("does not take a profile folder that only the container has for a safe place"
     mounts = [];
     mkdirSync(inside(".ccc-mac-one/projects"),{recursive:true});
     writeFileSync(inside(".ccc-mac-one/projects/1"),"turn");
-    expect(() => rescueWork(docker,"0123456789abcdef")).toThrow(/still has work of earlier sessions in \/home\/ccc\/\.claude\/ccc-kept\./);
+    expect(() => rescueWork(docker,"0123456789abcdef","docker")).toThrow(/still has work of earlier sessions in \/home\/ccc\/\.claude\/ccc-kept\./);
     expect(said()).toBe("");
 });
 

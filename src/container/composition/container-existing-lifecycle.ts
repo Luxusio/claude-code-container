@@ -48,7 +48,7 @@ export function createNativeContainerExistingLifecycle(
         },
         remove: (id) => {
             context.beforeRemove?.();
-            rescueWork(runner.spawnSync, id);
+            rescueWork(runner.spawnSync, id, invocation.runtime);
             // Ordinary rm refuses removal if an external actor starts the container.
             // Layer and bind-mount cleanup can exceed 30 seconds on Docker Desktop.
             const removed = runner.spawnSync(["rm", id], {

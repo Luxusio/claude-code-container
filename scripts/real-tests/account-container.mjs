@@ -154,16 +154,17 @@ if (child) {
         docker("stop","-t","0",first);
         const said = [], {error} = console;
         console.error = line => { said.push(line); };
-        try { rescueWork(runner().spawnSync,first); } finally { console.error = error; }
-        assert.equal(readFileSync(join(gemini,"ccc-kept",id + "0-home/report.md"),"utf8"),"report\n");
-        assert.equal(said.length,2);
+        try { rescueWork(runner().spawnSync,first,"docker"); } finally { console.error = error; }
+        const [saved] = readdirSync(join(gemini,"ccc-kept"));
+        assert.equal(readFileSync(join(gemini,"ccc-kept",saved,"account-one/home/report.md"),"utf8"),"report\n");
+        assert.equal(said.length,1);
         for (const line of said) assert.ok(line.includes(`It is kept in ${gemini}/ccc-kept/`),line);
         assert.equal(readFileSync(join(profile,"last.md"),"utf8"),"last\n");
         assert.equal(docker("inspect","--format","{{.State.Running}}",first),"false");
         docker("start",first);
         assert.equal(inside(first,"cat /home/ccc/.gemini/ccc-kept/*/account-one/conversations/1; ls -d /home/ccc/.ccc-* 2>/dev/null || true"),"turn");
         docker("stop","-t","0",first);
-        rescueWork(runner().spawnSync,first);
+        rescueWork(runner().spawnSync,first,"docker");
         console.log("ok a container that is about to be removed gives its work to the profile first");
 
         docker("rm","-f",first);
