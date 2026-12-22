@@ -14,8 +14,14 @@ function focusKeeper(): () => void {
     };
 }
 
+interface DialogOptions {
+    wide?: boolean;
+    /** Closes it like Escape, for example when the user leaves the page that asked. Not while a change is being sent. */
+    signal?: AbortSignal;
+}
 /** A modal dialog. `body` gets the way to close it. Resolves with the value it was closed with, and with nothing after Escape. */
-export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false}: {wide?: boolean} = {}): Promise<T | undefined> {
+export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal}: DialogOptions = {}): Promise<T | undefined> {
+    if (signal?.aborted) return Promise.resolve(undefined);
     return new Promise(done => {
         let value: T | undefined;
         const giveBack = focusKeeper(), heading = h("h2",{id:newId()},title);
@@ -27,16 +33,16 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         for (const child of body(result => { value = result; box.close(); })) if (child) box.append(child);
         // Enter and Escape belong to the input method while a syllable is being composed. Nothing behind the dialog gets a key.
         box.addEventListener("keydown",event => { if (event.isComposing && event.key === "Escape") event.preventDefault(); event.stopPropagation(); });
+        signal?.addEventListener("abort",() => { if (box.getAttribute("closedby") !== "none") box.close(); },{once:true});
         document.body.append(box);
         box.showModal();
         box.querySelector<HTMLElement>("[autofocus],input,select,textarea")?.focus();
     });
 }
-export interface FormOptions {
+export interface FormOptions extends DialogOptions {
     title: string;
     action: string;
     danger?: boolean;
-    wide?: boolean;
     body: Child[];
     /** Keeps the dialog open by throwing. */
     submit?(): unknown;
@@ -47,7 +53,7 @@ export interface FormOptions {
 }
 /** A dialog with one form. Resolves with true after `submit` went well.
  *  It cannot be closed while `submit` runs: the change may already happen, and its failure has to be seen. */
-export function form({title,action,danger = false,wide = false,body,submit,failed,opened}: FormOptions): Promise<boolean> {
+export function form({title,action,danger = false,wide = false,body,submit,failed,opened,signal}: FormOptions): Promise<boolean> {
     return dialog<true>(title,close => {
         const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
         const cancel = button("취소",() => close());
@@ -67,14 +73,14 @@ export function form({title,action,danger = false,wide = false,body,submit,faile
             catch (error) { const shown = failed(error); if (shown) problem.append(shown); }
             finally { sending(false); }
         }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
-    },{wide}).then(value => value === true);
+    },{wide,signal}).then(value => value === true);
 }
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */
 export function confirm({title,text,effects,action,
-    danger = false}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean}): Promise<boolean> {
+    danger = false,signal}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean> {
     return dialog<true>(title,close => {
         const no = button("취소",() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
         (danger ? no : yes).autofocus = true;
         return [text && h("p",{},text),effects,h("div",{class:"ui-actions end"},no,yes)];
-    }).then(value => value === true);
+    },{signal}).then(value => value === true);
 }

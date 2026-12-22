@@ -54,7 +54,8 @@ export interface App {
      *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state. */
     failed(error: unknown, actions?: {again?(): unknown; check?(): unknown}): void;
     say(text: string, kind?: "info" | "error"): void;
-    confirm(question: {title: string; text: string; action: string; danger?: boolean}): Promise<boolean>;
+    /** `signal` closes an open question, which then counts as declined. */
+    confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;
 }
 export interface Panel {
     /** While hidden a panel must not draw, poll or keep a request open. */
