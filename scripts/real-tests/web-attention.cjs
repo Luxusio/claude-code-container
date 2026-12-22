@@ -71,8 +71,21 @@ sandbox(async t => {
     };
 
     // 1. Nothing is claimed before an agent said something. The first prompt gives the name.
-    await t.start(page,"shop","claude");
+    // The page may hear of the agent before its terminal is listed. The focus must still get there.
+    let early = true;
+    const late = async route => {
+        if (!early || route.request().method() !== "POST" || route.request().postDataJSON().action !== "sessionList") return route.fallback();
+        const response = await route.fetch(), {sessions} = await response.json();
+        await route.fulfill({response,json:{sessions:sessions.map(s => ({...s,source:"external"}))}});
+    };
+    await page.route(/\/api$/,late);
+    await t.create(page,"shop","claude");
+    await l(center + " .session-info").getByText(/직접 연 세션/).waitFor();
+    early = false;
     const [{id:first}] = await listed();
+    await server.api("sessionComplete",{project,id:first,completed:false});
+    await t.until(() => page.evaluate(() => !!document.activeElement?.closest(".term-screen")),"the focus in the new terminal");
+    await page.unroute(/\/api$/,late);
     await t.sees(page,"claude ready");
     assert.equal(await look(first),"running");
     assert.match(await row(first).getAttribute("title"),/^Claude 1 · 실행 중$/);

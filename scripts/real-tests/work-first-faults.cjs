@@ -105,6 +105,8 @@ sandbox(async t => {
     const l = (s, how) => page.locator(s,how), press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); };
     const connected = async () => (await server.api("projectList")).projects;
     const dialogs = () => l("dialog").count();
+    /** The browser reports a closed dialog a moment later. Only then it leaves the page. */
+    const escaped = async () => { await press("Escape"); await l("dialog").waitFor({state:"detached"}); };
     const unslow = await meddle(page,"environmentList",slow(3000));
     await check("a click on a folder counts at once",async () => {
         await row(page,"work").click();
@@ -123,7 +125,7 @@ sandbox(async t => {
         await l("dialog").waitFor({timeout:1200});
         assert.equal(await l("dialog button[type=submit]").isDisabled(),true,"nothing to start yet");
         await l("dialog select[name=runtime]").waitFor();
-        await press("Escape");
+        await escaped();
     });
     await check("one dialog, however often it is asked for",async () => {
         await create.waitFor();
@@ -133,17 +135,16 @@ sandbox(async t => {
         await create.evaluate(button => button.click());
         await t.delay(3500);
         assert.equal(await dialogs(),1);
-        await press("Escape");
-        assert.equal(await dialogs(),0);
+        await escaped();
         // Closed before its choices came. They must not open anything later.
         await create.click();
         await l("dialog").waitFor();
-        await press("Escape");
+        await escaped();
         await t.delay(3300);
         assert.equal(await dialogs(),0);
     });
     await unslow();
-    const clear = async () => { for (let i = await dialogs(); i > 0; i--) await press("Escape"); };
+    const clear = async () => { if (await dialogs()) await escaped(); };
     await clear();
 
     const tool = l("dialog select[name=runtime]"), place = l("dialog select[name=environment]"), accept = l("dialog button[type=submit]");
@@ -164,13 +165,13 @@ sandbox(async t => {
         // A container brings its own tools.
         await place.selectOption("docker");
         assert.equal(await tool.locator("option[value=claude]").textContent(),"Claude");
-        await press("Escape");
+        await escaped();
         t.program("codex","setInterval(() => {},1000);");
         await create.click();
         await l("dialog .why").getByText(/이 컴퓨터를 골랐습니다/).waitFor();
         assert.equal(await tool.inputValue(),"codex");
         if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"tool-instead.png")});
-        await press("Escape");
+        await escaped();
     });
     await clear();
     await t.start(page,"shop-api");
