@@ -22,7 +22,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",() => actions.newProject())),tree,
         h("div",{class:"account-nav"},settings,noticeSwitch(app,store)));
     const open = new Set<string>();
-    let drawn = "";
+    let drawn = "", brought = "";
 
     function go(view: Parameters<Store["show"]>[0]) {
         document.body.classList.remove("menu");
@@ -94,6 +94,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         clearTimeout(letGo);
         letGo = window.setTimeout(release);
     });
+    function inSight() {
+        const row = tree.querySelector("[aria-current]")?.getBoundingClientRect(), list = tree.getBoundingClientRect();
+        return !row || row.bottom > list.top && row.top < list.bottom;
+    }
     function draw() {
         if (pressed) return;
         const view = store.view(), selected = "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
@@ -101,6 +105,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         const state = JSON.stringify([selected,query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         if (state === drawn) return;
         drawn = state;
+        // The rows above grow and shrink with the news. Whoever scrolled away from the open one stays there.
+        const follow = brought !== selected || inSight();
         const focused = document.activeElement instanceof HTMLElement && tree.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
         const projects = store.projects(), hidden = projects.filter(p => p.archived);
         const list = projects.filter(p => !p.archived).flatMap(p => projectRows(p,query));
@@ -112,6 +118,11 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         if ("project" in view && view.session && !tree.querySelector(`[data-key="${CSS.escape(selected)}"]`)) {
             const row = relations(store.sessions(view.project)).row(view.session);
             tree.querySelector(`[data-key="s:${CSS.escape(row)}"]`)?.setAttribute("aria-current","true");
+        }
+        const current = tree.querySelector("[aria-current]");
+        if (current && follow) {
+            current.scrollIntoView({block:"nearest"});
+            brought = selected;
         }
         if (focused) tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
