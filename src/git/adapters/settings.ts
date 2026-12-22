@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { digest, fileState, readLink, text } from "./files.js";
-import { maybe, read, text as answer } from "./run.js";
+import { read, text as answer } from "./run.js";
 
 /**
  * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
@@ -108,7 +108,8 @@ export async function submoduleCommands(cwd: string, gitDir: string, prefix = ""
         const folder = join(cwd,name), stat = lstatSync(folder,{throwIfNoEntry:false}), link = stat?.isDirectory() ? readLink(folder) : undefined;
         if (!link || link.kind === "none") continue;
         // Git also follows a link that does not lead back.
-        const directory = link.kind === "broken" ? await maybe({cwd:folder},["rev-parse","--absolute-git-dir"]) : link.directory;
+        const directory = link.kind === "broken"
+            ? (await read({cwd:folder},["rev-parse","--absolute-git-dir"],{codes:[0,128]})).out.toString("utf8").trimEnd() : link.directory;
         if (!directory) continue;
         if (link.kind === "broken" || suspicious(link.common)) {
             const settings = await settingsOf(folder);

@@ -8,6 +8,8 @@ interface Source {
     text: string;
     fields: Field[];
     more?: Child;
+    /** Why its last request failed. Only this place shows it. */
+    failure?: HTMLElement;
     /** What is still missing. */
     blocked(): string;
     submit(): Promise<unknown>;
@@ -56,8 +58,9 @@ export function addExtension(app: App, {kit,add,check}: {kit?: string; add(actio
     };
     const body = h("div");
     const show = () => {
-        const {text,fields,more} = sources[selected];
-        body.replaceChildren(h("p",{class:"ui-quiet"},text),...fields.map(f => f.root),...(more ? [more] : []));
+        const {text,fields,more,failure} = sources[selected];
+        body.replaceChildren(h("p",{class:"ui-quiet"},text),...fields.map(f => f.root));
+        for (const part of [more,failure]) if (part) body.append(part);
     };
     function open(id: string) {
         selected = id;
@@ -66,20 +69,27 @@ export function addExtension(app: App, {kit,add,check}: {kit?: string; add(actio
     }
     const choice = tabs("가져올 곳",Object.entries(sources).map(([id,{label}]) => ({id,label})),{selected,panel:body,onselect:open});
     show();
+    /** Stands in the open place until the user goes to another one. */
+    let elsewhere: HTMLElement | undefined;
     return form({title:"확장 추가",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
         async submit() {
             sent = selected;
-            for (const f of sources[sent].fields) f.error();
-            await sources[sent].submit();
+            const source = sources[sent];
+            for (const f of source.fields) f.error();
+            source.failure?.remove();
+            source.failure = undefined;
+            elsewhere?.remove();
+            await source.submit();
         },
         failed(error) {
-            if (selected !== sent) {
-                choice.select(sent);
-                open(sent);
-            }
-            const shown = explain(error), {fields} = sources[sent];
-            if (shown?.kind !== "input" || fields.length > 1) return shown && notice(shown,{check});
-            fields[0].error(shown.text);
+            const shown = explain(error), source = sources[sent];
+            if (!shown) return undefined;
+            if (shown.kind === "input" && source.fields.length === 1) source.fields[0].error(shown.text);
+            else source.failure = notice(shown,{check});
+            // Whoever types in another place meanwhile keeps it, with the focus and an unfinished syllable.
+            if (selected !== sent) elsewhere = notice({kind:shown.kind,text:`'${source.label}' 추가에 실패했습니다. 이유는 그 탭에 있습니다.`});
+            const added = selected === sent ? source.failure : elsewhere;
+            if (added) body.append(added);
             return undefined;
         }});
 }

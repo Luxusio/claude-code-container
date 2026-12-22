@@ -19,4 +19,4 @@ export const panels: PanelEntry[] = [
 
 /** Panels that still have dark colors of their own. They keep the dark tokens until they use tokens only.
  *  `src/__tests__/web-theme.test.ts` says when one has to leave the list. */
-export const staysDark: ReadonlySet<string> = new Set(["integrations"]);
+export const staysDark: ReadonlySet<string> = new Set([]);

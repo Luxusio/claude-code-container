@@ -55,6 +55,8 @@ await sandbox(async t => {
         }
         await server.api("extensionSettings",{extension,values:{},secrets:{a:"first",b:"second"}});
         const page = await t.page(await browser.newContext({viewport:{width:1280,height:1000}}),server.url + "#v/extensions");
+        // Changes are read in their order, and starting an extension may take many seconds on a busy computer.
+        page.setDefaultTimeout(30000);
         const card = page.locator(".ext article").filter({hasText:"탐침"}), button = name => card.getByRole("button",{name,exact:true});
         const dialog = page.locator("dialog");
         /** The label of the button with the focus, and the row it stands in. */
@@ -133,14 +135,38 @@ await sandbox(async t => {
             await dialog.locator("[name=url]").fill(url);
             await dialog.getByRole("button",{name:"추가",exact:true}).click();
         };
-        await part("a failure stands at the place that was asked, also if another one is open",async () => {
+        const tab = name => dialog.getByRole("tab",{name}), chosen = () => dialog.getByRole("tab",{selected:true}).textContent();
+        const reason = dialog.getByText("Git이 작업을 끝내지 못했습니다");
+        await part("a failure stays at the place that was asked",async () => {
             await ask();
-            await dialog.getByRole("tab",{name:"폴더"}).click();
             await cut();
-            await dialog.locator(".ui-notice").waitFor();
-            assert.equal(await dialog.getByRole("tab",{selected:true}).textContent(),"Git 저장소");
+            await reason.waitFor();
+            await tab("폴더").click();
+            assert.equal(await dialog.locator(".ui-notice").count(),0,"the folder form does not show it");
+            await tab("Git 저장소").click();
+            await reason.waitFor();
             assert.equal(await dialog.locator("[name=url]").inputValue(),url);
-            assert.equal(await dialog.locator("[name=path]").count(),0);
+            await dialog.getByRole("button",{name:"추가",exact:true}).click();
+            await reason.waitFor({state:"detached"});
+            await cut();
+            await reason.waitFor();
+        });
+        if (await dialog.count()) await dialog.getByRole("button",{name:"취소"}).click();
+        await part("a late failure leaves the field alone in which the user types",async () => {
+            await ask();
+            await tab("폴더").click();
+            const path = dialog.locator("[name=path]");
+            await path.pressSequentially("/Users/a");
+            await cut();
+            await dialog.getByText("'Git 저장소' 추가에 실패했습니다.").waitFor();
+            await page.keyboard.type("bcd");
+            assert.equal(await path.inputValue(),"/Users/abcd");
+            assert.equal(await chosen(),"폴더");
+            assert.equal(await reason.count(),0);
+            await tab("Git 저장소").click();
+            await reason.waitFor();
+            await tab("폴더").click();
+            assert.equal(await dialog.locator(".ui-notice").count(),0);
         });
         if (await dialog.count()) await dialog.getByRole("button",{name:"취소"}).click();
         await part("the dialog cannot be closed before a failure is known, and shows it",async () => {

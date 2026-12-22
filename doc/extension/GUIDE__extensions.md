@@ -74,6 +74,7 @@ A page is one self-contained HTML file of up to 1 MB. It has no network and no a
 - `ccc.scope` is `{project?, checkout?, session?}`, what the user looks at. A field is missing if nothing is selected.
 - `ccc.settings` are the settings of this widget with their defaults. For a panel it is empty.
 - The page gets the light or dark colors of CCC and follows a change without loading again. Use them as CSS variables: `--ccc-bg`, `--ccc-bg-raised`, `--ccc-text`, `--ccc-muted`, `--ccc-border`, `--ccc-border-strong`, `--ccc-main`, `--ccc-on-main`, `--ccc-focus`, `--ccc-green`, `--ccc-yellow` and `--ccc-red`. The text color and `color-scheme` are set already.
+- CCC may move the page while the user types and then gives the field its focus back. In a web component this works only with an open shadow root (`attachShadow({mode: "open"})`).
 - A query knows its project only if the page passes it: `ccc.query("items", {project: ccc.scope.project})` sets `context.project` in `run(parameters, context)`.
 
 A widget shows a page (`source: {page}`) or the answer of a query (`source: {query}`). Such a query gets `{project?, settings}` as parameters. Its answer is a list, or an object with a list in `rows`. Up to 100 rows are shown: the first text, number or boolean of a row is its title, the others stand beside it. Any other answer is shown as text.

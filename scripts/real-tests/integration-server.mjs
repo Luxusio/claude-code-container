@@ -13,8 +13,10 @@ import { gitlab, jira } from "./integration-standins.mjs";
 
 const home = realpathSync(mkdtempSync("/tmp/ccc-i-")), bin = join(home,"bin"), app = join(home,"app"), lib = join(home,"lib");
 const token = "tok-SECRET-" + randomUUID();
+// /usr/bin/git of macOS searches the real one again for each new home folder, for more than a second a call.
+const gitFolder = execFileSync("git",["--exec-path"],{encoding:"utf8"}).trim();
 // Without CCC_PROFILE the quota bar of the page asks for the login of this Mac, whatever HOME says.
-const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",
+const env = {HOME:home,CCC_PROFILE:"default",PATH:[bin,gitFolder,"/usr/bin","/bin","/usr/sbin","/sbin"].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",
     GIT_AUTHOR_NAME:"T",GIT_AUTHOR_EMAIL:"t@example.invalid",GIT_COMMITTER_NAME:"T",GIT_COMMITTER_EMAIL:"t@example.invalid"};
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 /** A start that a busy computer did not confirm in time is looked at again after a minute, with the next look 30 seconds later at most. */
@@ -223,10 +225,11 @@ async function page({connection,project,close}) {
         const p = await browser.newPage({viewport:{width:1200,height:900}}), errors = [];
         p.setDefaultTimeout(30000);
         p.on("pageerror",e => errors.push(e.message));
+        // Refusals that this check asks for: a mistake of the user, a state, an outside service that says no, and an answer that was lost. 500 is a defect.
         p.on("console",m => { if (m.type() === "error" && !/409|status of/.test(m.text())) errors.push(m.text()); });
         // The console names only the status of a refused request. This says which one it was.
         p.on("response",async r => {
-            if (r.status() < 400 || r.status() === 409) return;
+            if (r.status() < 400 || [400,409,502,504].includes(r.status())) return;
             const {action} = r.request().postDataJSON() ?? {}, answer = await r.text().catch(() => "");
             errors.push([r.status(),action ?? new URL(r.url()).pathname.split("/").pop(),answer.slice(0,300)].join(" "));
         });
@@ -292,8 +295,17 @@ async function page({connection,project,close}) {
         await item("AB-23").getByRole("button",{name:"origin/develop 사용"}).click();
         await item("AB-23").getByText("app--feature-AB-23 · feature/AB-23 → develop").waitFor();
         await item("AB-23").getByText("lib--feature-AB-23 · feature/AB-23 → release/1").waitFor();
+        // Already the first refusal stands at its issue.
+        const notice = item("AB-31").locator(".ui-notice");
+        assert.equal(await notice.count(),0);
+        tracker.faults.push({match:"/issue/AB-31",status:403});
         await item("AB-31").getByRole("button",{name:"시작",exact:true}).click();
+        await notice.waitFor();
+        await shot("refused");
+        // Another page starts the issue. What it waits for replaces the refusal.
+        await server.api("integrationIssueStart",{connection,key:"AB-31"});
         await item("AB-31").getByText(/develop에서 시작했고 지금 매핑은 hotfix/).waitFor();
+        assert.equal(await notice.count(),0);
         await shot("copy");
         await item("AB-31").getByRole("button",{name:"새 사본 만들기"}).click();
         await session("AB-31");
@@ -318,7 +330,7 @@ async function page({connection,project,close}) {
         const looked = lab.requests.length;
         await make.click();
         await until(() => lab.requests.length > looked && !lab.faults.length,"look at the silent service");
-        await make.and(panel.locator(":enabled")).waitFor();
+        await make.and(panel.locator(":not([aria-busy])")).waitFor();
         await make.click();
         await said(/만들어졌는지 아직 알 수 없습니다. 원격 저장소에 없으면/);
         assert.equal(sent(),before + 1);
@@ -328,7 +340,7 @@ async function page({connection,project,close}) {
         await make.click();
         await dropped;
         await p.unroute("**/api");
-        await make.and(panel.locator(":enabled")).waitFor();
+        await make.and(panel.locator(":not([aria-busy])")).waitFor();
         await delay(1500);
         const answer = p.waitForResponse(r => r.request().postData()?.includes("integrationMergeCreate") ?? false);
         await make.click();
@@ -339,6 +351,9 @@ async function page({connection,project,close}) {
         await make.click();
         await panel.getByRole("link",{name:"MR !7"}).waitFor();
         assert.equal(sent(),before + 1);
+        await panel.getByLabel("동시에 개발할 이슈 수").fill("0");
+        await press("적용");
+        await panel.locator("[aria-invalid=true]").and(panel.getByLabel("동시에 개발할 이슈 수")).waitFor();
         await panel.getByLabel("동시에 개발할 이슈 수").fill("4");
         await press("적용");
         await panel.getByText(/개발 중 \d+ \/ 4/).waitFor();
@@ -349,7 +364,9 @@ async function page({connection,project,close}) {
         await panel.getByLabel(/^서비스/).selectOption("github");
         await panel.getByLabel(/^주소/).fill("http://example.com");
         await press("저장");
-        await said(/https 주소만 사용할 수/);
+        // It says so right in the form, which keeps what was entered.
+        await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/https 주소만 사용할 수/).waitFor();
+        assert.equal(await panel.getByLabel(/^주소/).inputValue(),"http://example.com");
         await press("취소");
 
         // A service of an extension: connected, searched and started like the built-in ones.
@@ -357,9 +374,14 @@ async function page({connection,project,close}) {
         const {extensions:[added]} = await server.api("extensionConnect",{path:forge});
         await server.api("extensionApprove",{extension:added.id,revision:added.waiting.revision,permissions:added.waiting.permissions});
         await press("연결 추가");
-        await panel.locator("option",{hasText:"Forge (Extension)"}).waitFor({state:"attached"});
-        await panel.getByLabel(/^서비스/).selectOption({label:"Forge (Extension)"});
+        await panel.locator("option",{hasText:"Forge (확장)"}).waitFor({state:"attached"});
+        await panel.getByLabel(/^서비스/).selectOption({label:"Forge (확장)"});
+        await panel.getByLabel(/^주소/).fill("https://bob:pa55word@forge.example");
+        await press("저장");
+        await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/로그인 정보를 넣지 마세요/).waitFor();
         await panel.getByLabel(/^주소/).fill("https://forge.example");
+        // What is being corrected is no mistake any more.
+        assert.equal(await panel.getByText(/로그인 정보를 넣지 마세요/).count(),0);
         await panel.getByLabel(/^토큰/).fill(token);
         await panel.getByLabel(/^보드/).selectOption("B");
         await shot("extension-connection");
@@ -398,8 +420,8 @@ async function page({connection,project,close}) {
         await item("Forge").getByRole("button",{name:"연결 삭제"}).click();
         await p.getByRole("dialog").getByRole("button",{name:"삭제",exact:true}).click();
         await item("Forge").waitFor({state:"detached"});
-        const back = await server.api("integrationConnectionSave",{kind:"test.forge/work",name:"Forge",settings:{address:"https://forge.example",board:"B"}});
-        await server.api("integrationTokenSet",{id:back.id,secrets:{token},baseUrl:back.baseUrl});
+        const back = await server.api("integrationConnectionSave",{kind:"test.forge/work",name:"Forge",settings:{address:"https://forge.example",site:"mine",board:"B"}});
+        await server.api("integrationTokenSet",{id:back.id,secrets:{token},baseUrl:back.baseUrl,place:back.place});
         await server.api("integrationWatchSave",{connection:back.id,query:"",everySeconds:30,enabled:true,autoStart:true});
         await until(async () => (await server.api("integrationState")).watches.find(w => w.connection === back.id).status?.count === 1,"watch of the new connection");
         await p.waitForTimeout(500);
@@ -414,6 +436,8 @@ async function page({connection,project,close}) {
 
         // Sessions that the user archived are never removed by CCC, so there is no room for another one.
         const list = async () => (await server.api("sessionList",{project})).sessions.filter(s => s.source !== "external");
+        // The watch looks every 30 seconds. Its last new issue would otherwise start a session between the shells.
+        await until(async () => (await server.api("integrationState")).records.some(r => r.key === "AB-21" && r.state === "started"),"start by the watch");
         // Without its watches CCC starts no further issue in between.
         for (const {id,connection,query,everySeconds,autoStart} of (await server.api("integrationState")).watches)
             await server.api("integrationWatchSave",{id,connection,query,everySeconds,autoStart,enabled:false});
@@ -462,8 +486,9 @@ async function page({connection,project,close}) {
 
         // No rule of another panel may name one of our classes, now that all their styles are loaded.
         const foreign = await p.evaluate(() => {
-            const own = [...new Set([...document.querySelectorAll(".ccc-integrations [class]")].flatMap(e => [...e.classList]))], found = [];
-            const read = rules => { for (const r of rules) { if (r.cssRules?.length) read(r.cssRules); if (r.selectorText && !r.selectorText.includes(".ccc-integrations")) for (const c of own) if (new RegExp("\\." + c + "(?![\\w-])").test(r.selectorText)) found.push(c + " in " + r.selectorText); } };
+            // The shared parts are the same everywhere.
+            const own = [...new Set([...document.querySelectorAll(".ccc-integrations [class]")].flatMap(e => [...e.classList]))].filter(c => c.startsWith("ig-")), found = [];
+            const read = rules => { for (const r of rules) { if (r.cssRules?.length) read(r.cssRules); if (r.selectorText && !/^\.(ccc-integrations|ig-)/.test(r.selectorText)) for (const c of own) if (new RegExp("\\." + c + "(?![\\w-])").test(r.selectorText)) found.push(c + " in " + r.selectorText); } };
             for (const sheet of [...document.styleSheets,...document.adoptedStyleSheets]) read(sheet.cssRules);
             return found;
         });
