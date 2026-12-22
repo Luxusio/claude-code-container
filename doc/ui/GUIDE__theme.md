@@ -27,6 +27,4 @@ The measuring switches the theme of the page for a moment. A check that compares
 
 ## Panels that stay dark
 
-`staysDark` in `web/app/panels.ts` keeps the dark tokens (`.theme-dark`) in panels that have colors of their own. When a panel uses tokens only, the test asks to take it off the list; then look at it in the light theme.
-
-None does now.
+`staysDark` in `web/app/panels.ts` keeps the dark tokens (`.theme-dark`) in panels that have colors of their own. When a panel uses tokens only, the test asks to take it off the list; then look at it in the light theme. The list is empty.

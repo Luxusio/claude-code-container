@@ -275,7 +275,7 @@ export function createStarter(ports: StartPorts) {
                 // A filter needs the user, and each attempt fills a whole folder.
                 : now + (known.reason === "mapping" || refused?.slow ? later : soon);
             // Each separate copy needs a container of its own, so this says nothing about the other issues.
-            if (until !== undefined && !(code === "environment-not-ready" && plan.repositories.some(r => r.mode === "fork"))) blocked.set(meaning(plan),{...known,until});
+            if (until !== undefined && !((code === "environment-not-ready" || code === "replace-needed") && plan.repositories.some(r => r.mode === "fork"))) blocked.set(meaning(plan),{...known,until});
             return keep({...queued,...known,state:"waiting",...(until === undefined ? {} : {until})});
         }
     }

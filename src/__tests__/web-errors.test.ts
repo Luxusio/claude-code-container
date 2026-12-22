@@ -33,6 +33,11 @@ it("names the next step, and the time when a limit ends", () => {
     expect(shown).toMatchObject({text:expect.stringMatching(/초기화: .*1월/),next:{panel:"accounts"}});
 });
 
+it("says for the start of a session that its container has to be replaced, and where", () => {
+    const shown = explain(failure("replace-needed",{action:"sessionStart",original:"This project's container can control the Docker of this computer."}));
+    expect(shown).toMatchObject({text:expect.stringMatching(/실행 환경에서 교체하세요\.$/),next:{panel:"environments"}});
+});
+
 it("shows a defect with its number, and says when something may have changed", () => {
     setBuild("abc");
     const shown = explain(failure("internal",{kind:"defect",incident:"1234-5678",action:"gitRun",uncertain:true,original:"CCC failed."}));

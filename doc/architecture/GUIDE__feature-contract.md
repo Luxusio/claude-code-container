@@ -39,7 +39,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 ```
 
 - `requestId` is a UUID that you stored before. Repeating it never starts a second job, also after a server change. It returns the same session. The same ID with other content is refused as `conflict`. Once 256 later sessions of the project have pushed the job out, the terminal owner still refuses the ID.
-- If `start` throws, nothing was started and nothing was recorded, so the same request may try again. Codes are those of a session, such as `runtime-missing`, `environment-not-ready`, `account-<reason>` (the reasons are in `src/account/domain/blocked.ts`), and `limit` if eight such jobs run in the project.
+- If `start` throws, nothing was started and nothing was recorded, so the same request may try again. Codes are those of a session, such as `runtime-missing`, `environment-not-ready`, `replace-needed`, `account-<reason>` (the reasons are in `src/account/domain/blocked.ts`), and `limit` if eight such jobs run in the project.
 - `profile` and `account` need `environment:"docker"`, whose container must run already. Without `profile`, local work uses the login of this computer, and Docker the profile that the server was started with. `checkouts` needs `local`. `prompt` reaches the CLI as one argument and is not stored. It must not begin with `-`. `title` only names the session for the user.
 - `wait` works for a job of an earlier server too. `unknown` means that nobody can tell how it ended: ask the user, do not repeat it. A later server can still find the answer, and `outcome` then says `completed`. `completed` without `answer` means that the text is gone. It is kept by the terminal owner for the last 16 jobs of a project, so store what you need when you read it. The answer is text of a model, so treat it as untrusted.
 - A server's end does not settle `wait`. Pass a signal, and call it again in `start()` of your feature. `find(project, requestId)` returns the session after a crash. `outcome` looks without waiting.
@@ -64,11 +64,12 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 | `busy` | It is being prepared, stopped or replaced. |
 | `unavailable` | Docker cannot be used. `code` tells why, and a start is refused with the same code: `engine-missing` (not installed), `engine-unavailable` (not running) or `engine-unsupported` (Podman was chosen). |
 | `unverified` | A container with this name could not be verified. CCC leaves it alone. |
+| `replace-needed` | The container can control the Docker of this computer, and the user did not allow that. Only the user replaces it, in the environments panel. A start is refused with the same code. |
 | `profile-missing` | The saved profile no longer exists. |
 
 - A choice that no start accepts is refused instead: `invalid` for an unknown environment, `unsupported` for Local with a CCC profile, `archived`, `folder-missing` and `folder-replaced`. Waiting does not help there. This also applies if you give only a profile and the saved default is Local.
 
-- Wait for the event `environment.changed` instead of asking again and again. For Docker the question takes about a second. It starts nothing. The start itself checks again and can still answer `environment-not-ready`.
+- Wait for the event `environment.changed` instead of asking again and again. For Docker the question takes about a second. It starts nothing. The start itself checks again and can still answer `environment-not-ready` or `replace-needed`.
 - Never prepare a container for the user. Preparing can fetch an image and keeps running afterwards.
 - A Docker session uses exactly one connected folder. See `doc/environment/GUIDE__execution-environments.md`.
 - Before you take a folder from a project, call `context.beforeDisconnect(project, checkout)`. It throws the reason if a feature still needs the folder. A feature that does implements `Feature.beforeDisconnect`.

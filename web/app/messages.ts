@@ -20,6 +20,7 @@ Object.assign(common,{
     "in-use":"이 폴더에서 실행 중인 세션을 먼저 종료하세요. 마지막 폴더는 연결을 해제할 수 없습니다.",
     "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
     "environment-not-ready":"이 프로젝트의 Docker 컨테이너가 실행 중이 아닙니다. 설정의 실행 환경에서 준비하거나 터미널에서 ccc로 시작한 뒤 다시 시도하세요. CCC는 컨테이너를 만들거나 시작하지 않았습니다.",
+    "replace-needed":"기존 컨테이너가 이 컴퓨터의 Docker를 제어할 수 있거나 현재 CCC와 맞지 않아 시작하지 않았습니다. 그대로 두었습니다. 계속하려면 실행 환경에서 교체하세요.",
     "engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
     "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
     "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하거나, 실행 위치로 '이 컴퓨터'를 고르세요.",

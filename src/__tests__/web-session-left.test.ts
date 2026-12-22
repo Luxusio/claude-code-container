@@ -62,6 +62,15 @@ it("explains a failure that is not about the conversation the usual way", async 
     expect(toasts).toEqual([expect.stringContaining("(some-code)")]);
 });
 
+it("leads from a refused container to the environments of the session", async () => {
+    const failed = vi.fn(), error = refused("replace-needed"), {refs,...session} = ended("claude","docker");
+    const stayed = resumeSession({...app,failed},{...session,refs:{...refs,cwdRef:"a",profile:"work"}} as Session);
+    answer.failed(error);
+    await stayed;
+    expect(failed.mock.calls).toEqual([[error,{scope:{project:"p1",checkout:"a",profile:"work"},why:undefined}]]);
+    expect(said).toEqual([]);
+});
+
 async function overview() {
     const root = inPage(document.createElement("div"));
     const host = createHost({id:"session",load:async () => view},root as unknown as HTMLElement,app,{project:"p1"});

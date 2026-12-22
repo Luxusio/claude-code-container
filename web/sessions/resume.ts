@@ -1,7 +1,7 @@
 import { blockedBy } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
-import { RequestError, type App } from "../app/contract";
-import { explain, register } from "../app/errors";
+import { RequestError, type App, type Scope } from "../app/contract";
+import { ownText, register } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
 
@@ -34,14 +34,18 @@ export function samePlace({project,refs}: Session): StartChoice {
     const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = refs, others = checkouts.filter(c => c !== cwdRef);
     return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
 }
-/** Why the conversation of this session could not be opened. The same refusal of a start means something else there. */
+/** Why the conversation of this session could not be opened. The same refusal of a start means something else there.
+ *  Undefined for one that is not about the conversation. */
 export function whyNot({refs:{runtime,environment = "local"}}: Session, error: unknown) {
     if (!(error instanceof RequestError) || error.kind === "defect") return undefined;
     const blocked = blockedBy(error.code,error.details);
     if (blocked) return accountProblem(blocked,"이 대화를 시작한 계정").text;
     const action = runtime === "antigravity" ? "resumeAntigravity" : environment === "local" ? "resumeLocal" : "resume";
-    return explain(new RequestError(error.code,error.original,error.details,{...error,action}))?.text;
+    return ownText(error,action);
 }
+/** The container of a session, for the next step after a refusal. */
+export const placeOf = ({project,refs:{cwdRef,environment,profile}}: Session): Scope =>
+    ({project,checkout:cwdRef,...(environment === "docker" && profile ? {profile} : {})});
 
 const notVerified = {title:"대화가 남아 있는지 알 수 없습니다",action:"그래도 열기",
     text:"이 대화는 Docker 컨테이너 안에만 있습니다. 그 뒤 컨테이너가 교체되었는지 확인할 기록이 없습니다. "
@@ -63,11 +67,11 @@ export async function resumeSession(app: App, session: Session) {
     busy = true;
     try {
         const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
-            of:{project:session.project,session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
+            of:{...placeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
             why:error => whyNot(session,error),run:() => openAgain(app,session)});
         // Who went on to something else stays there.
         if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {
-        app.failed(error,{why:whyNot(session,error)});
+        app.failed(error,{scope:placeOf(session),why:whyNot(session,error)});
     } finally { busy = false; }
 }

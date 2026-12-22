@@ -503,19 +503,19 @@ it("opens no session for a start that its automation gave up, unless somebody wa
     await expect(w.starter.start("c1","AB-4","auto",undefined,early.signal)).rejects.toThrow();
     expect(w.record(4)).toBeUndefined();
 });
-it("does not let the missing container of one copy hold back the others", async () => {
+it.each(["environment-not-ready","replace-needed"])("does not let the container of one copy hold back the others: %s", async (code: string) => {
     const w = world();
     w.state.limit = 2;
     w.open.mockImplementation(async (...args: unknown[]) => {
         const [requestId,,checkouts] = args as [string,unknown,string[]];
-        if (checkouts[0] !== w.record(2)?.checkouts?.[0].checkout) throw refused("environment-not-ready",{path:"/work/" + checkouts[0]});
+        if (checkouts[0] !== w.record(2)?.checkouts?.[0].checkout) throw refused(code,{path:"/work/" + checkouts[0]});
         w.state.sessions!.push({id:"two",requestId,state:"running"});
         return "two";
     });
     await w.offer([1,2,3,4].map(n => w.issue(n)));
     for (let i = 0; i < 3; i++) { w.state.now += 61000; await w.starter.pump(); await w.settled(); }
     expect(w.record(2)).toMatchObject({state:"started"});
-    expect(w.record(1)!.text).toContain("/work/" + w.record(1)!.checkouts![0].checkout);
+    expect(w.record(1)!.text).toContain(code === "replace-needed" ? "교체하세요" : "/work/" + w.record(1)!.checkouts![0].checkout);
 });
 it.each([["default-missing","mapping","기본 브랜치"],["no-shared","mapping","원래 폴더"],["filter-local","environment","필터"],["busy","environment","사용 중"],["history-full","environment","필요 없는 세션을 제거"]])("waits with a clear text when the working copy cannot be prepared: %s", async (code,reason,text) => {
     const w = world();

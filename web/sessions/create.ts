@@ -64,7 +64,7 @@ interface Accounts {
 const agents = ["claude","codex","antigravity"];
 const notes = {
     local:"이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 파일, 네트워크, 프로세스 접근을 제한할 수 없습니다. 도구는 이 컴퓨터의 로그인을 사용합니다.",
-    docker:"프로젝트 폴더와 프로필이 연결되고 네트워크는 열려 있습니다. 컨테이너는 중지할 때까지 계속 실행됩니다.",
+    docker:"프로젝트 폴더, 프로필, SSH 키와 지원하는 도구의 로그인 폴더가 연결되고 네트워크는 열려 있습니다. 컨테이너는 중지할 때까지 계속 실행됩니다.",
     extension:"확장이 이 컴퓨터의 사용자 권한으로 실행 명령을 만듭니다. 격리 범위는 그 환경에 따릅니다.",
 };
 
@@ -102,6 +102,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     void read();
     const accepted = await form({title:"새 세션 · " + project.name,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
+        prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),
         failed:error => error === said ? undefined : failure(app,error,{scope:choice?.place()})});
     closed = true;
@@ -147,7 +148,6 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     runtime.name = "runtime"; environment.name = "environment"; profile.name = "profile"; checkout.name = "checkout"; account.name = "account";
     const why = h("div",{class:"ui-stack ui-quiet why",hidden:true,attrs:{role:"status"}}), note = h("p",{class:"ui-quiet"});
 
-    let closed = false;
     /** Until the user has chosen a place, one that does not work gives way to this computer. */
     let open = true;
     /** CCC took this computer because the wanted place does not work. That is shown, and no wish of the user. */
@@ -270,23 +270,24 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         main() {
             return startButton(environment.value,container.state(),!!checkout.value,lacks(runtime.value) ? absent() : "");
         },
+        /** Whoever closes the dialog meanwhile does not want a session any more. */
+        async prepare() { if (environment.value === "docker") await container.ensure(); },
         async submit() {
-            if (environment.value === "docker") await container.ensure();
-            // Whoever closed the dialog while the container was prepared does not want a session any more.
-            if (closed) return;
             const chosen = [...others].filter(([,o]) => o.box.checked).map(([id]) => id);
             start ??= startSession({project:project.id,checkout:checkout.value,...(chosen.length ? {checkouts:chosen} : {}),
                 environment:environment.value,runtime:runtime.value,profile:profile.value,...(account.value ? {account:account.value} : {})});
             try { session = await (asked = start()); }
             catch (error) {
-                if (!undecided(error)) start = undefined;
-                // The container may have changed since it was looked at.
-                if (/^(environment|engine)-/.test((error as {code?: string}).code ?? "") && environment.value === "docker") container.look();
+                if (!undecided(error)) {
+                    start = undefined;
+                    // The container may have changed since it was looked at, whatever the refusal is about.
+                    if (environment.value === "docker") container.look();
+                }
                 throw error;
             }
         },
         started:() => ({session,asked}),
         /** The dialog was closed. */
-        end() { closed = true; container.end(); },
+        end() { container.end(); },
     };
 }
