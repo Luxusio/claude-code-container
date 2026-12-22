@@ -193,7 +193,8 @@ it("decides a whole page with one write, and reports nothing when nothing change
     const before = structuredClone(w.state.records);
     await w.offer(issues);
     expect(w.state.changes).toHaveLength(200);
-    expect(w.state.reads).toBeLessThan(5);
+    // However many issues there are.
+    expect(w.state.reads).toBeLessThan(6);
     expect(w.state.records).toEqual(before);
 });
 it("looks again at a manual issue without a mapping, without telling the user again", async () => {
@@ -745,4 +746,106 @@ it("starts an issue whose record still names a removed connection", async () => 
     w.state.issues.set("AB-1",{...w.issue(1),key:"XY-1"});
     expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",key:"XY-1",session:"runs"});
     expect(w.open).not.toHaveBeenCalled();
+});
+/** An issue that waits under its old key, and the new key with a record of its own, both through one connection. */
+function leftover(wait: Partial<IssueRecord>, present: Partial<IssueRecord>) {
+    const w = twice({connection:"c1",reason:"account",until:0,...wait},{connection:"c1",key:"XY-9",...present});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    return w;
+}
+it.each([["ended",{session:"over"}],["cancelled",{state:"dismissed"}],["failed",{state:"failed"}]] as const)("does not start again by a leftover wait what %s under its new key", async (_name,present) => {
+    const w = leftover({},present);
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records).toMatchObject([{id:"two",key:"XY-9",earlier:["AB-1"],...present}]);
+    expect(w.open).not.toHaveBeenCalled();
+    expect(w.prepare).not.toHaveBeenCalled();
+});
+it("still starts what the user queued under the old key when only an automation gave the new one up", async () => {
+    const w = leftover({},{state:"dismissed",withdrawn:true,origin:"auto"});
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",state:"started",origin:"manual"}]);
+    expect(w.open).toHaveBeenCalledTimes(1);
+});
+const worked = {plan:{project:"p",repositories:[{repository:"app",mode:"fork",base:"develop"}]} as unknown as IssueRecord["plan"],
+    checkouts:[{repository:"app",checkout:"app-1",branch:"feature/AB-1"}] as PreparedCheckout[]};
+it("keeps the folders of a leftover wait for a later start of the cancelled issue", async () => {
+    const w = leftover(worked,{state:"dismissed"});
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records).toMatchObject([{id:"two",state:"dismissed",checkouts:worked.checkouts}]);
+    expect(await w.starter.start("c1","XY-9")).toMatchObject({id:"two",state:"started",checkouts:worked.checkouts});
+    expect(w.prepare).not.toHaveBeenCalled();
+});
+it.each(["dismissed","failed","left"] as const)("continues in the folder of a moved issue whose new key was never started: %s", async state => {
+    const w = twice({session:"over"},{key:"XY-9",state});
+    Object.assign(w.state.records[0],worked);
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",key:"XY-9",state:"started",checkouts:worked.checkouts});
+    expect(w.state.records).toHaveLength(1);
+    expect(w.prepare).not.toHaveBeenCalled();
+});
+/** The first record runs under the old key. The other one has the new key, and its connection leads to the same service by now. */
+function joined(present: Partial<IssueRecord>) {
+    const w = twice({session:"runs"},{key:"XY-9",...present}), get = w.get.getMockImplementation()!;
+    const issue = {...w.issue(1),key:"XY-9"};
+    w.state.issues.set("AB-1",issue);
+    w.state.issues.set("XY-9",issue);
+    w.state.connections[1].baseUrl = "https://old";
+    const kept = () => {
+        expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",earlier:["AB-1"],session:"runs"}]);
+        expect(w.open).not.toHaveBeenCalled();
+    };
+    const away = (code: "failed" | "not-found") => w.get.mockImplementation(async (c,key) => { if (key === "AB-1") throw new IntegrationError(code,"no answer"); return get(c,key); });
+    return {...w,kept,away,back:() => w.get.mockImplementation(get)};
+}
+it.each([{session:"over"},{state:"dismissed"},{state:"failed"},{state:"left"},{state:"waiting"}] as const)("finds the running session of a moved issue when its new key is asked for first: %o", async present => {
+    const w = joined(present);
+    w.away("failed");
+    await expect(w.starter.start("c2","XY-9")).rejects.toMatchObject({code:"failed",message:expect.stringContaining("AB-1")});
+    expect(w.state.records).toHaveLength(2);
+    w.back();
+    expect(await w.starter.start("c2","XY-9")).toMatchObject({id:"one",session:"runs"});
+    w.kept();
+});
+it("starts an ended issue again when the service does not know the running one any more", async () => {
+    const w = joined({session:"over"});
+    w.away("not-found");
+    expect(await w.starter.start("c2","XY-9")).toMatchObject({id:"two",state:"started"});
+});
+it("finds the running session of a moved issue when the turn of its new key comes, and waits while nobody can tell", async () => {
+    const w = joined({});
+    w.away("failed");
+    await w.starter.pump();
+    await w.settled();
+    expect(w.state.records[1]).toMatchObject({state:"waiting",reason:"service",text:expect.stringContaining("AB-1")});
+    expect(w.open).not.toHaveBeenCalled();
+    w.back();
+    w.state.now += 61000;
+    await w.starter.pump();
+    await w.settled();
+    w.kept();
+});
+it("finds the running session of a moved issue when a watch finds the new key, and asks for nothing that it would not start", async () => {
+    const w = joined({state:"left"});
+    await w.offer([w.state.issues.get("XY-9")!]);
+    w.kept();
+    const other = joined({session:"over"});
+    await other.offer([other.state.issues.get("XY-9")!]);
+    expect(other.get).not.toHaveBeenCalled();
+});
+it("asks once per round for the issues that are worked on", async () => {
+    const w = world();
+    w.state.limit = 0;
+    for (const n of [1,2,3]) { w.issue(n); await w.starter.start("c1","AB-" + n); }
+    w.state.limit = 9;
+    w.issue(4);
+    await w.starter.start("c1","AB-4");
+    w.get.mockClear();
+    await w.starter.pump(true);
+    await w.settled();
+    expect(w.state.records.map(r => r.state)).toEqual(Array(4).fill("started"));
+    expect(w.get.mock.calls.map(c => c[1]).sort()).toEqual(["AB-1","AB-2","AB-3","AB-4"]);
 });
