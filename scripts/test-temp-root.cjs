@@ -12,8 +12,9 @@ if (process.platform !== "win32") {
 // Kept short: a Unix socket path below it is limited to about 100 bytes.
 const commonHomes = [require("node:os").userInfo().homedir, process.env.CCC_TEST_SHARED_HOME];
 if (process.platform !== "win32" && commonHomes.includes(require("node:os").homedir())) {
-    const { mkdtempSync, rmSync } = require("node:fs");
-    const home = mkdtempSync("/tmp/ccc-home-");
+    const { mkdtempSync, realpathSync, rmSync } = require("node:fs");
+    // A real path, like a real home folder has. CCC refuses private folders behind a link, and /tmp is one on macOS.
+    const home = realpathSync(mkdtempSync("/tmp/ccc-home-"));
     process.env.HOME = home;
     process.once("exit", () => { try { rmSync(home, { recursive: true, force: true }); } catch { /* A child still ends. */ } });
 }
