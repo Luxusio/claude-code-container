@@ -9,9 +9,10 @@ export const none = z.strictObject({});
 export const connectionSave = z.strictObject({id:z.uuid().optional(),...connectionInput,name:typed(connectionInput.name,"연결 이름을 확인하세요."),
     baseUrl:typed(connectionInput.baseUrl.max(500),"서비스 주소를 500자 안으로 입력하세요.").default("")});
 export const byId = z.strictObject(id);
-/** Without a token the stored one is deleted. `baseUrl`: the address the token is meant for. Printable ASCII only: it becomes a header. */
+/** Without a token the stored one is deleted. `baseUrl` and `place`: the service the token is meant for. Printable ASCII only: it becomes a header. */
 export const tokenSet = z.strictObject({...id,
-    token:typed(z.string().trim().regex(/^[\x21-\x7e]{1,4000}$/),"토큰은 공백 없는 영문, 숫자, 기호로 4,000자까지 쓸 수 있습니다.").optional(),baseUrl:z.string().max(8000).optional(),
+    token:typed(z.string().trim().regex(/^[\x21-\x7e]{1,4000}$/),"토큰은 공백 없는 영문, 숫자, 기호로 4,000자까지 쓸 수 있습니다.").optional(),
+    baseUrl:z.string().max(8000).optional(),place:z.string().max(100000).optional(),
     /** Secrets of an extension by the name of the setting. Those that are left out stay as they are. */ secrets:z.record(z.string().max(100),z.string().min(1).max(8000)).optional()});
 export const watchSave = z.strictObject({id:z.uuid().optional(),...watchInput,query});
 export const mappingSave = z.strictObject({mapping,revision:z.int().nonnegative()});
