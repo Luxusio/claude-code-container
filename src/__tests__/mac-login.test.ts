@@ -83,6 +83,20 @@ it("applies every setting of the profile, and none of its logins or caches", asy
     first.dispose(); second.dispose();
 });
 
+it("starts without a shared folder that is a link to a place outside the container", async () => {
+    logins.claude("A",Date.now() + hour);
+    const profile = box.path("/home/ccc/.claude");
+    mkdirSync(profile,{recursive:true});
+    for (const name of ["plans","todos","tasks","file-history","skills"]) symlinkSync("/nonexistent/notes",join(profile,name));
+    logins.claudeProfile("work","own",Date.now() + hour);
+    const staged = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host), names = readdirSync(folder(staged));
+    expect(names).toContain("projects");
+    expect(names).not.toContain("plans");
+    mkdirSync(join(folder(staged),"plans"));
+    staged.dispose();
+    expect(lstatSync(join(profile,"plans")).isSymbolicLink()).toBe(true);
+});
+
 it("never links what belongs to a running process of the profile, such as the Codex daemon of another account", async () => {
     logins.codex("mac","A",Date.now() + hour); logins.codex("work","B",Date.now() + hour);
     const profile = box.path("/home/ccc/.codex"), listeners = [["app-server-control","app-server-control.sock"],["future-daemon/run","control"]].map(([folder,name]) => {

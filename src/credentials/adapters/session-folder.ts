@@ -53,7 +53,9 @@ export function prepareFolder(tool: Tool, shared: boolean): string {
         '/bin/mkdir "$1"; /bin/mkdir "$2"; /bin/mkdir -p "$3"',
         ...(tool === "agy" ? [`/bin/mkdir -p "${inside}"; /bin/ln -s /home/ccc/.local "$2/.local"`] : []),
         ...(tool === "codex" ? ['/bin/ln -s /home/ccc/.codex/packages "$2/packages"'] : []),
-        `for d in ${folders.join(" ")}; do /bin/mkdir -p "$3/$d"; /bin/ln -s "$3/$d" "${inside}/$d"; done`,
+        // A link of the user to a folder that the container does not have. Only the conversations are worth refusing the session.
+        `for d in ${folders.join(" ")}; do if [ "$d" != ${recognized[tool].split("/").at(-1)} ] && [ -L "$3/$d" ] && [ ! -e "$3/$d" ]; then continue; fi; `
+            + `/bin/mkdir -p "$3/$d"; /bin/ln -s "$3/$d" "${inside}/$d"; done`,
         ...(files.length ? [`for f in ${files.join(" ")}; do /bin/ln -s "$3/$f" "$2/$f"; done`] : []),
         ...(tool !== "agy" ? [link('"$3"',"$2",tool)] : []),
         ...(tool === "agy" && shared ? ['if [ -e /home/ccc/.agents ]; then /bin/ln -s /home/ccc/.agents "$2/.agents"; fi',

@@ -3,7 +3,8 @@
 import { createHash } from "node:crypto";
 import { reserveAccount } from "./credentials/adapters/account-routing.js";
 import { plainLogin, readLogin } from "./credentials/adapters/login.js";
-import { forgetProfile } from "./account/adapters/forget.js";
+import { isAgentAction } from "./agent/domain/actions.js";
+import { checkForgettable, forgetProfile } from "./account/adapters/forget.js";
 import { ownLogin, parseSessionAccount, sessionAccountVariable, sessionPool } from "./credentials/domain/session-account.js";
 import { spawnSync } from "child_process";
 import { preparedContainerPorts } from "./environment/composition/prepared-container.js";
@@ -802,6 +803,7 @@ USAGE:
 
 TOOLS:
     ccc claude              Run Claude Code
+    ccc gemini              Run Gemini CLI
     ccc agy                 Run Antigravity CLI
     ccc codex               Run Codex
     ccc agent serve         Start the local coordinator and show its private web link
@@ -876,7 +878,7 @@ REMOTE (run on remote host via Tailscale + Mutagen):
 OPTIONS:
     --env KEY=VALUE         Set environment variable
     --runtime <name>        Use docker or podman for this invocation
-    --default <tool>        Set default tool (claude/agy/codex/opencode)
+    --default <tool>        Set default tool (claude/gemini/agy/codex/opencode)
     --default               Show current default tool
     -v, --version           Show the CCC CLI version
     -h, --help              Show this help
@@ -884,13 +886,14 @@ OPTIONS:
 EXAMPLES:
     ccc                     # Run default tool in current project
     ccc claude              # Run Claude Code
-    ccc agy              # Run Antigravity CLI
+    ccc gemini              # Run Gemini CLI
+    ccc agy                 # Run Antigravity CLI
     ccc --continue          # Continue previous session (default tool)
     ccc shell               # Open shell in current project
     ccc npm install         # Run npm install in container
     CCC_PROFILE=work ccc    # Run with 'work' profile
     ccc --env API_KEY=xxx   # Run with custom env var
-    ccc --default agy    # Set Antigravity as default tool
+    ccc --default gemini    # Set Gemini as default tool
     ccc @feature            # Create workspace + run default tool
     ccc @feature/login      # Branch with / (dir name uses -)
     ccc @                   # List workspaces
@@ -954,11 +957,8 @@ function migrateHostHomeLayout(preparation?: RuntimeBindHomePreparation): void {
 export async function main(): Promise<void> {
     const args = process.argv.slice(2);
 
-    // Don't pass retired invocations through to a command inside the project.
-    if (["inbox", "usage", "settings"].includes(args[0])) {
-        throw new Error("Use the CCC web sidebar. Open the private link printed by ccc agent serve.");
-    }
-    if (args[0] === "agent") {
+    // Any other use of this word is a command of the project, as it was before CCC had agents.
+    if (args[0] === "agent" && isAgentAction(args[1])) {
         const { agentCli } = await import("./agent/presentation/cli.js");
         return agentCli(args.slice(1), __filename);
     }
@@ -1257,6 +1257,7 @@ export async function main(): Promise<void> {
                         console.error(`Error: Profile "${name}" does not exist.`);
                         process.exit(1);
                     }
+                    checkForgettable();
                     removeProfile(name);
                     forgetProfile(name);
                     console.log(`Profile "${name}" removed.`);
