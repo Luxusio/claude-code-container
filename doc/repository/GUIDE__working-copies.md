@@ -17,6 +17,7 @@ Records are in `~/.ccc/server/repositories/records.json`: repository IDs, and fo
 - `shared` uses the connected folder as it is. It takes no base or branch, because CCC never switches the branch of a shared folder. For a managed repository it is only the copy made for sharing, never the fork of another task or a worktree that the user connected. If the shared copy of a managed repository is gone, a new one is made, and if the folder of a user is not connected, the answer is `no-shared`.
 - `fork` adds one worktree for the listed repository. The base can be a branch, a tag, a full ref or a commit. Without one, a folder starts at its current commit and a managed repository at the default branch of the remote.
 - A managed original is fetched before a new fork, and its default branch is read again. If the remote does not answer, the refusal names the last known commit in `details.known`. The panel offers to start from it (`offline`). A caller that nobody watches gets the refusal.
+- `git-failed` carries the answer of Git in `details.reason`. The page shows it, because only Git knows the cause.
 - The base of a managed repository is the remote branch. If this project has local commits on that branch that the remote lacks, for example after a local merge, the answer is `base-ambiguous` with both. A branch that exists only locally is used under its full name, `refs/heads/<name>`.
 - A folder of the user is never fetched, so its remote branches are as old as the last fetch.
 - An existing branch that no worktree uses is continued if it contains the base.

@@ -419,6 +419,7 @@ async function page({connection,project,close}) {
         await panel.waitFor({state:"hidden"});
         await p.getByRole("navigation",{name:"세션 도구"}).getByRole("button",{name:"저장소"}).click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
+        await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
         await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
         await services.selectOption({label:"Forge (연동)"});
         await repos.getByRole("button",{name:"찾기"}).click();

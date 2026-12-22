@@ -91,9 +91,10 @@ function describe(error: unknown): Explained | undefined {
     return {kind,title,text:textOf(own?.text,code,kind,original,details),...(next ? {next} : {})};
 }
 function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown>) {
-    // A Korean message names the very thing it is about.
-    if (/[가-힣]/.test(original)) return original;
+    // First, because an English message can hold a Korean name of a branch, a folder or a project.
     if (own !== undefined) return typeof own === "string" ? own : own(details);
+    // Without a text of the feature, a Korean message names the very thing it is about.
+    if (/[가-힣]/.test(original)) return original;
     return Object.hasOwn(known,code) ? known[code] + limitEnd(code,details) : general[kind] + " (" + code + ")";
 }
 /** Codes of CCC that only have the general sentence of their kind. */
