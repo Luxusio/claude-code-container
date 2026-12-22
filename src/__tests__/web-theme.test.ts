@@ -152,6 +152,30 @@ it("the editor names the colors of the search itself", () => {
         expect(text).toMatch(new RegExp(`"\\.${part}":\\{[^}]*var\\(--${color}\\)`));
 });
 
+it("the search of the sidebar shows the ring of the focus around its frame", () => {
+    // Its input fills only a part of the frame, so it has no ring of its own.
+    const focused = rules.filter(r => r.file === "app/app.css" && r.selector === ".filter:focus-within").map(r => r.rule).join(";");
+    expect(focused).toMatch(/outline:2px solid var\(--focus\)/);
+});
+
+it("hints in empty fields have a color of the theme on the whole page", () => {
+    // Without a rule the browser draws the same grey in both themes, and no color here says so.
+    const hints = rules.filter(r => r.selector.includes("::placeholder"));
+    expect(hints.find(r => r.file === "app/app.css" && r.selector === "::placeholder")?.rule).toBe("color:var(--muted);opacity:1");
+    expect(hints.filter(r => !/(?:^|;)color:var\(--/.test(r.rule))).toEqual([]);
+});
+
+it("the editor has Korean words for all that its libraries say", () => {
+    const text = files.get("editor.ts")!, own = /EditorState\.phrases\.of\(\{([\s\S]*?)\}\)/.exec(text)?.[1] ?? "";
+    const known = new Map([...own.matchAll(/"([^"]+)":"([^"]+)"/g)].map(([,from,to]) => [from,to]));
+    const said = ["autocomplete","commands","language","lint","search","view"].flatMap(name => {
+        const source = readFileSync(join(web,"../node_modules/@codemirror",name,"dist/index.js"),"utf8");
+        return [...source.matchAll(/\bphrase\(([^()]*)\)/g)].flatMap(([,inside]) => [...inside.matchAll(/"([^"]+)"/g)].map(([,word]) => word));
+    });
+    expect(said).toEqual(expect.arrayContaining(["Find","replace all","Go to line","Fold line"]));
+    expect([...new Set(said)].filter(word => !/[가-힣]/.test(known.get(word) ?? ""))).toEqual([]);
+});
+
 it("knows the contrast of WCAG", () => {
     expect(contrast("#000","#fff")).toBeCloseTo(21);
     expect(contrast("#777","#fff")).toBeCloseTo(4.48,2);

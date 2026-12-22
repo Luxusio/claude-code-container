@@ -31,9 +31,24 @@ const surface = EditorView.theme({
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
         {backgroundColor:"var(--editor-selected)"},
     ".cm-panels":{backgroundColor:"var(--editor-side)",color:"var(--text)"},
-    ".cm-textfield":{backgroundColor:"var(--bg-field)",border:"1px solid var(--border-field)"},
-    ".cm-button":{backgroundImage:"none",border:"1px solid var(--border-control)",
+    ".cm-textfield":{backgroundColor:"var(--bg-field)",border:"1px solid var(--border-field)",fontSize:"var(--size-small)"},
+    ".cm-panel.cm-search label":{fontSize:"var(--size-small)"},
+    // Buttons of the page are `flex`, which would give each one a line of its own.
+    ".cm-button":{display:"inline-flex",fontSize:"var(--size-small)",backgroundImage:"none",border:"1px solid var(--border-control)",
         "&:active":{backgroundImage:"none",backgroundColor:"var(--active)"}},
+});
+/** All that the libraries say, also to a screen reader. `$` is a number. */
+const words = EditorState.phrases.of({
+    "Find":"찾기","Replace":"바꿀 내용","next":"다음","previous":"이전","all":"모두 선택",
+    "match case":"대소문자 구분","regexp":"정규식","by word":"단어 단위",
+    "replace":"바꾸기","replace all":"모두 바꾸기","close":"닫기",
+    "Go to line":"이동할 줄","go":"이동",
+    "current match":"찾은 곳","on line":"줄",
+    "replaced match on line $":"$번째 줄에서 바꿈","replaced $ matches":"$곳을 바꿈",
+    "Fold line":"접기","Unfold line":"펼치기","folded code":"접힌 코드","unfold":"펼치기",
+    "Folded lines":"접은 줄","Unfolded lines":"펼친 줄","to":"부터",
+    "Completions":"자동 완성","Selection deleted":"선택한 내용을 지움","Control character":"제어 문자",
+    "Diagnostics":"문제","No diagnostics":"문제 없음",
 });
 /** What the library draws itself: search, tooltips, brackets, the current line. */
 const widgets = () => theme() === "dark" ? oneDarkTheme : [];
@@ -43,7 +58,7 @@ export function edit(parent: HTMLElement, filename: string, doc: string, update:
     const language = /^[cm]?[jt]sx?$/.test(ext) ? javascript({typescript:ext.includes("t"),jsx:ext.endsWith("x")})
         : ext === "json" ? json() : ext === "md" ? markdown() : [];
     const look = new Compartment();
-    const view = new EditorView({parent,doc,extensions:[surface,look.of(widgets()),code,basicSetup,language,EditorView.lineWrapping,
+    const view = new EditorView({parent,doc,extensions:[surface,words,look.of(widgets()),code,basicSetup,language,EditorView.lineWrapping,
         // Any other \r belongs to the file. Text from the clipboard brings none.
         EditorState.lineSeparator.of("\n"),EditorView.clipboardInputFilter.of(text => text.replace(/\r\n?/g,"\n")),
         EditorView.contentAttributes.of({"aria-label":"파일 내용"}),

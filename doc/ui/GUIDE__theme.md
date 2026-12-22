@@ -3,7 +3,9 @@
 `화면 테마` in the settings: system (default), dark or light. It is kept in `localStorage` of the browser under `ccc-theme`, so it belongs to the address (host and port) of the page.
 
 - `web/app/tokens.css` has both sets. Every color needs a value in both; `src/__tests__/web-theme.test.ts` compares them and computes the contrast (4.5 for text, 3 for fields, buttons, dots and focus) of the pairs it finds in the sources and of a list for what libraries draw. `--yellow-line` and `--border-strong` are for lines that only decorate, not for the edge of a button or a field.
-- The ring of the focus lies inside of an element, because lists cut off what is outside. Around a filled button (`.primary`, `.danger`) it lies outside, with `outline-offset:1px`: it has no contrast to the fill.
+- The ring of the focus lies inside of an element, because lists cut off what is outside. Around a filled button (`.primary`, `.danger`) it lies outside, with `outline-offset:1px`: it has no contrast to the fill. An input without a ring of its own (`outline:none`) needs one on its frame, as `.filter` has.
+- Hints in empty fields get their color from one `::placeholder` rule in `web/app/app.css`.
+- `web/editor.ts` has the Korean words of the editor libraries. The test reads the installed packages and names each one that is missing.
 - `themeScript` in `src/web/presentation/page.ts` sets `data-theme` before the style sheet is read. `web/app/theme.ts` takes over: it follows the choice, the system and other tabs.
 - CSS follows by itself. Code that hands colors to a library reads them with `token("--…")` and repeats that in `onTheme(...)`, which returns its removal: terminal and editor.
 - In the light terminal xterm darkens colors of programs that could not be read (`minimumContrastRatio`). In the dark one programs keep their colors.

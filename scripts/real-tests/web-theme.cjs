@@ -130,9 +130,10 @@ sandbox(async t => {
     assert.equal(await lane(),before);
     console.log("PASS the history follows");
 
-    // What is drawn beside text: the ring of the focus, edges of buttons and fields, dots. Measured, because libraries draw some of it.
+    // The ring of the focus, edges of buttons and fields, dots, and hints in empty fields. Measured, because libraries draw some of it.
     const measured = [];
     const visible = async (what, target, kind) => {
+        const least = kind === "hint" ? 4.5 : 3;
         for (const value of ["light","dark"]) {
             await set(value);
             // Changes of a color may take a moment.
@@ -147,8 +148,12 @@ sandbox(async t => {
                 };
                 const contrast = (a, b) => { const [low,high] = [level(a),level(b)].sort((x,y) => x - y); return (high + .05) / (low + .05); };
                 const style = getComputedStyle(element), around = ground(element.parentElement);
+                if (k === "hint") {
+                    const hint = getComputedStyle(element,"::placeholder"), below = ground(element), [r,g,b,a] = numbers(hint.color);
+                    return contrast(over([r,g,b,a * Number(hint.opacity)],below),below);
+                }
                 if (k === "ring") {
-                    if (!element.matches(":focus-visible") || style.outlineStyle !== "solid") return 0;
+                    if (!element.matches(":focus-visible, :has(:focus-visible)") || style.outlineStyle !== "solid") return 0;
                     const below = parseFloat(style.outlineOffset) < 0 ? ground(element) : around;
                     return contrast(over(numbers(style.outlineColor),below),below);
                 }
@@ -156,7 +161,7 @@ sandbox(async t => {
                 return Math.max(edge,contrast(ground(element),around));
             },kind);
             measured.push(`${what} ${value} ${found.toFixed(2)}`);
-            assert(found >= 3,`${what} in the ${value} theme: ${found.toFixed(2)}`);
+            assert(found >= least,`${what} in the ${value} theme: ${found.toFixed(2)}`);
             await shot(`${value}-edge-${what.replaceAll(" ","-")}`);
         }
         await set("light");
@@ -170,6 +175,9 @@ sandbox(async t => {
         assert.fail("the keyboard does not reach the button");
     };
     await visible("filter of the sidebar",l(".filter"),"edge");
+    await visible("hint in the filter",l(".filter input"),"hint");
+    await l(".filter input").focus();
+    await visible("ring of the filter",l(".filter"),"ring");
     await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
     const start = l("dialog button[type=submit]");
     await tabTo(start);
@@ -194,6 +202,11 @@ sandbox(async t => {
     await visible("search field",l(".cm-search input[name=search]"),"edge");
     await visible("replace field",l(".cm-search input[name=replace]"),"edge");
     await visible("search button",l(".cm-search button[name=next]"),"edge");
+    await visible("hint in the replace field",l(".cm-search input[name=replace]"),"hint");
+    // Beside each other, not one below the other.
+    const rows = await l(".cm-search .cm-button").evaluateAll(all => all.map(b => [b.textContent,b.offsetTop]));
+    assert.deepEqual(rows.map(([name]) => name),["다음","이전","모두 선택","바꾸기","모두 바꾸기"]);
+    assert.equal(new Set(rows.map(([,top]) => top)).size,2,"two rows of buttons: " + rows.join(" "));
     await page.keyboard.press("Escape");
     // Changed here and on the disk.
     await l(".cm-content").click();
