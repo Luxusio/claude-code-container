@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { z, type ZodType } from "zod";
 import type { Registry } from "../../agent/application/registry.js";
 import type { Projects } from "../../project/application/projects.js";
+import type { LeavingFolder } from "../../project/domain/index.js";
 import type { OwnerClient } from "../../terminal/adapters/owner-client.js";
 import type { Events } from "../application/events.js";
 import type { Operations } from "../application/operations.js";
@@ -56,7 +57,7 @@ export interface FeatureContext {
     services: Services;
     server: ServerControl;
     /** Asks every feature before a folder is deleted, whether a project still has it or not. Throws the first refusal. Deletes nothing. */
-    beforeRemove?(path: string): Promise<void>;
+    beforeRemove?(folder: LeavingFolder): Promise<void>;
     /** Keeps sessions of every project from starting in a folder that is about to be removed, or below it, until the returned
      *  function is called. Throws while one is starting. Ask `sessionsIn` afterwards: it then finds every session there. */
     holdFolder?(path: string): () => void;
@@ -76,15 +77,16 @@ export interface Feature {
     hookTooLarge?: Record<string,(path: string) => void>;
     /** A folder is taken from its project, or it is deleted with everything below it. A deleted one may have been disconnected
      *  long before. Throw to refuse while something of this feature still runs there.
-     *  If this cannot be found out, refuse too, unless the folder stays: what is only taken off a list must not depend on that. */
-    beforeDisconnect?(path: string, folderStays: boolean): Promise<void>;
+     *  If this cannot be found out, refuse too, unless the folder stays: what is only taken off a list must not depend on that.
+     *  A folder may have been moved: recognise what is yours by its connections and earlier paths too, not only by its present path. */
+    beforeDisconnect?(folder: LeavingFolder, folderStays: boolean): Promise<void>;
     /** Called once all features exist. Recover saved work here. */
     start?(): Promise<void> | void;
     /** This server ends. Sessions and external work continue. */
     stop?(): Promise<void> | void;
 }
 /** One rule for every way to take a folder away: disconnected in the page, a removed working copy, a removed worktree. */
-export async function askBeforeDisconnect(features: Feature[], path: string, folderStays = false) {
-    for (const feature of features) await feature.beforeDisconnect?.(path,folderStays);
+export async function askBeforeDisconnect(features: Feature[], folder: LeavingFolder, folderStays = false) {
+    for (const feature of features) await feature.beforeDisconnect?.(folder,folderStays);
 }
 export type FeatureFactory = (context: FeatureContext) => Feature;

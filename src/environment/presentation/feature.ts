@@ -28,6 +28,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
         inside,
         whereIs:(folder,place) => projects.whereIs(folder,[place]),
+        connected:(project,checkout) => projects.list(true).some(p => p.id === project && p.checkouts.some(c => c.id === checkout)),
         profiles:listProfiles,
         extended:id => context.services.extensions?.get("environments",id) !== undefined,
         place(id,checkoutId,name,fresh) {
@@ -44,8 +45,9 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             store.update(all => { const own = all.find(o => o.id === job.id); if (own) Object.assign(own,{state:"failed",code:"prepare-failed",message:"The process could not be started.",updated:Date.now()}); });
         }),
         ended:processes.ended,
+        // The folder may have been moved since a session began. Its container has the name of the path where the session was opened.
         sessions:async at => (await sessions.list(at.project)).sessions.flatMap(s => s.source === "ccc" && s.state === "running" && s.refs.environment === "docker"
-            && s.refs.cwdRef === at.checkout && s.refs.profile === at.profile ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid,
+            && getContainerName(s.cwd,normalizeProfile(s.refs.profile)) === at.container ? [{id:s.id,title:s.title,runtime:s.refs.runtime,pid:s.pid,
                 account:context.services.accounts?.accountOf(s.id) !== undefined}] : []),
         // Checked before anything is recorded. Reading asks for it in the worker.
         once:(id,meaning,write,reconcile) => operations.run(id,meaning,async () => { await requireHelper("environment"); return write(); },reconcile),
@@ -78,7 +80,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentLeft:action(z.strictObject({}),() => environments.left()),
             environmentStopLeft:action(z.strictObject({name:z.string().min(1).max(300),...consent}),({name,requestId,container,accepted}) => environments.stopLeft(name,requestId,{container,accepted})),
         },
-        beforeDisconnect:(path,folderStays) => environments.beforeDisconnect(path,folderStays),
+        beforeDisconnect:environments.beforeDisconnect,
         start:() => environments.start(),
         stop:() => environments.end(),
     };

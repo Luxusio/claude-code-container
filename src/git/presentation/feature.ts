@@ -87,7 +87,6 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 });
             },
             sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
-            outside,
             copies,
             connect(path) {
                 try {

@@ -15,6 +15,8 @@ export interface EnvironmentPorts {
     inside(folder: string, path: string): boolean;
     /** Path of this folder now: where it was, or at or below `place`. Undefined if it is at neither. */
     whereIs(folder: KnownFolder, place: string): string | undefined;
+    /** Whether a project has this connection. */
+    connected(project: string, checkout: string): boolean;
     profiles(): string[];
     /** Whether an extension that is switched on provides this environment. */
     extended(environment: string): boolean;

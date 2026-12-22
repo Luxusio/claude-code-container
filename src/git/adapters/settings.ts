@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSyn
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { digest, fileState, readLink, text } from "./files.js";
@@ -121,16 +122,28 @@ export async function submoduleCommands(cwd: string, gitDir: string, prefix = ""
     return found;
 }
 
-/** By the digest of the shared Git directory: a digest of each setting that the user has allowed there. */
+/** By the shared Git directory: a digest of each setting that the user has allowed there. */
 const store = jsonStore<Record<string,string>>({file:"git/trust.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.string())});
+/** The directory itself and not its path, where another repository can be later. Undefined if it cannot be read: then nothing is allowed. */
+function permissionKey(common: string) {
+    const found = nativeFolders.observe(common);
+    return found && digest("directory",found.inode,found.born);
+}
+function permitted(common: string) {
+    const key = permissionKey(common);
+    return new Set(key ? store.read()[key]?.split(" ") : []);
+}
 export const commandsId = (commands: Setting[]) => digest(...commands.flat() as string[]);
 /** Working copies of one repository can have different commands, so each one is remembered on its own. */
 export function notAllowed(common: string, commands: Setting[]) {
-    const known = new Set(commands.length ? store.read()[common]?.split(" ") : []);
+    if (!commands.length) return [];
+    const known = permitted(common);
     return commands.filter(command => !known.has(commandsId([command])));
 }
 export function trust(common: string, commands: Setting[]) {
-    store.update(all => { all[common] = [...new Set([...all[common]?.split(" ") ?? [],...commands.map(command => commandsId([command]))])].join(" "); });
+    const key = permissionKey(common);
+    if (!key) throw new ServerError("not-readable","저장소의 .git 폴더를 읽을 수 없어 허용을 저장하지 못했습니다.");
+    store.update(all => { all[key] = [...new Set([...all[key]?.split(" ") ?? [],...commands.map(command => commandsId([command]))])].join(" "); });
 }
 /** What Git may see. Of a filter that is not allowed nothing is left: `required` without its command would make Git give up. */
 function without(own: Setting[], refused: Setting[]) {
@@ -142,10 +155,9 @@ function without(own: Setting[], refused: Setting[]) {
 }
 /** The filters of this folder that the user has allowed, as they are in this moment. */
 export async function allowedFilters(cwd: string, common: string): Promise<Setting[]> {
-    const id = digest(common);
-    if (!store.read()[id]) return [];
+    if (!permitted(common).size) return [];
     const settings = await settingsOf(cwd);
-    return settings ? without(settings.own,notAllowed(id,commandsIn(settings))).filter(([key]) => /^(filter|lfs)\..*\./s.test(key)) : [];
+    return settings ? without(settings.own,notAllowed(common,commandsIn(settings))).filter(([key]) => /^(filter|lfs)\..*\./s.test(key)) : [];
 }
 
 /** Settings that name a list of patterns. Git gets a copy of the list. */

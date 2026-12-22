@@ -111,7 +111,7 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 ## Commands and connections of a repository
 
 Anything that can write in a repository, for example a session in a container, can name programs in its settings. Such a
-command runs on this computer only after the user allowed exactly this command (`gitTrust`, kept per repository). A preview
+command runs on this computer only after the user allowed exactly this command (`gitTrust`, kept for the `.git` directory itself and not for its path). A preview
 is no exception. The same command in the user's own global settings needs no question. Settings that change where or how Git
 connects follow the same rule, because Git on this computer would send the user's login there.
 
