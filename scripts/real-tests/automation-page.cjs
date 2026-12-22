@@ -241,7 +241,7 @@ export function activate(context) {
     assert.equal(await enabled(),true);
     // The form stays open while the settings change.
     await configure("next");
-    const differs = main.getByText("규칙의 값이 Extension 설정과 다릅니다",{exact:false});
+    const differs = main.getByText("규칙의 값이 확장 설정과 다릅니다",{exact:false});
     await differs.waitFor();
     await shot("sent-again"); await fits("sent again");
     await apply.click();

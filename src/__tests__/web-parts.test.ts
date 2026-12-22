@@ -7,8 +7,8 @@ import { kindOf } from "../failure/domain/index.js";
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
-const notMigrated = ["git","sessions"];
-const mostAreas = 2;
+const notMigrated = ["git"];
+const mostAreas = 1;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,
@@ -98,8 +98,7 @@ it("panels bring no parts, colors or texts for failures of their own", () => {
     for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && !tokens.includes(file)) {
         // The one place that interprets failures, and its texts.
         const allowed = ["app/errors.ts","app/messages.ts"].includes(file) ? ["texts for codes","error.message"]
-            // The bridge for the areas on the list. It goes with the last of them that uses it.
-            : file === "app/dialogs.ts" ? ["part form","part field"] : [];
+            : [];
         const list = own(file,text).filter(f => !allowed.includes(f));
         areas.set(areaOf(file),[...areas.get(areaOf(file)) ?? [],...new Set(list.map(f => file + ": " + f))]);
     }
@@ -111,6 +110,55 @@ it("panels bring no parts, colors or texts for failures of their own", () => {
 it("imports go only downwards, and parts of domains have no circle", () => {
     expect(upwards(all)).toEqual([]);
     expect(circles(all)).toEqual([]);
+});
+
+/** Everything that is loaded together with `file`: what it imports at once, not what it asks for later. */
+function loadedWith(starts: string[], files: Files) {
+    const found = new Set(starts);
+    for (const file of found) {
+        const visit = (node: ts.Statement) => {
+            const from = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier : undefined;
+            const onlyTypes = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : ts.isExportDeclaration(node) && node.isTypeOnly;
+            if (from && ts.isStringLiteral(from) && !onlyTypes) for (const target of imports(file,`import ${JSON.stringify(from.text)}`,files)) if (files.has(target)) found.add(target);
+        };
+        if (file.endsWith(".ts")) ts.createSourceFile(file,files.get(file)!,ts.ScriptTarget.Latest).statements.forEach(visit);
+    }
+    return found;
+}
+it("the first view takes the parts it shows, not the lists of all parts", () => {
+    // The page, the panel it opens with, and the questions that follow at once.
+    const first = loadedWith(["app/main.ts","inbox/panel.ts","app/questions.ts"],all);
+    expect(first).toContain("ui/atoms/button.ts");
+    // A list of parts brings every part along. The others wait until something needs them.
+    const later = ["ui/index.ts","ui/atoms/index.ts","ui/molecules/index.ts","ui/molecules/layout.ts","ui/molecules/menu.ts","ui/molecules/tabs.ts",
+        "app/attention.ts","app/messages.ts","sessions/parts/work.ts","ui/molecules/layout.css","sessions/parts/work.css"];
+    expect(later.filter(file => !all.has(file))).toEqual([]);
+    expect(later.filter(file => first.has(file))).toEqual([]);
+});
+
+/** Texts with a word of the code for something that has a Korean name on the page. */
+function foreign(text: string): string[] {
+    const found: string[] = [];
+    const visit = (node: ts.Node): void => {
+        const literal = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node) ? node.text : "";
+        if (/(?<![\w./-])Extensions?(?![\w./-])/.test(literal) && (/[가-힣]/.test(literal) || /^Extensions?$/.test(literal.trim().replace(/[()]/g,"")))) found.push(literal);
+        ts.forEachChild(node,visit);
+    };
+    visit(ts.createSourceFile("x.ts",text,ts.ScriptTarget.Latest));
+    return found;
+}
+it("calls an extension 확장 everywhere", () => {
+    expect(foreign("say('꺼진 Extension'); label(name + ' (Extension)'); say(`Extension ${id}이(가)`)")).toEqual(["꺼진 Extension"," (Extension)","Extension "]);
+    expect(foreign("import './Extension.js'; class Extension {} say('ccc-Extension.json 파일')")).toEqual([]);
+    const server = join(web,"../src");
+    const sources = readdirSync(server,{recursive:true,encoding:"utf8"}).map(f => f.split("\\").join("/")).filter(f => f.endsWith(".ts") && !f.startsWith("__tests__/"));
+    // The Git panel still has one.
+    const pages = [...all].filter(([file]) => file.endsWith(".ts") && areaOf(file) !== "git");
+    const texts = [...pages,...sources.map(f => ["src/" + f,readFileSync(join(server,f),"utf8")] as const)];
+    // Reading the code of every file takes long, and most do not have the word at all.
+    const named = texts.filter(([,text]) => /\bExtensions?\b/.test(text));
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.flatMap(([file,text]) => foreign(text).map(t => file + ": " + t))).toEqual([]);
 });
 
 it("the shipped page has no trace of the gallery", () => {

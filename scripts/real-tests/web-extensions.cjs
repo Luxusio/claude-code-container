@@ -70,7 +70,7 @@ sandbox(async t => {
     await nodes.filter({hasText:"Hello 도구"}).waitFor();
     assert.doesNotMatch((await nodes.allTextContents()).join(" "),/test\.kit/);
     await l(".tree .session").last().click();
-    await l(center + " .badge").getByText("test.kit/wrap").waitFor();
+    await l(center + " .ui-badge").getByText("test.kit/wrap").waitFor();
     assert.equal(await l("#usage").isVisible(),false);
     // The program is there while the dialog opens, and gone when it is started.
     t.program("claude","");

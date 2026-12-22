@@ -1,4 +1,4 @@
-import { icon } from "../atoms";
+import { icon } from "../atoms/icon";
 import { h, mark } from "../element";
 import "./menu.css";
 

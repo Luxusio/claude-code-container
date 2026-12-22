@@ -188,7 +188,7 @@ export function createEngine(ports: EnginePorts) {
         }
         const operation = ports.operation(a.operation,run.revisions);
         if (!operation) {
-            const missing = "단계를 제공하던 Extension을 찾을 수 없습니다: " + a.operation;
+            const missing = "단계를 제공하던 확장을 찾을 수 없습니다: " + a.operation;
             return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing),a.operation);
         }
         /** What the step says about an outcome that nobody can tell. */
@@ -269,7 +269,7 @@ export function createEngine(ports: EnginePorts) {
     function checked(run: Run, operation: string, input: unknown): JsonObject {
         if (!isObject(input)) throw new AutomationError("input","입력은 이름과 값의 묶음이어야 합니다.");
         const info = ports.operation(operation,run.revisions);
-        if (!info) throw new AutomationError("step-missing","단계를 찾을 수 없습니다. Extension이 켜져 있는지 확인하세요: " + operation);
+        if (!info) throw new AutomationError("step-missing","단계를 찾을 수 없습니다. 확장이 켜져 있는지 확인하세요: " + operation);
         const problem = ports.invalid(info.input,input);
         if (problem) throw new AutomationError("input",problem);
         if (JSON.stringify(input).length > largest) throw new AutomationError("too-large","단계 입력이 너무 큽니다.");

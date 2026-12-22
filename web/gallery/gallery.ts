@@ -9,7 +9,8 @@ import { runBadge, runRow } from "../automation/parts/run";
 import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { folderPlace } from "../repositories/parts/folder";
-import { helperCard, orphansRow, pathBack, sessionRow, subtaskCard, workToggle } from "../sessions/parts/session";
+import { orphansRow, sessionRow } from "../sessions/parts/session";
+import { helperCard, pathBack, subtaskCard, workToggle } from "../sessions/parts/work";
 import type { ShownSession } from "../sessions/parts/state";
 import { badge, button, checkbox, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
