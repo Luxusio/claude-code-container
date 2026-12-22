@@ -60,8 +60,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     /** In Docker the saved choice of the user counts, like in the page. */
     function placed<T extends Start>(project: string, input: T): T {
         if (input.environment === "local" || input.profile) return input;
-        const usual = services.environments?.standard(project);
-        return {...input,profile:usual?.environment === "docker" ? usual.profile : "default"};
+        return {...input,profile:services.environments?.standard(project).profile ?? "default"};
     }
     /** What a new session would have to wait for. Starts and prepares nothing. */
     async function obstacle(project: string, {checkout,environment,profile = "default",account:chosen,runtime}: Start): Promise<Waiting | undefined> {

@@ -1,11 +1,18 @@
 import type { PanelModule, Scope } from "../app/contract";
+import { explain } from "../app/errors";
 import { h } from "../app/dom";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
+import { sessionState } from "./parts/state";
 import { startSession, undecided } from "./start";
 import { stopLabel, stopSession } from "./stop";
 
+/** Only a shell that no longer runs needs words. */
+function ending(s: Session) {
+    const {life,label} = sessionState(s);
+    return life === "running" ? "" : " · " + label;
+}
 /** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, chosen = "", drawn = "", wanted: (() => Promise<Session>) | undefined;
@@ -27,7 +34,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (state !== drawn) {
             drawn = state;
             tabs.replaceChildren(...list.map(s => {
-                const button = h("button",{type:"button",data:{session:s.id},onclick:() => { chosen = s.id; draw(true); }},s.title + (s.state === "running" ? "" : " · 끝남"));
+                const button = h("button",{type:"button",data:{session:s.id},onclick:() => { chosen = s.id; draw(true); }},s.title + ending(s));
                 button.setAttribute("aria-pressed",String(s.id === chosen));
                 return button;
             }));
@@ -45,12 +52,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // Pressing again after a lost answer repeats the same request instead of opening another shell.
         wanted ??= startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
         try {
-            const started = await wanted();
+            const {value:started} = await app.change({about:"새 셸",of:{project,session},done:() => "열었습니다.",run:wanted});
             wanted = undefined;
             if (scope.session === session) { chosen = started.id; draw(true); }
         } catch (error) {
             if (!undecided(error)) wanted = undefined;
-            app.say((error as Error).message,"error");
+            if (explain(error)) app.say((error as Error).message,"error");
         } finally { add.disabled = false; }
     };
     end.onclick = () => { const s = shells().find(item => item.id === chosen); if (s) void stopSession(app,s); };
