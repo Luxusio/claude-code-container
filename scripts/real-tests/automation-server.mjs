@@ -215,7 +215,13 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
     assert.deepEqual(argv,[["/talos:develop K-1"],["정리: " + title]]);
     assert(!existsSync(join(root,"pwned")) && !existsSync(join(home,"pwned")));
 
-    // Preview: count everything it could have changed.
+    // Preview: count everything it could have changed. The server stores that a session is over when somebody asks for the list.
+    const links = join(home,".ccc/server/state/coordinator-" + project + ".json");
+    await until(async () => {
+        await server.api("sessionList",{project});
+        const {keys,sessions} = JSON.parse(readFileSync(links,"utf8"));
+        return !keys.length && sessions.length === 2 && sessions.every(s => s.over);
+    },"the end of both sessions is stored");
     const files = () => execFileSync("/usr/bin/find",[home,"-type","f","-newer",join(home,"mark")],{encoding:"utf8"}).split("\n").filter(Boolean);
     await delay(1100); writeFileSync(join(home,"mark"),""); await delay(1100);
     const sessions = (await server.api("sessionList",{project})).sessions.length;
