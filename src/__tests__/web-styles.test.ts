@@ -122,3 +122,40 @@ it("finds the style sheets inside code", () => {
     for (const css of ["`.bar{top:0}`","`/* why */ .bar{top:0}`","`.bar{color:${c}}`","`${rules}.bar{top:0}`","`@media (width<9px){.bar{top:0}}`","`@import 'x'; .bar{top:0}`","'.bar{top:0}'"]) expect(names("const css = " + css),css).toEqual(["bar"]);
     expect(names("say(`<b class=\"x\">{a.bar:1}</b>`); say(`${n}.bar files`); import './x.bar'")).toEqual([]);
 });
+
+/** Rules of a style sheet as pairs of one selector and its declarations. */
+const rules = (css: string) => [...bare(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([,head,body]) => split(head.trim()).map(selector => [selector,body] as const));
+/** What makes the page look like several products. */
+function odd(css: string): string[] {
+    const found: string[] = [];
+    for (const [selector,body] of rules(css)) {
+        // A blocked button is flat and grey. A dashed edge is louder than its neighbours and looks like a place to drop something.
+        if (/:disabled|aria-disabled/.test(selector) && /dashed/.test(body)) found.push("dashed: " + selector);
+        // Korean words stay whole. `body` says so for all.
+        if (/word-break:(?!keep-all)/.test(body)) found.push("word-break: " + selector);
+    }
+    return found;
+}
+
+it("blocked buttons and Korean words look the same everywhere", () => {
+    const files = readdirSync(web,{recursive:true,encoding:"utf8"}).filter(f => /\.(css|ts)$/.test(f));
+    expect(files.flatMap(f => sheets(f,readFileSync(join(web,f),"utf8"))).flatMap(odd)).toEqual([]);
+    expect(rules(readFileSync(join(web,"app/app.css"),"utf8")).find(([selector]) => selector === "body")?.[1]).toContain("word-break:keep-all");
+    expect(odd("@media(width<9px){.a,.b:disabled{border:1px dashed}}.c[aria-disabled=true]{border:1px solid}.d{word-break:break-all}"))
+        .toEqual(["dashed: .b:disabled","word-break: .d"]);
+});
+
+/** The outermost class of each section of the settings that uses the shared frame. */
+const sections: Record<string,string> = {accounts:"acct",environments:"environments",extensions:"ext",system:"sys-panel",dashboard:"dash-file",app:"general"};
+
+it("the settings give every section its frame, width and heading", () => {
+    const settings = readFileSync(join(web,"app/settings.ts"),"utf8");
+    // The list may only become shorter.
+    expect(/frameless = new Set\(\[(.*?)\]\)/.exec(settings)?.[1]).toBe('"integrations"');
+    for (const [area,root] of Object.entries(sections)) {
+        const files = readdirSync(join(web,area),{recursive:true,encoding:"utf8"}).filter(f => /\.(css|ts)$/.test(f)).map(f => readFileSync(join(web,area,f),"utf8"));
+        expect(files.some(text => text.includes(`class:"${root}"`)),`${area} has .${root}`).toBe(true);
+        const own = files.flatMap(rules).filter(([selector]) => selector === "." + root || selector === "." + root + ">*").map(([,body]) => body);
+        expect(own.filter(body => /(?:^|;)(?:padding|max-width|height|overflow):/.test(body)),area).toEqual([]);
+    }
+});

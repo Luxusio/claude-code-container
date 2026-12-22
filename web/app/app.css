@@ -1,6 +1,6 @@
 @import "./tokens.css";
 *{box-sizing:border-box}
-body{margin:0;display:grid;grid-template-columns:252px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 28px;height:100dvh;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font)}
+body{margin:0;display:grid;grid-template-columns:252px minmax(0,1fr);grid-template-rows:minmax(0,1fr) 28px;height:100dvh;background:var(--bg);color:var(--text);font:var(--size)/1.5 var(--font);word-break:keep-all;overflow-wrap:break-word}
 [hidden]{display:none!important}
 button,input,textarea,select{font:inherit;color:inherit;border:0;background:none;min-width:0}
 button{padding:6px 9px;cursor:pointer;border-radius:var(--radius);display:flex;align-items:center;gap:8px;text-align:left}
@@ -15,8 +15,8 @@ small,.quiet{font-size:var(--size-small);color:var(--muted)}
 .primary{color:var(--on-main);background:var(--main);font-weight:550}.primary:hover{background:var(--main-hover)}
 /* The ring has no contrast to a filled button, so it lies around it. */
 .primary:focus-visible{outline-offset:1px}
-.plain{border:1px solid var(--border-control)}
-.icon{padding:6px}
+.plain{border:1px solid var(--border-control)}.primary,.plain{min-height:var(--target);padding:4px 11px}
+.icon{flex:none;padding:6px}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :is(input:not([type=checkbox]),select){border:1px solid var(--border-field);background:var(--bg-field);border-radius:var(--radius);padding:6px 8px}
 body>aside{display:flex;flex-direction:column;min-height:0;background:var(--bg-side);border-right:1px solid var(--border-side);padding:0 10px}
