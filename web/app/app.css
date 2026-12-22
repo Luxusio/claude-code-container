@@ -50,7 +50,6 @@ main>header strong{font-weight:550}main>header .icon{color:var(--text-soft)}main
 .empty{padding:26px 18px;color:var(--muted)}.empty button{margin-top:10px}.empty h2{color:var(--text);margin-bottom:6px}
 body>footer{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 12px;border-top:1px solid var(--border);font-size:var(--size-small);background:var(--bg-bar);color:var(--muted);min-width:0}
 body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:24px;padding:0 7px;font-size:var(--size-small)}#status{flex:1}
-.hint{color:var(--yellow);font-size:var(--size-small);margin-top:10px}.problem{color:var(--red);margin-top:10px}
 @media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}}
 @media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}main>header [title="사이드바"]{display:flex}main>header [title="사이드바 접기"]{display:none}
 body>aside{display:none;position:fixed;inset:0 auto 28px 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}}

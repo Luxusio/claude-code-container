@@ -132,7 +132,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const own = others.filter(o => o.relation === "child"), job = (c: Other, running: boolean) => c.mode === "job"
             && (running ? c.phase === "running" : c.phase !== "running" && c.phase !== "cancelling");
         fill(children,[own,[...results]],() => own.length ? own.map(c => h("div",{class:"msgs-item"},
-            h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.title + " · " + nameOf(c.runtime)),badge(phaseOf(c),c.phase === "failed" ? "bad" : undefined),
+            h("div",{class:"msgs-row"},h("span",{class:"msgs-name"},c.title + " · " + nameOf(c.runtime)),
+                badge(phaseOf(c),c.phase === "failed" ? "bad" : undefined),
                 keyed(button("열기",() => app.select({project:scope.project,session:c.id})),c.id),
                 job(c,false) && keyed(button("결과",() => result(c.id)),c.id),
                 job(c,true) && keyed(button("취소",() => { void cancel(c); }),c.id)),
