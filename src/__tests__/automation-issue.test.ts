@@ -87,7 +87,8 @@ const over = async (n: number) => { sessions[n].state = "exited"; context.events
 /** Real files, servers and timers take part, and a busy computer needs longer than the usual second. */
 const until = (check: () => unknown) => vi.waitFor(check,{timeout:20000});
 const later = async (ms: number) => { clock += ms; await s.engine.tick(); await s.engine.idle(); };
-const record = async (key: string) => ((await call("State",{})) as unknown as {records: {id: string; key: string; state: string}[]}).records.find(r => r.key === key);
+/** As CCC stored it. The page gets less. */
+const record = (key: string) => (JSON.parse(readFileSync(join(home,".ccc/server/integration/issues.json"),"utf8")).content as {id: string; key: string; state: string}[]).find(r => r.key === key);
 
 it("never starts the issue of a cancelled or paused run, and lets other issues pass one without a mapping",async () => {
     await call("LimitSave",{limit:1});
@@ -132,11 +133,11 @@ it("opens no session for a run that is cancelled while its issue is still being 
     const seen = reached, {run} = s.start(rule,randomUUID(),{key:"AB-3"});
     await until(() => expect(reached).toBe(seen + 1));
     s.engine.cancel(run);
-    await until(async () => expect(await record("AB-3")).toMatchObject({state:"starting",withdrawn:true}));
+    await until(async () => expect(record("AB-3")).toMatchObject({state:"starting",withdrawn:true}));
     await end();
     prepare = async () => undefined;
     await serve();
-    await until(async () => expect(await record("AB-3")).toMatchObject({state:"dismissed"}));
+    await until(async () => expect(record("AB-3")).toMatchObject({state:"dismissed"}));
     await looks();
     expect(opened()).toEqual([]);
 
@@ -146,7 +147,7 @@ it("opens no session for a run that is cancelled while its issue is still being 
     await until(() => expect(reached).toBe(count + 1));
     const [{id:connection}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections;
     const own = call("IssueStart",{connection,key:"AB-6"});
-    await until(async () => expect(await record("AB-6")).toMatchObject({origin:"manual"}));
+    await until(async () => expect(record("AB-6")).toMatchObject({origin:"manual"}));
     s.engine.cancel(last);
     await new Promise(done => setTimeout(done,20));
     go();
@@ -217,14 +218,14 @@ it("opens no session for a run that was cancelled while the terminal owner gave 
     const one = await begin(rule,"AB-1"), two = await begin(rule,"AB-2");
     owner = "lost";
     const three = await begin(rule,"AB-3");
-    for (const key of ["AB-1","AB-2","AB-3"]) expect(await record(key)).toMatchObject(unclear);
+    for (const key of ["AB-1","AB-2","AB-3"]) expect(record(key)).toMatchObject(unclear);
     for (const run of [one,three]) s.engine.cancel(run);
     // The wish is stored although nobody can look now, so nothing is left to repeat.
     await until(() => expect([one,three].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
-    expect(await record("AB-1")).toMatchObject({...unclear,withdrawn:true});
+    expect(record("AB-1")).toMatchObject({...unclear,withdrawn:true});
     owner = "well";
     await call("LimitSave",{limit:4}); // the queue looks at everything again
-    await until(async () => expect([await record("AB-1"),await record("AB-2"),await record("AB-3")]).toMatchObject([{state:"dismissed"},{state:"started"},{state:"started",session:sessions[0].id}]));
+    await until(async () => expect([record("AB-1"),record("AB-2"),record("AB-3")]).toMatchObject([{state:"dismissed"},{state:"started"},{state:"started",session:sessions[0].id}]));
     expect(opened()).toEqual(["AB-3","AB-2"]);
 
     // The same with a new server after the cancel.
@@ -235,7 +236,7 @@ it("opens no session for a run that was cancelled while the terminal owner gave 
     await end();
     owner = "well";
     await serve();
-    await until(async () => expect(await record("AB-6")).toMatchObject({state:"dismissed"}));
+    await until(async () => expect(record("AB-6")).toMatchObject({state:"dismissed"}));
     await looks();
     expect([opened(),shown(last)[0]]).toEqual([["AB-3","AB-2"],"cancelled"]);
 },60000);
@@ -271,7 +272,7 @@ it("takes a waiting issue back when its connection has another name now, and has
     const [{id}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections;
     await call("ConnectionSave",{id,kind:"jira-server",name:"회사",baseUrl:tracker.url});
     s.engine.cancel(two);
-    await until(async () => expect(await record("AB-2")).toMatchObject({state:"dismissed"}));
+    await until(async () => expect(record("AB-2")).toMatchObject({state:"dismissed"}));
     await call("ConnectionRemove",{id});
     s.engine.cancel(four);
     await until(() => expect([two,four].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
@@ -351,7 +352,7 @@ it("names at once why the queue could not start an issue, not what it waited for
     context.events.subscribe(e => { if (e.type === "integration.issue") told.push(e.data); });
     await map("TMF *","Other");
     await until(() => expect(question(four)).toContain("원격 저장소에 연결할 수 없습니다"));
-    expect(await record("AB-4")).toMatchObject({state:"waiting",reason:"environment"});
+    expect(record("AB-4")).toMatchObject({state:"waiting",reason:"environment"});
     // The same result of the next attempt is no news.
     await looks();
     const seen = told.length, prepared = vi.fn(refused);
