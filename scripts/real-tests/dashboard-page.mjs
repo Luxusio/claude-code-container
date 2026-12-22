@@ -89,7 +89,7 @@ await sandbox(async t => {
 
     // A reload directly after a change of the arrangement does not lose it.
     await page.setViewportSize({width:1440,height:900}); await go("git"); const kept = async () => JSON.stringify((await server.api("dashboardList",{kind:"layout"})).items[0].doc.root);
-    for (const [name,there] of [["terminal",true],["layout",false]]) { await t.delay(1500); if (name === "layout") await page.getByLabel("배치 초기화").click(); else await l('[data-tool="terminal"]').click(); await t.delay(100); await page.reload(); await t.until(async () => (await kept()).includes("terminal") === there,"the arrangement after " + name); }
+    for (const [name,there] of [["terminal",true],["layout",false]]) { await t.delay(1500); if (name === "layout") await t.tool(page,"layout"); else await l('[data-tool="terminal"]').click(); await t.delay(100); await page.reload(); await t.until(async () => (await kept()).includes("terminal") === there,"the arrangement after " + name); }
     await l(".dot.running").first().waitFor();
     console.log("PASS a reload keeps the last change of the arrangement");
 
@@ -102,7 +102,7 @@ await sandbox(async t => {
     const board = "test.kit/board", tabs = () => l(".dv-default-tab").evaluateAll(all => all.map(e => e.dataset.tab).sort()), shows = (...ids) => t.until(async () => JSON.stringify(await tabs()) === JSON.stringify(ids.sort()),"the tabs " + ids.join(", "));
     const groups = async () => (await kept()).replaceAll(/"sizes":\[[^\]]*\],?|"active":"[^"]*",?/g,""), turn = enabled => server.api("extensionEnable",{extension:"test.kit",enabled}), wide = value => page.setViewportSize({width:value ? 1440 : 600,height:900});
     const front = () => l(".dv-active-group .dv-active-tab .dv-default-tab").getAttribute("data-tab");
-    await page.getByRole("button",{name:"Extension 화면"}).click(); await l(`#extra [data-extension="${board}"]`).click(); await l('[data-tool="git"]').click(); await shows("session","git",board);
+    await t.tool(page,board); await l('[data-tool="git"]').click(); await shows("session","git",board);
     await t.until(async () => (await kept()).includes(board),"the saved panel"); await t.delay(1000); const arranged = await groups();
     await wide(false); await t.until(async () => (await l(".dv-groupview").count()) === 1,"one strip of tabs"); await shows("session","git",board); await l('.dv-default-tab[data-tab="session"]').click();
     await turn(false); await shows("session","git"); await turn(true); await shows("session","git",board); assert.equal(await front(),"session","the panel comes back behind the one in use");
@@ -115,7 +115,7 @@ await sandbox(async t => {
     await l('.dv-default-tab[data-tab="git"]').getByRole("button").click(); await shows("session",board); await t.until(async () => !(await kept()).includes('"git"'),"the closed panel leaves the saved arrangement"); assert((await kept()).includes(board));
     await store(root => ({split:"column",children:[root,{tabs:["terminal"]}]})); await shows("session",board,"terminal"); await wide(true); await shows("session",board,"terminal");
     // The same for the button that resets everything.
-    await wide(false); await shows("session",board,"terminal"); await page.getByLabel("배치 초기화").click(); await shows("session"); await t.until(async () => !(await kept()).includes(board),"the reset arrangement"); await wide(true); await shows("session");
+    await wide(false); await shows("session",board,"terminal"); await t.tool(page,"layout"); await shows("session"); await t.until(async () => !(await kept()).includes(board),"the reset arrangement"); await wide(true); await shows("session");
     await turn(false); await shot("narrow");
     console.log("PASS a narrow window keeps the place of panels that come and go");
 
@@ -137,7 +137,7 @@ await sandbox(async t => {
     await wide(false); await l('.dv-default-tab[data-tab="git"]').getByRole("button").click(); await shows("session","terminal","files"); await reload(); await shows("session","terminal","files");
     await l('.dv-default-tab[data-tab="files"]').getByRole("button").click(); await shows("session","terminal"); await l('[data-tool="git"]').click(); await shows("session","terminal","git"); await reload(); await shows("session","terminal","git");
     await wide(true); await t.until(async () => (await l(".dv-groupview").count()) === 3,"the panel opened there has its own place"); const [middle,, right] = await boxes(); assert(right[0] > 300 && right[0] < middle[0],"it gets the usual share: " + JSON.stringify([middle,right]));
-    await wide(false); await page.getByLabel("배치 초기화").click(); await shows("session"); await reload(); await shows("session"); await wide(true); await shows("session");
+    await wide(false); await t.tool(page,"layout"); await shows("session"); await reload(); await shows("session"); await wide(true); await shows("session");
     console.log("PASS the size of the window changes no share, and changes in a narrow window last over a reload");
 
     // One place for files: the basic settings point there, and an applied file shows up in them.
@@ -165,45 +165,42 @@ await sandbox(async t => {
     assert.equal(since("pageOptions"),1);
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
-    // Entered but not applied: it stays. Everything else follows the file, so applying the entry does not undo the import.
+    // A change here applies at once. A file that is imported later wins, and nothing old is written back.
     const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].map(e => e.type === "checkbox" ? e.checked : e.value));
-    const diff = () => l(".general .diff .setting").allTextContents(), values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
-    await seconds.fill("30"); await l('[data-section="settings-file"]').click();
+    const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
+    const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
+    await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");
+    await l('[data-section="settings-file"]').click();
     const second = page.waitForEvent("filechooser");
     await page.getByRole("button",{name:"파일 가져오기"}).click();
     await (await second).setFiles({name:"y.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(values("codex",true,26,44)))});
     await l("dialog").getByRole("button",{name:"적용"}).click();
     await l("dialog").waitFor({state:"detached"});
-    await t.until(async () => (await server.api("pageSettings")).usage.warningPercent === 44,"the second file");
+    await t.until(async () => (await settings()).usage.warningPercent === 44,"the second file");
     await l('[data-section="general"]').click();
     await t.until(async () => (await form())[0] === "codex","the imported tool");
-    assert.deepEqual(await form(),["codex",true,"30","44"]);
-    const review = async () => { await l(".general").getByRole("button",{name:"변경 검토"}).click(); await l(".general .diff .setting").first().waitFor(); return await diff(); };
-    assert.deepEqual(await review(),["목록 갱신 주기26초 → 30초"]);
-    // Another window changes them while this review is open. Applying is refused, and the next review again lists only the entry.
+    assert.deepEqual(await form(),["codex",true,"26","44"]);
+    // Another window changes them while this page is open. Only the field that the user changed is written, and taking it back leaves the rest too.
     await server.api("pageSettingsApply",{candidate:values("claude",true,26,50),expected:values("codex",true,26,44)});
-    await l(".general").getByRole("button",{name:"적용"}).click();
-    await l(".general").getByText("그 사이 설정이 바뀌었습니다.").waitFor();
-    await l(".general").getByRole("button",{name:"변경 검토"}).click();
-    await t.until(async () => (await form())[0] === "claude" && await l(".general .diff").isVisible(),"the new review");
-    assert.deepEqual(await diff(),["목록 갱신 주기26초 → 30초"]);
-    await l(".general").getByRole("button",{name:"적용"}).click();
-    await l(".general").getByText("설정을 적용했습니다.").waitFor();
-    assert.deepEqual(await server.api("pageSettings"),values("claude",true,30,50));
+    await seconds.fill("30"); await page.keyboard.press("Enter"); await says("26초 → 30초");
+    assert.deepEqual(await settings(),values("claude",true,30,50));
+    await seconds.fill("31"); await page.keyboard.press("Enter"); await says("26초 → 31초");
+    await l(".general").getByRole("button",{name:"되돌리기"}).click(); await says("되돌렸습니다.");
+    assert.deepEqual([await settings(),await form()],[values("claude",true,26,50),["claude",true,"26","50"]]);
+    // An impossible number is not saved.
+    await seconds.fill("1"); await page.keyboard.press("Enter"); await t.delay(300);
+    assert.deepEqual(await settings(),values("claude",true,26,50));
+    await seconds.fill("26");
     // OpenCode is offered only while it is the stored tool, also if that changes somewhere else.
     const offered = () => l(".general select option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
     const elsewhere = async (from, to) => { await l('[data-section="settings-file"]').click(); await server.api("pageSettingsApply",{candidate:to,expected:from}); await l('[data-section="general"]').click(); };
     assert.deepEqual(await offered(),usual);
-    await elsewhere(values("claude",true,30,50),values("opencode",true,30,50));
+    await elsewhere(values("claude",true,26,50),values("opencode",true,26,50));
     await t.until(async () => (await form())[0] === "opencode","the stored OpenCode");
-    await l(".general select").selectOption("codex");
-    assert.deepEqual(await review(),["기본 도구opencode → codex"]);
     assert.deepEqual(await offered(),[...usual,"opencode"]);
-    await l(".general").getByRole("button",{name:"취소"}).click();
-    assert.equal((await form())[0],"opencode");
-    await seconds.fill("40");
-    await elsewhere(values("opencode",true,30,50),values("agy",true,30,50));
-    await t.until(async () => (await form())[0] === "agy","the tool chosen elsewhere");
-    assert.deepEqual([await offered(),await form()],[usual,["agy",true,"40","50"]]);
+    await l(".general select").selectOption("codex"); await says("OpenCode → Codex");
+    assert.deepEqual([await offered(),(await settings()).defaultTool],[usual,"codex"]);
+    await l(".general").getByRole("button",{name:"되돌리기"}).click(); await says("되돌렸습니다.");
+    assert.deepEqual([await offered(),(await form())[0]],[[...usual,"opencode"],"opencode"]);
     console.log("PASS one place for settings files");
 });

@@ -41,6 +41,7 @@ sandbox(async t => {
     await select("environment").selectOption("docker");
     assert.equal(await l("dialog fieldset").isVisible(),false);
     await select("environment").selectOption("local");
+    await l("dialog .further summary").click();
     await page.getByRole("checkbox",{name:more}).check();
     await dialog.getByRole("button",{name:"시작"}).click();
     await t.sees(page,"codex ready");
@@ -49,11 +50,11 @@ sandbox(async t => {
     await l(center + " .bar").getByText("외 1개 폴더").waitFor();
 
     // Installed while the page is open: its panel, tool and environment appear without a reload.
-    assert.equal(await page.getByLabel("Extension 화면",{exact:true}).first().isVisible(),false);
+    assert.equal(await l("#more [data-extension]").count(),0);
     await server.api("extensionConnect",{path:kit});
     await approve();
-    await page.getByRole("button",{name:"Extension 화면"}).click();
-    await l('#extra [data-extension="test.kit/board"]').click();
+    await l("#more [data-extension]").first().waitFor({state:"attached"});
+    await t.tool(page,"test.kit/board");
     const frame = page.frameLocator('[data-panel="test.kit/board"] iframe');
     await frame.getByText("project " + project.id).waitFor();
     await open();
@@ -94,7 +95,7 @@ sandbox(async t => {
     // A panel opened for one folder gets that folder, stays in the session, and follows a later choice.
     const [session] = await agents();
     await l(`.tree [data-key="s:${session.id}"]`).click();
-    await l('[data-tool="repositories"]').click();
+    await t.tool(page,"repositories");
     await l('[data-panel="repositories"]').getByText("more",{exact:false}).first().waitFor();
     const asked = page.waitForRequest(r => /^git/.test(r.postDataJSON()?.action) && r.postDataJSON().checkout === second);
     await l('[data-panel="repositories"]').getByRole("button",{name:"Git"}).last().click();

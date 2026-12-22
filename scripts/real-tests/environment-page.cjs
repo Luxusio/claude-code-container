@@ -44,8 +44,9 @@ sandbox(async t => {
     const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await saved(key).selectOption(value); await done; await t.delay(100); };
     mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
-    assert.deepEqual(await chosen(),["docker","default"]);
-    await dialog.getByText("Docker가 설치되어 있지 않습니다.").waitFor();
+    // Without a saved choice and without Docker the dialog chooses what works.
+    await dialog.getByText("Docker가 설치되어 있지 않아 이 컴퓨터를 골랐습니다.").waitFor();
+    assert.deepEqual(await chosen(),["local","default"]);
     await page.keyboard.press("Escape");
     await settings();
     await save("own-environment","docker");
@@ -53,7 +54,7 @@ sandbox(async t => {
     ready = {ready:false,reason:"none"};
     await create();
     assert.deepEqual(await chosen(),["docker","work"]);
-    await dialog.getByText("컨테이너를 먼저 준비해야 합니다.").waitFor();
+    await dialog.getByText("처음 한 번 컨테이너를 준비합니다.").waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
     assert.deepEqual(await contrast(page,"dialog"),[]);
     await pick("environment").selectOption("local");
@@ -62,9 +63,10 @@ sandbox(async t => {
     await pick("environment").selectOption("docker");
     assert.deepEqual(await chosen(),["docker","work"],"looking at Local loses the saved profile");
     await pick("runtime").selectOption("shell");
-    await dialog.getByRole("button",{name:"시작"}).click();
-    await dialog.locator(".problem:not([hidden])").waitFor();
+    await dialog.getByRole("button",{name:"컨테이너 준비하고 시작"}).click();
+    await dialog.locator(".problem").getByText(/사용할 수 없습니다/).waitFor();
     assert.deepEqual((await server.api("sessionList",{project})).sessions,[],"nothing starts on this computer instead");
+    await dialog.locator(".further summary").click();
     await dialog.getByRole("button",{name:"실행 환경 열기"}).click();
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
@@ -72,6 +74,7 @@ sandbox(async t => {
     await create();
     assert.deepEqual(await chosen(),["docker","work"],"a deleted profile is not replaced by another login");
     assert.equal(await pick("profile").locator("option:checked").textContent(),"work (사용할 수 없음)");
+    assert.equal(await pick("profile").isVisible(),true,"an unusual profile is in view");
     await page.keyboard.press("Escape");
     await save("own-environment","local");
     await create();
