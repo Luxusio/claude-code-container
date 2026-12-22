@@ -62,6 +62,7 @@ await sandbox(async t => {
                 // The page sizes every svg like an icon.
                 if (name === "graph" || name === "dashboard") assert((await l(".graph-canvas:visible svg").first().boundingBox()).width > 200,"the graph has its own size");
                 await t.delay(700);
+                await t.until(async () => await l(".ui-spinner:visible").count() === 0,name + " has read everything");
                 await shot([name,width,when].join("-"));
                 assert.deepEqual(await small(),[],name + " can be read and pressed at " + width + " px");
                 const now = await look(), key = name + width;
