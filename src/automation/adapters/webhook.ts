@@ -26,7 +26,9 @@ export function verifiedDelivery(rule: string, headers: IncomingHttpHeaders, bod
     const known = store.read(), secret = Object.hasOwn(known,rule) ? known[rule] : undefined;
     // The same work for unknown rules, so that the answer does not tell which rules exist.
     const key = secret ?? "0".repeat(43);
-    const delivery = text(headers["x-ccc-delivery"]) || text(headers["x-github-delivery"]) || text(headers["x-gitlab-event-uuid"]) || text(headers["idempotency-key"]);
+    // GitLab gives events that one event caused the same event ID. Only the key is one per delivery. Older versions send none.
+    const names = ["x-ccc-delivery","x-github-delivery","idempotency-key","x-gitlab-event-uuid"];
+    const delivery = names.map(name => text(headers[name])).find(Boolean) ?? "";
     const sign = (...parts: (string | Buffer)[]) => { const mac = createHmac("sha256",key); for (const p of parts) mac.update(p); return "sha256=" + mac.digest("hex"); };
     const own = text(headers["x-ccc-signature"]), hub = text(headers["x-hub-signature-256"]);
     const bearer = /^Bearer (.+)$/.exec(text(headers.authorization))?.[1] ?? text(headers["x-gitlab-token"]);

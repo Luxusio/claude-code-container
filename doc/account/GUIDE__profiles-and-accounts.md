@@ -43,8 +43,8 @@ still holds an earlier login of that profile, the new one is used after **ìƒˆ ë¡
 
 The profile stays mounted. The session gets its own folder and links to the settings,
 plugins, skills and conversations of the profile, including files CCC does not know.
-Logins, caches, databases, logs and everything of a running process are left out (list in
-`mac-login.ts`). So a session never reaches the Codex daemon of the profile or of another session. Only the access
+Logins, caches, databases, logs and everything of a running process are left out (table in
+`src/credentials/domain/session-folder.ts`). So a session never reaches the Codex daemon of the profile or of another session. Only the access
 token is in shared memory, which has 64 MB for the whole container. The token exists as
 long as CCC holds a pipe to its helper, so it also disappears when CCC is killed.
 Antigravity gets the settings of its folder too, but keeps its conversations per account.
@@ -56,10 +56,17 @@ stay out of reach. Real separation would need one container or one user per acco
 account page says this as soon as a profile has more than one account; use another profile
 to keep accounts apart.
 
-A file that a CLI replaces instead of editing (for example `settings.json`) can end up
-in the session folder only. Changes to the user MCP list made inside such a session are
-lost, and MCP servers that need their own sign-in are not signed in there. Change
-settings in a session that uses the profile's own login.
+Folders and files with work of the user, such as plans, file history and tasks of Claude, are
+created in the profile before the session starts, so a CLI that writes them for the first time
+writes there. Anything else that a CLI created itself moves to the profile when the session
+ends, unless the table leaves it out or the profile already has something of that name. This
+also happens after CCC was killed, and at the next start with an account after the container was
+stopped. It cannot happen if the container is removed first.
+
+A file that a CLI replaces instead of editing (for example `settings.json`) stays in the session
+folder if the profile has one too, and is lost with it. CCC names such files when the session ends.
+Changes to the user MCP list made inside such a session are lost, and MCP servers that need their
+own sign-in are not signed in there. Change settings in a session that uses the profile's own login.
 
 A profile with separate settings does not receive the MCP servers of the home folder
 and uses `profiles/<name>/shared/` in place of `~/.agents`, `~/.omx` and `~/.gemini`.
@@ -93,7 +100,10 @@ is connected.
 
 The complete file goes back to the profile when no account uses it any more: after a
 disconnect, after the only profile that used it was removed, and at the next start of the
-server if CCC ended in between. `ccc codex logout` also puts it back first, so Codex signs out
+server if CCC ended in between. A login that is being renewed at that start does not hold up the
+others, and the server tries it again every 30 seconds. If the folder of a profile was deleted by
+hand, that start deletes the login CCC holds for it. It does nothing while the folder of all
+profiles is missing. `ccc codex logout` also puts it back first, so Codex signs out
 the real login. If the profile has a sign-in to another account at that time, CCC keeps the
 held login where it is, and `logout` ends only the other one. The held login is used again once
 that sign-in is gone. Connecting the other sign-in deletes it. The previews say all of this.
@@ -115,6 +125,9 @@ request is not met. It needs a check with two real accounts before CCC may offer
 
 ## Continuing a conversation
 
+Where each CLI keeps its conversations is written once, in `src/agent/domain/runtimes.ts`. Accounts,
+environments and sessions read it there.
+
 | CLI | Files | Other account | Renewed login while running |
 | --- | --- | --- | --- |
 | Claude, Codex | In the profile, survive a new container | Refused, never verified | Read by the running process |
@@ -129,7 +142,8 @@ the user later opened it inside a session of another account. It is refused if t
 not connected or signed in, if the conversation is still open in another session, or if the CLI
 never reported one, for example because nothing was asked. A CLI can record its account after the
 first prompt. CCC then learns it at a later prompt, unless another session showed the conversation
-meanwhile. Without a known account the conversation is refused (`conversation-account`).
+meanwhile. Without a known account the conversation is refused (`conversation-account`),
+also if the request names an account.
 
 Sessions on this computer use the login that the computer has now. CCC compares the account in
 `~/.claude.json` or `~/.codex/auth.json` with the one at the first prompt and refuses if it is

@@ -11,9 +11,11 @@ import { preparedContainerVariable } from "./environment/domain/environment.js";
 import { createContainerExec, resolveContainerExecTools, attachContainerExecClipboardImage } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
 import { createNativeContainerExecPorts, ensureContainerExecSetupAvailable, ensureContainerExecTools, containerExecReplacementBlockReason } from "./container/composition/container-exec.js";
+import { ensureDirs } from "./container/composition/host-directories.js";
 import type { ContainerExecOptions } from "./container/ports/container-exec.js";
 import { createWorkspaceOpen } from "./workspace/application/open.js";
 import { createWorkspaceOpenPresentation } from "./workspace/presentation/open-presentation.js";
+import { runWorktreeLifecycleOperation } from "./workspace/composition/worktree-lifecycle.js";
 import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
@@ -33,17 +35,17 @@ import {
     remoteExec,
     remoteTerminate,
 } from "./remote.js";
-import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, getClaudeDir, getClaudeJsonFile, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
+import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
-import { DEFAULT_PROFILE_NAME, defaultProfileDir, ensureDefaultProfileDir, migrateHomeLayout, normalizeProfile } from "./home-layout.js";
+import { DEFAULT_PROFILE_NAME, migrateHomeLayout, normalizeProfile } from "./home-layout.js";
 import { hasLegacyHomeLayoutContainerMounts } from "./home-layout-container-guard.js";
 import { prepareRuntimeBindHome, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-authority.js";
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage } from "./codex-clipboard-image.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
-import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerConfirmedStopped, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer, getContainerStatus, ensureCredentialHostDir } from "./docker.js";
+import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerConfirmedStopped, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer, getContainerStatus } from "./docker.js";
 import { ensureTools } from "./container-setup.js";
 import { createSessionLock, getActiveSessionsForContainer, getSessionLockClaimsForProjectFamily, recreateContainerWithoutInterruptingSessions, withContainerSetupLockAsync, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
 
@@ -97,9 +99,8 @@ import {
     BUILTIN_PROFILES,
     isBuiltinProfile,
     ensureProfile,
-    ensureClaudePermissionDefaults,
 } from "./profile.js";
-import { getToolByName, getAllTools, getAllCredentialMounts, getDefaultTool, type ToolDefinition } from "./tool-registry.js";
+import { getToolByName, getAllTools, getDefaultTool, type ToolDefinition } from "./tool-registry.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
 import { parseRuntimeOverride } from "./runtime/domain/container-runtime.js";
@@ -120,21 +121,6 @@ export function createWorktreeSessionLock(
         return lockCreator(projectId, profile);
     });
 }
-
-export function runWorktreeLifecycleOperation<T>(
-    workspacePath: string,
-    operation: () => T,
-    familyLock: typeof withProjectFamilyLifecycleLock = withProjectFamilyLifecycleLock,
-    workspaceGuard: typeof assertWorkspaceReady = assertWorkspaceReady,
-    sourcePath?: string,
-): T {
-    const projectId = getProjectId(workspacePath);
-    return familyLock(projectId, () => {
-        workspaceGuard(workspacePath, spawnSync, sourcePath, { allowTrackedGitlinks: true });
-        return operation();
-    });
-}
-
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -207,25 +193,6 @@ export function containerReplacementBlockReason(
 
 
 // === Helpers ===
-export function ensureDirs(profile?: string): void {
-    mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-    const claudeDir = getClaudeDir(profile);
-    // A new default-profile folder is marked as the no-profile account (home-layout.ts).
-    if (claudeDir === join(defaultProfileDir(), "claude")) ensureDefaultProfileDir();
-    mkdirSync(claudeDir, { recursive: true, mode: 0o700 });
-    ensureClaudePermissionDefaults(claudeDir);
-    // Ensure claude.json exists for file mount (onboarding state)
-    const claudeJsonFile = getClaudeJsonFile(profile);
-    if (!existsSync(claudeJsonFile)) {
-        writeFileSync(claudeJsonFile, "{}", { mode: 0o600 });
-    }
-    // Prepare every coding-agent credential dir unconditionally so any tool the
-    // user later invokes already has its host source on disk.
-    for (const mount of getAllCredentialMounts()) {
-        ensureCredentialHostDir(mount, profile);
-    }
-}
-
 const DEFAULT_MISE_CONFIG_CONTENT = `[tools]
 # No tools detected - add your tools here
 # node = "22"

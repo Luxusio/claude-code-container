@@ -1,0 +1,61 @@
+import { createHash } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { realPath } from "../../project/adapters/folders.js";
+import { RepositoryError, type GitLink } from "../../repository/domain/index.js";
+
+export const digest = (...parts: (string | Buffer)[]) => {
+    const hash = createHash("sha256");
+    for (const part of parts) hash.update(part).update("\0");
+    return hash.digest("hex").slice(0,24);
+};
+/** Size, times and inode of a working file. Changes with every rewrite and needs no reading. */
+export async function fileState(cwd: string, path: string) {
+    try {
+        const s = await lstat(join(cwd,path),{bigint:true});
+        return [s.mode,s.size,s.mtimeNs,s.ctimeNs,s.ino].join(".");
+    } catch { return "missing"; }
+}
+/** A session can put a pipe or a device where Git keeps a small file. Opening one normally would stop the whole server. */
+export function text(path: string, limit = 65536) {
+    const file = openSync(path,constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+        if (!fstatSync(file).isFile()) throw new RepositoryError("git-failed","This is not a Git file: " + path);
+        const buffer = Buffer.alloc(limit + 1);
+        let size = 0;
+        for (let more = 1; more && size <= limit; size += more) more = readSync(file,buffer,size,buffer.length - size,null);
+        if (size > limit) throw new RepositoryError("git-failed","This Git file is too large: " + path);
+        return buffer.toString("utf8",0,size);
+    } finally { closeSync(file); }
+}
+export const line = (path: string) => text(path).replace(/\r?\n$/,"");
+export const real = (path: string) => { try { return realPath(path); } catch { return undefined; } };
+/** Reads the links between a folder and its Git directory. They are compared and never repaired. */
+export function readLink(path: string): GitLink {
+    const marker = join(path,".git");
+    let stat;
+    try { stat = lstatSync(marker); if (stat.isSymbolicLink()) stat = statSync(marker); }
+    catch { return {kind:"none"}; }
+    if (stat.isDirectory()) return existsSync(join(marker,"HEAD")) ? {kind:"repository",common:realPath(marker),directory:realPath(marker)} : {kind:"none"};
+    let target: string | undefined;
+    try { target = /^gitdir: (.+)$/.exec(line(marker))?.[1]; } catch { /* reported as broken */ }
+    const directory = target && real(resolve(path,target));
+    if (!directory) return {kind:"broken",reason:"source-missing"};
+    try {
+        // A submodule has a Git directory of its own, without a shared one.
+        if (!existsSync(join(directory,"commondir"))) return existsSync(join(directory,"HEAD"))
+            ? {kind:"repository",common:directory,directory} : {kind:"broken",reason:"source-missing"};
+        const common = real(resolve(directory,line(join(directory,"commondir"))));
+        if (!common) return {kind:"broken",reason:"source-missing"};
+        const back = real(resolve(directory,line(join(directory,"gitdir"))));
+        return back && back === real(marker) ? {kind:"worktree",common,directory} : {kind:"broken",reason:"path-mismatch"};
+    } catch { return {kind:"broken",reason:"path-mismatch"}; }
+}
+
+/** The links of a working tree, checked in both directions. */
+export function linked(path: string) {
+    const link = readLink(path);
+    if (link.kind === "none" || link.kind === "broken") throw new RepositoryError("links-broken","The Git links of this folder do not match its path.");
+    return link;
+}

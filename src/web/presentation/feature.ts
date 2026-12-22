@@ -1,12 +1,13 @@
 import { z } from "zod";
+import { factsOf } from "../../agent/domain/index.js";
 import { collectQuota } from "../../credentials/adapters/quota.js";
 import type { Provider as QuotaProvider, Quota } from "../../credentials/domain/quota.js";
 import { applySettings, portableSettings, previewSettings } from "../../home/presentation/settings.js";
 import { listProfiles } from "../../profile.js";
+import { missingAgents } from "../../server/adapters/environments.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 
-const providers: Record<string,QuotaProvider> = {claude:"claude",codex:"codex",antigravity:"agy"};
 const invalid = () => new ServerError("invalid","The settings have an invalid format or value.");
 
 /** Settings, choices for a new session, and the quota bar below a session. */
@@ -23,7 +24,8 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
     return {actions:{
         pageOptions:action(z.strictObject({}),() => {
             const {defaultTool,inbox} = portableSettings();
-            return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),defaultTool,refreshSeconds:inbox.refreshSeconds};
+            return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),
+                defaultTool,missing:missingAgents(),refreshSeconds:inbox.refreshSeconds};
         }),
         pageSettings:action(z.strictObject({}),() => portableSettings()),
         pageSettingsPreview:action(z.strictObject({candidate:z.unknown()}),({candidate}) => {
@@ -37,7 +39,7 @@ export const createPageFeature = (load = collectQuota, now = Date.now): FeatureF
         pageUsage:action(z.strictObject({project:z.uuid(),session:z.uuid()}),async ({project,session}) => {
             const found = (await sessions.list(project)).sessions.find(s => s.id === session);
             if (!found) throw new ServerError("not-found","Refresh the session list.");
-            const {runtime} = found.refs, provider = providers[runtime];
+            const {runtime} = found.refs, provider = factsOf(runtime)?.tool;
             if (!provider) throw new ServerError("unsupported","This session has no account.");
             const {warningPercent} = portableSettings().usage;
             // The profile of a session does not say which account was chosen for it. Only a confirmed account counts.

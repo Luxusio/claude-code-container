@@ -32,6 +32,8 @@ const css = `
 .environments .env-review{border:1px solid #7d4247;border-radius:6px;padding:10px 12px;margin-top:10px}
 `;
 const states = {none:"컨테이너 없음",stopped:"중지됨",running:"실행 중",unavailable:"Docker 사용 불가",unverified:"확인 불가"};
+/** Antigravity keeps the conversations of a connected account there, also of sessions that ended. The rest of the name is a hash. */
+const accountFolder = "/home/ccc/.ccc-mac-";
 const actions = {prepare:"준비",stop:"중지",replace:"교체"};
 const tools: Record<string,string> = {shell:"셸",claude:"Claude",codex:"Codex",agy:"Antigravity",antigravity:"Antigravity",opencode:"OpenCode",command:"명령"};
 /** Names, paths and messages come from outside. They are only ever set as text. */
@@ -160,7 +162,10 @@ export const mount: PanelModule["mount"] = (root, app: App, first: Scope) => {
             else if (files.total) {
                 add(box,"p","사라지는 임시 파일 " + files.total + "개","env-warning");
                 const rows = add(box,"ul");
-                for (const g of files.groups) add(rows,"li",g.path + " · " + g.count + "개");
+                for (const {path,count} of files.groups) {
+                    const name = path.startsWith(accountFolder) ? "Antigravity 대화 기록과 작업 파일" : path;
+                    add(rows,"li",name + " · " + count + "개");
+                }
             } else add(box,"p","사라지는 임시 파일이 없습니다.");
             add(box,"p","프로젝트 폴더, 프로필, mise로 설치한 도구는 남습니다.");
         }

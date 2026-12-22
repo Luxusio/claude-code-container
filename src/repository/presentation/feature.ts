@@ -4,11 +4,11 @@ import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
 import { exclusive, guard, nativeStore } from "../adapters/store.js";
 import { outsideUsers } from "../adapters/users.js";
+import { busySessions, nativeWorkingCopies } from "../composition/working-copies.js";
 import { createRepositories } from "../application/repositories.js";
 import { parseRemote, RepositoryError } from "../domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { sessionsIn } from "../../server/adapters/session-folders.js";
-import { action, type FeatureContext, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, typed, type FeatureContext, type FeatureFactory } from "../../server/presentation/feature.js";
 
 /** Codes and details of this feature reach the page like every other refusal. */
 async function answer<T>(work: () => Promise<T> | T): Promise<T> {
@@ -18,19 +18,17 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
 type NeededContext = "projects" | "sessions" | "events" | "operations" | "beforeDisconnect" | "holdFolder";
 export function nativeRepositories({projects,sessions,events,operations,beforeDisconnect,holdFolder}: Pick<FeatureContext,NeededContext>,
     users = outsideUsers) {
-    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,holdFolder,
+    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,
         clock:{id:randomUUID,now:Date.now},
         // The outcome is stored inside, so a repeated request needs the known kind of error there.
         operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
-        async busy(project) {
-            return (await sessions.list(project)).sessions.flatMap(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs ? s.refs.checkouts : []);
-        },
-        sessionsIn:async path => (await sessionsIn(projects,sessions,path)).length,
-        changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }});
+        busy:busySessions({projects,sessions}),
+        changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }},
+        nativeWorkingCopies({projects,sessions,holdFolder},users));
 }
 
 const project = {project:z.uuid()}, checkout = {...project,checkout:z.uuid()}, requestId = {requestId:z.uuid()}, copy = {...project,copy:z.uuid()};
-const name = z.string().trim().min(1).max(255);
+const name = typed(z.string().trim().min(1).max(255),"브랜치 이름은 1자부터 255자까지 쓸 수 있습니다.");
 const remote = z.object({id:z.string().max(500),name:z.string().max(500),cloneUrl:z.string().max(2048),defaultBranch:z.string().max(255).optional()});
 
 export const createRepositoryFeature: FeatureFactory = context => {
@@ -40,16 +38,20 @@ export const createRepositoryFeature: FeatureFactory = context => {
     const providers = () => (context.services.extensions?.list("repositoryProviders") ?? []).filter((p,_i,all) => !p.extension.revision || !all.some(other => other.id.startsWith(p.id + ":")));
     return {actions:{
         repositoryList:action(z.strictObject(project),({project}) => answer(() => repositories.overview(project))),
-        repositoryAdd:action(z.strictObject({...project,...requestId,url:z.string().min(1).max(2048)}),input => answer(() => repositories.add(input))),
+        repositoryAdd:action(z.strictObject({...project,...requestId,url:typed(z.string().min(1).max(2048),"저장소 주소를 입력하세요.")}),
+            input => answer(() => repositories.add(input))),
         repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:name.optional(),branch:name.optional(),offline:z.boolean().optional()}),({project,requestId,offline,...item}) =>
             answer(async () => (await repositories.prepare({requestId,project,offline,repositories:[{...item,mode:"fork"}]})).checkouts[0])),
         repositoryTarget:action(z.strictObject({...checkout,...requestId,create:z.boolean().optional()}),input => answer(() => repositories.target(input))),
         repositoryInspect:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.inspect(project,copy))),
         repositoryResume:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.resume(project,copy))),
-        repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional()}),input => answer(() => repositories.clean(input))),
-        repositoryRelink:action(z.strictObject({...checkout,path:z.string().min(1).max(4096)}),({project,checkout,path}) => answer(() => repositories.relink(project,checkout,path))),
+        repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
+            contents:z.string().regex(/^[0-9a-f]{64}$/).optional()}),input => answer(() => repositories.clean(input))),
+        repositoryRelink:action(z.strictObject({...checkout,path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")}),
+            ({project,checkout,path}) => answer(() => repositories.relink(project,checkout,path))),
         repositoryProviders:action(z.strictObject({}),() => ({providers:providers().map(({id,title,extension}) => ({id,title,extension:extension.id}))})),
-        repositorySearch:action(z.strictObject({provider:z.string().min(1).max(200),query:z.string().trim().max(200)}),async ({provider,query}) => {
+        repositorySearch:action(z.strictObject({provider:z.string().min(1).max(200),query:typed(z.string().trim().max(200),"검색어는 200자까지 쓸 수 있습니다.")}),
+            async ({provider,query}) => {
             const found = providers().find(p => p.id === provider);
             if (!found) throw new ServerError("unknown-provider","This repository service is not active any more.");
             // An extension service that keeps settings adds the saved values and secrets. They go back to the same extension only.

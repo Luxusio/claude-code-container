@@ -8,6 +8,8 @@ export interface GraphSession {
     /** Delegated work. Only its phase says how it went. */
     job?: boolean;
     exitCode?: number;
+    /** What the agent itself reported last. */
+    activity?: {state: "working" | "waiting" | "ready" | "idle"; since: number};
     /** Marked by the user. */
     completed: boolean;
     external: boolean;

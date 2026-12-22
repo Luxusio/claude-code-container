@@ -51,9 +51,9 @@ function exchange(target: OwnerDescriptor, method: string, params: unknown, time
                 try {
                     if (!res.complete) return lost();
                     if (res.statusCode === 403) return fail(new TerminalError("undelivered","The terminal owner has changed."));
-                    const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {code:TerminalErrorCode;message:string};
+                    const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {code:TerminalErrorCode;message:string;incident?:string};
                     if (res.statusCode === 200) done(value);
-                    else fail(new TerminalError(value.code,value.message));
+                    else fail(new TerminalError(value.code,value.message,value.incident));
                 } catch { lost(); }
             });
         });

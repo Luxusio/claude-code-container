@@ -1,0 +1,45 @@
+import type { Main } from "../app/dialogs";
+import { engines } from "../environments/words";
+
+/** Answer of `environmentReady`. */
+export interface Ready { ready: boolean; reason?: string; code?: string }
+/** What a start in Docker would find now. `label` stands behind the choice, `text` below it. */
+export interface Container {
+    state: "checking" | "ready" | "prepare" | "working" | "blocked";
+    label: string;
+    text: string;
+    /** Why this computer was chosen instead, as the first half of a sentence. */
+    instead?: string;
+}
+
+const blocked: Record<string,[text: string, instead: string]> = {
+    "engine-missing":[engines["engine-missing"],"Docker가 설치되어 있지 않아"],
+    "engine-unavailable":[engines["engine-unavailable"],"Docker가 꺼져 있거나 응답하지 않아"],
+    "engine-unsupported":[engines["engine-unsupported"],"웹에서는 Podman을 쓸 수 없어"],
+    unverified:["이 프로젝트의 컨테이너인지 확인하지 못했습니다. 실행 환경에서 확인하세요.","이 프로젝트의 컨테이너인지 확인하지 못해"],
+    "profile-missing":["이 프로필이 없습니다. 고급에서 다른 프로필을 고르세요.","저장한 프로필이 없어"],
+};
+export const checking: Container = {state:"checking",label:"확인 중",text:"컨테이너를 확인하는 중입니다."};
+export const unusable = (text: string, instead = "컨테이너를 사용할 수 없어"): Container => ({state:"blocked",label:"지금 사용할 수 없음",text,instead});
+
+export function containerOf({ready,reason = "",code = ""}: Ready): Container {
+    if (ready) return {state:"ready",label:"바로 시작 가능",text:"컨테이너가 실행 중입니다. 바로 시작할 수 있습니다."};
+    if (reason === "none") return {state:"prepare",label:"준비 필요",text:"처음 한 번 컨테이너를 준비합니다. 몇 분 걸릴 수 있습니다."};
+    if (reason === "stopped") return {state:"prepare",label:"준비 필요",text:"컨테이너가 중지돼 있어 다시 시작합니다."};
+    if (reason === "busy") return {state:"working",label:"준비 중",text:"컨테이너에서 다른 작업이 진행 중입니다."};
+    // An engine that cannot be used has a code of its own.
+    const engine = Object.hasOwn(blocked,code) ? code : "engine-unavailable", key = reason === "unavailable" ? engine : reason;
+    if (!Object.hasOwn(blocked,key)) return unusable("컨테이너를 사용할 수 없습니다.");
+    const [text,instead] = blocked[key];
+    return unusable(text,instead);
+}
+
+/** The main button of a new session. `missing`: the name of the chosen tool, if this computer does not have it. */
+export function startButton(environment: string, container: Container, folder: boolean, missing = ""): Main {
+    if (!folder) return {action:"시작",blocked:"사용할 수 있는 폴더가 없습니다."};
+    if (missing) return {action:"시작",blocked:missing + "가 이 컴퓨터에 설치되어 있지 않습니다."};
+    if (environment !== "docker" || container.state === "ready") return {action:"시작"};
+    if (container.state === "checking") return {action:"시작",blocked:"컨테이너 확인 중"};
+    if (container.state === "blocked") return {action:"시작",blocked:"Docker 컨테이너를 사용할 수 없습니다."};
+    return {action:"컨테이너 준비하고 시작"};
+}

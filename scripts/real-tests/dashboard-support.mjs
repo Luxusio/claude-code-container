@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild-wasm";
+import { pageStyles } from "../lib/page-styles.mjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW || "playwright-core");
 export const shots = process.env.SHOTS;
@@ -16,6 +17,8 @@ export async function until(check, what, timeout = 15000) {
 }
 const shell = `
 import { RequestError } from "./web/app/contract";
+import { explain } from "./web/app/errors";
+import "./web/app/tokens.css";
 const load = {dashboard:() => import("./web/dashboard/panel"),graph:() => import("./web/graph/panel"),inbox:() => import("./web/inbox/panel"),settings:() => import("./web/dashboard/review")};
 const calls = window.calls = []; const handlers = new Set(); window.said = []; window.opened = []; window.answerConfirm = true; window.intercept = undefined;
 const app = {
@@ -25,11 +28,12 @@ const app = {
         if (fake) return fake;
         const r = await fetch(window.API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...params}),signal});
         const v = await r.json();
-        if (!r.ok) throw new RequestError(v.code,v.message,v.details);
+        if (!r.ok) throw new RequestError(v.code,v.message,v.details,{...v,action,original:v.message});
         return v;
     },
     onEvents(types, handle) { const e = {types,handle}; handlers.add(e); return () => handlers.delete(e); },
-    open: (...a) => opened.push(["open",...a]), select: s => opened.push(["select",s]), say: (t,k) => said.push([t,k]), confirm: async () => window.answerConfirm,
+    open: (...a) => opened.push(["open",...a]), select: s => opened.push(["select",s]), say: (t,k) => said.push([t,k]),
+        failed: e => { const f = explain(e); if (f) said.push([f.text,f.kind]); }, confirm: async () => window.answerConfirm,
 };
 const wanted = (types, type) => types.some(t => t === type || t.endsWith(".*") && type.startsWith(t.slice(0,-1)));
 let after = 0, first = true;
@@ -50,7 +54,8 @@ window.show = async (id, scope = {}) => { panel?.dispose(); const root = documen
 window.panel = () => panel; window.pending = () => handlers.size;
 `;
 const files = new Map();
-const result = await build({stdin:{contents:shell,resolveDir:process.cwd(),loader:"ts",sourcefile:"harness.ts"},outdir:"/harness",bundle:true,splitting:true,format:"esm",target:"es2022",platform:"browser",write:false,minify:true,logLevel:"error"});
+const result = await build({stdin:{contents:shell,resolveDir:process.cwd(),loader:"ts",sourcefile:"harness.ts"},outdir:"/harness",bundle:true,
+    splitting:true,format:"esm",target:"es2022",platform:"browser",write:false,minify:true,logLevel:"error",plugins:[pageStyles]});
 for (const f of result.outputFiles) files.set(f.path.split("/").at(-1),Buffer.from(f.contents));
 
 export const home = realpathSync(mkdtempSync("/tmp/ccc-d-")), bin = join(home,"bin"), folder = join(home,"app");
@@ -106,7 +111,7 @@ export async function browse() {
         await context.route(origin + "/harness/**",route => {
             const name = new URL(route.request().url()).pathname.split("/").at(-1);
             if (name === "page") return route.fulfill({contentType:"text/html",headers:{"Content-Security-Policy":"default-src 'none'; connect-src 'self'; frame-src data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"},
-                body:`<!doctype html><meta charset=utf-8><style>:root{color-scheme:dark}body{margin:0;background:#181819;color:#e7e7e8;font:13px/1.5 system-ui}#panel{height:100vh}</style><div id=panel></div><script>window.API=${JSON.stringify(url + "/api")}</script><script type=module src=/harness/stdin.js></script>`});
+                body:`<!doctype html><meta charset=utf-8><style>:root{color-scheme:dark}body{margin:0;background:#181819;color:#e7e7e8;font:13px/1.5 system-ui}#panel{height:100vh}[hidden]{display:none!important}</style><div id=panel></div><script>window.API=${JSON.stringify(url + "/api")}</script><script type=module src=/harness/stdin.js></script>`});
             return files.has(name) ? route.fulfill({contentType:"text/javascript",body:files.get(name)}) : route.fulfill({status:404});
         });
         await page.goto(origin + "/harness/page");

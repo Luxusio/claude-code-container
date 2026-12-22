@@ -7,6 +7,7 @@ import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
+import type { SessionNames } from "../adapters/names.js";
 import type { Events } from "../application/events.js";
 import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent, type StartingAgent } from "./agent-start.js";
@@ -23,6 +24,7 @@ export interface DelegationPorts {
     /** Watches a session that was started here and reports its end. */
     observe(project: string, session: string, runtime: string): void;
     report(error: unknown): void;
+    names?: SessionNames;
     container?: SessionPorts["container"];
 }
 interface Beginning { task: Promise<void>; done(): void; fail(error: Error): void }
@@ -75,6 +77,7 @@ export function delegation(ports: DelegationPorts) {
                 const prompt = work ? {text:task,mode:"job" as const} : undefined;
                 const prepared = await prepareAgent(ports,{provider,...at,parent,account:work?.account,prompt,joins});
                 const {refs} = prepared;
+                if (!work?.title) ports.names?.given(project,session,task);
                 agents.registry.placed(session,placeOf(refs));
                 agent = await prepared.begin({session,key,port:port(),...(work ? {} : {task})});
                 return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),
@@ -102,12 +105,14 @@ export function delegation(ports: DelegationPorts) {
                     environment,runtime:provider,profile,...(parent ? {parent} : {}),client,cols:100,rows:30,requestId,prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
             },
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
+            naming:ports.names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void ports.sessions().list(project).then(({sessions}) => {
                 const refs = sessions.find(s => s.id === session && s.source === "ccc")?.refs;
                 if (refs && "environment" in refs) ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
             }).catch(report),
             fact(fact: AgentFact) {
                 if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
+                else if (fact.kind === "activity") events.publish({type:"agent.activity",project,session:fact.id,data:{state:fact.state}});
                 else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
             }});
         coordinators.set(project,{agents,jobs});

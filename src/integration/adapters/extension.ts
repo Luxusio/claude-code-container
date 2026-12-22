@@ -1,4 +1,5 @@
 import type { Contributed, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
+import { leadingValues, leadsElsewhere } from "../../automation/domain/index.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
 import { plain, readable, values, type HttpOptions } from "./http.js";
@@ -13,40 +14,60 @@ const fits = ({type,choices}: Setting, value: unknown): value is Value => type =
 
 /** What installed extensions add. Read again on every use, because an extension can be updated or turned off at any time. */
 export function addedKinds(extensions: Pick<ExtensionService,"list"> | undefined): AddedKind[] {
-    const all = new Map<string,AddedKind>();
+    const all = new Map<string,AddedKind>(), own = extensions?.list("settings") ?? [];
+    /** The extension may say only once what its setting means. */
+    function marked(setting: Setting, extension: string): Setting {
+        const address = setting.address ?? own.find(s => s.extension.id === extension && s.key === setting.key)?.address;
+        return address === undefined ? setting : {...setting,address};
+    }
     function add(name: "tracker" | "provider", items: Contributed<IssueTracker | RepositoryProvider>[]) {
         // Only an installed extension has a revision. The built-in entries stand for connections themselves.
         for (const item of items) if (item.extension.revision) {
             const known = all.get(item.id) ?? {kind:item.id as ExtensionKind,extension:item.extension.id,title:item.title,settings:[]};
-            all.set(item.id,{...known,[name]:item,settings:[...known.settings,...item.settings.filter(s => !known.settings.some(k => k.key === s.key))]});
+            const added = item.settings.filter(s => !known.settings.some(k => k.key === s.key)).map(s => marked(s,item.extension.id));
+            all.set(item.id,{...known,[name]:item,settings:[...known.settings,...added]});
         }
     }
     add("tracker",extensions?.list("issueTrackers") ?? []);
     add("provider",extensions?.list("repositoryProviders") ?? []);
     return [...all.values()];
 }
-/** The values that the user entered, checked. Addresses among them tell what the secrets are meant for. */
-export function readSettings({settings}: AddedKind, entered: Record<string,Value>) {
+const isWebAddress = ({type}: Setting, value: unknown) => type === "text" && typeof value === "string" && /^\s*https?:\/\//i.test(value);
+/** What else than web addresses decides where the service is, such as a host name or a marked site. */
+export function placeOf({settings}: AddedKind, entered: Record<string,Value>) {
+    const values = leadingValues(settings.filter(s => !isWebAddress(s,entered[s.key])),entered);
+    return values.length ? JSON.stringify(values) : undefined;
+}
+/** The values that the user entered, checked. `address` and `place` tell what the secrets are meant for. */
+export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
     const kept: Record<string,Value> = {}, addresses: string[] = [];
-    for (const setting of settings) {
+    for (const setting of kind.settings) {
         const value = entered[setting.key];
         if (value === undefined || setting.type === "secret") continue;
         if (!fits(setting,value)) throw new IntegrationError("invalid",setting.title + " 값을 확인하세요.");
         kept[setting.key] = value;
-        if (setting.type === "text" && /^\s*https?:\/\//i.test(value as string)) addresses.push((value as string).trim().replace(/\/+$/,""));
+        if (isWebAddress(setting,value)) addresses.push((value as string).trim().replace(/\/+$/,""));
     }
-    return {settings:kept,address:addresses.join(" ")};
+    return {settings:kept,address:addresses.join(" "),place:placeOf(kind,kept)};
 }
 type Values = Readonly<Record<string,unknown>>;
 /** What a service gets: the values of the connection, then those saved for the whole extension, then the defaults. */
 const given = (settings: Setting[], own: Values, shared: Values) =>
     Object.fromEntries(settings.flatMap(s => { const value = [own[s.key],shared[s.key],s.default].find(v => fits(s,v)); return value === undefined ? [] : [[s.key,value]]; }));
 /** Everything that may decide where the service of this connection is, also what only the extension itself reads.
- *  A secret, a number and a switch say nothing about that. */
-const names = (s: {type: string}) => !["secret","number","boolean"].includes(s.type);
+ *  A secret says nothing about that, and a number or a switch only if the extension marks it. */
+const names = (s: {type: string; address?: boolean}) => s.type !== "secret" && (s.address === true || !["number","boolean"].includes(s.type));
 export function placeValues({settings: own = {}}: Connection, kind: AddedKind, extensions: Pick<ExtensionService,"list" | "settings">): Values {
     const saved = extensions.settings(kind.extension), shared = Object.fromEntries(extensions.list("settings").filter(s => s.extension.id === kind.extension && names(s)).map(s => [s.key,saved[s.key]]));
     return {...shared,...given(kind.settings.filter(names),own,shared)};
+}
+
+/** What was saved for the whole extension. Its secrets belong to its own address, so a connection with another one needs its own.
+ *  `withheld`: the secrets that this connection does not get. */
+function sharedWith({settings: own = {}}: Connection, kind: AddedKind, shared: Values): {values: Values; withheld: string[]} {
+    if (!leadsElsewhere(kind.settings,shared,own)) return {values:shared,withheld:[]};
+    const withheld = kind.settings.filter(s => s.type === "secret" && shared[s.key]).map(s => s.key);
+    return {values:Object.fromEntries(Object.entries(shared).filter(([key]) => !withheld.includes(key))),withheld};
 }
 
 /** Only a web address, without a login. It is shown as a link and may become part of a start command. */
@@ -73,7 +94,11 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
     async function ask<T>(work: (kind: AddedKind, settings: Values, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, limit = timeoutMs): Promise<T> {
         const kind = ports.kind();
         if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
-        const secrets = ports.secrets(), settings = given(kind.settings,{...connection.settings,...secrets},ports.shared(kind.extension));
+        const secrets = ports.secrets();
+        const {values:shared,withheld} = sharedWith(connection,kind,ports.shared(kind.extension));
+        const settings = given(kind.settings,{...connection.settings,...secrets},shared);
+        const missing = kind.settings.filter(s => withheld.includes(s.key) && !secrets[s.key]).map(s => s.title);
+        const hint = !missing.length ? "" : " 연결의 주소가 Extension 설정과 달라 Extension에 저장한 비밀 값을 쓰지 않았습니다. 이 연결에 저장하세요: " + missing.join(", ");
         try { return await work(kind,settings,AbortSignal.any([signal,life,AbortSignal.timeout(limit)].filter(s => s !== undefined))); }
         catch (error) {
             if (error instanceof IntegrationError) throw error;
@@ -82,7 +107,7 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
             if (code === "unconfirmed") throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
             if (life?.aborted) throw new IntegrationError("changed",connection.name + "의 연결 설정이 바뀌어 요청을 중단했습니다.");
             // Without a code nobody knows what the extension found.
-            throw new IntegrationError(silent.has(code) ? "unreachable" : codes.has(code) ? code as IntegrationCode : "failed",connection.name + ": " + (text || "요청을 처리하지 못했습니다."),typeof retryAt === "number" ? retryAt : undefined);
+            throw new IntegrationError(silent.has(code) ? "unreachable" : codes.has(code) ? code as IntegrationCode : "failed",connection.name + ": " + (text || "요청을 처리하지 못했습니다.") + hint,typeof retryAt === "number" ? retryAt : undefined);
         }
     }
     function issue(value: unknown): Issue {

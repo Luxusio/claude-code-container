@@ -16,13 +16,15 @@ sandbox(async t => {
     const context = await browser.newContext({viewport:{width:1280,height:1000}});
     const page = await t.page(context,server.url);
     const id = "a".repeat(64), kept = {state:"running",id,kept:true,socket:false,outdated:false};
-    const sessions = [{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
+    const sessions = [{key:"3",title:"Antigravity",tool:"antigravity",from:"page",conversation:"lost"},
+        {key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
+    const files = {total:7,groups:[{path:"/home/ccc/.ccc-mac-" + "d".repeat(64),count:4},{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]};
     let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready;
     await page.route(server.url + "/api",async route => {
         const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
         if (action === "environmentState") return answer(state);
         if (action === "environmentOperation") return answer({operation:state.operation});
-        if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files:{total:3,groups:[{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]}});
+        if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files});
         if (action === "environmentLeft") return answer({containers:left});
         if (action === "environmentReady" && ready) return answer(ready);
         return route.continue();
@@ -44,8 +46,9 @@ sandbox(async t => {
     const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await saved(key).selectOption(value); await done; await t.delay(100); };
     mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
-    assert.deepEqual(await chosen(),["docker","default"]);
-    await dialog.getByText("Docker가 설치되어 있지 않습니다.").waitFor();
+    // Without a saved choice and without Docker the dialog chooses what works.
+    await dialog.getByText("Docker가 설치되어 있지 않아 이 컴퓨터를 골랐습니다.").waitFor();
+    assert.deepEqual(await chosen(),["local","default"]);
     await page.keyboard.press("Escape");
     await settings();
     await save("own-environment","docker");
@@ -53,7 +56,7 @@ sandbox(async t => {
     ready = {ready:false,reason:"none"};
     await create();
     assert.deepEqual(await chosen(),["docker","work"]);
-    await dialog.getByText("컨테이너를 먼저 준비해야 합니다.").waitFor();
+    await dialog.getByText("처음 한 번 컨테이너를 준비합니다.").waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
     assert.deepEqual(await contrast(page,"dialog"),[]);
     await pick("environment").selectOption("local");
@@ -62,9 +65,10 @@ sandbox(async t => {
     await pick("environment").selectOption("docker");
     assert.deepEqual(await chosen(),["docker","work"],"looking at Local loses the saved profile");
     await pick("runtime").selectOption("shell");
-    await dialog.getByRole("button",{name:"시작"}).click();
-    await dialog.locator(".problem:not([hidden])").waitFor();
+    await dialog.getByRole("button",{name:"컨테이너 준비하고 시작"}).click();
+    await dialog.locator(".problem").getByText(/사용할 수 없습니다/).waitFor();
     assert.deepEqual((await server.api("sessionList",{project})).sessions,[],"nothing starts on this computer instead");
+    await dialog.locator(".further summary").click();
     await dialog.getByRole("button",{name:"실행 환경 열기"}).click();
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
@@ -72,6 +76,7 @@ sandbox(async t => {
     await create();
     assert.deepEqual(await chosen(),["docker","work"],"a deleted profile is not replaced by another login");
     assert.equal(await pick("profile").locator("option:checked").textContent(),"work (사용할 수 없음)");
+    assert.equal(await pick("profile").isVisible(),true,"an unusual profile is in view");
     await page.keyboard.press("Escape");
     await save("own-environment","local");
     await create();
@@ -104,6 +109,9 @@ sandbox(async t => {
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true});
     await button("교체").click();
     await panel.getByText("컨테이너를 교체할까요?").waitFor();
+    await panel.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
+    await panel.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
+    assert.equal(await panel.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
     await look("replace");
     const confirm = button("세션을 끝내고 교체");
     await confirm.hover();

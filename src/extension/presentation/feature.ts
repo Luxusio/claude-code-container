@@ -1,6 +1,5 @@
-import { z, type ZodType } from "zod";
-import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { z } from "zod";
+import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { copies, decodePackage, encodePackage, packageLimit, readCopy, readFolder } from "../adapters/copies.js";
 import { checkRepository, readRepository } from "../adapters/git-source.js";
 import { createExtensions, type ExtensionOptions } from "../composition/extensions.js";
@@ -12,11 +11,8 @@ const one = {extension:id}, exact = {...one,revision};
 const pageLimit = 1024 * 1024;
 const uploadTime = 10 * 60000;
 
-/** Errors of this area reach the page with their code and text. */
-const shown = <T>(input: ZodType<T>, run: (input: T) => unknown) => action(input,async value => {
-    try { return await run(value); }
-    catch (error) { throw error instanceof ExtensionError ? new ServerError(error.code,error.message) : error; }
-});
+/** Errors of this area reach the page as they are. */
+const shown = action;
 
 export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory => context => {
     const extensions = createExtensions(context,options), {lifecycle,service,registry} = extensions;
@@ -62,11 +58,12 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
     return {
         actions:{
             extensionList:shown(z.strictObject({}),list),
-            extensionConnect:shown(z.strictObject({path:z.string().min(1).max(4096)}),async ({path}) => {
+            extensionConnect:shown(z.strictObject({path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")}),async ({path}) => {
                 const folder = await readFolder(path);
                 return after(lifecycle.offer({type:"folder",path:folder.path},folder.files));
             }),
-            extensionInstallGit:shown(z.strictObject({url:z.string().min(1).max(1000),ref:z.string().min(1).max(200).optional(),requestId}),({url,ref,requestId}) => {
+            extensionInstallGit:shown(z.strictObject({url:typed(z.string().min(1).max(1000),"Git 저장소 주소를 입력하세요."),
+                ref:typed(z.string().min(1).max(200),"브랜치, 태그, 커밋 이름은 200자까지 쓸 수 있습니다.").optional(),requestId}),({url,ref,requestId}) => {
                 checkRepository(url,ref);
                 // Installing the same content again changes nothing, so an interrupted attempt may simply run again.
                 return after(context.operations.run(requestId,JSON.stringify(["extensionInstallGit",url,ref]),async () => {
@@ -109,9 +106,12 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
             /** For menus and pickers: what running extensions and built-in modules offer, without functions. */
             extensionContributed:shown(z.strictObject({kinds:z.array(z.enum(kinds)).min(1).max(kinds.length)}),({kinds}) => ({contributions:
                 Object.fromEntries(kinds.map(kind => [kind,service.list(kind).map(c => JSON.parse(JSON.stringify(c)) as object)]))})),
-            extensionPage:shown(z.strictObject({...one,page}),async ({extension,page}) => {
-                const {revision,manifest,contributions} = running(extension);
-                if (!pagesOf(contributions).includes(page)) throw new ExtensionError("not-found","이 버전에 없는 화면입니다.");
+            extensionPage:shown(z.union([z.strictObject({...one,page}),z.strictObject({...one,panel:z.string().min(1).max(200)})]),async input => {
+                const {extension} = input, {revision,manifest,contributions} = running(extension);
+                // Another version may keep the panel and name another file for it, so the page asks by the panel.
+                const panel = "panel" in input && contributions.find(c => c.kind === "panels" && extension + "/" + c.id === input.panel);
+                const page = "page" in input ? input.page : panel && panel.data.page as string;
+                if (!page || !pagesOf(contributions).includes(page)) throw new ExtensionError("not-found","이 버전에 없는 화면입니다.");
                 const html = await readCopy(extension,revision,page);
                 if (html.length > pageLimit) throw new ExtensionError("package-too-large","화면 파일은 1MB까지 표시할 수 있습니다.");
                 return {html,revision,name:manifest.name,queries:[...manifest.queries,...contributions.filter(c => c.kind === "queries").map(c => c.id)]};

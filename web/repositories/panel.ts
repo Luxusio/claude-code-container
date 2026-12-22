@@ -7,7 +7,7 @@ type Other = {copy: string; path: string; branch: string; state: string; missing
 type Overview = {folders: Folder[]; repositories: Repository[]; others: Other[]};
 type Candidate = {ref: string; sha: string};
 type Facts = {path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; changes: number; unpushed: number; sessions: number; submoduleWork: string[]; nested: string[]; files: string[]; commits: {sha: string; subject: string}[];
-    ignored: string[]; objections: {code: string; message: string}[]};
+    ignored: string[]; ignoredCount: number; contents: string; release?: string; objections: {code: string; message: string}[]};
 type Remote = {id: string; name: string; cloneUrl: string; defaultBranch?: string};
 
 const css = `
@@ -56,7 +56,7 @@ const messages: Record<string,string> = {
     "remote-unreachable":"원격 저장소를 읽을 수 없습니다. 주소와 네트워크를 확인하세요.",
     "source-missing":"CCC가 복제한 원본 폴더가 없어졌습니다. ~/.ccc/repositories에 되돌려 놓은 뒤 다시 시도하세요.",
     "git-missing":"Git을 찾을 수 없습니다. Git을 설치한 뒤 다시 시도하세요.",
-    "filter-local":"이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 저장소 설정에 있는 프로그램을 실행하지 않습니다. 필터를 내 Git 전역 설정에 등록한 뒤 다시 시도하세요.",
+    "filter-local":"이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 허용하지 않은 프로그램을 실행하지 않습니다. Git 패널에서 명령을 확인해 허용하거나 필터를 내 Git 전역 설정에 등록한 뒤 다시 시도하세요.",
     "files-changed":"시작 커밋과 내용이 다른 파일이 있습니다. 그대로 이어서 준비하면 덮어쓰게 됩니다. 파일을 옮기거나 지운 뒤 다시 시도하세요.",
     "no-shared":"함께 쓰는 폴더가 연결되어 있지 않습니다. 원래 폴더를 다시 연결하거나 따로 작업하세요.",
     "repository-empty":"아직 커밋이 없는 저장소입니다. 첫 커밋을 올린 뒤 추가하세요.",
@@ -278,13 +278,15 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 if (facts.files.length) lines.push("파일: " + some(facts.files));
                 if (facts.submoduleWork.length) lines.push("서브모듈: " + facts.submoduleWork.join(", "));
                 if (facts.nested.length) lines.push("안에 있는 폴더: " + facts.nested.slice(0,5).join(", "));
+                if (facts.release) lines.push(facts.release);
                 throw new RequestError("refused",lines.join(" "));
             }
             const text = facts.missing ? "폴더는 이미 없습니다. 목록에서만 지웁니다." : facts.path + " 폴더를 지웁니다." + (facts.newBranch ? " CCC가 만든 " + facts.branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다." : " 브랜치는 남습니다.")
-                + (facts.ignored.length ? " Git이 무시하는 파일도 함께 지워집니다: " + facts.ignored.slice(0,6).join(", ") + (facts.ignored.length > 6 ? " 등" : "") : "");
+                + (facts.ignoredCount ? " Git이 무시하는 파일 " + facts.ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: " + facts.ignored.slice(0,20).join(", ")
+                    + (facts.ignoredCount > 20 ? " 외 " + (facts.ignoredCount - 20) + "개" : "") : "");
             if (!await app.confirm({title:"작업 사본 정리",text,action:"정리",danger:true})) return;
             say("정리하는 중…");
-            await write.clean("repositoryClean",{project,copy,...(facts.head ? {head:facts.head} : {})});
+            await write.clean("repositoryClean",{project,copy,...(facts.head ? {head:facts.head} : {}),contents:facts.contents});
             return "작업 사본을 정리했습니다.";
         });
     }

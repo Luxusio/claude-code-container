@@ -73,12 +73,17 @@ async function look(path: string) {
     const answer = blocked ? await code(call("gitRun",{request,seen:ids,requestId:randomUUID()})) : "possible";
     return {sessions:found.sessions.length,blocked:blocked?.code,answer};
 }
-/** Removes a working copy in the Git panel. `meanwhile` runs after CCC has looked at the sessions. */
+/** Removes a working copy in the Git panel. `meanwhile` runs once, after CCC has looked at the sessions. */
 async function removal(path: string, meanwhile: () => Promise<unknown>) {
     let confirmed = false;
-    const call = gitPanel(async () => { if (confirmed) await meanwhile(); return 0; });
+    const call = gitPanel(async () => {
+        if (!confirmed) return 0;
+        confirmed = false;
+        await meanwhile();
+        return 0;
+    });
     const {worktrees} = await call<References>("gitReferences");
-    const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id};
+    const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id,ignored:true};
     const {ids} = await call<Preview>("gitPreview",{request});
     confirmed = true;
     return () => call("gitRun",{request,seen:ids,requestId:randomUUID()});
@@ -199,4 +204,91 @@ it("keeps a working copy of the repositories panel that a session of the folder 
     expect((await repositories.inspect(project,copy)).sessions).toBe(1);
     expect(await code(repositories.clean({requestId:randomUUID(),project,copy,head:made.base}))).toBe("in-use");
     expect(existsSync(made.path)).toBe(true);
+});
+
+/** A copy that the repositories panel made, and that panel. */
+async function made() {
+    const repositories = nativeRepositories(context(),async () => 0), [{id}] = repositories.list(project);
+    const {checkouts:[item]} = await repositories.prepare({requestId:randomUUID(),project,repositories:[{repository:id,mode:"fork"}]});
+    const {copy} = (await repositories.overview(project)).folders.find(f => f.checkout === item.checkout)! as {copy: string};
+    const clean = () => repositories.clean({requestId:randomUUID(),project,copy,head:item.base});
+    return {...item,repositories,copy,clean};
+}
+
+it("keeps a copy that the user moved and connected again while a session works in it, and removes it there afterwards", async () => {
+    const {path,checkout,repositories,copy,clean} = await made(), moved = join(box.home,"moved");
+    execFileSync("git",["worktree","move",path,moved],{cwd:box.root});
+    projects.connect(project,moved);
+    expect(connected()).toEqual([main,checkout]);
+    await start(checkout);
+    expect(await repositories.inspect(project,copy)).toMatchObject({path:moved,missing:false,sessions:1,objections:[{code:"in-use"}]});
+    expect(await code(clean())).toBe("in-use");
+    expect([existsSync(moved),connected()]).toEqual([true,[main,checkout]]);
+    running = [];
+    // Nothing starts at the new place either while it is removed.
+    const release = sessions.holdFolder(moved);
+    expect(await code(start(checkout))).toBe("in-use");
+    release();
+    expect(await code(clean())).toBe("done");
+    expect([existsSync(moved),connected()]).toEqual([false,[main]]);
+});
+
+it("leaves a folder of the user alone that took the connection of a copy", async () => {
+    const {path,checkout,repositories,copy,clean} = await made(), own = worktree("own");
+    projects.relink(project,checkout,own);
+    await start(checkout);
+    expect((await repositories.overview(project)).folders.find(f => f.checkout === checkout)).toMatchObject({path:own,copy:undefined,sessions:1});
+    expect(await repositories.inspect(project,copy)).toMatchObject({path,sessions:0,objections:[]});
+    expect(await code(clean())).toBe("done");
+    expect([existsSync(path),existsSync(own),connected()]).toEqual([false,true,[main,checkout]]);
+});
+
+it("counts a session that names a copy whose connection is gone", async () => {
+    const {path,checkout,clean} = await made();
+    await start(checkout);
+    projects.disconnect(project,checkout);
+    expect(await code(clean())).toBe("in-use");
+    expect(existsSync(path)).toBe(true);
+});
+
+it("keeps another worktree or a new ignored file that appears in a copy after the last look of the Git panel", async () => {
+    writeFileSync(join(box.root,".git/info/exclude"),".claude/\n.env\n");
+    const path = worktree("outer"), inner = join(path,".claude/worktrees/inner");
+    const adds = await removal(path,async () => {
+        worktree("inner",inner);
+        writeFileSync(join(inner,"work.txt"),"mine");
+    });
+    expect(await code(adds())).toBe("nested");
+    expect(existsSync(join(inner,"work.txt"))).toBe(true);
+    expect(await look(path)).toEqual({sessions:0,blocked:"nested",answer:"nested"});
+    execFileSync("git",["worktree","remove","--force",inner],{cwd:box.root});
+
+    const writes = await removal(path,async () => writeFileSync(join(path,".env"),"KEY"));
+    expect(await code(writes())).toBe("changed");
+    expect(existsSync(join(path,".env"))).toBe(true);
+});
+
+it.each([false,true])("says how the only folder of a project inside a copy is released, archived: %s", async archived => {
+    box.put("packages/app/index.js","1\n");
+    box.git("add","-A");
+    box.git("commit","-qm","app");
+    const {path,repositories,copy} = await made(), app = join(path,"packages/app"), inner = projects.open(app).project;
+    projects.rename(inner.id,"Inner");
+    projects.archive(inner.id,archived);
+    const call = gitPanel(), {worktrees} = await call<References>("gitReferences");
+    const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id};
+    const {blocked} = await call<Preview>("gitPreview",{request});
+    expect(blocked?.code).toBe("nested");
+    expect(blocked?.message).toContain(app);
+    expect(blocked?.message).toContain("프로젝트 Inner에는 이 안의 폴더만 있으니, "
+        + (archived ? "보관한 이 프로젝트를 복원하고 " : "") + "다른 폴더를 먼저 연결");
+    // Both panels say the same.
+    expect(await repositories.inspect(project,copy)).toMatchObject({release:blocked!.message,objections:[{code:"nested"}]});
+
+    // What it says works.
+    if (archived) projects.archive(inner.id,false);
+    mkdirSync(join(box.home,"other"));
+    projects.connect(inner.id,join(box.home,"other"));
+    projects.disconnect(inner.id,inner.checkouts[0].id);
+    expect(await look(path)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
 });

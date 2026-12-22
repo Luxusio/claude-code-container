@@ -97,6 +97,34 @@ sandbox(async t => {
     await page.keyboard.type("회");
     assert.equal(await field.inputValue(),"회사");
     await page.unroute("**/api");
+    // A session event reads the list again while the usage is still on its way. The usage arrives all the same.
+    await work.getByLabel("계정 별칭").fill("");
+    await l("[data-section=accounts]").locator("xpath=preceding-sibling::*[1]").click();
+    const slow = Promise.withResolvers(), listed = [], usages = [];
+    await page.route("**/api",async route => {
+        const action = route.request().postDataJSON()?.action;
+        if (action === "accountList") listed.push(action);
+        if (action === "accountUsage") {
+            usages.push(route.request());
+            await slow.promise;
+        }
+        await route.continue().catch(() => undefined);
+    });
+    await l("[data-section=accounts]").click();
+    await t.until(() => usages.length === 1,"the usage is asked for");
+    const before = listed.length;
+    const [{id:project}] = (await server.api("projectList")).projects;
+    await server.api("sessionStart",{project,environment:"local",runtime:"shell",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24});
+    await t.until(() => listed.length > before,"the event loads the list");
+    await t.delay(200);
+    assert.equal(usages[0].failure(),null,"the event cancels the usage lookup");
+    const last = listed.length;
+    slow.resolve();
+    // The list is newer than this answer, so it is read once more.
+    await t.until(() => listed.length === last + 1,"the list with the usage");
+    assert.equal(usages.length,1);
+    await page.unroute("**/api");
+    console.log("ok a session event during the usage lookup does not cancel it");
     // An answer that arrives inside a Korean syllable waits until it is finished.
     await field.fill("");
     const later = Promise.withResolvers();

@@ -1,8 +1,18 @@
+import { kindOf, type Kind } from "../../src/failure/domain/index.js";
 import { RequestError } from "./contract";
 import { explain } from "./messages";
 
-const refused = (code: string, details?: unknown) => new RequestError(code,explain(code,"",details),details);
-const unconfirmed = () => new RequestError("unconfirmed","서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.");
+const refused = (code: string, action?: string) => new RequestError(code,explain(code,""),undefined,{kind:kindOf(code),action});
+const unconfirmed = (action: string) => {
+    const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
+    return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,original:text});
+};
+interface Refusal { code?: string; message?: string; details?: unknown; kind?: Kind; incident?: string; uncertain?: boolean }
+function refusal(action: string, {code = "invalid",message = "",details,kind,incident,uncertain}: Refusal) {
+    // What panels show that do not know kinds yet.
+    const text = kind === "defect" ? "CCC 내부 오류가 났습니다. 사용자의 잘못이 아닙니다." + (incident ? " 서버 기록의 번호: " + incident : "") : explain(code,message,details);
+    return new RequestError(code,text,details,{kind,incident,uncertain,action,original:message});
+}
 const text = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes,b => b.toString(16).padStart(2,"0")).join("");
 const fromHex = (value: string) => Uint8Array.from(value.match(/../g) ?? [],pair => parseInt(pair,16));
@@ -80,11 +90,11 @@ export function createConnection({key,build}: {key: string; build: string}) {
         lost();
         throw refused("offline");
     }
-    async function send<T>(address: string, type: string, body: BodyInit, signal?: AbortSignal): Promise<T> {
+    async function send<T>(action: string, address: string, type: string, body: BodyInit, signal?: AbortSignal): Promise<T> {
         if (checking) await checking;
         // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
         else if (online && !open && performance.now() - answered > 1000) await reachable();
-        if (!online) throw refused("offline");
+        if (!online) throw refused("offline",action);
         let response: Response, value: unknown;
         open++;
         try {
@@ -93,22 +103,22 @@ export function createConnection({key,build}: {key: string; build: string}) {
         } catch (error) {
             if (signal?.aborted) throw new RequestError("aborted","요청을 취소했습니다.");
             if (error instanceof TypeError || error instanceof SyntaxError) lost();
-            throw unconfirmed();
+            throw unconfirmed(action);
         } finally { open--; }
         if (response.ok) { answered = performance.now(); return value as T; }
         // Only a server that does not know this path answers so. It has not processed anything.
-        if (response.status === 404 && !value) { lost(); throw refused("offline"); }
-        const {code = "invalid",message = "",details} = (value ?? {}) as {code?: string; message?: string; details?: unknown};
-        throw new RequestError(code,explain(code,message,details),details);
+        if (response.status === 404 && !value) { lost(); throw refused("offline",action); }
+        throw refusal(action,(value ?? {}) as Refusal);
     }
     return {
         start: () => recover(250),
         online: () => online,
         reachable,
-        request: <T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>("/api","application/json",JSON.stringify({...params,action}),signal),
+        request: <T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
+            JSON.stringify({...params,action}),signal),
         async image(project: string, session: string, image: Blob) {
-            if (image.size > maxImageBytes) throw refused("image-large");
-            return send<{path: string}>("/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image);
+            if (image.size > maxImageBytes) throw refused("image-large","image");
+            return send<{path: string}>("image","/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image);
         },
         onChange(listener: (change: Change) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };

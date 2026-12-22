@@ -208,6 +208,61 @@ it("connects a service of an extension like a built-in one, with its own setting
     await until(async () => (await status())?.count === 1,"watch after the extension came back");
     expect(w.report.mock.calls).toEqual([]);
 });
+/** Settings that are no web addresses. `site` carries a mark or not. */
+const sites = (mark: string) => `const settings = [
+    {key:"site",title:"사이트",type:"text"${mark}},
+    {key:"hostname",title:"호스트",type:"text"},{key:"tenant",title:"테넌트",type:"number",address:true},
+    {key:"board",title:"보드",type:"text"},{key:"token",title:"토큰",type:"secret"}];
+export const activate = context => context.register("issueTrackers",{id:"work",title:"Sites",settings,get:async () => undefined,
+    search:async s => { throw Object.assign(new Error(JSON.stringify({...s,token:s.token ? "sent" : "none"})),{code:"refused"}); }});`;
+it("deletes the own secret of a connection when a marked site, a host name or a marked number changes", {timeout:60000}, async () => {
+    const w = await serve([]), folder = join(home,"sites"), id = {id:"test.sites",name:"Sites",capabilities:["issueTrackers"]};
+    const approve = async (mark: string, version: string) => {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,sites(mark),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        // An update that wants nothing new needs no review.
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        const marked = async () => (await w.call("integrationState")).kinds[0]?.settings[0].address === true;
+        await until(async () => await marked() === (mark !== ""),"version " + version);
+    };
+    await approve("","1.0.0");
+    let settings: Record<string,string | number> = {site:"mine",hostname:"one",tenant:1}, connection: string | undefined;
+    const save = async (more: object) => {
+        settings = {...settings,...more};
+        const saved = await w.call("integrationConnectionSave",{...(connection ? {id:connection} : {}),kind:"test.sites/work",name:"Sites",settings});
+        connection = saved.id as string;
+        return saved;
+    };
+    const enter = (c: any) => w.call("integrationTokenSet",{id:c.id,secrets:{token:"OWN"},baseUrl:c.baseUrl,place:c.place});
+    const kept = async () => {
+        const {message} = await w.call("integrationConnectionTest",{id:connection!}).catch((e: Error) => e);
+        return [(await w.call("integrationState")).connections[0].saved.length,/"token":"(sent|none)"/.exec(message)?.[1]];
+    };
+    const before = await save({});
+    await enter(before);
+    await save({board:"B"});
+    expect(await kept()).toEqual([1,"sent"]);
+    for (const change of [{hostname:"two"},{tenant:2},{hostname:"gone.example"},{hostname:""}]) {
+        await save(change);
+        expect(await kept(),JSON.stringify(change)).toEqual([0,"none"]);
+        await enter(await save({}));
+    }
+    // Another page still shows the earlier host.
+    await expect(enter(before)).rejects.toMatchObject({code:"changed"});
+    // An update marks the site. The same values keep the secret, another site does not get it.
+    await approve(",address:true","1.1.0");
+    await save({board:"C"});
+    expect(await kept()).toEqual([1,"sent"]);
+    await save({site:"other"});
+    expect(await kept()).toEqual([0,"none"]);
+    // Marked after the secret was saved, and changed at the next save.
+    await approve("","1.2.0");
+    await enter(await save({tenant:3}));
+    await approve(",address:true","1.3.0");
+    await save({site:"third"});
+    expect(await kept()).toEqual([0,"none"]);
+    expect(w.report.mock.calls).toEqual([]);
+});
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", {timeout:60000}, async () => {
     let w = await serve([]);
     await install(w);
@@ -402,9 +457,12 @@ it.each(["service","copy"])("starts nothing after a run was cancelled while its 
     await until(async () => what === "copy" ? asked.mock.calls.length > 0 : stored().calls.some(([call]) => call === "get"),"work of the step");
     await w.call("automationCancel",{run:(await runs())[0].id});
     await rest(3000);
+    const states = async () => (await w.call("integrationState")).records.map((r: any) => r.state);
+    // Making the copy takes longer on a busy computer.
+    if (what === "copy") await until(async () => (await states())[0] === "dismissed","end of the start");
     expect((await runs()).map(r => r.status)).toEqual(["cancelled"]);
     expect(w.starts).toEqual([]);
-    expect((await w.call("integrationState")).records.map((r: any) => r.state)).toEqual(what === "copy" ? ["dismissed"] : []);
+    expect(await states()).toEqual(what === "copy" ? ["dismissed"] : []);
     expect(w.report.mock.calls).toEqual([]);
 });
 it("tells the user once when the queue needs a new login at the issue service, for a rule and for a watch", {timeout:60000}, async () => {

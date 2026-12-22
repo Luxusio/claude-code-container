@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { listFolder, readText, writeText } from "../adapters/checkout-files.js";
 
 const place = {project:z.uuid(),checkout:z.uuid().optional()};
@@ -11,8 +11,10 @@ const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const createFileFeature: FeatureFactory = ({projects}) => {
     const root = (at: {project: string; checkout?: string}) => projects.resolve(at.project,at.checkout).checkout.path;
     return {actions:{
-        fileList:action(z.strictObject({...place,folder:z.string().max(4096)}),input => listFolder(root(input),input.folder)),
-        fileRead:action(z.strictObject({...place,path,known:revision.optional()}),input => readText(root(input),input.path,input.known)),
-        fileWrite:action(z.strictObject({...place,path,text:z.string(),revision}),input => writeText(root(input),input.path,input.text,input.revision)),
+        fileList:reading(z.strictObject({...place,folder:z.string().max(4096)}),input => listFolder(root(input),input.folder)),
+        fileRead:reading(z.strictObject({...place,path,known:revision.optional()}),input => readText(root(input),input.path,input.known)),
+        /** `revision`: null creates a file that must not exist. */
+        fileWrite:action(z.strictObject({...place,path:typed(path,"파일 이름을 입력하세요."),text:z.string(),revision:revision.nullable()}),
+            input => writeText(root(input),input.path,input.text,input.revision)),
     }};
 };

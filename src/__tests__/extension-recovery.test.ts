@@ -484,7 +484,7 @@ it("stops a download that is larger than any extension may be", async () => {
     const timer = setInterval(() => { most = Math.max(most,total(own)); },10);
     const answer = await server().call("extensionInstallGit",{url:upstream.url + "/ext.git",requestId:randomUUID()});
     clearInterval(timer);
-    expect(answer).toMatchObject({status:409,code:"package-too-large"});
+    expect(answer).toMatchObject({status:400,code:"package-too-large"});
     expect(most).toBeLessThan(120 * 1024 * 1024);
     expect(readdirSync(own)).toEqual([]);
 },60000);
@@ -552,7 +552,7 @@ it("a built-in module keeps its ID when an installed extension already uses it",
     await same();
     expect(await s.find("jira")).toMatchObject({state:"failed",contributions:[],settings:[],problem:{code:"duplicate"}});
     await s.call("extensionEnable",{extension:"jira",enabled:false});
-    expect(await s.call("extensionEnable",{extension:"jira",enabled:true})).toMatchObject({status:409,code:"duplicate"});
+    expect(await s.call("extensionEnable",{extension:"jira",enabled:true})).toMatchObject({status:400,code:"duplicate"});
     await same();
     await s.call("extensionRemove",{extension:"jira"});
     await same();

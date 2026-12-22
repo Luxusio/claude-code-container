@@ -1,5 +1,6 @@
-import { bounded, place, readingOrder, removeWidget, type DashboardDocument, type Rect, type WidgetEntry } from "../../src/dashboard/domain/index.js";
+import { bounded, moved, place, readingOrder, removeWidget, type DashboardDocument, type Rect, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Scope } from "../app/contract";
+import { keepPut } from "../app/dom";
 import { button, h } from "./dom";
 import { mountWidget, type Catalog, type Content } from "./widgets";
 
@@ -26,7 +27,7 @@ export function createGrid(app: App, options: GridOptions) {
     }
     function commit(id: string, rect: Rect) {
         if (!doc) return;
-        const next = place(doc,id,bounded(rect,doc.columns,minimum(id)));
+        const next = place(doc,id,rect);
         if (next === doc || JSON.stringify(next) === JSON.stringify(doc)) return show(doc);
         options.change?.(next);
         const [x,y,w,height] = next.widgets.find(e => e.id === id)!.rect;
@@ -46,7 +47,7 @@ export function createGrid(app: App, options: GridOptions) {
         const end = () => { current.abort(); element.classList.remove("dash-moving"); };
         handle.addEventListener("pointermove",e => {
             const dx = (e.clientX - event.clientX) / cell, dy = (e.clientY - event.clientY + scroller.scrollTop - top) / (rowHeight + gap);
-            rect = bounded(resize ? [x,y,w + dx,height + dy] : [x + dx,y + dy,w,height],start.columns,minimum(id));
+            rect = resize ? bounded([x,y,w + dx,height + dy],start.columns,minimum(id)) : moved([x + dx,y + dy,w,height],start.columns);
             show(place(start,id,rect));
             element.scrollIntoView({block:"nearest"});
         },{signal});
@@ -58,7 +59,12 @@ export function createGrid(app: App, options: GridOptions) {
         const entry = doc?.widgets.find(w => w.id === id);
         if (!entry || event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
         const step = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key], [x,y,w,height] = entry.rect;
-        if (step) { event.preventDefault(); commit(id,event.shiftKey ? [x,y,w + step[0],height + step[1]] : [x + step[0],y + step[1],w,height]); }
+        if (step && doc) {
+            event.preventDefault();
+            const rect = event.shiftKey ? bounded([x,y,w + step[0],height + step[1]],doc.columns,minimum(id))
+                : moved([x + step[0],y + step[1],w,height],doc.columns);
+            commit(id,rect);
+        }
         else if (event.key === "Enter") { event.preventDefault(); options.settings?.(id); }
         else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); remove(id); }
     }
@@ -110,7 +116,10 @@ export function createGrid(app: App, options: GridOptions) {
             }
             for (const [id,part] of parts) if (!next.widgets.some(w => w.id === id)) { part.content.dispose(); part.element.remove(); parts.delete(id); }
             // Also the order on one column and for the keyboard. Elements already in place are not touched.
-            for (const [i,w] of readingOrder(next.widgets).entries()) { const e = parts.get(w.id)!.element; if (root.children[i] !== e) root.insertBefore(e,root.children[i] ?? null); }
+            for (const [i,w] of readingOrder(next.widgets).entries()) {
+                const {element} = parts.get(w.id)!;
+                if (root.children[i] !== element) keepPut(root,element,root.children[i] ?? null);
+            }
             if (focused?.isConnected && document.activeElement !== focused) focused.focus();
             show(next);
         },

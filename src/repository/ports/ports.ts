@@ -13,11 +13,12 @@ export interface Status {
 export interface Leftovers {
     unpushed: number;
     commits: {sha: string; subject: string}[];
+    /** All names, folders as a whole. */
     ignored: string[];
     submodules: boolean;
     submoduleWork: string[];
     /** Edited files that Git was told to skip. */
-    hidden: number;
+    hidden: string[];
     /** Repositories in ignored directories that hold work of their own. */
     nested: string[];
 }
@@ -33,6 +34,8 @@ export interface Git {
     locked(directory: string): boolean;
     /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
     leftovers(path: string, branch?: string): Promise<Leftovers>;
+    /** Work in submodules that only the registration of a worktree still holds, for a folder that is gone. */
+    registeredWork(common: string, path: string): Promise<string[]>;
     /** Files that are not as in the commit, also for a checkout that broke off. A new checkout would keep those that were added and overwrite the changed ones. */
     foreign(path: string, commit: string): Promise<{added: string[]; changed: string[]}>;
     /** Git holds the index of this worktree, as during its first checkout. */
@@ -75,7 +78,7 @@ export interface Places {
     digest(text: string): string;
 }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
-export interface ProjectView { id: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
     connect(project: string, path: string): ProjectView;
@@ -94,8 +97,8 @@ export interface Ports {
     operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
-    /** How many sessions may still run in this folder or below it, wherever they were started from. */
-    sessionsIn(path: string): Promise<number>;
+    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */
+    sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this connected folder. */

@@ -1,9 +1,10 @@
 import type { Json, JsonObject } from "../../src/automation/domain/json.js";
-import type { Definition, Problem, Rule } from "../../src/automation/domain/rule.js";
+import type { Definition, Problem, Review, Rule, StepDefinition } from "../../src/automation/domain/rule.js";
 import type { Activity, RunEvent, Status, Wait } from "../../src/automation/domain/run.js";
+import type { Sent } from "../../src/automation/domain/trigger.js";
 import { fits, inferred, schemaAt, type Schema } from "../../src/automation/domain/schema.js";
 
-export type { Activity, Definition, Json, JsonObject, Problem, Schema, Status, Wait };
+export type { Activity, Definition, Json, JsonObject, Problem, Schema, Sent, Status, StepDefinition, Wait };
 export interface OperationInfo { id: string; title: string; effect: "read" | "write"; input: Schema; output: Schema }
 export interface Catalog {
     operations: OperationInfo[];
@@ -13,8 +14,10 @@ export interface Catalog {
 }
 export type Choice = {id: string; label: string};
 export type Choices = Record<"checkouts" | "repositories" | "profiles" | "accounts",Choice[]>;
-export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; next?: number; open: number; failed: number }
-export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: {step: string; hash: string}[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean; /** Address that the sender was told, when the server had to change it. */ before?: string} }
+export interface RuleSummary { id: string; name: string; project?: string; enabled: boolean; active?: number; changed: boolean; trigger?: string; next?: number; open: number; failed: number;
+    /** Why it cannot start by itself now. */
+    trouble?: string }
+export interface RuleDetail extends Rule { definition?: Definition; problems: Problem[]; unread: (Review & {hash: string})[]; next?: number; needsProject?: boolean; webhook?: {url: string; ready: boolean; /** Address that the sender was told, when the server had to change it. */ before?: string} }
 export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> { event: RunEvent; retried: boolean; steps: {id: string; type: string; title?: string; activity?: Activity}[] }
 

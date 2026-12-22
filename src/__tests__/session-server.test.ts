@@ -132,12 +132,29 @@ it("carries out an operation once, and never while another living process may be
     expect(await retry).toBe("again");
 });
 
+it("tries a refused request again only if its cause can pass and somebody can look what happened", async () => {
+    const operations = nativeOperations(), notDone = async () => "not-done" as const;
+    async function twice(code: string, reconcile?: () => Promise<"not-done" | {result: string} | undefined>) {
+        const id = randomUUID(), write = vi.fn(async () => "done").mockRejectedValueOnce(new ServerError(code,"refused"));
+        const run = () => operations.run(id,"copy",write,reconcile).catch((error: {code?: string}) => error.code);
+        return [await run(),await run(),await run(),write.mock.calls.length];
+    }
+    expect(await twice("busy",notDone)).toEqual(["busy","done","done",2]);
+    expect(await twice("folder-missing",notDone)).toEqual(["folder-missing","done","done",2]);
+    expect(await twice("busy",async () => ({result:"found"}))).toEqual(["busy","found","found",1]);
+    // Nobody can tell, or the same request can never work: the refusal stays the answer.
+    expect(await twice("busy")).toEqual(["busy","busy","busy",1]);
+    expect(await twice("busy",async () => undefined)).toEqual(["busy","busy","busy",1]);
+    expect(await twice("branch-exists",notDone)).toEqual(["branch-exists","branch-exists","branch-exists",1]);
+    expect(await twice("failed",notDone)).toEqual(["failed","failed","failed",1]);
+});
+
 it("stores and repeats no text of an unexpected failure", async () => {
     const operations = nativeOperations();
     const id = randomUUID();
     const push = async () => { throw Object.assign(new Error("Command failed: git push https://user:SECRET@host"),{code:128}); };
     await expect(operations.run(id,"push",push)).rejects.toThrow("SECRET");
-    await expect(operations.run(id,"push",push)).rejects.toMatchObject({code:"failed",message:expect.not.stringContaining("SECRET")});
+    await expect(operations.run(id,"push",push)).rejects.toMatchObject({code:"internal",message:expect.not.stringContaining("SECRET")});
     expect(readFileSync(join(home,".ccc/server/operations/records.json"),"utf8")).not.toContain("SECRET");
 });
 
@@ -184,7 +201,7 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     const projects = nativeProjects();
     for (const name of ["a","b"]) mkdirSync(join(home,name));
     const a = projects.open(join(home,"a")).project, b = projects.open(join(home,"b")).project;
-    const container = vi.fn(() => { throw Error("not prepared"); });
+    const container = vi.fn(() => { throw new ServerError("environment-not-ready","not prepared"); });
     const sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:(): HostedProject | undefined => undefined,async host(): Promise<HostedProject> { throw new ServerError("older-server",""); },container});
     const handle = sessionApi({projects,owner,sessions,events:createEvents(Date.now,vi.fn()),changed:async () => undefined});
     const call = async (action: string, params: object) => { const {status,body} = await handle({action,...params}); return {status,...body as Record<string,unknown> & {id: string; code?: string; sessions: {id: string}[]}}; };
@@ -199,10 +216,10 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect(await call("sessionStart",{...base,project:a.id,requestId,profile:"work"})).toMatchObject({code:"conflict"});
     expect(await call("sessionStart",{...base,project:a.id,requestId,folder:"."})).toMatchObject({code:"conflict"});
     const child = await call("sessionStart",{...base,project:a.id,parent:parent.id,requestId:randomUUID()});
-    expect(await call("sessionStart",{...base,project:b.id,parent:parent.id,requestId:randomUUID()})).toMatchObject({status:409,code:"invalid"});
+    expect(await call("sessionStart",{...base,project:b.id,parent:parent.id,requestId:randomUUID()})).toMatchObject({status:400,code:"invalid"});
     expect(await call("sessionStart",{...base,project:a.id,runtime:"claude",requestId:randomUUID()})).toMatchObject({code:"older-server"});
     expect((await call("sessionStart",{...base,project:a.id,environment:"docker",requestId:randomUUID()})).status).toBe(409);
-    expect(await call("sessionStart",{...base,project:a.id,argv:["sh"],requestId:randomUUID()})).toMatchObject({code:"invalid"});
+    expect(await call("sessionStart",{...base,project:a.id,argv:["sh"],requestId:randomUUID()})).toMatchObject({status:500,code:"bad-request"});
     expect(await call("sessionList",{project:randomUUID()})).toMatchObject({code:"unknown-project"});
 
     // One session may work in several folders of its project, never in one of another project.

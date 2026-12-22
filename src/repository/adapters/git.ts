@@ -1,12 +1,11 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
-import { explain, line, linked, output, readLink, real, run, text, view, type View } from "./safe-git.js";
+import { explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const inside = async (common: string, args: string[]) => output(await run(["--git-dir=" + common,...args],common));
@@ -39,7 +38,7 @@ async function status(path: string): Promise<Status> {
     const link = linked(path);
     return view(link,path,async git => {
         // A submodule that was moved still answers, but for its old folder.
-        if (real(output(await run(["--no-optional-locks","rev-parse","--show-toplevel"],path)).replace(/\r?\n$/,"")) !== real(path)) throw new RepositoryError("links-broken","Git uses a different folder for this repository.");
+        if (real(output(await run(["rev-parse","--show-toplevel"],path)).replace(/\r?\n$/,"")) !== real(path)) throw new RepositoryError("links-broken","Git uses a different folder for this repository.");
         const result: Status = {changes:0,edits:0}, listed = new Set<string>();
         // Git would look into submodules with their own settings. They are looked at one by one below.
         for (const line of (await git.read(["status","--porcelain=v2","--branch","-z","--no-renames","--untracked-files=normal","--ignore-submodules=dirty"])).split("\0")) {
@@ -71,27 +70,47 @@ async function lonely({read}: View, tips: string[], places: string[], limit: num
         .map(row => ({sha:row.slice(0,row.indexOf("\t")),subject:row.slice(row.indexOf("\t") + 1,row.indexOf("\t") + 201)})) : [];
     return {unpushed,commits};
 }
-/** For a repository that disappears as a whole: its remotes are the only other place. */
-async function onlyHere(git: View) {
-    const tips: string[] = [];
-    for (const ref of ["HEAD","refs/stash"]) if ((await git.run(["rev-parse","--verify","--quiet",ref + "^{commit}"])).code === 0) tips.push(ref);
-    return (await lonely(git,[...tips,"--branches"],["--remotes"],0)).unpushed > 0;
+/** What `git worktree list --porcelain` answers. */
+const listed = (raw: string) => raw.split(/\n\n/).filter(Boolean).map(block => {
+    const path = /^worktree (.+)$/m.exec(block)?.[1] ?? "";
+    return {path:real(path) ?? path,branch:/^branch refs\/heads\/(.+)$/m.exec(block)?.[1]};
+});
+/**
+ * Why a repository that would disappear as a whole has to stay, as an addition to its name. Its remotes are the only
+ * other place for commits. `--all` also covers the stash, the tags and the HEAD of every further worktree.
+ */
+async function onlyHere(git: View): Promise<string[]> {
+    // Another folder works with this repository and would be left without it. Asked with the private settings, because
+    // the real ones of a submodule name its folder, and Git stops if that is gone.
+    const used = listed(await git.read(["worktree","list","--porcelain"])).slice(1).filter(w => existsSync(w.path));
+    if (used.length) return used.map(w => " (worktree: " + w.path + ")");
+    // Fetched in the background by `git maintenance`.
+    const places = ["--remotes","--glob=refs/prefetch"];
+    if ((await lonely(git,["--exclude=refs/tags/*","--all"],places,0)).unpushed) return [""];
+    // The user may not know that a tag is all that holds a commit, for example one of a release.
+    const lost = new Set((await git.read(["rev-list","--tags","--not",...places,"--"])).split("\n").filter(Boolean));
+    if (!lost.size) return [];
+    const rows = (await git.read(["for-each-ref","--format=%(refname:lstrip=2) %(objectname) %(*objectname)","refs/tags"])).split("\n");
+    const tags = rows.map(row => row.split(" ")).filter(([,...shas]) => shas.some(sha => lost.has(sha))).map(([name]) => name);
+    return [tags.length ? " (tag: " + tags.slice(0,5).join(", ") + (tags.length > 5 ? ", …" : "") + ")" : ""];
 }
 /** Edits of files that Git was told not to look at. */
 async function hiddenEdits({read}: View, path: string, rows: Entry[]) {
-    let count = 0;
-    const files: Entry[] = [];
+    const found: string[] = [], files: Entry[] = [];
     for (const row of rows) if ((row.flag === "S" || /[a-z]/.test(row.flag)) && row.mode !== "160000") {
         let stat;
         try { stat = lstatSync(join(path,row.name)); } catch { continue; } // left out on purpose, for example by a sparse checkout
-        if (stat.isFile() && row.mode !== "120000") files.push(row); else count++;
+        if (stat.isFile() && row.mode !== "120000") files.push(row); else found.push(row.name);
     }
     for (let i = 0; i < files.length; i += 200) {
         const part = files.slice(i,i + 200), now = (await read(["hash-object","--",...part.map(f => f.name)])).split("\n");
-        count += part.filter((f,n) => f.sha !== now[n]).length;
+        found.push(...part.filter((f,n) => f.sha !== now[n]).map(f => f.name));
     }
-    return count;
+    return found.sort();
 }
+/** Other names of a branch, made with `git symbolic-ref`. They lead nowhere without it. */
+const aliases = async ({read}: View, branch: string) => (await read(["for-each-ref","--format=%(refname:lstrip=2) %(symref)","refs/heads"])).split("\n")
+    .filter(row => row.endsWith(" refs/heads/" + branch)).map(row => row.slice(0,row.indexOf(" ")));
 const ignoredIn = async ({read}: View) => (await read(["status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=all"])).split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3));
 function modules(root: string): string[] {
     if (!existsSync(root)) return [];
@@ -116,7 +135,8 @@ async function submoduleWork(path: string, directory: string, rows: Entry[], pre
         // Those inside a submodule that is present were checked with it.
         if ([...seen].some(s => place === s || place.startsWith(join(s,"modules")))) continue;
         seen.add(place);
-        if (await view({directory:place,common:place},undefined,onlyHere).catch(() => true)) work.push(prefix + relative(root,place));
+        const reasons = await view({directory:place,common:place},undefined,onlyHere).catch(() => [""]);
+        work.push(...reasons.map(reason => prefix + relative(root,place) + reason));
     }
     return {present:seen.size > 0,work,ignored};
 }
@@ -125,12 +145,27 @@ async function workIn(folder: string, name: string): Promise<{work: string[]; ig
     try {
         const link = linked(folder), state = await status(folder);
         return await view(link,folder,async git => {
-            const rows = await entries(git), own = state.changes > 0 || operation(link.directory) !== undefined || await hiddenEdits(git,folder,rows) > 0
-                || (link.kind === "worktree" ? state.head !== undefined && (await lonely(git,["HEAD"],["--branches","--remotes"],0)).unpushed > 0 : await onlyHere(git));
+            const rows = await entries(git), own = state.changes > 0 || operation(link.directory) !== undefined || (await hiddenEdits(git,folder,rows)).length > 0
+                || (link.kind === "worktree" && state.head !== undefined && (await lonely(git,["HEAD"],["--branches","--remotes"],0)).unpushed > 0);
+            const reasons = own ? [""] : link.kind === "worktree" ? [] : await onlyHere(git);
             const deeper = await submoduleWork(folder,link.directory,rows,name + "/");
-            return {work:[...(own ? [name] : []),...deeper.work],ignored:[...(await ignoredIn(git)).map(i => name + "/" + i),...deeper.ignored]};
+            return {work:[...reasons.map(reason => name + reason),...deeper.work],
+                ignored:[...(await ignoredIn(git)).map(i => name + "/" + i),...deeper.ignored]};
         });
     } catch { return {work:[name],ignored:[]}; }
+}
+/** The folder that a registration names, also if it is gone. */
+function folderOf(registration: string) {
+    try { return dirname(resolve(registration,line(join(registration,"gitdir")))); } catch { return undefined; }
+}
+/** Work that is lost with the registration of a worktree whose folder is gone. The Git directories of its submodules are in there. */
+async function registeredWork(common: string, path: string) {
+    const root = join(common,"worktrees");
+    const registrations = (existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => folderOf(place) === path);
+    if (!registrations.length) throw new RepositoryError("links-broken","The Git registration of this folder could not be found.");
+    const work: string[] = [];
+    for (const registration of registrations) work.push(...(await submoduleWork(path,registration,[])).work);
+    return work;
 }
 /** Folders with a Git marker of their own. Git does not look for them in directories it ignores. */
 async function repositoriesBelow(folder: string): Promise<string[]> {
@@ -196,7 +231,7 @@ async function handOver(path: string) {
     const source = join(common,"config.worktree"), target = join(directory,"config.worktree");
     // The selection of a sparse checkout is in there, and whatever else the user set for this folder only.
     if (present(source) && !existsSync(target) && await on("extensions.worktreeConfig")) {
-        const place = mkdtempSync(join(tmpdir(),"ccc-git-")), draft = join(place,"config");
+        const place = temporaryPlace("copy"), draft = join(place,"config");
         try {
             writeFileSync(draft,text(source,1024 * 1024));
             for (const key of ["core.bare","core.worktree"]) {
@@ -229,17 +264,22 @@ export const nativeGit: Git = {
     leftovers:(path, branch) => {
         const link = linked(path);
         return view(link,path,async git => {
-            const {unpushed,commits} = await lonely(git,["HEAD"],[...(branch ? ["--exclude=" + branch] : []),"--branches","--remotes"],20);
+            const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
+            const places = [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
+            // A branch without a commit has no HEAD, but its folder can still hold files.
+            const started = (await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])).code === 0;
+            const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
             const rows = await entries(git), below = await submoduleWork(path,link.directory,rows);
             const ignored = [...await ignoredIn(git),...below.ignored], nested: string[] = [];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name)))
                 nested.push(...(await workIn(folder,relative(path,folder))).work);
-            return {unpushed,commits,ignored:ignored.slice(0,20),submodules:below.present,submoduleWork:below.work,hidden:await hiddenEdits(git,path,rows),nested};
+            return {unpushed,commits,ignored,submodules:below.present,submoduleWork:below.work,hidden:await hiddenEdits(git,path,rows),nested};
         });
     },
+    registeredWork,
     foreign:(path, commit) => within(path,git => foreign(git,path,commit)),
     preparing:directory => existsSync(join(directory,"index.lock")),
-    contains:async (path, commit) => (await run(["--no-optional-locks","cat-file","-e",commit + "^{commit}"],path)).code === 0,
+    contains:async (path, commit) => (await run(["cat-file","-e",commit + "^{commit}"],path)).code === 0,
     async clone(url, directory) {
         const result = await run(["clone","--quiet","--no-checkout","--no-recurse-submodules","--template=","--origin","origin","--",url,directory],dirname(directory),30 * 60000,remotes);
         if (result.code !== 0) throw remoteFailure(result.err);
@@ -249,7 +289,7 @@ export const nativeGit: Git = {
             // Git allows a branch in one worktree only. The original must not hold one that work needs.
             const start = (await inside(common,["rev-parse","--verify","refs/remotes/origin/" + defaultBranch + "^{commit}"])).trim();
             await inside(common,["update-ref","--no-deref","HEAD",start]);
-            await inside(common,["update-ref","-d","refs/heads/" + defaultBranch]);
+            await inside(common,["update-ref","--no-deref","-d","refs/heads/" + defaultBranch]);
         }
         return {defaultBranch};
     },
@@ -290,10 +330,7 @@ export const nativeGit: Git = {
     },
     ancestor:async (common, older, newer) => (await run(["--git-dir=" + common,"merge-base","--is-ancestor",older,newer],common)).code === 0,
     async worktrees(common) {
-        return (await inside(common,["worktree","list","--porcelain"])).split(/\n\n/).filter(Boolean).map(block => {
-            const path = /^worktree (.+)$/m.exec(block)?.[1] ?? "";
-            return {path:real(path) ?? path,branch:/^branch refs\/heads\/(.+)$/m.exec(block)?.[1]};
-        });
+        return listed(await inside(common,["worktree","list","--porcelain"]));
     },
     async followers(common, name) {
         return (await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)","refs/heads"])).split("\n").filter(Boolean).flatMap(row => {
@@ -309,7 +346,7 @@ export const nativeGit: Git = {
     },
     async deleteBranch(common, name, at) {
         if ((await nativeGit.worktrees(common)).some(w => w.branch === name)) return false;
-        if ((await change(common,["update-ref","-d","refs/heads/" + name,at])).code !== 0) return false;
+        if ((await change(common,["update-ref","--no-deref","-d","refs/heads/" + name,at])).code !== 0) return false;
         await run(["--git-dir=" + common,"config","--remove-section","branch." + name],common); // absent without an upstream
         return true;
     },
@@ -344,7 +381,7 @@ export const nativeGit: Git = {
             }
         });
     },
-    removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({run}) => {
-        output(await run(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000));
+    removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({lasting}) => {
+        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000));
     }),
 };

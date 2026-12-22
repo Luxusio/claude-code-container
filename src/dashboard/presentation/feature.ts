@@ -37,7 +37,8 @@ export const createDashboardFeature: FeatureFactory = context => {
         try { return readSettingsFile(file); }
         catch { throw new ServerError("invalid","CCC 설정 파일이 아니거나 값이 올바르지 않습니다. 이 버전에서 읽을 수 없는 항목이 있습니다."); }
     }
-    const generalOf = ({defaultTool,inbox,usage}: SettingsFile) => ({...(defaultTool ? {defaultTool} : {}),...(inbox ? {inbox} : {}),...(usage ? {usage} : {})});
+    const generalOf = ({defaultTool,inbox,usage,sessions}: SettingsFile) => ({...(defaultTool ? {defaultTool} : {}),...(inbox ? {inbox} : {}),
+        ...(usage ? {usage} : {}),...(sessions ? {sessions} : {})});
     return {
         actions:{
             dashboardList:action(z.strictObject(kind),({kind}) => documents.list(kind)),
@@ -62,9 +63,9 @@ export const createDashboardFeature: FeatureFactory = context => {
             settingsRead:action(z.strictObject({}),() => generalSettings()),
             settingsSave:action(z.strictObject({change:z.unknown(),expected:z.unknown()}),({change,expected}) => {
                 const next = parsed({...(change as object),version:2}), before = parsed({...(expected as object),version:2});
-                const {defaultTool,inbox,usage} = before;
+                const {defaultTool,inbox,usage,sessions} = before;
                 if (!defaultTool || !inbox || !usage || next.dashboards || next.layouts) throw new ServerError("invalid","설정을 다시 읽고 시도하세요.");
-                saveChecked(generalOf(next),{defaultTool,inbox,usage});
+                saveChecked(generalOf(next),{defaultTool,inbox,usage,...(sessions ? {sessions} : {})});
                 return generalSettings();
             }),
             /** Without `only`, everything the user saved. */
@@ -86,7 +87,10 @@ export const createDashboardFeature: FeatureFactory = context => {
                 const change = general && generalOf(parsed({...(general.change as object),version:2}));
                 const expected = general && generalOf(parsed({...(general.expected as object),version:2}));
                 const written = documents.accept(entries,() => {
-                    if (change && expected?.defaultTool && expected.inbox && expected.usage && Object.keys(change).length) saveChecked(change,{defaultTool:expected.defaultTool,inbox:expected.inbox,usage:expected.usage});
+                    if (change && expected?.defaultTool && expected.inbox && expected.usage && Object.keys(change).length) {
+                        const {defaultTool,inbox,usage} = expected;
+                        saveChecked(change,{...expected,defaultTool,inbox,usage});
+                    }
                 });
                 return {written};
             }),

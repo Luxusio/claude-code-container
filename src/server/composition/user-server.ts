@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { existsSync, realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
+import { namesFromPrompt } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
@@ -16,6 +17,7 @@ import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-s
 import { agentsDirectory, coordinatorIsPublished, folderIsServed, openFolder, coordinatorIsSaved, publishCoordinator, publishServer, republishServer, readCoordinator, runningServer,
     serverDirectory, serverLock, withdrawCoordinator, withdrawServer } from "../adapters/state.js";
 import { ServerError } from "../adapters/errors.js";
+import { sessionNames } from "../adapters/names.js";
 import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
@@ -120,13 +122,14 @@ async function become(entry: string, folder?: string) {
         if (await folderIsServed(root)) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
         throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
     }
-    const sessions = createSessions({projects,owner,entry,report,hosted,host:hosting,accounts:() => services.accounts,
+    const names = sessionNames({enabled:namesFromPrompt,report});
+    const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,accounts:() => services.accounts,
         extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime,checkouts,parent} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime,checkouts,...(session.requestId ? {requestId:session.requestId} : {}),...(parent ? {parent} : {})}});
         observe(session.project,session.id,runtime);
     }});
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts:() => services.accounts,observe,report});
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts:() => services.accounts,observe,report,names});
     services.delegation = work.service(hosted,hosting);
 
     const page = await startPage({address:savedAddress()});
@@ -141,7 +144,10 @@ async function become(entry: string, folder?: string) {
     const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
-    const api = sessionApi({projects,owner,sessions,events,features,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
+    const api = sessionApi({
+        projects,owner,sessions,events,features,agents:project => hosted(project)?.coordinator.registry,
+        async changed() { await refresh(); events.publish({type:"project.changed"}); },
+    });
     /** Another `ccc agent serve` of this user. */
     async function control(req: IncomingMessage, res: ServerResponse) {
         const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);

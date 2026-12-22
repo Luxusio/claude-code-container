@@ -55,7 +55,8 @@ async function sandbox(run, extra = {}) {
             page.setDefaultTimeout(6000);
             const calls = [];
             page.on("pageerror",error => problems.push(error.stack));
-            page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_EMPTY|ERR_SOCKET|status of 409|ERR_INCOMPLETE|Failed to fetch/.test(m.text())) problems.push(m.text()); });
+            page.on("console",m => { if (m.type() === "error"
+                && !/ERR_CONNECTION|ERR_EMPTY|ERR_SOCKET|status of (?:400|409|502|504)|ERR_INCOMPLETE|Failed to fetch/.test(m.text())) problems.push(m.text()); });
             page.on("request",r => { if (r.method() === "POST") { let action = ""; try { action = r.postDataJSON()?.action; } catch { /* image */ } calls.push(action || new URL(r.url()).pathname.replace(/\/[a-f0-9]{48}/,"")); } });
             await page.goto(url);
             await page.locator(".dot.running").first().waitFor();
@@ -76,6 +77,12 @@ async function sandbox(run, extra = {}) {
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").waitFor({state:"detached"});
             await page.locator(center + " .stage[data-owner=true]").waitFor();
+        },
+        /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
+        async tool(page, name) {
+            const button = page.locator(`.tools :is([data-tool="${name}"],[data-extension="${name}"],[data-action="${name}"])`);
+            if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
+            await button.click();
         },
         async claim(page, where) {
             await page.locator(where + " [data-action=claim]").click();

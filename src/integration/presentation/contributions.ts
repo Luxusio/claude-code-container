@@ -1,9 +1,11 @@
 import type { AutomationStep, AutomationTrigger, Contributions, IssueTracker, RepositoryProvider, Setting, StepContext } from "@ccc/extension-sdk";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { translated } from "../adapters/errors.js";
-import { silence } from "../application/index.js";
+import { silence, type Batch } from "../application/index.js";
+import type { Service } from "../adapters/service.js";
 import type { Integration } from "../composition/integration.js";
-import { IntegrationError, isExtension, issueKey, repairOf, type Connection, type ConnectionKind, type IntegrationCode, type Issue, type IssueRecord, type Repair } from "../domain/index.js";
+import { IntegrationError, isExtension, issueKey, needsRepair, repairOf, type Connection, type ConnectionKind, type IntegrationCode,
+    type IssueRecord, type Repair } from "../domain/index.js";
 import { issueMergeInput, mergeInput, stepInput, triggerInput } from "./schemas.js";
 
 const version = "1.0.0";
@@ -32,7 +34,7 @@ export function localRegistry(): Pick<ExtensionService,"registerBuiltin" | "list
 }
 
 export function register(registry: Pick<ExtensionService,"registerBuiltin">, integration: Integration) {
-    const {choose,open,wanted,tracks,hosts} = integration;
+    const {choose,open,wanted,tracks,hosts,creation,pause} = integration;
     const of = (...kinds: ConnectionKind[]) => (c: Connection) => kinds.includes(c.kind);
     function tracker(id: string, title: string, kinds: ConnectionKind[]): IssueTracker {
         const fit = of(...kinds);
@@ -55,7 +57,8 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             const found = await integration.forge(find(settings.connection),signal).list(repository,source);
             return found.find(m => m.state === "open") ?? found[0];
         }),
-        createMergeRequest:(settings,request,signal) => translated(() => integration.ensure(find(settings.connection),request,signal))});
+        createMergeRequest:(settings,request,signal) => translated(() =>
+            creation.ensure(find(settings.connection),request,undefined,ms => pause(ms,signal),signal))});
     const each = (all: Connection[], title: (c: Connection) => string) => all.map(c => make(c.kind + ":" + c.id,title(c),() => choose(c.id,() => true)));
     /** One entry per connection, so a search that names only the provider knows which one is meant. */
     function providers(id: "github" | "gitlab", title: string): RepositoryProvider[] {
@@ -65,15 +68,24 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
     const trigger: AutomationTrigger = {id:"issue.assigned",title:"이슈 할당",
         settings:[connection,{key:"query",title:"조건 (JQL 또는 검색식)",type:"text"},{key:"everySeconds",title:"확인 간격 (초)",type:"number",default:300}],
         output:{type:"object",required:["issue","connection"],properties:{issue:issueSchema,connection:text("연결")}},
-        watch(settings,emit,signal) {
-            const {connection:name,query,everySeconds} = triggerInput.parse(settings);
-            const c = choose(name,tracks);
-            let me: string | undefined;
-            const pass = integration.assignments((issue: Issue) => integration.eventId(c,me,issue),event => emit({id:event.id,data:{issue:event.data,connection:c.id}}));
-            void integration.watchIssues(c.id,query,everySeconds,signal,async page => {
-                me ??= (await open(c).me?.(signal))?.id;
-                pass(page);
-            },() => undefined).catch(integration.report);
+        watch(settings,emit,signal,told) {
+            const given = triggerInput.safeParse(settings);
+            if (!given.success) throw new IntegrationError("invalid","시작 조건의 설정을 확인하세요. 확인 간격은 30초부터 86400초까지입니다.");
+            const {connection:name,query,everySeconds} = given.data, fresh = integration.assignments();
+            /** Whose name `me` is. A corrected connection or a new token is another service. */
+            let service: Service | undefined, me: string | undefined;
+            void integration.watchIssues({connection:() => choose(name,tracks),query,everySeconds},signal,async (at,page) => {
+                const now = open(at);
+                if (now !== service) {
+                    me = (await now.me?.(signal))?.id;
+                    service = now;
+                }
+                for (const {id,issue} of fresh(page,issue => integration.eventId(at,me,issue))) emit({id,data:{issue,connection:at.id}});
+            },({error}) => {
+                if (error !== undefined && !(error instanceof IntegrationError)) integration.report(error);
+                const message = error instanceof IntegrationError ? error.message : "이슈를 확인하지 못했습니다.";
+                told?.(error === undefined ? undefined : {message,user:needsRepair(error)});
+            }).catch(integration.report);
         }};
     /** Without a clear answer of the service nothing is decided, and trying again adds nothing twice. So the run looks again instead of ending. */
     function later(error: unknown, run: string, c: Connection) {
@@ -133,15 +145,13 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         },
         async reconcile(input,context) {
             const {connection:name,...request} = mergeInput.parse(input);
-            const found = await integration.findCreated(choose(name,hosts),request,asker(context));
+            const found = await creation.find(choose(name,hosts),request,asker(context));
             return typeof found === "object" ? {output:found.result} : found;
         }};
     const proposed = (input: unknown) => {
         const {connection:name,issue,...rest} = issueMergeInput.parse(input), c = choose(name,tracks), key = issueKey(c.kind,issue);
         return {c,title:rest.title ?? key,body:rest.body,all:() => integration.proposals(c,key)};
     };
-    /** Attempts of this server whose result is uncertain: what was sent without an answer, by folder. The user may correct the connection meanwhile, so only its ID is kept. */
-    const sent = new Map<string,Map<string,{connection: string; repository: string; source: string; target: string}>>();
     /** Repositories and branches come from the start of the issue, so a rule does not repeat the mapping. */
     const mergeAll: AutomationStep = {id:"issue.merge-requests",title:"이슈의 병합 요청 만들기",effect:"write",
         input:{type:"object",required:["issue"],properties:{issue:issueInput,...written,connection:connectionInput}},
@@ -149,62 +159,18 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         preview:async input => ({repositories:(await proposed(input).all()).map(({checkout,...p}) => "note" in p ? {checkout,note:p.note} : {checkout,repository:p.repository,source:p.source,target:p.target})}),
         // An open request for the same branches is looked up first, so a repetition adds nothing.
         async execute(input,context) {
-            const {signal,run,requestId} = context, open: NonNullable<ReturnType<typeof sent.get>> = new Map();
-            sent.delete(requestId);
-            const {c,title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [];
-            /** What keeps a folder waiting. The others go first. */
-            let held: {error: unknown; at: Connection} | undefined, off: IntegrationError | undefined, unclear: IntegrationError | undefined;
-            for (const p of await all()) {
-                signal.throwIfAborted();
-                if ("note" in p) {
-                    if (p.error) held ??= {error:p.error,at:c}; else skipped.push({checkout:p.checkout,note:p.note});
-                    off ??= p.off;
-                    continue;
-                }
-                const {checkout,connection:at,...where} = p;
-                try { requests.push({...await integration.ensure(at,{...where,title,body},signal,asker(context)),repository:where.repository,checkout}); }
-                catch (error) {
-                    // A repository without a pushed change must not stop the others.
-                    if (error instanceof IntegrationError && error.code === "unconfirmed") { unclear ??= error; open.set(checkout,{connection:at.id,...where}); }
-                    else if (!(error instanceof IntegrationError) || !["exists","refused","not-found"].includes(error.code)) held ??= {error,at};
-                    else skipped.push({checkout,note:error.message});
-                }
-            }
-            // First of all: a run that only waited would come back and send it again.
-            if (unclear) { sent.set(requestId,open); throw unclear; }
-            if (held) return later(held.error,run,held.at);
+            const {c,title,body,all} = proposed(input), {run,signal} = context;
+            const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),await all(),{title,body},ms => pause(ms,signal),signal);
+            if (held) return later(held.error,run,held.at ?? c);
             // It may have nothing to do with this issue, so it is only waited for when nothing else could be done.
             if (!requests.length && off) return later(off,run,c);
             if (!requests.length) throw new IntegrationError("refused","병합 요청을 만들지 못했습니다. " + [...new Set(skipped.map(s => s.note))].join(" "));
             return {output:{requests,skipped}};
         },
         async reconcile(input,context) {
-            const {requestId} = context;
-            const {title,body,all} = proposed(input), requests = [], skipped: {checkout: string; note: string}[] = [], unknown: string[] = [];
-            // After a restart nobody knows what was sent. Then every folder without a clear answer counts.
-            const open = sent.get(requestId);
-            let missing = false;
-            for (const now of await all()) {
-                const own = open?.get(now.checkout), p = own ?? now;
-                if ("note" in p) {
-                    // The request may have gone through this connection.
-                    if (!open && (p.error || p.off)) unknown.push(p.note);
-                    else if (p.error) missing = true; else skipped.push({checkout:p.checkout,note:p.note});
-                    continue;
-                }
-                const {checkout} = now, {repository,source,target} = p, where = {repository,source,target};
-                let found: Awaited<ReturnType<typeof integration.findCreated>>, reason = "";
-                try { found = await integration.findCreated(typeof p.connection === "string" ? integration.connection(p.connection) : p.connection,{...where,title,body},asker(context)); }
-                catch (error) { if (!(error instanceof IntegrationError)) throw error; reason = " " + error.message; }
-                if (typeof found === "object") requests.push({...found.result,repository:where.repository,checkout});
-                else if (open ? own : found === undefined) unknown.push(where.repository + " (" + where.source + " → " + where.target + ")" + reason);
-                else missing = true;
-            }
-            // One is enough: running the step again would send its request again.
-            if (unknown.length) throw new IntegrationError("unconfirmed","결과를 모르는 병합 요청: " + unknown.join(", "));
-            if (!requests.length || missing) return "not-done";
-            sent.delete(requestId);
-            return {output:{requests,skipped}};
+            const {title,body,all} = proposed(input);
+            const found = await creation.findAll(asker(context),await all(),{title,body});
+            return found === "not-done" ? found : {output:found};
         }};
     const git = ["github","gitlab"] as const, titles = {github:"GitHub",gitlab:"GitLab"};
     const offered = new Map<string,{names: string; remove(): void}>();

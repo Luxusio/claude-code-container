@@ -2,15 +2,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
+import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write, type WriteOptions, type Written } from "./run.js";
 
-/** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`. */
-export interface Plan {
-    preview: Preview;
-    run(): Promise<Outcome>;
-}
+/** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`.
+ *  What is refused has nothing to run. */
+export type Plan = {preview: Preview & {blocked: NonNullable<Preview["blocked"]>}; run?: undefined}
+    | {preview: Preview & {blocked?: undefined}; run(): Promise<Outcome>};
 export interface Surroundings {
     /** Working copies with the sessions that use them. */
     worktrees(repo: Repository): Promise<Worktree[]>;
@@ -18,20 +18,18 @@ export interface Surroundings {
     sessions(): Promise<{id: string; title: string}[] | undefined>;
     /** Containers and sessions of the ccc command that use this folder, outside of this server. */
     outside(path: string): Promise<number>;
+    /** Place, inspection and removal, the same as for the repositories. */
+    copies: WorkingCopies;
     connect(path: string): {checkout?: string; note?: string};
-    /** Reason why this working copy must stay, for example as the only folder of a project or around another connected folder. */
-    keep(path: string): Pick<Preview,"blocked"> | undefined;
     /** Reason why something else of CCC still needs this folder, for example its running container. */
     needed(path: string): Promise<string | undefined>;
-    /** Keeps sessions out of this folder and those below until the returned function is called. Throws if it is in use already. */
-    vacate(path: string): Promise<() => void>;
     disconnect(path: string): void;
 }
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;
 export interface Context { repo: Repository; now: Snapshot; around: Surroundings; signal?: AbortSignal }
 
-export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, more: Partial<Preview> = {}): Plan =>
-    ({preview:{ids,facts,warnings:[],...more},run});
+export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, {blocked,...more}: Partial<Preview> = {}): Plan =>
+    blocked ? {preview:{ids,facts,warnings:[],...more,blocked}} : {preview:{ids,facts,warnings:[],...more},run};
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
 export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;
@@ -54,14 +52,14 @@ export async function must(repo: Repository, args: string[], code: string, messa
     if (written.code !== 0) throw refused(code,message,written);
     return written;
 }
-export const headOf = async (repo: Repository) => await maybe(repo.cwd,["rev-parse","--verify","--quiet","HEAD"]) ?? "";
-export const unmerged = async (repo: Repository) => (await text(repo.cwd,["ls-files","-u","-z"],{limit:16 * 1024 * 1024})) !== "";
+export const headOf = async (repo: Repository) => await maybe(repo,["rev-parse","--verify","--quiet","HEAD"]) ?? "";
+export const unmerged = async (repo: Repository) => (await text(repo,["ls-files","-u","-z"],{limit:16 * 1024 * 1024})) !== "";
 /** Merges in memory. New objects go to a folder that is deleted afterwards. Undefined if Git cannot tell. */
 export async function merged<T>(repo: Repository, args: string[], use: (tree: string, conflicts: string[], env: NodeJS.ProcessEnv) => Promise<T>): Promise<T | undefined> {
     const folder = await mkdtemp(join(tmpdir(),"ccc-merge-"));
     try {
         const env = {GIT_OBJECT_DIRECTORY:folder,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(repo.commonDir,"objects")};
-        const {code,out} = await read(repo.cwd,["merge-tree","--write-tree","--name-only","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
+        const {code,out} = await read(repo,["merge-tree","--write-tree","--name-only","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
         if (code !== 0 && code !== 1) return undefined;
         const [tree,...conflicts] = out.toString("utf8").split("\0").filter(Boolean);
         return await use(tree,conflicts,env);
@@ -70,7 +68,7 @@ export async function merged<T>(repo: Repository, args: string[], use: (tree: st
 }
 /** Whether applying the next commit of a series would change nothing. Git has many other reasons not to begin it. */
 async function contained(repo: Repository, {kind,other}: Operation, head: string) {
-    const [parent,second,tree] = await Promise.all([other + "^",other + "^2",head + "^{tree}"].map(name => maybe(repo.cwd,["rev-parse","--verify","--quiet",name])));
+    const [parent,second,tree] = await Promise.all([other + "^",other + "^2",head + "^{tree}"].map(name => maybe(repo,["rev-parse","--verify","--quiet",name])));
     if (!other || !parent || second) return false;
     return await merged(repo,kind === "revert" ? ["--merge-base=" + other,head,parent] : ["--merge-base=" + parent,head,other],async (after,conflicts) => !conflicts.length && after === tree) ?? false;
 }
@@ -83,7 +81,7 @@ export async function settle(repo: Repository, written: Written, before?: string
     if (active && !(active.waiting && written.code === 0)) {
         // An empty revert leaves no commit in progress, just like a commit that Git could not begin.
         const empty = ["cherry-pick","revert"].includes(active.kind) && (active.waiting ? await contained(repo,active,head)
-            : (await read(repo.cwd,["diff","--cached","--quiet","--ignore-submodules=dirty","--no-ext-diff","HEAD","--"],{codes:[0,1]})).code === 0);
+            : (await read(repo,["diff","--cached","--quiet","--ignore-submodules=dirty","--no-ext-diff","HEAD","--"],{codes:[0,1]})).code === 0);
         throw new ServerError("stopped",empty ? "지금 커밋의 내용은 이미 들어 있어 새로 커밋할 것이 없습니다. '건너뛰기'를 누르면 다음으로 넘어갑니다." : "Git이 도중에 멈췄습니다. 메시지를 확인한 뒤 계속하거나 중단하세요.",{output:written.output});
     }
     // Git makes the last commit of a cherry-pick and may then complain about the index, for example after `git add -N`.
@@ -98,7 +96,7 @@ export function rowsOf(now: Snapshot, files: string[], layers: string[]): (Item 
 export const literal = (paths: string[]) => paths.map(path => ":(literal)" + path + "\0").join("");
 export async function branchName(repo: Repository, name: string) {
     // Older rules of check-ref-format accept shortcuts such as @{-1}. Only a plain, new name is wanted here.
-    if (name.startsWith("-") || name === "HEAD" || await maybe(repo.cwd,["check-ref-format","refs/heads/" + name]) === undefined)
+    if (name.startsWith("-") || name === "HEAD" || await maybe(repo,["check-ref-format","refs/heads/" + name]) === undefined)
         throw new ServerError("invalid-name","사용할 수 없는 브랜치 이름입니다.");
     return name;
 }

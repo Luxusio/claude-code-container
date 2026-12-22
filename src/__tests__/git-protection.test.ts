@@ -277,7 +277,7 @@ it("does not take a commit for applied because another one of the series looks l
 
 it("applies a commit again with the signature that the user has set", async () => {
     const start = series(), log = join(box.home,"keys"), gpg = join(box.home,"gpg"); writeFileSync(gpg,`#!/bin/sh\necho "$@" >> ${log}; cat > /dev/null; echo "[GNUPG:] SIG_CREATED D" >&2; echo SIGNATURE\n`); chmodSync(gpg,0o755);
-    box.git("cherry-pick","--abort"); box.git("config","gpg.program",gpg); box.git("config","commit.gpgsign","true");
+    box.git("cherry-pick","--abort"); box.git("config","--global","gpg.program",gpg); box.git("config","commit.gpgsign","true");
     for (const [options,key] of [[[],"test@example.org"],[["-SOTHER"],"OTHER"]] as const) {
         box.git("reset","-q","--hard",start); expect(() => box.git("cherry-pick",...options,"main..side")).toThrow(); expect(existsSync(join(box.root,".git/sequencer/opts"))).toBe(true); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); box.git("checkout","-q","b"); rmSync(log);
         expect(await blocked(next)).toBeUndefined(); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,3)).toEqual(["c","b","f"]);

@@ -75,20 +75,61 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   says so and clears the message.
 - A diff on the screen counts as seen: staging refers to it, also if the list is still older.
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
-  containers, a lock, or commits on no branch is not removed, also if its folder is missing. Ignored files, edits hidden
-  with skip-worktree or assume-unchanged, and a missing folder need an extra confirmation.
-- Sessions count wherever they were started from: in the working copy, in a connected folder below it, or from a folder
-  around it. While a folder below it is connected to a project, the removal is refused as `nested`.
+  containers, a lock, edits hidden with skip-worktree or assume-unchanged, work in a submodule, or commits that no branch
+  or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
+  Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again. The registration of a
+  missing folder also holds the commits of its submodules, so it stays while one of them exists nowhere else.
+- The place, inspection, objections and removal of a working copy are those of
+  [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
+  only its words and confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.
 - A branch that a rebase or bisect in any working copy still needs is not deleted.
 - A stash of chosen files takes whole files. It is refused while other files are staged, because Git would store those
   too. Applying brings the staged part back as staged where that fits, and says so where it does not.
 - Reading takes no locks, refreshes no index and writes no objects. A merge forecast uses a temporary object folder.
-- Content filters and merge drivers from the repository's own configuration run only after the user allowed exactly
-  these commands. Git would run them even for a status, and a container can write that configuration. Until then reading
-  goes without them and nothing is written. A filter that is added between this check and the next Git command is not
-  caught. Hooks and other settings, such as an SSH command, run on this computer when the user commits, fetches or
-  pushes, also in Docker projects. The commit sheet names the hooks.
+- Commands in the settings of a repository follow one rule, see below.
+- A branch can be another name of a second one (`git symbolic-ref`). The list shows both names. Deleting it removes only
+  the name. When the real branch is deleted, its other names do not count as places that keep its commits.
 - Hooks, signing and credential helpers of the user run. Their output goes to the page only, without logins in addresses.
+
+## Commands of a repository
+
+Anything that can write in a repository, for example a session in a container, can name programs in its settings. Such a
+command runs on this computer only after the user allowed exactly this command (`gitTrust`, kept per repository). A preview
+is no exception. The same command in the user's own global settings needs no question.
+
+- What counts: content filters, merge drivers, `core.hooksPath`, `core.sshCommand`, `core.askPass`, `core.gitProxy`,
+  credential helpers, signature programs, `uploadpack` and `receivepack` of a remote, external diffs, hooks in the settings,
+  extensions of LFS and some more (`src/git/adapters/settings.ts`). Also those in included files, in the settings of one
+  working copy and in every submodule that is present, because Git looks into them during a commit. The name of the
+  submodule stands before its command.
+- Until then the panel only reads, without these commands, and nothing is written, fetched or pushed.
+- Never used, allowed or not: a program in `core.fsmonitor` and an address of the form `ext::<command>`.
+- Settings can count for one folder or branch only (`includeIf`). So a new working copy is made without files first, and
+  its own settings are checked. If they name a command that is not allowed, the files are written without it and without
+  hooks, the answer names it, and the new copy asks when it is opened. Files then lack the work of such a filter.
+- Reading uses a copy of the settings from the moment of the check, so a command that is added later has no effect. The
+  copy lies in the temporary folder. The next start of CCC removes those of a process that was killed. Fetch
+  and push do not enter submodules.
+
+What still runs without this question when the user stages, commits, switches, merges, rebases, fetches or pushes, also in
+Docker projects:
+
+- **Hooks in `.git/hooks`.** They are files and not settings, and a session in a container can write them. The commit sheet
+  names those of a commit. Others, such as `pre-push`, `post-checkout`, `post-merge`, `reference-transaction` and
+  `post-index-change`, are not named. Set `core.hooksPath` in your global settings to a folder of your own to use no hook of
+  a repository.
+- Filters, helpers, signing and SSH commands of the user's own settings. Files such as `.gitattributes` choose which of these
+  filters a file uses, and some of them, for example a linter in a hook, read files of the repository.
+- If a remote is a folder on this computer, the hooks and settings of that folder, as with any push there.
+- A command that is written into the settings in the moment between the last check and the start of a change. It could as
+  well be a hook. Previews and the display have no such gap.
+
+## One way to run Git
+
+`src/git/adapters/process.ts` is the only place that starts Git for this panel, the repositories, the installation of
+extensions and the integrations. It removes variables of a calling Git, ends the whole process group, limits time and output,
+hides logins in addresses, and gives every reading command its safe options: no file watcher, no signature program, no
+external diff, no look into submodules. The callers add their options and their kind of error.
 
 ## Limits
 
@@ -98,12 +139,14 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folder for pictures]
 ```
 
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
 page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
+The fourth checks in the real page that commands are asked about and that work in and around a copy is kept.
 All styles are inside of `.git-panel2`, and the names starting with `git-` belong to this panel. (`g-` is
 taken by the dashboard, whose styles apply to the whole page.)

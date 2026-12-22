@@ -1,18 +1,21 @@
 import { z } from "zod";
+import { failed, type Attempt } from "../../failure/adapters/incidents.js";
+import type { Registry } from "../../agent/application/registry.js";
+import { browseFolders } from "../../project/adapters/browse.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { callAboutListed, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { size } from "../../terminal/adapters/protocol.js";
-import { TerminalError } from "../../terminal/domain/session.js";
 import { ServerError } from "../adapters/errors.js";
 import type { Events } from "../application/events.js";
 import type { Sessions } from "../composition/sessions.js";
-import { askBeforeDisconnect, type Feature } from "./feature.js";
+import { askBeforeDisconnect, typed, type Feature } from "./feature.js";
 
 const project = {project:z.uuid()};
 const checkout = {...project,checkout:z.uuid()};
-const path = {path:z.string().min(1).max(4096)};
+const path = {path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")};
 const session = {...project,id:z.uuid()};
+const named = {...project,session:z.uuid()};
 const holder = {...session,client:z.uuid()};
 /** `<extension>/<id>` of an installed extension. */
 const contributed = z.string().max(150).regex(/^[a-z][a-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/) as z.ZodType<`${string}/${string}`>;
@@ -20,7 +23,7 @@ const lease = {lease:z.int().positive().optional()};
 const schemas = {
     projectList:z.strictObject({archived:z.boolean().optional()}),
     projectOpen:z.strictObject(path),
-    projectRename:z.strictObject({...project,name:z.string().trim().min(1).max(200)}),
+    projectRename:z.strictObject({...project,name:typed(z.string().trim().min(1).max(200),"프로젝트 이름은 1자부터 200자까지 쓸 수 있습니다.")}),
     projectArchive:z.strictObject({...project,archived:z.boolean()}),
     checkoutConnect:z.strictObject({...project,...path}),
     checkoutRelink:z.strictObject({...checkout,...path}),
@@ -31,13 +34,33 @@ const schemas = {
         runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
-    sessionClaim:z.strictObject(holder),
+    /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
+    sessionClaim:z.strictObject({...holder,open:z.array(z.uuid()).max(1000).optional()}),
     sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
     sessionForget:z.strictObject(session),
     sessionComplete:z.strictObject({...session,completed:z.boolean()}),
+    /** The user looks at this session. */
+    sessionSeen:z.strictObject(named),
+    /** An empty title returns to the automatic name. */
+    sessionRename:z.strictObject({...named,title:z.string().max(1000)}),
+    folderBrowse:z.strictObject({path:path.path.optional()}),
 };
+/** They change nothing. After a defect in any other request the user has to look at the present state. */
+const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","sessionRead","sessionSeen","folderBrowse"]);
+const isTyped = (issue: z.core.$ZodIssue) => issue.code === "custom" && issue.params?.typed === true;
+/** What does not fit is a mistake of the user only in the fields they fill in. Otherwise the page built the request wrongly. */
+function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): T {
+    const parsed = schema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    const {issues} = parsed.error;
+    if (issues.every(isTyped)) throw new ServerError("invalid",issues[0].message);
+    // Only names that the schema itself has. Anything else was sent, and could be a secret.
+    const {shape = {}} = schema as {shape?: object};
+    attempt.fields = issues.slice(0,5).map(({path,code}) => (Object.hasOwn(shape,path[0] ?? "") ? String(path[0]) + ":" : "") + code);
+    throw new ServerError("bad-request","The page sent a request that this server does not understand.");
+}
 type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 
 /** Requests of the web page. Paths are accepted only to connect a folder, never to run something in it. */
@@ -48,6 +71,7 @@ export function sessionApi(ports: {
     events: Events;
     features?: Feature[];
     changed(): Promise<void>;
+    agents?(project: string): Pick<Registry,"list" | "seen"> | undefined;
 }) {
     const {projects,owner,sessions,events,features = []} = ports;
     const known = (id: string) => {
@@ -92,7 +116,7 @@ export function sessionApi(ports: {
         sessionList:({project}) => sessions.list(project),
         sessionStart:input => sessions.start(input),
         sessionRead:input => owner.call("read",input),
-        sessionClaim:input => callAboutListed(owner,"claim",input),
+        sessionClaim:input => input.open ? owner.call("claim",input) : callAboutListed(owner,"claim",input),
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
@@ -106,25 +130,31 @@ export function sessionApi(ports: {
             if (news !== undefined) events.publish({type:"session.completed",project,session,data:{runtime:news}});
             return value;
         },
+        sessionSeen({project,session}) {
+            const agents = ports.agents?.(project);
+            // A shell, or an agent that an earlier server coordinates, has nothing to look at.
+            if (agents?.list().some(a => a.id === session)) agents.seen(session);
+        },
+        async sessionRename({project,session,title}) {
+            await sessions.rename(project,session,title);
+            events.publish({type:"session.renamed",project,session});
+        },
+        folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };
     return async (request: unknown): Promise<{status: number; body: unknown}> => {
+        // A name that CCC does not know came from outside and is not written to the log.
+        const attempt: Attempt = {action:"unknown"};
         try {
-            const {action,...params} = z.looseObject({action:z.string()}).parse(request);
+            const {action,...params} = understood(z.looseObject({action:z.string()}),request,attempt);
             const feature = added.get(action);
-            if (feature) {
-                const input = feature.input.parse(params);
-                if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
-                return {status:200,body:await feature.run(input as never) ?? {}};
-            }
-            if (!Object.hasOwn(schemas,action)) throw new ServerError("invalid","Unknown request.");
-            const name = action as keyof Input;
-            const input = schemas[name].parse(params);
-            if ("project" in input) known(input.project);
-            return {status:200,body:await (actions[name] as (value: unknown) => unknown)(input) ?? {}};
-        } catch (error) {
-            const expected = error instanceof TerminalError || error instanceof ProjectError || error instanceof ServerError;
-            const body = expected ? {code:error.code,message:error.message,...(error instanceof ServerError && error.details !== undefined ? {details:error.details} : {})} : {code:"invalid",message:"The request could not be completed."};
-            return {status:409,body};
-        }
+            if (!feature && !Object.hasOwn(schemas,action)) throw new ServerError("bad-request",
+                "The page asked for something that this server does not offer.");
+            attempt.action = action;
+            const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt);
+            if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
+            attempt.changes = feature ? !feature.reads : !reads.has(action);
+            const run = (feature ? feature.run : actions[action as keyof Input]) as (value: unknown) => unknown;
+            return {status:200,body:await run(input) ?? {}};
+        } catch (error) { return failed(error,attempt); }
     };
 }

@@ -16,6 +16,7 @@ import { activeVersion, type Catalog, type Definition, type Rule, type TriggerIn
 import { status, subject, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
+import { triggerValues, type Declared } from "../domain/trigger.js";
 import type { Operation, StepCall } from "../ports/engine.js";
 
 const session: Schema = {type:"object",properties:{session:{type:"string"},runtime:{type:"string"},known:{type:"boolean"},exitCode:{type:"integer"}}};
@@ -32,6 +33,10 @@ const eventTypes: {type: string; title: string; output: Schema; note?: string; f
 /** Runs cause these themselves, for example with a question. */
 const internal = /^(automation|inbox)\./, eventName = /^[a-z][a-zA-Z0-9.-]{0,99}$/;
 const gitEvery = 30000;
+/** The server accepts webhooks of the same size. */
+const maxEvent = 262144;
+/** How long a trigger may fail for a reason that can pass, and an extension may be missing while it starts, before the Inbox tells it. */
+const passes = 30 * 60000, starts = 60000;
 const triggers: TriggerInfo[] = [
     // The user chooses a project at the start if the rule has none.
     {id:"manual",title:"직접 시작",output:{},project:true},
@@ -84,6 +89,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     const offered = () => eventTypes.filter(e => !e.from || services[e.from]);
     const triggerOf = (type: string) => registry.get("triggers",type);
+    /** What a trigger gets for the settings of a rule, and what is wrong with them. */
+    function valuesFor(trigger: Contributed<AutomationTrigger>, settings: JsonObject) {
+        const {id} = trigger.extension;
+        const shared: Declared[] = registry.list("settings").filter(s => s.extension.id === id);
+        return triggerValues(trigger.settings,shared,registry.settings(id),settings);
+    }
     /** Copies that a new run stays with, for its own steps and for those its code may ask for. */
     const revisionsOf = (d: Definition) => Object.fromEntries(d.steps.flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.extension,source.revision]] : []; }));
     const holder = (run: Run) => "automation:" + run.id;
@@ -102,7 +113,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             if (type === "schedule" && typeof settings.zone === "string" && !knownZone(settings.zone)) return undefined;
             if (known) return known;
             const found = triggerOf(type);
-            return found && {id:type,title:found.title,output:found.output as Schema,secrets:found.settings.filter(s => s.type === "secret").map(s => s.key)};
+            if (!found) return undefined;
+            const {problems,sent} = valuesFor(found,settings);
+            return {id:type,title:found.title,output:found.output as Schema,problems,sent};
         },
     };
     const code = sandbox(), runs = fileRuns(now,report,kept), aborter = () => new AbortController();
@@ -121,16 +134,27 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     /** Rules that could not take an event. */
     const dropped = new Set<string>();
     const queued = (rule: string) => runs.open().filter(r => r.rule === rule && !r.admitted).length;
+    /** Tells that a rule missed something. False if the Inbox could not store it. */
+    function tellAbout(rule: Rule, what: "full" | "dropped" | "trigger", text: string) {
+        const place = rule.project ? {project:rule.project} : {}, source = {feature:"automation",id:rule.id + "|" + what};
+        try {
+            services.inbox?.raise({key:"automation:" + what + ":" + rule.id,kind:"failed",title:rule.name,...place,source,text});
+            return true;
+        } catch (error) {
+            report(error);
+            return false;
+        }
+    }
     function drop(rule: Rule, event: string) {
         dropped.add(rule.id);
-        try {
-            services.inbox?.raise({key:"automation:full:" + rule.id,kind:"failed",title:rule.name,...(rule.project ? {project:rule.project} : {}),source:{feature:"automation",id:rule.id + "|full"},
-                text:`기다리는 실행이 ${maxQueued}개라 새 이벤트를 받지 못했습니다: ${event}. 실행 기록에서 기다리는 실행을 확인하세요.`});
-        } catch (error) { report(error); }
+        tellAbout(rule,"full",`기다리는 실행이 ${maxQueued}개라 새 이벤트를 받지 못했습니다: ${event}. 실행 기록에서 기다리는 실행을 확인하세요.`);
     }
+    /** The trigger does not offer this event again, so the user has to know. */
+    const tooLarge = (rule: Rule) => tellAbout(rule,"dropped",`${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.`);
     function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string) {
         const text = JSON.stringify(event.data ?? {});
-        if (!event.id || event.id.length > 500 || text.length > 65536) throw new AutomationError("invalid","이벤트가 너무 크거나 ID가 없습니다.");
+        if (!event.id || event.id.length > 500) throw new AutomationError("invalid","이벤트 ID가 없거나 너무 깁니다.");
+        if (Buffer.byteLength(text) > maxEvent) throw new AutomationError("too-large",`이벤트는 ${maxEvent / 1024}KB까지 받을 수 있습니다.`);
         const given = {...event,data:JSON.parse(text) as Json}, at = now();
         // Two processes may count the open runs at the same time. The storage still decides who creates a run.
         const {matched,full,chain} = rules.matches(given,chainOf,(rule,run) => runs.read(run) ? 0 : queued(rule),only);
@@ -170,27 +194,91 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         for (let next = reported.shift(); next; next = reported.shift()) { next(); await new Promise(setImmediate); }
         feeding = false;
     }
+    /** Why a rule that is on cannot start by itself now. */
+    interface Trouble { rule: Rule; text: string; tellAt: number; told: boolean }
+    const troubles = new Map<string,Trouble>(), troubleKey = (rule: string) => "automation:trigger:" + rule;
+    function tell(trouble: Trouble) {
+        if (trouble.told || now() < trouble.tellAt) return;
+        trouble.told = tellAbout(trouble.rule,"trigger","자동화가 지금 시작하지 못합니다. " + trouble.text);
+    }
+    /** `after`: how long the same trouble may last before the Inbox tells it. */
+    function troubled(rule: Rule, text: string, after: number) {
+        const known = troubles.get(rule.id), same = known?.text === text;
+        const tellAt = Math.min(known?.tellAt ?? Infinity,now() + after);
+        const trouble = {rule,text,tellAt,told:same && known.told};
+        troubles.set(rule.id,trouble);
+        tell(trouble);
+        if (!same) events.publish({type:"automation.rules"});
+    }
+    function works(rule: string) {
+        const known = troubles.delete(rule);
+        // An earlier server may have left its notice open.
+        try { services.inbox?.close(troubleKey(rule)); } catch (error) { report(error); }
+        if (known) events.publish({type:"automation.rules"});
+    }
+    const unconfirmed = "규칙의 값이 Extension 설정과 다릅니다. 저장한 비밀 값을 이 값과 함께 써도 되면 '적용하고 켜기'를 눌러 확인하세요.";
     const watchers = new Map<string,{key: string; abort: AbortController}>();
+    /** Triggers that did not begin to watch. They are asked again, like the ones that report their trouble themselves. */
+    let refusedAt: number | undefined;
+    interface Watched { key: string; rule: Rule; trigger: Contributed<AutomationTrigger>; type: string; values: ReturnType<typeof triggerValues> }
     /** Extension triggers run exactly while a rule that uses them is on. */
     function watch() {
-        const wanted = new Map<string,{key: string; rule: Rule; settings: JsonObject; trigger: Contributed<AutomationTrigger>; type: string}>();
+        const wanted = new Map<string,Watched>(), missing = new Map<string,{rule: Rule; type: string}>();
         for (const rule of rules.list()) {
-            const {type,settings} = activeVersion(rule)?.definition.trigger ?? {type:"",settings:{}};
-            const trigger = rule.enabled ? triggerOf(type) : undefined;
-            if (trigger) wanted.set(rule.id,{key:rule.active + "@" + (trigger.extension.revision ?? trigger.extension.version),rule,settings,trigger,type});
+            const active = rule.enabled ? activeVersion(rule)?.definition : undefined, given = active?.trigger;
+            if (!active || !given || triggers.some(t => t.id === given.type)) continue;
+            const trigger = triggerOf(given.type);
+            if (!trigger) {
+                missing.set(rule.id,{rule,type:given.type});
+                continue;
+            }
+            const values = valuesFor(trigger,given.settings);
+            // The settings of the extension changed since the user turned the rule on.
+            if (values.secret && values.sent.some(s => s.kept) && rules.unread(rule,active).some(r => r.sent)) values.problems.push(unconfirmed);
+            const key = JSON.stringify([rule.active,trigger.extension.revision ?? trigger.extension.version,values]);
+            wanted.set(rule.id,{key,rule,trigger,type:given.type,values});
         }
-        for (const [id,{key,abort}] of watchers) if (wanted.get(id)?.key !== key) { abort.abort(); watchers.delete(id); }
-        for (const [id,{key,settings,trigger,type}] of wanted) {
-            if (watchers.has(id)) continue;
-            const abort = new AbortController();
-            watchers.set(id,{key,abort});
-            try {
-                trigger.watch({...registry.settings(trigger.extension.id),...settings},event => {
-                    reported.push(() => { if (!abort.signal.aborted && !stopped) try { begin({id:type + ":" + event.id,type,data:event.data as Json},undefined,id); }
-                    catch (error) { if ((error as {code?: string}).code !== "busy") report(error); } });
-                    void feed();
-                },abort.signal);
-            } catch (error) { report(error); }
+        for (const [id,{key,abort}] of watchers) if (wanted.get(id)?.key !== key) {
+            abort.abort();
+            watchers.delete(id);
+        }
+        for (const id of [...troubles.keys()]) if (!wanted.has(id) && !missing.has(id)) works(id);
+        for (const {rule,type} of missing.values())
+            troubled(rule,"시작 조건을 제공하는 Extension을 찾을 수 없습니다. Extension이 켜져 있는지 확인하세요: " + type,starts);
+        refusedAt = undefined;
+        for (const [id,item] of wanted) if (!watchers.has(id)) begins(id,item);
+    }
+    function begins(id: string, {key,rule,trigger,type,values}: Watched) {
+        if (values.problems.length) return troubled(rule,values.problems[0],0);
+        const abort = new AbortController(), {signal} = abort;
+        const current = () => !signal.aborted && !stopped;
+        watchers.set(id,{key,abort});
+        let heard = false;
+        try {
+            trigger.watch(values.values,event => {
+                reported.push(() => { if (current()) offer(rule,{id:type + ":" + event.id,type,data:event.data as Json}); });
+                void feed();
+            },signal,problem => {
+                if (!current()) return;
+                if (problem) troubled(rule,problem.message,problem.user ? 0 : passes);
+                else if (!heard || troubles.has(id)) works(id);
+                heard = true;
+            });
+            // A trigger of an installed extension says nothing about its state. Its extension does.
+            if (trigger.extension.revision || !heard && troubles.has(id)) works(id);
+        } catch (error) {
+            abort.abort();
+            watchers.delete(id);
+            refusedAt = now();
+            troubled(rule,(error as Error).message,0);
+        }
+    }
+    function offer(rule: Rule, event: Incoming) {
+        try { begin(event,undefined,rule.id); }
+        catch (error) {
+            const {code} = error as {code?: string};
+            if (code === "too-large") tooLarge(rule);
+            else if (code !== "busy") report(error);
         }
     }
 
@@ -220,18 +308,41 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (chain.length && checkouts) left.push({checkouts,chain,at:now()});
         begin({id:"session.ended:" + id,type:"session.ended",project,data:{...data,session:id}},() => chain);
     }
+    /** Sessions that ended while the lists below were read. */
+    let endedMeanwhile: Set<string> | undefined, unsure = false, sessionsAt = 0;
+    /** Notices sessions that ended while no server saw it. Whatever happens while it reads the lists stays as it was stored then. */
     async function missedSessions() {
-        const running: OpenSession[] = [], known = open.read();
-        for (const {id:project} of context.projects.list(true)) {
-            const list = (await context.sessions.list(project)).sessions;
-            for (const s of known.filter(k => k.project === project)) {
-                const current = list.find(l => l.id === s.id);
-                if (current?.state !== "running") ended(project,s.id,{runtime:s.runtime,known:current?.state === "exited",..."exitCode" in (current ?? {}) && typeof (current as {exitCode?: unknown}).exitCode === "number" ? {exitCode:(current as {exitCode: number}).exitCode} : {}});
+        if (endedMeanwhile) return;
+        const over = endedMeanwhile = new Set<string>(), known = open.read();
+        try {
+            const gone = new Set<string>(), running: OpenSession[] = [], projects = context.projects.list(true).map(p => p.id);
+            let unknown = false;
+            for (const project of projects) {
+                const list = (await context.sessions.list(project)).sessions;
+                if (stopped) return;
+                for (const s of known.filter(k => k.project === project && !over.has(k.id))) {
+                    const current = list.find(l => l.id === s.id);
+                    // An unknown one may still run. Its end counts when somebody knows it.
+                    if (current?.state === "unknown") unknown = true;
+                    if (current?.state === "running" || current?.state === "unknown") continue;
+                    const data: JsonObject = {runtime:s.runtime,known:current?.state === "exited"};
+                    if (current && "exitCode" in current && typeof current.exitCode === "number") data.exitCode = current.exitCode;
+                    gone.add(s.id);
+                    ended(project,s.id,data);
+                }
+                running.push(...list.filter(s => s.state === "running").map(s => ({project,id:s.id,runtime:s.refs.runtime,
+                    ...(s.parent ? {parent:s.parent} : {}),...("checkouts" in s.refs ? {checkouts:s.refs.checkouts} : {})})));
             }
-            running.push(...list.filter(s => s.state === "running").map(s => known.find(k => k.id === s.id) ??
-                {project,id:s.id,runtime:s.refs.runtime,...(s.parent ? {parent:s.parent} : {}),...("checkouts" in s.refs ? {checkouts:s.refs.checkouts} : {})}));
+            open.update(content => {
+                const kept = content.filter(s => !gone.has(s.id) && projects.includes(s.project));
+                const added = running.filter(s => !over.has(s.id) && !kept.some(k => k.id === s.id));
+                content.splice(0,content.length,...kept,...added);
+            });
+            unsure = unknown;
+        } finally {
+            endedMeanwhile = undefined;
+            sessionsAt = now();
         }
-        open.update(content => { content.splice(0,content.length,...running); });
     }
 
     /** Last known state of each folder that a rule follows. `turn`: a slower, older look does not count. `causes`: rules whose step has worked since then. */
@@ -291,12 +402,15 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     function happened(e: ServerEvent) {
         if (e.type.startsWith("automation.")) return;
+        // New settings change what a trigger gets, and whether it may run at all.
+        if (e.type === "extension.changed") watch();
         const keys = [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session,...(typeof e.data?.id === "string" ? [(e.type + ":" + e.data.id).slice(0,200)] : [])];
         engine.event(w => keys.includes(w.key) || w.reason === "limit" && e.type.startsWith("account."),e.type === "integration.issue" && e.data?.state === "started");
         if (internal.test(e.type)) return;
         const {project,session:id} = e, text = (name: string) => typeof e.data?.[name] === "string" ? e.data[name] : undefined;
         const once = [e.type,project,id,e.at,e.sequence].join(":");
         if (id && project && e.type === "session.ended") {
+            endedMeanwhile?.add(id);
             ended(project,id,{...e.data});
             open.update(list => { const n = list.findIndex(s => s.id === id); if (n >= 0) list.splice(n,1); });
         } else if (id && e.type.startsWith("session.")) {
@@ -339,6 +453,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             watchers.get(id)?.abort.abort();
             if (watchers.delete(id)) watch();
         }
+        for (const trouble of troubles.values()) tell(trouble);
+        if (refusedAt !== undefined && now() - refusedAt >= starts) watch();
+        if (unsure && now() - sessionsAt >= gitEvery) void missedSessions().catch(report);
         void engine.tick();
         const running = new Set(open.read().map(s => s.id));
         runs.trim(r => Object.values(r.activities).some(a => running.has(String((a.output as {session?: unknown} | null | undefined)?.session))));
@@ -349,6 +466,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     return {
         rules,engine,runs,catalog,publishRules,begin,
+        /** Why this rule cannot start by itself now. */
+        trouble: (rule: string) => troubles.get(rule)?.text,
         /** What the timer does. */
         round:check,
         describe: () => ({
@@ -394,7 +513,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 try { return {status:202,body:begin({id:"webhook:" + sender.delivery,type:"webhook",data},undefined,path)}; }
                 catch (error) {
                     if (!(error instanceof AutomationError)) throw error;
-                    return {status:error.code === "busy" ? 429 : 400,body:{code:error.code}};
+                    if (error.code === "too-large") tooLarge(rule);
+                    const refusals: Record<string,number> = {busy:429,"too-large":413};
+                    return {status:refusals[error.code] ?? 400,body:{code:error.code,message:error.message}};
                 }
             },
         },

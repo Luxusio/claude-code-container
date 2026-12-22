@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
-import { maximumDocuments, maximumFile, maximumText, addWidget, buildGraph, checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, duplicate, formatDocument, overlap, place, removeWidget,
+import { maximumDocuments, maximumFile, maximumText, addWidget, bounded, moved, buildGraph, checkDashboard, checkLayout, defaultDashboard, defaultLayout, difference, duplicate, formatDocument, overlap, place, removeWidget,
     updateWidget, withoutPrivate, type DashboardDocument, type GraphSession, type Known } from "../dashboard/domain/index.js";
 import { createDashboardFeature } from "../dashboard/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -82,6 +82,15 @@ it("random moves never overlap, leave the grid or lose a widget", () => {
     }
     expect(errors(doc)).toEqual([]);
     expect(doc.widgets).toHaveLength(14);
+});
+
+it("moving a widget never changes its size", () => {
+    expect(moved([1,0,6,60],12)).toEqual([1,0,6,60]);
+    expect(moved([9.4,180,6,60],12)).toEqual([6,140,6,60]);
+    expect(moved([-2,-1,1,1],12)).toEqual([0,0,1,1]);
+    // Another width leaves the height alone.
+    expect(bounded([1,0,7,60],12,[2,2])).toEqual([1,0,7,60]);
+    expect(bounded([1,0,1,1],12,[2,2])).toEqual([1,0,2,2]);
 });
 
 it("differences name the widget, not its position", () => {
@@ -242,6 +251,18 @@ it("helpers of a session that ended are not shown as running, and rows say how a
     const graph = await call("dashboardQuery",{query:"graph"});
     expect(graph.sessions.map((s: any) => s.subagents?.[0].state)).toEqual(["running","ended",undefined]);
     expect((await call("dashboardQuery",{query:"recentSessions"})).rows.map((r: any) => [r.phase,r.job,r.exitCode])).toEqual([["open",false,undefined],["failed",true,1],["open",false,undefined]]);
+});
+
+it("recent sessions put whoever waits first, but not what the user has archived", async () => {
+    const session = (id: string, createdAt: number, more = {}) => ({
+        id,source:"ccc",title:id,state:"running",mode:"pty",completed:false,createdAt,refs:{runtime:"claude",checkouts:[]},...more,
+    });
+    const waiting = {activity:{state:"waiting",since:1}};
+    const list = [session("archived",1,{...waiting,completed:true}),session("waits",2,waiting),session("new",3)];
+    const projects = {list:() => [{id:randomUUID(),name:"P",checkouts:[]}]};
+    const {call} = feature({},{projects,sessions:{list:async () => ({sessions:list})}});
+    const {rows} = await call("dashboardQuery",{query:"recentSessions"});
+    expect(rows.map((r: {id: string}) => r.id)).toEqual(["waits","new","archived"]);
 });
 
 it("the button and the run list work with the real automation feature", async () => {

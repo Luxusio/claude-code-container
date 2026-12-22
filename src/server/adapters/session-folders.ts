@@ -18,22 +18,29 @@ export function foldersOf(connected: readonly {id: string; path: string}[], {che
     try { return [...folders,realPath(path)]; } catch { return [...folders,path]; }
 }
 
-export interface WorkingSession { id: string; title: string; project: string; folders: string[] }
-/** Sessions of all projects that may still run and could work in one of these folders. `folders` says where they do. */
-export async function sessionsAround(projects: Pick<Projects,"list">, sessions: Pick<Sessions,"list">, paths: string[]): Promise<WorkingSession[]> {
+/** `checkouts` are the connected folders that the session names, also those that its project does not have any more. */
+export interface WorkingSession { id: string; title: string; project: string; checkouts: readonly string[]; folders: string[] }
+interface Connection { project: string; id: string }
+/** Sessions of all projects that may still run and could work in one of these folders. `folders` says where they do.
+ *  The project `also` is asked in any case. */
+export async function sessionsAround(projects: Pick<Projects,"list">, sessions: Pick<Sessions,"list">, paths: string[],
+    also?: string): Promise<WorkingSession[]> {
     // A session never leaves the connected folders of its project, so other projects need not be asked.
-    const near = projects.list(true).filter(p => p.checkouts.some(c => paths.some(path => inside(path,c.path) || inside(c.path,path))));
+    const isNear = (folder: string) => paths.some(path => inside(path,folder) || inside(folder,path));
+    const near = projects.list(true).filter(p => p.id === also || p.checkouts.some(c => isNear(c.path)));
     const found = await Promise.all(near.map(async ({id:project,checkouts}) => {
         const open = (await sessions.list(project)).sessions.filter(s => s.state === "running" || s.state === "unknown");
         return open.map(({id,title,refs}) => {
             // A session from the user's own terminal does not say where it works. It was opened in the project folder.
             const used = "checkouts" in refs ? refs : {checkouts:checkouts.slice(0,1).map(c => c.id)};
-            return {id,title,project,folders:foldersOf(checkouts,used)};
+            return {id,title,project,checkouts:used.checkouts,folders:foldersOf(checkouts,used)};
         });
     }));
     return found.flat();
 }
-/** Those that work in this folder or below it, wherever they were started from. */
-export async function sessionsIn(projects: Pick<Projects,"list">, sessions: Pick<Sessions,"list">, path: string) {
-    return (await sessionsAround(projects,sessions,[path])).filter(s => s.folders.some(folder => inside(path,folder)));
+/** Those that work in this folder or below it, wherever they were started from, and those that name its connection, wherever that leads now. */
+export async function sessionsIn(projects: Pick<Projects,"list">, sessions: Pick<Sessions,"list">, path: string, connection?: Connection) {
+    const isUsing = ({project,checkouts,folders}: WorkingSession) => folders.some(folder => inside(path,folder))
+        || (project === connection?.project && checkouts.includes(connection.id));
+    return (await sessionsAround(projects,sessions,[path],connection?.project)).filter(isUsing);
 }

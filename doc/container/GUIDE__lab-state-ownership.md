@@ -1,8 +1,8 @@
 # Retained Lab volume ownership
 
 `createLabStateOwnershipPreparation` owns the retained Lab volume policy under
-`src/application/container/`. Its required ports and structural facts live in
-the corresponding `ports/container/` and `domain/container/` modules.
+`src/container/application/`. Its required ports and structural facts live in
+the corresponding modules under `src/container/ports/` and `src/container/domain/`.
 `src/lab-state-ownership.ts` retains the public synchronous
 `prepareLabStateOwnership(volume, imageId, identity, previousImage?): void`
 and composes the existing native bindings.

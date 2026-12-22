@@ -20,7 +20,7 @@ sandbox(async t => {
     const id = name => projects.find(p => p.name === name).id;
     const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1360,height:860}});
-    const page = await t.page(context,server.url);
+    const page = await t.page(context,server.url + "#v/inbox");
     const l = s => page.locator(s), kb = n => (n / 1024).toFixed(1) + " KiB";
     const files = () => page.evaluate(() => performance.getEntriesByType("resource").map(e => e.name.split("/").pop()).filter(n => /\.(js|css)$/.test(n)));
     const tab = name => l(`.dv-default-tab[data-tab="${name}"]`);
@@ -31,7 +31,7 @@ sandbox(async t => {
     await t.delay(300);
     const first = await t.transfer(page), firstHeap = await t.heap(page);
     assert(!(await files()).some(n => /^(dock|view|editor|surface|terminal)/.test(n)));
-    assert(first < 32653,"smaller than the inline page before");
+    assert(first < 32653,first + " bytes, smaller than the inline page before");
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
 
@@ -115,9 +115,9 @@ sandbox(async t => {
     await tab("editor").getByRole("button").click();
     await l("dialog").getByText(/저장하지 않은 변경/).first().waitFor();
     await page.keyboard.press("Escape");
-    await page.getByLabel("배치 초기화").click();
+    await t.tool(page,"layout");
     assert.equal(await l("#docks .dv-tab").count(),1);
-    await l('[data-tool="editor"]').click();
+    await t.tool(page,"editor");
     assert.match(await l(".document:not([hidden]) .cm-content").innerText(),/unsaved/);
     await page.keyboard.press("ControlOrMeta+s");
     await l(".document:not([hidden]) .cm-content").click();
@@ -140,6 +140,7 @@ sandbox(async t => {
 
     // Drag the editor below the files, then reload: same arrangement, same view.
     await l('[data-tool="files"]').click();
+    await t.delay(100); // a new panel gets its size with the next frame
     const from = await tab("editor").boundingBox(), to = await l('[data-panel="files"]').boundingBox();
     await page.mouse.move(from.x + 12,from.y + 12);
     await page.mouse.down();
@@ -158,12 +159,12 @@ sandbox(async t => {
     assert.equal(await chosen(),view);
     console.log("PASS arrangement by drag, kept over a reload");
 
-    // Quota of a runtime whose account is unknown: no number is shown as this session's.
+    // Without an account and without a number the line has nothing to say, so it is not there.
+    const quota = page.waitForResponse(r => r.request().postDataJSON()?.action === "pageUsage");
     await t.start(page,"one","codex");
-    await l("#usage").getByText("사용 중인 계정 미확인").waitFor();
-    await l("#usage").click();
-    await l("#quota").getByText(/배정된 계정을 확인할 수 없습니다/).waitFor();
-    await page.keyboard.press("Escape");
+    await quota;
+    await t.delay(200);
+    assert.equal(await l("#usage").isVisible(),false);
 
     // Memory over 150 switches between a terminal, files and another project.
     const agent = (await server.api("sessionList",{project:id("one")})).sessions[0].id;
@@ -188,13 +189,15 @@ sandbox(async t => {
     console.log("requests in 10 s: visible",seen.length,count(seen),"hidden",unseen.length,count(unseen));
     assert.equal(unseen.length,0);
 
-    // Settings keep the check against changes from elsewhere.
+    // A setting applies at once, and can be taken back.
     await l("#settings").click();
     await l(".general input[type=number]").first().fill("20");
-    await page.getByRole("button",{name:"변경 검토"}).click();
-    await l(".diff").getByText("10초 → 20초").waitFor();
-    await page.getByRole("button",{name:"적용"}).click();
-    await page.getByText("설정을 적용했습니다.").waitFor();
+    await page.keyboard.press("Enter");
+    await l(".general").getByText("10초 → 20초").waitFor();
+    assert.equal((await server.api("pageSettings")).inbox.refreshSeconds,20);
+    await l(".general").getByRole("button",{name:"되돌리기"}).click();
+    await t.until(async () => (await server.api("pageSettings")).inbox.refreshSeconds === 10,"the former setting");
+    assert.equal(await l(".general input[type=number]").first().inputValue(),"10");
 
     // Narrow window: one group of tabs, side bar as a drawer, nothing wider than the screen.
     await page.setViewportSize({width:390,height:780});
@@ -216,7 +219,7 @@ sandbox(async t => {
     // Tools below and on the right, opened in both orders. One of them closes again.
     await l(`.tree [data-key="s:${agent}"]`).click();
     for (const order of [["files","terminal"],["terminal","files"]]) {
-        await page.getByLabel("배치 초기화").click();
+        await t.tool(page,"layout");
         for (const [i,name] of order.entries()) {
             await l(`[data-tool="${name}"]`).click();
             await t.until(async () => await l(".dv-groupview").count() === i + 2,name + " beside the others");
@@ -227,7 +230,7 @@ sandbox(async t => {
     await tab("files").getByRole("button").click();
     assert.equal((await shares()).length,2);
     // A small window holds a low strip at its minimum. A click there does not make that the strip's share.
-    await page.getByLabel("배치 초기화").click();
+    await t.tool(page,"layout");
     await l('[data-tool="terminal"]').click();
     await t.until(async () => await l(".dv-groupview").count() === 2,"the terminal below");
     await t.delay(300);

@@ -17,13 +17,13 @@ const looked = 50;
 export async function pointState(checkout: string, name: string, cwd: string): Promise<PointState> {
     try {
         const repo = await openRepository(cwd), now = await snapshot(repo);
-        const {out,truncated} = await read(cwd,["ls-tree","-r","-z","--format=%(objectmode) %(objectname) %(path)",now.head || "HEAD"],{codes:[0,128],limit:64 * 1024 * 1024});
+        const {out,truncated} = await read(repo,["ls-tree","-r","-z","--format=%(objectmode) %(objectname) %(path)",now.head || "HEAD"],{codes:[0,128],limit:64 * 1024 * 1024});
         const links = out.toString("utf8").split("\0").filter(l => l.startsWith("160000 ")).map(l => ({recorded:l.slice(7).split(" ")[0],path:l.slice(7).split(" ").slice(1).join(" ")}));
         const submodules = await Promise.all(links.slice(0,500).map(async ({path,recorded},i): Promise<PointState["submodules"][number]> => {
             if (i >= looked) return {path,recorded,state:"skipped"};
             const folder = join(repo.cwd,path);
             if (!existsSync(join(folder,".git"))) return {path,recorded,state:"missing"};
-            const actual = await maybe(folder,["rev-parse","--verify","--quiet","HEAD"]).catch(() => undefined);
+            const actual = await maybe({cwd:folder},["rev-parse","--verify","--quiet","HEAD"]).catch(() => undefined);
             return actual ? {path,recorded,actual,state:actual === recorded ? "same" : "different"} : {path,recorded,state:"unreadable"};
         }));
         return {checkout,name,head:now.head,branch:now.branch,changes:new Set(now.changes.map(c => c.path)).size,...(now.truncated || truncated ? {more:true} : {}),

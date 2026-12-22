@@ -1,3 +1,5 @@
+import type { Kind } from "../../src/failure/domain/index.js";
+
 /** What the page offers to every panel. Panels never talk to the server any other way. */
 export interface Scope {
     project?: string;
@@ -6,8 +8,34 @@ export interface Scope {
     /** Only for the execution environments: the profile whose container is meant. */
     profile?: string;
 }
+interface Answered {
+    /** The server decides it. An older server does not send it. */
+    kind?: Kind;
+    /** Number of a defect in the output of the server. */
+    incident?: string;
+    /** The defect happened while something was being changed. */
+    uncertain?: boolean;
+    /** The request that failed. */
+    action?: string;
+    /** The message as the server wrote it. */
+    original?: string;
+}
+/** A request that was refused or got no answer. `web/app/errors.ts` turns it into words. */
 export class RequestError extends Error {
-    constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); }
+    readonly kind: Kind;
+    readonly incident?: string;
+    readonly uncertain: boolean;
+    readonly action?: string;
+    readonly original: string;
+    constructor(readonly code: string, message: string, readonly details?: unknown,
+        {kind = "state",incident,uncertain = false,action,original = ""}: Answered = {}) {
+        super(message);
+        this.kind = kind;
+        this.incident = incident;
+        this.uncertain = uncertain;
+        this.action = action;
+        this.original = original;
+    }
 }
 export interface ServerEvent { sequence: number; at: number; type: string; project?: string; session?: string; data?: Record<string, unknown> }
 
@@ -22,6 +50,9 @@ export interface App {
     select(scope: Scope): void;
     /** The name a session has in the sidebar, if it is listed there. */
     sessionName?(project: string, session: string): string | undefined;
+    /** Shows any failure, also an exception, the way its kind is shown everywhere. Nothing for what was cancelled.
+     *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state. */
+    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown}): void;
     say(text: string, kind?: "info" | "error"): void;
     confirm(question: {title: string; text: string; action: string; danger?: boolean}): Promise<boolean>;
 }
@@ -35,6 +66,10 @@ export interface Panel {
     /** Remove listeners, timers and frames. */
     dispose(): void;
 }
+/** The page may move `root` in the document at any time, for example when the user drags a tab or changes the width.
+ *  It keeps the element and does not call the panel. A panel must not take a move for a removal, and must not move
+ *  its own parts with `insertBefore` if a frame may be inside: use `keepPut` from `dom.ts`. A frame can still load
+ *  anew where the browser cannot move elements. `web/extensions/frame.ts` is the only place that handles this. */
 export interface PanelModule { mount(root: HTMLElement, app: App, scope: Scope): Panel }
 export interface PanelEntry {
     id: string;

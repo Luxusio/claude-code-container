@@ -3,13 +3,15 @@ import { basename } from "node:path";
 import type { z } from "zod";
 import { ProjectError } from "../../project/domain/registry.js";
 import { outsideUsers } from "../../repository/adapters/users.js";
+import { nativeWorkingCopies } from "../../repository/composition/working-copies.js";
+import { RepositoryError } from "../../repository/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { inside, sessionsAround, sessionsIn } from "../../server/adapters/session-folders.js";
+import { inside, sessionsAround } from "../../server/adapters/session-folders.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
-import { blocked, names, type Context, type Plan, type Surroundings } from "../adapters/plan.js";
+import type { Context, Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
@@ -20,13 +22,21 @@ import { createQueue } from "../application/queue.js";
 import type { Point, RepositorySummary, Request, Worktree } from "../domain/model.js";
 import { schemas } from "./schemas.js";
 
+/** The shared part for working copies speaks to several pages, so it only gives a code and the words of Git. */
+async function inKorean<T>(work: () => Promise<T>): Promise<T> {
+    try { return await work(); }
+    catch (error) {
+        if (!(error instanceof RepositoryError)) throw error;
+        throw new ServerError(error.code,"작업 사본을 확인하거나 바꾸지 못했습니다. (" + error.message + ")",error.details);
+    }
+}
 type In<K extends keyof typeof schemas> = z.infer<typeof schemas[K]>;
 interface Place { project: string; checkout?: string }
 const pointLimit = 1000;
 
 export const gitFeature = (outside = outsideUsers): FeatureFactory => context => {
     const {projects,sessions,events,operations} = context;
-    const serial = createQueue();
+    const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
     const reading = new Map<string,Promise<Snapshot>>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
@@ -54,16 +64,6 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         }
         return map;
     }
-    /** Why a working copy has to stay although no session uses it. */
-    function keep(path: string) {
-        const at = projects.find(path);
-        if (at?.project.checkouts.length === 1)
-            return blocked("last-folder","프로젝트 " + at.project.name + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요.");
-        const connected = projects.list(true).flatMap(p => p.checkouts).filter(c => c.state !== "missing").map(c => c.path);
-        const below = connected.filter(c => c !== path && inside(path,c));
-        if (below.length)
-            return blocked("nested","이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + names(below) + ". 먼저 그 폴더의 연결을 해제하세요.");
-    }
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
@@ -80,6 +80,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             },
             sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
             outside,
+            copies,
             connect(path) {
                 try {
                     projects.connect(project,path);
@@ -87,7 +88,6 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     return {checkout:projects.find(path)?.checkout.id};
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
             },
-            keep,
             async needed(path) {
                 const at = projects.find(path);
                 try { if (at) await context.beforeDisconnect?.(at.project.id,at.checkout.id); }
@@ -95,17 +95,6 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     if (!(error instanceof ServerError)) throw error;
                     return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
                 }
-            },
-            async vacate(path) {
-                const release = context.holdFolder?.(path) ?? (() => {});
-                try {
-                    const count = (await sessionsIn(projects,sessions,path)).length;
-                    if (count) throw new ServerError("sessions",`실행 중인 세션 ${count}개를 먼저 끝내세요.`);
-                    // Somebody may have connected a folder meanwhile.
-                    const kept = keep(path)?.blocked;
-                    if (kept) throw new ServerError(kept.code,kept.message);
-                    return release;
-                } catch (error) { release(); throw error; }
             },
             disconnect(path) {
                 const at = projects.find(path);
@@ -154,11 +143,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     }
     async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
-        const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}},run() { throw new ServerError(code,message); }});
+        const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
         if (repo.untrusted) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
-        return planFor({...now,signal},request);
+        const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
+        return run ? {preview:plan.preview,run:() => inKorean(run)} : plan;
     }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);
@@ -171,15 +161,17 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const stop = new AbortController();
         if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
         return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
-            const {preview,run} = await planned(input,await openRepository(repo.cwd),id,request,stop.signal);
-            if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) await run();
+            const plan = await planned(input,await openRepository(repo.cwd),id,request,stop.signal), {preview} = plan;
+            const refuse = ({code,message}: {code: string; message: string}) => new ServerError(code,message);
+            // Without an answer to these two the repository was not looked at, so there is nothing to compare.
+            if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) throw refuse(preview.blocked);
             const differs = differences(preview.ids,seen);
             if (differs.length) throw new ServerError("changed","확인한 뒤 저장소가 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.",{differs,now:preview});
-            if (preview.blocked) throw new ServerError(preview.blocked.code,preview.blocked.message);
+            if (!plan.run) throw refuse(plan.preview.blocked);
             if (preview.confirm && !(request as unknown as Record<string,unknown>)[preview.confirm.field])
                 throw new ServerError("confirm",preview.confirm.message,{field:preview.confirm.field});
             // A refused change may still have moved something, so everybody looks again in both cases.
-            try { return await run(); } finally { await changed(project,id,repo,{action:request.kind}); }
+            try { return await plan.run(); } finally { await changed(project,id,repo,{action:request.kind}); }
         }),() => outcomeOf(repo,around(project,id),request,seen)).finally(() => { if (stops.get(requestId) === stop) stops.delete(requestId); });
     }
 
@@ -206,7 +198,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length > 0 || now.truncated,...(kind && kind !== "am" ? {operation:kind} : {})};
     },async unfinished(project,checkout) {
         const {repo} = await locate({project,checkout}), now = await operation(repo,""), kind = now?.kind;
-        return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo.cwd,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
+        return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
     const at = async (place: Place) => (await locate(place)).repo;
     return {

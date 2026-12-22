@@ -33,4 +33,4 @@ before integration tests that load emitted modules.
 
 ## Extension migration
 
-See the [platform design](DESIGN__extension-platform.md), [dashboard and Git interactions](DESIGN__dashboard-git.md), and [migration plan](ROADMAP__extension-platform.md). These describe proposed changes. The current layer rules above still apply.
+See the [platform design](DESIGN__extension-platform.md), [dashboard and Git interactions](DESIGN__dashboard-git.md), and [migration plan](ROADMAP__extension-platform.md). The [implementation status](ROADMAP__extension-platform.md#구현-상태-2026-12-22) says what is built. The layer rules above apply to all of it.

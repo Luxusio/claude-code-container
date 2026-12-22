@@ -1,0 +1,29 @@
+import type { App } from "./contract";
+
+export interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
+export const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
+
+/** One setting as the user sees it. */
+export type Value = string | number | boolean;
+export interface Field { label: string; get(s: Settings): Value; set(s: Settings, value: Value): Settings; say(value: Value): string }
+const toolName = (id: Value) => tools.find(t => t.value === id)?.label ?? "OpenCode";
+export const fields = {
+    tool:{label:"기본 도구",get:s => s.defaultTool,set:(s,v) => ({...s,defaultTool:String(v)}),say:toolName},
+    showRead:{label:"확인한 알림",get:s => s.inbox.showRead,set:(s,v) => ({...s,inbox:{...s.inbox,showRead:Boolean(v)}}),say:v => v ? "표시" : "숨김"},
+    seconds:{label:"목록 갱신 주기",get:s => s.inbox.refreshSeconds,set:(s,v) => ({...s,inbox:{...s.inbox,refreshSeconds:Number(v)}}),say:v => v + "초"},
+    warning:{label:"잔여량 경고",get:s => s.usage.warningPercent,set:(s,v) => ({...s,usage:{...s.usage,warningPercent:Number(v)}}),say:v => v + "%"},
+} satisfies Record<string,Field>;
+export type Name = keyof typeof fields;
+
+/** Changes one setting and leaves the others as they are now, also if another window or a file changed them meanwhile. */
+export async function changeSetting(app: Pick<App,"request">, name: Name, value: Value): Promise<{before: Value; saved: Settings}> {
+    for (let attempt = 0; ; attempt++) {
+        const current = await app.request<Settings>("pageSettings");
+        try {
+            const saved = await app.request<Settings>("pageSettingsApply",{candidate:fields[name].set(current,value),expected:current});
+            return {before:fields[name].get(current),saved};
+        } catch (error) {
+            if ((error as {code?: string}).code !== "changed" || attempt === 2) throw error;
+        }
+    }
+}

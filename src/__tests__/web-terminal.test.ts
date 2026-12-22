@@ -85,3 +85,32 @@ it("removes the oldest ended session for a new one, but never an archived one", 
     ended();
     expect(now()).not.toContain(kept);
 });
+
+it("gives the input to a window that asks by itself only if the holder is gone", async () => {
+    let now = 1000;
+    const manager = terminalSessions({
+        id:randomUUID, now:() => now, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone",
+         timeout:wake => { setTimeout(wake); return () => undefined; },
+        open:() => ({pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true}),
+    });
+    const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
+    const {id} = manager.start({project:"p",client:"old",size:{cols:80,rows:24},label:"Shell",refs,command:{file:"/bin/sh",args:[],cwd:"/",env:{},mode:"pty"}});
+    const ask = (client: string, open: string[]) => manager.claim("p",id,client,open);
+    const refused = expect.objectContaining({code:"not-owner"});
+    now += 19999;
+    expect(() => ask("new",["new"])).toThrow(refused);
+    // Typing, and reading alone, both show that the window is there.
+    manager.input("p",id,"old","x",1,1);
+    now += 19999;
+    await manager.read("p",id,0,"old");
+    now += 19999;
+    expect(() => ask("new",["new"])).toThrow(refused);
+    now += 2;
+    // A tab in the background asks for nothing, but its browser still knows it.
+    expect(() => ask("new",["new","old"])).toThrow(refused);
+    expect(ask("new",["new"])).toEqual({lease:2});
+    expect(() => manager.input("p",id,"old","y",1,2)).toThrow(refused);
+    // Of two that ask at once only the first gets it. The button takes it at any time.
+    expect(() => ask("third",["third"])).toThrow(refused);
+    expect(manager.claim("p",id,"third")).toEqual({lease:3});
+});

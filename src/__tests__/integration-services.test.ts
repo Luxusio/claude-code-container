@@ -201,7 +201,8 @@ it("looks for a merge request when an extension fails without a clear answer, an
     const request = {repository:"a/b",source:"s",target:"t",title:"",body:""}, tried = async (error: object, made: boolean) => {
         const merges: object[] = [];
         let sent = 0;
-        const provider = {id:"x/y",title:"",settings:[],extension:{id:"x",version:"1",revision:"r"},search:async () => [],findMergeRequest:async () => merges[0] as never,
+        const provider = {id:"x/y",title:"",settings:[],extension:{id:"x",version:"1",revision:"r"},
+        search:async () => [],findMergeRequest:async () => merges[0] as never,
             async createMergeRequest() { sent++; if (made) merges.push({id:"1",url:"",state:"open",source:"s",target:"t"}); throw error; }};
         const added = addedService({id:"1",kind:"x/y",name:"X",baseUrl:""},{kind:() => ({kind:"x/y",extension:"x",title:"",settings:[],provider}),shared:() => ({}),secrets:() => ({})});
         const result = await ensureMergeRequest(added.mergeRequests!(),request,async () => undefined).catch((e: {code?: string}) => e.code);
@@ -211,4 +212,48 @@ it("looks for a merge request when an extension fails without a clear answer, an
     expect(await tried(plain,true)).toEqual(["1",1]);
     for (const error of [plain,coded("timeout"),coded("crashed"),coded("unconfirmed")]) expect(await tried(error,false),String(error)).toEqual(["unconfirmed",1]);
     expect(await tried(coded("refused"),false)).toEqual(["refused",1]);
+});
+
+it("gives the secret of an extension only to a connection with the address of the extension", async () => {
+    const settings = [{key:"address",title:"주소",type:"text" as const},{key:"token",title:"토큰",type:"secret" as const}], seen: unknown[] = [];
+    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},
+        search:async (given: object) => { seen.push(given); return []; },get:async () => undefined as never};
+    const kind = {kind:"x/work" as const,extension:"x",title:"Work",settings,tracker}, shared = {address:"https://mine.example",token:"SECRET"};
+    const ask = (own: Record<string,string>, secrets: Record<string,string> = {}) =>
+        addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:own},{kind:() => kind,shared:() => shared,secrets:() => secrets}).search("",[],1);
+    await ask({});
+    await ask({address:"https://mine.example/"});
+    await ask({address:"https://other.example"});
+    await ask({address:"https://other.example"},{token:"own"});
+    expect(seen).toEqual([shared,{address:"https://mine.example/",token:"SECRET"},
+        {address:"https://other.example"},{address:"https://other.example",token:"own"}]);
+});
+it("keeps the secret of an extension for names and for its default address, and says when it is withheld", async () => {
+    const settings = [{key:"address",title:"주소",type:"text" as const,default:"https://mine.example"},{key:"user",title:"사용자",type:"text" as const},
+        {key:"token",title:"토큰",type:"secret" as const}];
+    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
+        search:async (given: {token?: string}) => { if (given.token !== "SECRET") throw Object.assign(new Error("refused"),{code:"login"}); return []; }};
+    const ask = (own: Record<string,string>) => addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:own},
+        {kind:() => ({kind:"x/work",extension:"x",title:"Work",settings,tracker}),shared:() => ({token:"SECRET"}),secrets:() => ({})}).search("",[],1);
+    for (const own of [{},{user:"kim"},{user:"kim@example.com"},{address:"https://mine.example/"}]) await expect(ask(own),JSON.stringify(own)).resolves.toMatchObject({issues:[]});
+    await expect(ask({address:"https://other.example"})).rejects.toMatchObject({code:"login",message:expect.stringMatching(/refused.*이 연결에 저장하세요: 토큰/)});
+});
+it("withholds the secret of an extension from another host name, site or number, whatever the setting is called", async () => {
+    const own = [{key:"hostname",title:"호스트",type:"text" as const},{key:"site",title:"사이트",type:"text" as const},
+        {key:"marked",title:"표시",type:"text" as const,address:true},{key:"tenant",title:"테넌트",type:"number" as const,address:true},
+        {key:"size",title:"개수",type:"number" as const},{key:"user",title:"사용자",type:"text" as const,address:false}];
+    const settings = [...own,{key:"token",title:"토큰",type:"secret" as const}], seen: {token?: string}[] = [];
+    const tracker = {id:"x/work",title:"Work",settings,extension:{id:"x",version:"1",revision:"r"},get:async () => undefined as never,
+        search:async (given: object) => { seen.push(given); return []; }};
+    const shared = {hostname:"intranet",site:"mine.example.com",marked:"mine",tenant:1,size:5,token:"SECRET"};
+    const gets = async (values: Record<string,string | number>) => {
+        await addedService({id:"c",kind:"x/work",name:"Work",baseUrl:"",settings:values},
+            {kind:() => ({kind:"x/work",extension:"x",title:"Work",settings,tracker}),shared:() => shared,secrets:() => ({})}).search("",[],1);
+        return seen.at(-1)!.token !== undefined;
+    };
+    const sites = ["evil.example.com","evil","10.0.0.5","[::1]:80","build:8080/x"].map(site => ({site}));
+    for (const values of [...sites,{hostname:"other"},{marked:"other"},{tenant:2}])
+        expect(await gets(values),JSON.stringify(values)).toBe(false);
+    for (const values of [{hostname:"intranet"},{site:"mine.example.com/"},{tenant:1},{size:6},{user:"kim.lee"}])
+        expect(await gets(values),JSON.stringify(values)).toBe(true);
 });

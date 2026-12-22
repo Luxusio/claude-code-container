@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { definition, name } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
@@ -8,7 +8,7 @@ import { activeVersion, type Rule } from "../domain/rule.js";
 import { status, subject, type Run } from "../domain/run.js";
 
 const rule = {rule:z.uuid()}, run = {run:z.uuid()}, request = {requestId:z.uuid()}, revision = {revision:z.int()};
-const content = {name,project:z.uuid().optional(),draft:definition};
+const content = {name:typed(name,"자동화 이름을 확인하세요."),project:z.uuid().optional(),draft:definition};
 const json: z.ZodType<Json> = z.json();
 
 export const createAutomationFeature: FeatureFactory = context => {
@@ -48,7 +48,8 @@ export const createAutomationFeature: FeatureFactory = context => {
                 const all = runs.list();
                 return {rules:rules.list().map(r => {
                     const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
-                    return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,trigger:d?.trigger.type,event:d?.trigger.settings.event,next:automations.nextDue(r),
+                    return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,
+                        trouble:automations.trouble(r.id),trigger:d?.trigger.type,event:d?.trigger.settings.event,next:automations.nextDue(r),
                         open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
                 })};
             })),
@@ -81,7 +82,8 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationResume:action(z.strictObject(run),guarded(input => full(engine.resume(input.run)))),
             automationRetry:action(z.strictObject({...run,step:z.string().max(100),group:z.int().positive()}),guarded(input => full(engine.retry(input.run,input.step,input.group)))),
             automationCancel:action(z.strictObject(run),guarded(input => full(engine.cancel(input.run)))),
-            automationAnswer:action(z.strictObject({...run,wait:z.string().max(200),choice:z.string().max(200).optional(),text:z.string().max(8192).optional()}),
+            automationAnswer:action(z.strictObject({...run,wait:z.string().max(200),choice:z.string().max(200).optional(),
+                text:typed(z.string().max(8192),"8,192자까지 쓸 수 있습니다.").optional()}),
                 guarded(({run:id,wait,...answer}) => ({result:engine.answer(id,wait,answer)}))),
         },
         hooks:{automation:automations.webhook.receive},

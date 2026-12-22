@@ -1,3 +1,5 @@
+import { CccError } from "../../failure/domain/index.js";
+
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
 /** `<extension>/<id>` of an issue tracker or repository provider that an installed extension adds. */
 export type ExtensionKind = `${string}/${string}`;
@@ -5,6 +7,8 @@ export type ConnectionKind = BuiltinKind | ExtensionKind;
 export const isExtension = (kind: ConnectionKind): kind is ExtensionKind => kind.includes("/");
 /** Never holds the token. `settings` and the addresses in `baseUrl` of an extension come from what the extension asks for, without its secrets. */
 export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, string | number | boolean>;
+    /** The other settings of an extension that decide where the service is. The secrets are bound to them and to `baseUrl`. */
+    place?: string;
     /** Whether its extension offered repositories when it was on. Absent when nobody knows. */
     repositories?: boolean }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
@@ -18,9 +22,10 @@ export interface Watch { id: string; connection: string; query: string; everySec
 /** `refused`: the service said no. `failed`: it gave no usable answer, so nobody knows anything. */
 export type IntegrationCode = "not-configured" | "login" | "limited" | "not-found" | "refused" | "failed" | "unreachable" | "redirected"
     | "exists" | "unconfirmed" | "invalid" | "changed" | "unsupported" | "in-use";
-export class IntegrationError extends Error {
-    constructor(readonly code: IntegrationCode, message: string, readonly retryAt?: number) {
-        super(message);
+export class IntegrationError extends CccError {
+    declare readonly code: IntegrationCode;
+    constructor(code: IntegrationCode, message: string, readonly retryAt?: number) {
+        super(code,message,{details:retryAt === undefined ? undefined : {retryAt}});
         this.name = "IntegrationError";
     }
 }
@@ -61,6 +66,10 @@ export function assignmentId(connection: Connection, issue: Issue, me: string | 
 /** What only the user can repair at a connection. Anything else may pass. */
 export type Repair = "login" | "setup";
 export const repairOf = (code: IntegrationCode | undefined): Repair | undefined => code === "login" ? "login" : code === "not-configured" ? "setup" : undefined;
+
+/** After these a later attempt may work by itself. After any other one a watch goes on only when the user changed something. */
+const passing: ReadonlySet<IntegrationCode> = new Set<IntegrationCode>(["limited","unreachable","failed","changed","in-use","exists","unconfirmed"]);
+export const needsRepair = (error: unknown) => error instanceof IntegrationError && !passing.has(error.code);
 
 /** Pause before the next look at a tracker. `random` is 0 to 1. */
 export function nextDelay(watch: {everySeconds: number}, failures: number, random: number, now: number, retryAt?: number) {

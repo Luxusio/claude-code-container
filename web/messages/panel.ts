@@ -51,7 +51,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const draft = () => { const d = drafts.get(key()) ?? {message:"",task:""}; drafts.set(key(),d); return d; };
     const problem = (error: unknown) => { if ((error as {code?: string}).code !== "aborted" && (error as Error).name !== "AbortError") app.say((error as Error).message,"error"); };
 
-    const empty = h("p",{className:"msgs-quiet"},"불러오는 중…"), title = h("h3"), channel = h("p",{className:"msgs-quiet"});
+    const empty = h("p",{className:"msgs-quiet"},"불러오는 중…"), channel = h("p",{className:"msgs-quiet"});
     const message = h("textarea",{ariaLabel:"보낼 메시지",maxLength:8192,placeholder:"이 세션에 보낼 메시지",oninput() { draft().message = message.value; enable(); }});
     const send = button("보내기",() => void sendMessage(),"msgs-main"), compose = h("div",{className:"msgs-list"},message,h("div",{className:"msgs-row"},send));
     const messages = h("div",{className:"msgs-list"}), children = h("div",{className:"msgs-list"}), helpers = h("div",{className:"msgs-list"}), links = h("div",{className:"msgs-list"});
@@ -72,12 +72,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         h("div",{className:"msgs-row"},h("label",{},"아래로 ",depth,"단계"),h("label",{},"동시에 ",count,"개")),
         h("div",{className:"msgs-row"},...boxes(runtimeBoxes,runtimes)),h("div",{className:"msgs-row"},...boxes(placeBoxes,places)),
         h("p",{className:"msgs-quiet"},"줄이면 이 세션의 자식에게도 바로 적용됩니다. 이미 실행 중인 세션은 계속됩니다. 다시 늘려도 이미 있는 자식의 권한은 늘지 않습니다. 부모 세션보다 많이 허용할 수는 없습니다."),h("div",{className:"msgs-row"},save));
+    /** Closed until the user needs it. The note says what is inside. */
+    const part = (name: string, note: HTMLElement, ...inside: HTMLElement[]) => h("details",{},h("summary",{},name,note),h("section",{},...inside));
+    const childNote = h("small"), linkNote = h("small"), createNote = h("small");
     const content = h("div",{className:"msgs"},
-        h("section",{},title,channel,compose),
-        h("section",{},h("h3",{},"메시지"),messages,h("p",{className:"msgs-quiet"},"본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
-        h("section",{},h("h3",{},"자식 세션"),children,helpers,task,h("div",{className:"msgs-row"},runtime,mode,place,start),startNote),
-        h("section",{},h("h3",{},"메시지 연결"),links,linkForm),
-        h("section",{},h("h3",{},"만들기 권한"),permitNote,permitForm));
+        h("section",{},channel,compose,messages,h("p",{className:"msgs-quiet"},"본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),
+        part("자식 세션",childNote,children,helpers,task,h("div",{className:"msgs-row"},runtime,mode,place,start),startNote),
+        part("메시지 연결",linkNote,links,linkForm),
+        part("만들기 권한",createNote,permitNote,permitForm));
     root.replaceChildren(empty);
 
     const drawn = new Map<HTMLElement,string>();
@@ -108,7 +110,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!view) return;
         const {session:s,others} = view;
         if (!content.isConnected) root.replaceChildren(content);
-        title.textContent = s.title;
         const live = s.phase === "open" || s.phase === "running";
         channel.textContent = !["claude","codex"].includes(s.runtime) ? nameOf(s.runtime) + "에는 메시지를 받을 통로가 없습니다. CCC가 터미널에 대신 입력하지 않습니다."
             : !live ? "끝난 세션입니다. 메시지를 받을 수 없습니다."
@@ -127,9 +128,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 c.mode === "job" && c.phase !== "running" && c.phase !== "cancelling" && keyed(button("결과",() => void result(c.id)),c.id),
                 c.mode === "job" && c.phase === "running" && keyed(button("취소",() => void cancel(c)),c.id)),
             results.has(c.id) && h("div",{className:"msgs-body"},results.get(c.id)!))) : [h("p",{className:"msgs-quiet"},"만든 세션이 없습니다.")]);
+        const busyChildren = own.filter(o => o.phase === "running").length;
+        childNote.textContent = [own.length ? own.length + "개" : "",busyChildren ? busyChildren + "개 작업 중" : ""].filter(Boolean).join(" · ");
         fill(helpers,s.subagents ?? [],() => s.subagents?.length ? [h("p",{className:"msgs-quiet"},"도구가 알린 내부 에이전트"),...s.subagents.map(a => h("div",{className:"msgs-row"},h("span",{className:"msgs-name"},a.type || "이름 없음"),h("span",{className:"msgs-quiet"},a.state === "running" ? "실행 중" : "끝남")))] : []);
 
         const connected = others.filter(o => o.linked), family = {parent:"부모",child:"자식"};
+        linkNote.textContent = connected.length ? connected.length + "개" : "";
         fill(links,[connected,s.receives],() => connected.length ? connected.map(o => h("div",{className:"msgs-row"},h("span",{className:"msgs-name"},o.title + (o.relation ? " · " + family[o.relation] : "")),
             keyed(button("해제",() => void link(o.id,false)),o.id))) : [h("p",{className:"msgs-quiet"},s.receives ? "연결한 세션이 없습니다. 연결해야 세션끼리 메시지를 보낼 수 있습니다." : "이 세션은 연결할 수 없습니다.")]);
         const candidates = others.filter(o => o.receives && !o.linked);
@@ -142,6 +146,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const create = s.delegates ? s.create : undefined;
         permitForm.hidden = !create;
         permitNote.hidden = !!create;
+        createNote.textContent = create ? create.enabled ? "허용" : "허용 안 함" : "";
         if (create && !edited) {
             allowed.checked = create.enabled;
             depth.value = String(create.depth);

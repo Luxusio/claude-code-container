@@ -47,7 +47,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
         prepareContainer: () => ({start: (...args) => ports.startContainer(...args), initialize: vi.fn()}),
-        startContainer: (_path, _ensure, _mounts, _port, _profile, _recreate, _replacement, onReady, _expected, onStarted, _guard, onBeforeMutation) => {
+        startContainer: (_path, _ensure, {onReady, onStarted, onBeforeMutation}) => {
             const id = options.replace && first ? "setup-id" : "final-id"; first = false;
             if (!options.running) { onBeforeMutation?.(); onStarted(id); } onReady(id, {startedByInvocation: !options.running}); return "ccc-repo";
         },
@@ -245,9 +245,9 @@ describe("acquired session lifetime", () => {
         const f = fixture(), remove = vi.fn(), failure = new Error("live verification unavailable");
         f.ports.acquireOwnership = async () => ({lockFile: "/owned/session.lock", existingId: "setup-id", requiresLiveVerification: true});
         f.ports.startContainer = (...args) => {
-            expect(args[6](remove)).toBe(false);
-            if (started) { args[11]?.(); args[9]("setup-id"); }
-            expect(args[6](remove)).toBe(false);
+            expect(args[2].replacementGuard(remove)).toBe(false);
+            if (started) { args[2].onBeforeMutation?.(); args[2].onStarted("setup-id"); }
+            expect(args[2].replacementGuard(remove)).toBe(false);
             throw failure;
         };
         await expect(f.exec("/repo", ["codex"])).rejects.toMatchObject({cause: failure});
@@ -274,7 +274,7 @@ describe("acquired session lifetime", () => {
             return outcome !== "unverified";
         });
         f.ports.startContainer = (...args) => {
-            const allowed = args[6](replacement);
+            const allowed = args[2].replacementGuard(replacement);
             expect(allowed).toBe(outcome === "verified");
             throw new Error("controlled preflight ends here");
         };
@@ -344,8 +344,8 @@ describe("acquired session lifetime", () => {
             throwUnsafeDefer: reason => { throw new Error(reason); }, finish: noEffect,
         });
         f.ports.startContainer = (...args) => {
-            expect(lifecycle.run({containerName: "ccc-repo", managedProjectPath: root, replacementGuard: args[6]})).toEqual({kind: "continue-to-create"});
-            args[11]?.(); args[9](nextId); args[7](nextId, {startedByInvocation: true}); return "ccc-repo";
+            expect(lifecycle.run({containerName: "ccc-repo", managedProjectPath: root, replacementGuard: args[2].replacementGuard})).toEqual({kind: "continue-to-create"});
+            args[2].onBeforeMutation?.(); args[2].onStarted(nextId); args[2].onReady(nextId, {startedByInvocation: true}); return "ccc-repo";
         };
         f.ports.containerRunning = () => true;
         try {
@@ -367,11 +367,11 @@ describe("acquired session lifetime", () => {
         const f = fixture(), replace = vi.fn();
         f.ports.acquireOwnership = async () => ({lockFile: "/owned/session.lock", existingId: "setup-id", requiresLiveVerification: true});
         f.ports.startContainer = (...args) => {
-            expect(args[6](replace)).toBe(false);
-            args[11]?.(); args[9]("setup-id");
-            expect(args[6](replace)).toBe(false);
-            args[7]("setup-id", {startedByInvocation: true});
-            expect(args[6](replace)).toBe(true);
+            expect(args[2].replacementGuard(replace)).toBe(false);
+            args[2].onBeforeMutation?.(); args[2].onStarted("setup-id");
+            expect(args[2].replacementGuard(replace)).toBe(false);
+            args[2].onReady("setup-id", {startedByInvocation: true});
+            expect(args[2].replacementGuard(replace)).toBe(true);
             return "ccc-repo";
         };
         f.ports.containerRunning = () => true;
@@ -397,12 +397,12 @@ describe("acquired session lifetime", () => {
         f.ports.containerStatus = () => ({exists: false, running: false, containerId: null, imageId: null});
         f.ports.startContainer = (...args) => {
             if (++attempts === 1) {
-                expect(args[8]).toBeUndefined();
-                if (ownStart) { args[11]?.(); args[9](id); }
-                args[7](id, {startedByInvocation: ownStart});
+                expect(args[2].expectedRunningId).toBeUndefined();
+                if (ownStart) { args[2].onBeforeMutation?.(); args[2].onStarted(id); }
+                args[2].onReady(id, {startedByInvocation: ownStart});
                 return "ccc-repo";
             }
-            expect(args[8]).toBe(id);
+            expect(args[2].expectedRunningId).toBe(id);
             throw refusal;
         };
         vi.mocked(f.ports.buildMcpConfig).mockImplementation(async () => { await Promise.resolve(); disappeared = true; return []; });
@@ -420,7 +420,7 @@ describe("acquired session lifetime", () => {
     it.each([false, true])("settles captured-start acknowledgement before cleanup after a synchronous start failure (ACK rejects=%s)", async rejects => {
         const f = fixture(), gate = deferred<void>(), entered = deferred<void>();
         const primary = new Error("start helper failed after creating container"), acknowledgement = new Error("ACK failed");
-        f.ports.startContainer = (...args) => { args[11]?.(); args[9]("partial-start-id"); throw primary; };
+        f.ports.startContainer = (...args) => { args[2].onBeforeMutation?.(); args[2].onStarted("partial-start-id"); throw primary; };
         vi.mocked(f.ports.confirmOwnership).mockImplementation(async () => { entered.resolve(); await gate.promise; });
         vi.mocked(f.ports.report).mockImplementation(report => { if (report.kind === "ownership-unconfirmed") throw new Error("report failed"); });
         const result = settled(f.exec("/repo", ["codex"]));
@@ -582,7 +582,7 @@ describe("container exec semantic workflow", () => {
         const start = f.ports.startContainer; f.ports.startContainer = vi.fn(start);
         await f.exec("/repo", ["codex"]);
         expect(f.ports.validateClipboard).toHaveBeenCalledOnce();
-        expect(vi.mocked(f.ports.startContainer).mock.calls[0][3]).toBeUndefined();
+        expect(vi.mocked(f.ports.startContainer).mock.calls[0][2].clipboardPortFile).toBeUndefined();
         expect(f.ports.clipboardConnection).toHaveBeenCalledWith(null);
         expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: undefined, clipboardToken: undefined});
         const intent = vi.mocked(f.ports.prepareCommand).mock.calls[0][0];
@@ -601,7 +601,7 @@ describe("container exec semantic workflow", () => {
         });
         const start = f.ports.startContainer;
         f.ports.startContainer = vi.fn<ContainerExecPorts<symbol>["startContainer"]>((...args) => {
-            expect(validated).toBe(true); expect(args[3]).toBe(selected.portFile); expect(args[10]).toBe(f.stateGuard); return start(...args);
+            expect(validated).toBe(true); expect(args[2].clipboardPortFile).toBe(selected.portFile); expect(args[2].bindGuard).toBe(f.stateGuard); return start(...args);
         });
         await f.exec("/repo", ["codex"]);
         const connection = {url: "http://127.0.0.1:4321", token: "current-token"};
@@ -631,9 +631,9 @@ describe("container exec semantic workflow", () => {
         const start = f.ports.startContainer;
         f.ports.startContainer = vi.fn<ContainerExecPorts<symbol>["startContainer"]>((...args) => {
             expect(validated).toBe(true);
-            expect(args[3]).toBe(legacyMount);
-            expect(args[8]).toBe("final-id");
-            expect(args[10]).toBe(f.stateGuard);
+            expect(args[2].clipboardPortFile).toBe(legacyMount);
+            expect(args[2].expectedRunningId).toBe("final-id");
+            expect(args[2].bindGuard).toBe(f.stateGuard);
             return start(...args);
         });
         vi.mocked(f.ports.startClipboardBridge).mockImplementation((target, candidate) => {
@@ -715,14 +715,14 @@ describe("container exec semantic workflow", () => {
         });
         f.ports.startContainer = (...args) => {
             expect(publications).toEqual([]);
-            args[11]?.();
+            args[2].onBeforeMutation?.();
             expect(publications).toEqual(["intent"]);
-            args[9]("final-id");
-            args[11]?.(); // Repeated native boundaries must not reset own-start evidence.
+            args[2].onStarted("final-id");
+            args[2].onBeforeMutation?.(); // Repeated native boundaries must not reset own-start evidence.
             expect(publications).toEqual(["intent", "own-start"]);
             // A late reuse observation must not discard this invocation's
             // positively recorded native start of the same exact target.
-            args[7]("final-id", {startedByInvocation: false});
+            args[2].onReady("final-id", {startedByInvocation: false});
             return "ccc-repo";
         };
         vi.mocked(f.ports.confirmOwnership).mockImplementation(async () => { expect(held).toBe(false); publications.push("ack"); });
@@ -786,7 +786,7 @@ describe("container exec semantic workflow", () => {
         const originalStart = f.ports.startContainer;
         const start = vi.fn<ContainerExecPorts<symbol>["startContainer"]>((...args) => {
             expect(held).toBe(true);
-            expect(args[10]).toBe(f.stateGuard);
+            expect(args[2].bindGuard).toBe(f.stateGuard);
             return originalStart(...args);
         });
         const stateAdmission = vi.fn();
@@ -856,7 +856,7 @@ describe("container exec semantic workflow", () => {
             return operation();
         };
         let starts = 0;
-        f.ports.startContainer = (_path, _ensure, _mounts, _port, _profile, _recreate, _replacement, onReady, _expected, onStarted, _guard, onBeforeMutation) => {
+        f.ports.startContainer = (_path, _ensure, {onReady, onStarted, onBeforeMutation}) => {
             const id = ++starts === 1 ? "initial-id" : "replacement-id";
             onBeforeMutation?.(); onStarted(id); onReady(id, {startedByInvocation: true}); return "ccc-repo";
         };
@@ -1153,7 +1153,7 @@ describe("workspace execution admission", () => {
         });
         const start = f.ports.startContainer;
         f.ports.startContainer = vi.fn((...args: Parameters<typeof start>) => {
-            expect(args[2]).toEqual(mounts); return start(...args);
+            expect(args[2].mounts).toEqual(mounts); return start(...args);
         });
         expect(await f.exec("/repo", command, {worktreeWorkspace, expectedWorktreeSourcePath: sourcePath})).toBe(0);
         expect(admission).toEqual(["family", "ready", "acquire", "release", "mounts"]);

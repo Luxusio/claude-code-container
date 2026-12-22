@@ -62,7 +62,11 @@ export function createInput(ports: InputPorts) {
                 let text: string;
                 try { text = await ports.image(item); }
                 catch (error) { ports.problem("image",error); continue; }
-                if (lease === undefined || !await deliver(text)) break;
+                if (lease === undefined) {
+                    ports.problem("undelivered");
+                    break;
+                }
+                if (!await deliver(text)) break;
                 await ports.settle();
             }
         } finally { running = false; }
@@ -91,6 +95,7 @@ export function createInput(ports: InputPorts) {
         /** Another window took the input right, or the program ended. */
         revoke(mark: number) {
             if (mark < since) return;
+            if (items.length) ports.problem("undelivered");
             lease = undefined;
             items = [];
             doubt = undefined;
@@ -107,6 +112,21 @@ export type Input = ReturnType<typeof createInput>;
 /** Text from the clipboard may contain the end of a bracketed paste and then a command. A paste is text, never keys. */
 // eslint-disable-next-line no-control-regex
 export const pastedText = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"");
+
+/** What a paste means. Office programs add a picture of the copied text, and the text is what the user wants then.
+ *  A copied image file comes with its own name as text. */
+export function pastedContent<T extends {name: string; type: string}>(text: string, files: T[]): {text: string} | {images: T[]} {
+    const images = files.filter(f => f.type.startsWith("image/")), names = new Set(files.map(f => f.name));
+    const lines = text.split(/[\r\n]+/).filter(line => line.trim());
+    const onlyNames = lines.every(line => names.has(line.split("/").at(-1)!));
+    return images.length && onlyNames ? {images} : {text};
+}
+
+/** What xterm sends by itself: answers to questions of the program and reports about the focus. Never a key.
+ *  The answer about the cursor is missing here, because Shift+F3 looks the same. */
+// eslint-disable-next-line no-control-regex
+const automatic = /^\x1b(?:\[[IO]|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
+export const automaticAnswer = (data: string) => automatic.test(data);
 
 /** A path as terminals insert it for a dropped file. Programs that attach images recognise it. */
 export const droppedPath = (path: string, bracketed: boolean) => {

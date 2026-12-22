@@ -3,7 +3,7 @@
 The direct MCP `device_create` binding composes
 `providers/application/lifecycle/windows-sandbox-create.mjs`. The authenticated
 broker `broker.command.invoke` binding composes
-`src/device-lab/application/lifecycle/windows-sandbox-create.ts`. Their domain
+`packages/device-lab/src/device-lab/application/lifecycle/windows-sandbox-create.ts`. Their domain
 and required semantic port contracts live beside those applications in the
 registered inward roots. Both bindings are needed before this operation can
 receive whole-operation migration credit.

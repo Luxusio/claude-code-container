@@ -1,0 +1,134 @@
+import type { App } from "./contract";
+import { folderName, h, icon, iconButton } from "./dom";
+import { moveFocus } from "./keys";
+import { page } from "./page";
+import "./folders.css";
+
+/** Answer of `folderBrowse`. `project` is set for a folder that is connected already. */
+interface Listing { path: string; parent?: string; entries: {name: string; repository: boolean; project?: string}[]; cut?: true }
+
+const absolute = (path: string) => /^(?:[/\\]|[A-Za-z]:[/\\])/.test(path);
+/** The folder below `path`, written the way the server writes that path. */
+export const below = (path: string, name: string) => path.replace(/[/\\]$/,"") + (/^[A-Za-z]:|^\\\\/.test(path) ? "\\" : "/") + name;
+
+/** The folder that a typed text names, or why it names none. `home` is known once the first list is there. */
+export function typedFolder(text: string, home?: string): {path: string} | {blocked: string} {
+    const typed = text.trim();
+    if (!typed) return {blocked:"폴더를 고르세요."};
+    if (absolute(typed)) return {path:typed};
+    // The usual way to write a folder on a Mac. The server knows no "~".
+    const inside = /^~(?:[/\\]+(.*))?$/.exec(typed);
+    if (!inside) return {blocked:"/로 시작하는 전체 경로나 ~/로 시작하는 경로를 입력하세요."};
+    if (home === undefined) return {blocked:"홈 폴더를 확인하지 못했습니다. 전체 경로를 입력하세요."};
+    return {path:inside[1] ? below(home,inside[1]) : home};
+}
+
+/** Choosing a folder of this computer: walking through the list, or typing the path. The folder that is open is the choice. */
+export function createFolders(app: App, changed: () => void) {
+    const path = h("input",{type:"text",name:"path",autocomplete:"off",spellcheck:false,placeholder:"폴더를 고르거나 전체 경로를 입력하세요",ariaLabel:"폴더의 전체 경로"});
+    const up = iconButton("up","상위 폴더",() => { if (shown?.parent !== undefined) void go(shown.parent,true); });
+    const list = h("ul",{ariaLabel:"폴더"},h("li",{},h("p",{},"폴더를 불러오는 중입니다."))), note = h("small",{});
+    const again = h("button",{type:"button",class:"plain",hidden:true,onclick:() => void go(undefined)},"다시 시도");
+    note.setAttribute("role","status");
+    up.disabled = true;
+    let shown: Listing | undefined, home: string | undefined, turn = 0, typing = 0;
+    /** The path as the user left it, until a folder that was clicked has been read. */
+    let kept = "";
+
+    const buttons = () => [...list.querySelectorAll("button")];
+    /** The list is one stop of the Tab key. The arrow keys move inside of it. */
+    function rove(current: HTMLElement | undefined) { for (const b of buttons()) b.tabIndex = b === current ? 0 : -1; }
+    function draw({path:at,entries,cut}: Listing) {
+        const open = (name: string) => ({type:"button" as const,title:below(at,name),onclick:(event: MouseEvent) => void go(below(at,name),true,event.currentTarget as HTMLElement)});
+        list.replaceChildren(...entries.map(entry => h("li",{},h("button",open(entry.name),
+            icon("folder"),h("span",{class:"clip"},entry.name),(entry.project || entry.repository) && h("small",{},entry.project ? "연결됨" : "Git")))));
+        if (!entries.length) list.append(h("li",{},h("p",{},"안에 다른 폴더가 없습니다.")));
+        note.textContent = cut ? "폴더가 많아 일부만 보여줍니다. 찾는 폴더가 없으면 경로를 입력하세요." : "";
+        list.scrollTop = 0;
+        rove(buttons()[0]);
+    }
+    /** A folder that was clicked is the choice at once. Reading it may take long, and a start meanwhile must not take its parent. */
+    function choose(to: string) {
+        path.value = to;
+        changed();
+    }
+    function wait(row?: HTMLElement) {
+        for (const b of buttons()) b.removeAttribute("aria-busy");
+        row?.setAttribute("aria-busy","true");
+    }
+    function failed(error: Error) {
+        note.textContent = error.message;
+        wait();
+        if (shown) return;
+        // Without a first list there is nothing to click, so offer it again, also by itself once the server is back.
+        list.replaceChildren();
+        again.hidden = false;
+        const stop = page().connection.onChange(({online}) => {
+            if (!online) return;
+            stop();
+            if (!shown && list.isConnected) void go(undefined);
+        });
+    }
+    /** `chosen`: the user went there with the list, so the path follows and the focus stays in the list. */
+    async function go(to: string | undefined, chosen = false, row?: HTMLElement) {
+        clearTimeout(typing);
+        const mine = ++turn;
+        wait(row);
+        again.hidden = true;
+        if (chosen && to !== undefined) choose(to);
+        try {
+            const next = await app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to});
+            if (to === undefined) home = next.path;
+            if (mine !== turn) return;
+            const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;
+            const focused = list.contains(document.activeElement);
+            shown = next;
+            up.disabled = next.parent === undefined;
+            draw(next);
+            if (chosen) choose(kept = next.path);
+            // A path below the home folder can be followed only now.
+            else if (to === undefined && path.value) follow();
+            // Going up lands on the folder that was left.
+            const back = buttons().find(b => b.querySelector("span")?.textContent === from) ?? buttons()[0];
+            if (back && from) { rove(back); back.scrollIntoView({block:"nearest"}); }
+            if (focused) (back ?? path).focus();
+        } catch (error) {
+            if (mine !== turn) return;
+            if (chosen) choose(kept);
+            failed(error as Error);
+        }
+    }
+    /** Shows the folder that was typed, once the user stops. */
+    function follow() {
+        clearTimeout(typing);
+        const typed = typedFolder(path.value,home);
+        if ("path" in typed) typing = window.setTimeout(() => void go(typed.path),350);
+        changed();
+    }
+    path.addEventListener("input",() => {
+        kept = path.value;
+        // The first list is useful whatever is typed, so it is still waited for.
+        if (shown) {
+            turn++;
+            wait();
+            note.textContent = "";
+        }
+        follow();
+    });
+    list.addEventListener("keydown",event => {
+        if (event.key === "Backspace" || event.key === "ArrowLeft") { event.preventDefault(); up.click(); }
+        else if (event.key === "ArrowRight") { event.preventDefault(); (document.activeElement as HTMLElement).click(); }
+        else moveFocus(event,buttons());
+    });
+    list.addEventListener("focusin",event => rove((event.target as Element).closest("button") ?? undefined));
+    void go(undefined);
+    return {
+        root:h("div",{class:"folders"},h("div",{class:"where"},up,path),list,h("div",{class:"line"},note,again)),
+        /** The chosen folder and its name for a button, or why there is none. */
+        choice() {
+            const typed = typedFolder(path.value,home);
+            return "path" in typed ? {...typed,name:folderName(typed.path)} : typed;
+        },
+        empty:() => !path.value.trim(),
+    };
+}

@@ -1,23 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { CccError } from "../../failure/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
-import { assignments, createStarter, ensureMergeRequest, findCreated, follow } from "../application/index.js";
+import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { addedKinds, addedService, placeValues, readSettings } from "../adapters/extension.js";
+import { addedKinds, addedService, placeOf, placeValues, readSettings } from "../adapters/extension.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
 import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
-    type MainSession, type Mapping, type MergeRequest, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
-import type { RecordChange } from "../ports/index.js";
+    type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
+import type { IssuePage, RecordChange } from "../ports/index.js";
 
 export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
-/** `by` stays the same when a run or the page asks again. A new `requestId` is a new attempt that the user wanted. */
-export interface Asker { by: string; requestId: string }
-export type Proposal = {checkout: string} & ({connection: Connection; repository: string; source: string; target: string} | {note: string; error?: IntegrationError; off?: IntegrationError});
+
+/** What is watched. The page names a connection by its ID, a rule also by its name or not at all. */
+export interface IssueWatch { connection(): Connection; query: string; everySeconds: number }
 
 /** Connects trackers, mapping and the services of this server. Idle until the user configures something. */
 export function createIntegration(context: FeatureContext, options: IntegrationOptions = {}) {
@@ -31,8 +32,16 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         lives.set(id,known);
         return known.signal;
     }
-    /** Also wakes the watches of this connection, so a new token is used at once. */
-    function renew(id: string) { cache.delete(id); lives.get(id)?.abort(); lives.delete(id); }
+    /** Ends with the next change of any connection. */
+    let unchanged = new AbortController();
+    /** Also wakes the watches of this connection and those without one, so a new token or connection is used at once. */
+    function renew(id: string) {
+        cache.delete(id);
+        lives.get(id)?.abort();
+        lives.delete(id);
+        unchanged.abort();
+        unchanged = new AbortController();
+    }
     const pause = (milliseconds: number, signal: AbortSignal) => delay(milliseconds,undefined,{signal,ref:false}).then(() => undefined,() => undefined);
 
     function connection(id: string) {
@@ -93,7 +102,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         }
         const connected = (await repositories(plan.project)).repositories;
         return Promise.all(plan.repositories.map(({repository}) => {
-            if (!connected.some(c => c.id === repository)) throw Object.assign(new Error("Unknown repository."),{code:"unknown-repository"});
+            if (!connected.some(c => c.id === repository)) throw new CccError("unknown-repository","Unknown repository.");
             return finished({repository,checkout:repository});
         }));
     }
@@ -182,7 +191,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
             profile:plan.profile,client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
-                throw Object.assign(new Error((error as Error).message),{code:"environment-not-ready",details:{path:folder(plan.project,checkout)}});
+                throw new CccError("environment-not-ready",(error as Error).message,{details:{path:folder(plan.project,checkout)}});
             })).id,
         // An agent on this computer uses the login of the computer. No CCC profile tells its limit.
         capacity:async plan => plan.runtime === "shell" || plan.environment === "local" || !services.accounts ? {available:true} : services.accounts.capacity(plan.profile,plan.runtime),
@@ -191,12 +200,19 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     });
 
     const unit = options.watchUnitMs ?? 1000;
-    /** One loop, used by the page's watches and by the automation trigger. */
-    function watchIssues(c: string, query: string, everySeconds: number, signal: AbortSignal, found: (page: Awaited<ReturnType<Service["search"]>>) => Promise<void> | void, failed: (error: unknown, at: number) => void) {
+    /** The only watch of issues, for the page and for the trigger of automations. */
+    function watchIssues(watch: IssueWatch, signal: AbortSignal, found: (at: Connection, page: IssuePage) => Promise<void>, told: (state: WatchState) => void) {
         let current = signal;
-        return follow({everySeconds:everySeconds * unit / 1000},{found,failed,
-            search() { current = AbortSignal.any([signal,life(c)]); return open(connection(c)).search(query,wanted(c),shown,signal); },
-            wait:milliseconds => pause(milliseconds,current),ended:() => signal.aborted,retryAt:error => error instanceof IntegrationError ? error.retryAt : undefined,now:Date.now,random:Math.random});
+        return follow({everySeconds:watch.everySeconds * unit / 1000},{found,told,
+            connect() {
+                current = AbortSignal.any([signal,unchanged.signal]);
+                const at = watch.connection();
+                current = AbortSignal.any([signal,life(at.id)]);
+                return at;
+            },
+            search:at => open(at).search(watch.query,wanted(at.id),shown,signal),
+            wait:milliseconds => pause(milliseconds,current),ended:() => signal.aborted,
+            retryAt:error => error instanceof IntegrationError ? error.retryAt : undefined,now:Date.now,random:Math.random});
     }
     let contributed = () => undefined as void;
     /** A watch that nobody can continue without the user is told like an issue that waits for the same connection. */
@@ -224,31 +240,34 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         for (const w of all) if (!running.has(w.id)) {
             const end = new AbortController();
             running.set(w.id,{meaning:JSON.stringify(w),end});
-            void watchIssues(w.connection,w.query,w.everySeconds,end.signal,async page => {
+            const started = async (at: Connection, page: IssuePage) => { if (w.autoStart) await starter.offer(at.id,w.id,page); };
+            void watchIssues({...w,connection:() => connection(w.connection)},end.signal,started,({error,...state}) => {
                 const before = status.get(w.id);
-                watched(w);
-                status.set(w.id,{at:Date.now(),count:page.issues.length,complete:page.complete});
-                if (before?.count !== page.issues.length || before.error) changed();
-                if (w.autoStart) await starter.offer(w.connection,w.id,page);
-            },(error,nextAt) => {
                 watched(w,error);
-                status.set(w.id,{at:Date.now(),error:error instanceof IntegrationError ? error.message : "확인하지 못했습니다.",nextAt});
-                if (!(error instanceof IntegrationError)) report(error);
-                changed();
+                if (error === undefined) status.set(w.id,state);
+                else status.set(w.id,{at:state.at,nextAt:state.nextAt,error:error instanceof IntegrationError ? error.message : "확인하지 못했습니다."});
+                if (error !== undefined && !(error instanceof IntegrationError)) report(error);
+                if (error !== undefined || before?.count !== state.count || before?.error) changed();
             }).catch(report);
         }
     }
     const look = (force = false) => void starter.pump(force).catch(report);
-    const stopEvents = events.subscribe(e => { if (e.type === "session.ended" && !ending.signal.aborted) look(); });
-    let tick: NodeJS.Timeout | undefined, stopExtensions: (() => void) | undefined, usable = new Set<string>(), offered = "";
-    /** An extension was installed, updated or turned off. Its connections come and go with it. */
+    const stopEvents = events.subscribe(e => {
+        if (e.type === "session.ended" && !ending.signal.aborted) look();
+        // Its settings may have changed. The list of contributions says nothing about that.
+        if (e.type === "extension.changed") extensionsChanged();
+    });
+    let tick: NodeJS.Timeout | undefined, stopExtensions: (() => void) | undefined, usable = new Map<string,string>(), offered = "";
+    /** An extension was installed, updated, turned off or got new settings. Its connections come and go with it. */
     function extensionsChanged() {
         if (ending.signal.aborted) return;
-        const kinds = addedKinds(services.extensions), now = JSON.stringify(kinds);
+        const kinds = addedKinds(services.extensions), saved = new Map(kinds.map(k => [k.kind as string,JSON.stringify(services.extensions?.settings(k.extension) ?? {})]));
+        const now = JSON.stringify([kinds,[...saved]]);
         if (now === offered) return;
         offered = now;
-        const own = settings.read().connections.filter(c => kinds.some(k => k.kind === c.kind)).map(c => c.id), back = own.filter(id => !usable.has(id));
-        usable = new Set(own);
+        // They are back, or work with other values of the extension now.
+        const back = settings.read().connections.filter(c => saved.has(c.kind) && usable.get(c.kind) !== saved.get(c.kind)).map(c => c.id);
+        usable = saved;
         // Known also while the extension is off.
         const offers = (c: Connection) => { const kind = kinds.find(k => k.kind === c.kind); return kind ? kind.provider !== undefined : c.repositories; };
         if (settings.read().connections.some(c => c.repositories !== offers(c))) settings.update(s => { for (const c of s.connections) c.repositories = offers(c); });
@@ -295,94 +314,21 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         if (!found) throw new IntegrationError("unsupported",c.name + "에는 병합 요청이 없습니다.");
         return found;
     };
-    const branches = ({repository,source,target}: NewMergeRequest) => JSON.stringify([repository,source,target]);
-    /** The user may correct where a connection leads, also in the settings of its extension. A list from one place says nothing about another one. */
-    function placeOf(c: Connection) {
+    const creation = createMergeCreation({connection,forge,refusesSecond:c => !isExtension(c.kind),place(c) {
         const kind = isExtension(c.kind) ? added(c) : undefined;
         return JSON.stringify([c.baseUrl,kind ? placeValues(c,kind,services.extensions!) : null]);
-    }
-    /** Creations of this server without a clear answer. `by`: who sent it. `before`: what was listed at `place` then. `told`: who knows that it is unclear, and under which request ID.
-     *  `over`: it holds nobody else back any more, and stays only for the answer to those in `told`. `found`: that answer, if somebody else saw it first. */
-    interface Unclear { connection: string; address: string; place: string; branches: string; by?: string; before?: string[]; told: Map<string,string>; over?: boolean; found?: MergeRequest }
-    const unclear = new Set<Unclear>(), turns = new Map<string,Promise<unknown>>();
-    /** Two connections may lead to the same service. */
-    const related = (c: Connection, request: NewMergeRequest) => [...unclear].filter(u => u.branches === branches(request) && (u.connection === c.id || u.address !== "" && u.address === c.baseUrl));
-    /** The one that `asker` was told about, or else the one that holds everybody back. */
-    function unclearOf(c: Connection, request: NewMergeRequest, asker: Asker | undefined) {
-        const all = related(c,request);
-        return all.find(u => asker && u.told.has(asker.by)) ?? all.find(u => !u.over);
-    }
-    function forget(u: Unclear, asker: Asker | undefined) {
-        if (asker) u.told.delete(asker.by);
-        if (!u.told.size) unclear.delete(u);
-    }
-    /** `asker` goes on with something newer. The others still get the answer to what they asked about. */
-    function passed(c: Connection, request: NewMergeRequest, asker: Asker | undefined) { for (const u of related(c,request)) { u.over = true; forget(u,asker); } }
-    async function attempt(c: Connection, request: NewMergeRequest, asker: Asker | undefined, wait: (milliseconds: number) => Promise<void>, signal?: AbortSignal) {
-        signal?.throwIfAborted();
-        let known = unclearOf(c,request,asker), before = asker && known?.told.get(asker.by);
-        // Who was told and comes with a new request ID decided to send it again. That says nothing about a later one of somebody else.
-        if (known && before !== undefined && before !== asker!.requestId) {
-            const decided = known;
-            forget(decided,asker);
-            known = unclearOf(c,request,asker);
-            if (known === decided) known = undefined;
-            before = undefined;
-        }
-        if (known) {
-            const found = await created(c,request,known);
-            // A merged or closed one answers only who asked for it. Others have new work.
-            if (typeof found === "object" && (found.result.state === "open" || before !== undefined)) return found.result;
-            if (typeof found === "object") { known.found = found.result; passed(c,request,asker); }
-            // GitHub and GitLab refuse a second open request themselves.
-            else if (isExtension(c.kind)) {
-                if (asker) known.told.set(asker.by,asker.requestId);
-                throw new IntegrationError("unconfirmed","같은 병합 요청을 이미 보냈고 결과를 아직 알 수 없습니다. 원격 저장소를 확인하세요.");
-            }
-        }
-        const place = placeOf(c), at = forge(c,signal);
-        let sent: {before?: string[]} | undefined;
-        try {
-            const made = await ensureMergeRequest({create:at.create,async list(...asked) {
-                const all = await at.list(...asked);
-                // The settings of an extension may change while the answer is awaited. A closed one at the new place may be an old one.
-                return placeOf(c) === place ? all : all.filter(m => m.state === "open");
-            }},request,wait,before => { sent = {before}; });
-            passed(c,request,asker);
-            return made;
-        } catch (error) {
-            if (sent && error instanceof IntegrationError && error.code === "unconfirmed") {
-                passed(c,request,asker);
-                unclear.add({connection:c.id,address:c.baseUrl,place,branches:branches(request),by:asker?.by,...sent,told:new Map(asker ? [[asker.by,asker.requestId]] : [])});
-            }
-            throw error;
-        }
-    }
-    /** One after the other for the same branches. Two at once would both find nothing and both create. */
-    function ensure(c: Connection, request: NewMergeRequest, asker: Asker | undefined, wait: (milliseconds: number) => Promise<void>, signal?: AbortSignal) {
-        const key = branches(request), made = (turns.get(key) ?? Promise.resolve()).then(() => attempt(c,request,asker,wait,signal));
-        const turn = made.then(() => undefined,() => undefined).then(() => { if (turns.get(key) === turn) turns.delete(key); });
-        turns.set(key,turn);
-        return made;
-    }
-    /** GitHub and GitLab refuse a second open request themselves, so after a restart theirs may be sent again. Nobody knows that of an extension. */
-    async function created(c: Connection, request: NewMergeRequest, known: Unclear | undefined): ReturnType<typeof findCreated> {
-        const here = known?.place === placeOf(c) ? known : undefined;
-        return here?.found ? {result:here.found} : findCreated(forge(c),request,!isExtension(c.kind) && !known,here?.before);
-    }
-    /** For the question of a run. It also says when somebody else sent the request. */
-    async function findFor(c: Connection, request: NewMergeRequest, asker: Asker): ReturnType<typeof findCreated> {
-        const known = unclearOf(c,request,asker), found = await created(c,request,known);
-        if (!found && known && known.by !== asker.by) throw new IntegrationError("unconfirmed","같은 병합 요청을 다른 실행이나 화면에서 먼저 보냈고 그 결과를 아직 모릅니다.");
-        return found;
-    }
+    }});
     /** The store of operations understands only translated errors. It keeps an unclear outcome open and looks again under the same ID.
      *  `check` runs before anything is sent. It says nothing about an earlier attempt, so that one is looked up first. */
-    const mergeRequest = ({requestId,by}: Asker, c: Connection, request: NewMergeRequest, check?: () => Promise<void>) => operations.run(requestId,JSON.stringify(["merge-request",c.id,branches(request)]),
-        () => translated(async () => { await check?.(); return ensure(c,request,{requestId,by},ms => delay(ms)); }),
+    const mergeRequest = (asker: Asker, c: Connection, request: NewMergeRequest, check?: () => Promise<void>) => operations.run(
+        asker.requestId,JSON.stringify(["merge-request",c.id,JSON.stringify([request.repository,request.source,request.target])]),
+        () => translated(async () => {
+            await check?.();
+            return creation.ensure(c,request,asker,ms => delay(ms));
+        }),
         () => translated(async () => {
             const unknown = "병합 요청이 만들어졌는지 아직 알 수 없습니다. ";
-            const found = await created(c,request,unclearOf(c,request,{requestId,by})).catch((error: unknown) => {
+            const found = await creation.look(c,request,asker).catch((error: unknown) => {
                 if (!(error instanceof IntegrationError)) report(error);
                 throw new IntegrationError("unconfirmed",unknown + (error instanceof IntegrationError ? error.message : "원격 저장소를 확인하지 못했습니다."));
             });
@@ -392,7 +338,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
 
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
-        ensure:(c: Connection, request: NewMergeRequest, signal: AbortSignal, asker?: Asker) => ensure(c,request,asker,ms => pause(ms,signal),signal),findCreated:findFor,
+        creation,pause,
         config:() => settings.read(),
         eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
         assignments,report,now:Date.now,
@@ -406,17 +352,24 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         view,
         async saveConnection({settings:entered,...input}: Omit<Connection,"id"> & {id?: string}) {
             const next: Connection = {...input,id:input.id ?? randomUUID()};
+            const before = settings.read().connections.find(c => c.id === next.id);
+            let kept: string | undefined;
             if (isExtension(next.kind)) {
                 const kind = added(next);
                 if (!kind) throw new IntegrationError("not-configured","이 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 켠 뒤 저장하세요.");
                 const values = readSettings(kind,entered ?? {});
                 next.settings = values.settings;
                 next.baseUrl = values.address;
+                next.place = values.place;
+                // The extension may have marked further settings since the secrets were saved, so their binding does not tell
+                // whether something changed. They stay only while all values stay.
+                const unmoved = before?.kind === next.kind && before.baseUrl === next.baseUrl && placeOf(kind,before.settings ?? {}) === next.place;
+                if (unmoved) kept = secrets.read(before);
+                else if (secrets.has(next)) secrets.remove(next.id);
                 next.repositories = kind.provider !== undefined;
                 delete next.email;
             } else next.baseUrl = serviceAddress(input.baseUrl);
             if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
-            const before = settings.read().connections.find(c => c.id === next.id);
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
             const commit = () => settings.update(s => {
                 if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다.");
@@ -425,7 +378,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             });
             if (before) await starter.move(before,next,commit); else { commit(); await starter.adopt([next]); }
             // The token of another address is of no use any more.
-            if (!secrets.has(next)) secrets.remove(next.id);
+            if (!secrets.has(next)) {
+                if (kept === undefined) secrets.remove(next.id);
+                else secrets.set(next,kept);
+            }
             renew(next.id);
             contributed();
             look(true);
@@ -443,8 +399,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             await starter.adopt(settings.read().connections);
             changed();
         },
-        /** `address`: what the user saw next to the token field. Another page may have changed it since. */
-        setToken(id: string, entered?: string | Record<string,string>, address?: string) {
+        /** `address` and `place`: what the user saw next to the token field. Another page may have changed it since. */
+        setToken(id: string, entered?: string | Record<string,string>, address?: string, place?: string) {
             const c = connection(id), extended = isExtension(c.kind);
             let token = typeof entered === "string" ? entered : undefined;
             if (entered !== undefined && extended !== (typeof entered === "object")) throw new IntegrationError("invalid","이 연결에 맞지 않는 값입니다.");
@@ -452,7 +408,9 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 if (Object.keys(entered).some(key => !added(c)?.settings.some(s => s.key === key && s.type === "secret"))) throw new IntegrationError("invalid","이 연결에 없는 비밀값입니다.");
                 token = JSON.stringify({...ownSecrets(c),...entered});
             }
-            if (token !== undefined && (address === undefined || (extended ? address : serviceAddress(address)) !== c.baseUrl)) throw new IntegrationError("changed","연결의 주소가 바뀌었습니다. 주소를 확인한 뒤 토큰을 다시 입력하세요.");
+            const meant = address !== undefined && (extended ? address : serviceAddress(address)) === c.baseUrl && place === c.place;
+            if (token !== undefined && !meant)
+                throw new IntegrationError("changed","연결의 주소가 바뀌었습니다. 주소를 확인한 뒤 토큰을 다시 입력하세요.");
             if (token === undefined) secrets.remove(id); else secrets.set(c,token);
             renew(id);
             if (token) look(true);

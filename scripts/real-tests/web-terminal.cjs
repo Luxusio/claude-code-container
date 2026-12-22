@@ -28,7 +28,7 @@ sandbox(async t => {
     await t.start(page,"one");
     await t.start(page,"one");
     for (const again of [false,true]) {
-        if (again) { await click('[aria-label="배치 초기화"]'); await page.reload(); await page.locator(".dot.running").first().waitFor(); }
+        if (again) { await t.tool(page,"layout"); await page.reload(); await page.locator(".dot.running").first().waitFor(); }
         await session(0).click();
         await page.locator(center + " .stage[data-owner=true]").waitFor();
         await focus();
@@ -75,7 +75,7 @@ sandbox(async t => {
         "another session":["글",async () => { await session(1).click(); await back(); }],
         "another page without a click":["글",async () => { await click('[data-key="v:inbox"]'); await back(); }],
         "a new panel without a click":["글",async () => { await click('[data-tool="files"]'); await t.delay(500); }],
-        "another arrangement":["글",async () => { await click('[aria-label="배치 초기화"]'); await t.delay(500); }],
+        "another arrangement":["글",async () => { await click('#more [data-action="layout"]'); await t.delay(500); }],
         "a narrow window":["글",async () => { await page.setViewportSize({width:700,height:700}); await t.delay(500); }],
         "a wide window":["글",async () => { await page.setViewportSize({width:1360,height:860}); await t.delay(500); }],
         "a hidden page":["글씨",async () => { await t.hidden(page,true); await t.delay(200); await t.hidden(page,false); await ins("글"); await set("씨"); await ins("씨"); }],
@@ -112,6 +112,34 @@ sandbox(async t => {
     assert(await other.evaluate(where => { const s = document.querySelector(where + " .term-screen:not([hidden])"); s.scrollTop = -1000; return s.scrollHeight === s.clientHeight || s.scrollTop < 0; },center));
     console.log("PASS a window that only watches shows the last line");
 
+    // A program that prints without pause, after a reload. Old questions in its output are not answered, keys arrive.
+    await page.bringToFront();
+    await t.line(page,"printf '\\033[c\\033[6n\\033[?1004h\\033]11;?\\007'; sleep 1; printf '\\033[?1004l'; yes");
+    await t.sees(page,"\ny\ny");
+    await page.reload();
+    await page.locator(center + " .stage[data-owner=true]").waitFor();
+    await focus();
+    await t.delay(1000);
+    const sent = [];
+    const listen = r => { const body = r.postDataJSON?.(); if (body?.action === "sessionInput") sent.push(body.data); };
+    page.on("request",listen);
+    await page.keyboard.press("Control+c");
+    await t.until(async () => !/\ny$/.test((await t.screen(page)).trimEnd()),"Ctrl+C ends the flood",20000);
+    await t.line(page,"echo ab''ove");
+    await t.sees(page,"above");
+    page.off("request",listen);
+    assert.equal(sent.join(""),"\x03echo ab''ove\r");
+    // Copied cells carry a picture of themselves.
+    await page.evaluate(() => {
+        const data = new DataTransfer();
+        data.setData("text/plain","echo ce''lls");
+        data.items.add(new File([new Uint8Array(8)],"image.png",{type:"image/png"}));
+        document.activeElement.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
+    });
+    await page.keyboard.press("Enter");
+    await t.sees(page,"cells");
+    console.log("PASS Ctrl+C after a reload of a flooding session, and text of a copy with a picture");
+
     // 5. Without the server, then without the terminal owner.
     await t.line(page,"while :; do echo tick; sleep .05; done");
     await t.sees(page,"tick");
@@ -125,6 +153,21 @@ sandbox(async t => {
     }
     server = await t.serve(one);
     await note(page).waitFor({state:"hidden",timeout:15000});
+    // The terminal owner does not answer. Nobody may read that as the end of the session.
+    process.kill(t.ownerPid(),"SIGSTOP");
+    try {
+        const blind = await browser.newPage({viewport:{width:1360,height:860}});
+        await blind.goto(page.url().replace(/^[^#]*/,server.url));
+        await blind.locator(".tree .project").waitFor();
+        await blind.getByText("세션 목록을 불러오는 중입니다.").waitFor();
+        await blind.getByText("세션은 아직 실행 중일 수 있습니다.").first().waitFor({timeout:40000});
+        assert.equal(await blind.getByText("종료 후 제거되었습니다").count(),0);
+        process.kill(t.ownerPid(),"SIGCONT");
+        await blind.locator(center + " .term-screen:not([hidden])").waitFor({timeout:40000});
+        await blind.close();
+        console.log("PASS an unreadable list is not taken for removed sessions");
+    } finally { process.kill(t.ownerPid(),"SIGCONT"); }
+    await note(page).waitFor({state:"hidden",timeout:30000});
     process.kill(t.ownerPid(),"SIGKILL");
     await note(page).getByText("연결 유실.").waitFor();
     await t.delay(2500);

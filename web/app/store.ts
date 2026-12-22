@@ -9,7 +9,12 @@ export interface Session {
     id: string;
     project: string;
     source: "ccc" | "external";
+    /** The user's name, else the one from the first prompt, else what the session was started with. */
     title: string;
+    /** Tool and number, for example `Claude 2`. */
+    label?: string;
+    /** What the agent said it does. Missing: it said nothing. */
+    activity?: {state: "working" | "waiting" | "ready" | "idle"; since: number};
     mode?: "pty" | "pipe";
     state: "running" | "exited" | "lost" | "unknown";
     exitCode?: number;
@@ -22,7 +27,7 @@ export interface Session {
     agent?: {phase: string; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};
-export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; refreshSeconds: number }
+export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number }
 
 /** A damaged link opens the Inbox. */
 export function parse(hash: string): View {
@@ -38,11 +43,13 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const listeners = new Set<() => void>();
     const sessions = new Map<string,Session[]>();
     const loading = new Map<string,{again: boolean; task: Promise<void>}>();
+    /** What the last attempt to read the sessions of a project, or under "" the projects, came to. */
+    const reads = new Map<string,"read" | "failed">();
     let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0;
-    let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",refreshSeconds:10};
+    let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",missing:[],refreshSeconds:10};
 
     function changed() {
-        const now = JSON.stringify([projects,[...sessions],view,loaded,visits]);
+        const now = JSON.stringify([projects,[...sessions],[...reads],view,loaded,visits]);
         if (now === last) return;
         last = now;
         for (const listener of [...listeners]) listener();
@@ -53,9 +60,20 @@ export function createStore(connection: Connection, events: Events, failed: (err
         if (current) { current.again = true; return current.task; }
         const entry = {again:false,task:Promise.resolve()};
         entry.task = (async () => {
-            try { do { entry.again = false; await read(); } while (entry.again); }
-            catch (error) { failed(error); }
-            finally { loading.delete(key); }
+            try {
+                do {
+                    entry.again = false;
+                    await read();
+                    reads.set(key,"read");
+                } while (entry.again);
+            } catch (error) {
+                reads.set(key,"failed");
+                failed(error);
+            }
+            finally {
+                loading.delete(key);
+                changed();
+            }
         })();
         loading.set(key,entry);
         return entry.task;
@@ -63,16 +81,17 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const loadSessions = (project: string) => once(project,async () => {
         const answer = await connection.request<{sessions: Session[]}>("sessionList",{project});
         sessions.set(project,answer.sessions);
-        changed();
     });
     const load = () => once("",async () => {
         projects = (await connection.request<{projects: Project[]}>("projectList",{archived:true})).projects;
         for (const id of sessions.keys()) if (!projects.some(p => p.id === id)) sessions.delete(id);
+        // The sessions can take longer, for example while the terminal owner does not answer.
+        changed();
         await Promise.all(projects.filter(p => !p.archived || ("project" in view && view.project === p.id)).map(p => loadSessions(p.id)));
         loaded = true;
         changed();
     });
-    events.on(["session.*","project.*","message.*","delegate.*"],(list,gap) => {
+    events.on(["session.*","project.*","message.*","delegate.*","agent.*"],(list,gap) => {
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
     });
@@ -97,6 +116,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         project: (id?: string) => projects.find(p => p.id === id),
         sessions: (project: string) => sessions.get(project) ?? [],
         session: (project?: string, id?: string) => project && id ? sessions.get(project)?.find(s => s.id === id) : undefined,
+        /** Whether an empty place in the lists means anything. Without a project it is about the projects. */
+        listed: (project = ""): "loading" | "read" | "failed" => reads.get(project) ?? (reads.get("") === "failed" ? "failed" : "loading"),
         rows: (project: string) => treeRows(sessions.get(project) ?? []),
         /** What a panel of the current view works on. */
         scope(): Scope {

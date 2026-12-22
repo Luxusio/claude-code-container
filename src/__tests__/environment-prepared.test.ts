@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
-import type { ContainerExecPorts } from "../container/ports/container-exec.js";
+import type { ContainerExecPorts, ContainerStartOptions } from "../container/ports/container-exec.js";
 import { _resetRuntimeCacheForTest, captureNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../container-runtime.js";
 import { containerRunning, observeContainer } from "../environment/adapters/container.js";
 import { projectToolsTrusted } from "../environment/adapters/mise.js";
@@ -51,9 +51,10 @@ it("lets an agent of the page join only the prepared container, without replacin
     // Its own image is good enough, so no newer one is downloaded for it.
     ports.prepareContainer({omitProfiles:true});
     expect(n.prepareContainer).toHaveBeenLastCalledWith({omitProfiles:true,joinedContainerId:id});
-    ports.prepareContainer().start("/app",() => undefined,undefined,undefined,undefined,undefined,(recreate: () => void) => { recreate(); return true; });
-    const guard = n.start.mock.calls[0][6] as (recreate: () => void) => boolean, recreate = vi.fn();
-    expect(guard(recreate)).toBe(false);
+    ports.prepareContainer().start("/app",() => undefined,{mounts:[],profile:"work",replacementGuard(recreate) { recreate(); return true; }});
+    const options = n.start.mock.calls[0][2] as ContainerStartOptions, recreate = vi.fn();
+    expect(options.profile).toBe("work");
+    expect(options.replacementGuard(recreate)).toBe(false);
     expect(recreate).not.toHaveBeenCalled();
     ports.installProjectTools("ccc-app","/project/app");
     await ports.ensureProjectTools("/app");

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { withSharedMutationLockAsync, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { featureDirectory, persistentDirectory } from "../../server/adapters/json-store.js";
-import { recorder } from "./run.js";
+import { recorder } from "./process.js";
 
 const name = (common: string) => "git-" + createHash("sha256").update(common).digest("hex");
 const runs = (common: string) => join(persistentDirectory(),"repositories",name(common) + ".run.json");

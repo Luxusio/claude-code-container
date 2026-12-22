@@ -75,27 +75,49 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
     const css = element("style",style), page = element("div","","acct");
     root.append(css,page);
     let scope = first ?? {};
-    let visible = false, disposed = false, stale = true, busy = false, list: List | undefined, problem = "", controller: AbortController | undefined;
+    let visible = false, disposed = false, stale = true, busy = false, list: List | undefined;
+    /** `problem`: why a change failed. `failed`: why the list or the usage could not be read. */
+    let problem = "", failed = "";
+    const running: {accountList?: AbortController; accountUsage?: AbortController} = {};
+    /** `usageDue`: the usage still has to be asked for once. `lists` counts the lists that arrived. */
+    let usageDue = false, lists = 0;
     let pending: {change: Change; title: string; preview: Preview; requestId: string} | undefined;
     const typed = new Map<string,string>();
 
     const explain = (error: unknown) => error instanceof RequestError ? codes[error.code] ?? error.message : "서버에 연결하지 못했습니다.";
-    async function load(action: "accountList" | "accountUsage") {
-        controller?.abort();
-        const current = controller = new AbortController();
-        stale = false;
+    /** A newer request replaces only one of the same kind. The usage can take long, and events load the list meanwhile. */
+    async function load(action: "accountList" | "accountUsage", afterUsage = false) {
+        running[action]?.abort();
+        const current = running[action] = new AbortController(), before = lists;
+        if (action === "accountList") stale = false;
+        else usageDue = false;
         try {
             const answer = await app.request<List>(action,{},current.signal);
             if (current.signal.aborted) return;
+            // The usage is known now, but the rest of this answer can be older than the list on screen.
+            if (action === "accountUsage" && lists !== before) return void await load("accountList",true);
             list = answer;
-            problem = "";
+            failed = "";
+            if (action === "accountList") {
+                lists++;
+                // The usage was asked for earlier. The user may still read why a change failed meanwhile.
+                if (!afterUsage) problem = "";
+            }
         } catch (error) {
             if (current.signal.aborted) return;
-            problem = explain(error);
+            failed = explain(error);
         }
         draw();
+        if (usageDue && visible && !failed) void load("accountUsage");
     }
-    async function reload() { await load("accountList"); if (visible && !stale && list && !problem) await load("accountUsage"); }
+    function stopLoading() {
+        running.accountList?.abort();
+        running.accountUsage?.abort();
+    }
+    async function reload() {
+        usageDue = true;
+        await load("accountList");
+    }
     async function ask(change: Change, title: string) {
         if (busy) return;
         busy = true;
@@ -252,11 +274,18 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         const scroll = page.scrollTop, open = page.querySelector("details")?.open;
         const used = [...page.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]")].find(node => node === document.activeElement);
         const head = row(element("small","Profile과 계정 선택은 Docker 세션에 적용됩니다. 이 컴퓨터에서 직접 실행하는 Agent는 컴퓨터에 로그인된 계정을 씁니다.","acct-grow"),
-            button("사용량 확인",() => void load("accountUsage")));
+            button("사용량 확인",() => {
+                problem = "";
+                void load("accountUsage");
+            }));
         const nodes: Node[] = [head];
-        if (problem) { const alert = element("p",problem,"acct-bad"); alert.setAttribute("role","alert"); nodes.push(alert); }
+        for (const text of new Set([problem,failed])) if (text) {
+            const alert = element("p",text,"acct-bad");
+            alert.setAttribute("role","alert");
+            nodes.push(alert);
+        }
         if (pending) nodes.push(previewCard());
-        if (!list) nodes.push(problem ? button("다시 시도",() => void reload()) : element("p","불러오는 중…"));
+        if (!list) nodes.push(failed ? button("다시 시도",() => void reload()) : element("p","불러오는 중…"));
         else {
             const data = list;
             nodes.push(...data.profiles.map(profile => profileCard(data,profile)));
@@ -298,12 +327,16 @@ export const mount: PanelModule["mount"] = (root, app, first) => {
         setVisible(next) {
             if (visible === next) return;
             visible = next;
-            if (!next) { controller?.abort(); stale = true; return; }
+            if (!next) {
+                stopLoading();
+                stale = true;
+                return;
+            }
             draw();
             if (stale) void reload();
         },
         setScope(next) { scope = next; },
         dirty:() => pending !== undefined || [...typed].some(([key,value]) => value.trim() !== "" && !key.endsWith(":login") && !key.startsWith("alias:")),
-        dispose() { disposed = true; controller?.abort(); off(); page.remove(); css.remove(); },
+        dispose() { disposed = true; stopLoading(); off(); page.remove(); css.remove(); },
     };
 };

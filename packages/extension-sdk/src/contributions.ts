@@ -1,5 +1,17 @@
 /** What an extension can add. Data only: an extension never receives keys, databases, locks or processes. */
-export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string }
+export interface Setting {
+    key: string;
+    title: string;
+    type: "text" | "number" | "boolean" | "choice" | "secret";
+    choices?: string[];
+    default?: string | number | boolean;
+    description?: string;
+    /** Whether this value decides which service is asked, for example an address or the name of a site. Saved secrets
+     *  are never used with another value than the saved one. `false` for a filter or a name. Without it CCC goes by the
+     *  name of the setting and by a scheme such as `https:`, and asks the user about other texts of an automation.
+     *  A connection also goes by a text that looks like a host name, such as `a.example`. */
+    address?: boolean;
+}
 
 export interface StepContext {
     run: string;
@@ -39,8 +51,10 @@ export interface AutomationTrigger {
     title: string;
     settings: Setting[];
     output: object;
-    /** Emits facts with a stable event ID. Must not call a model. Returns the way to stop. */
-    watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal): void;
+    /** Emits facts with a stable event ID, until `signal` ends it. Must not call a model.
+     *  `told` exists only for triggers of CCC itself: what keeps the trigger from working now, or nothing when it works. `user`: it does not pass by itself. */
+    watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal,
+        told?: (problem?: {message: string; user?: boolean}) => void): void;
 }
 export interface Widget {
     id: string;
@@ -81,7 +95,7 @@ export interface SessionListener { id: string; events: string[]; handle(event: {
 
 /** Reads something for a page or widget of the same extension. Must not change anything. */
 export interface ExtensionQuery { id: string; title?: string; run(parameters: unknown, context: {project?: string; signal: AbortSignal}): Promise<unknown> }
-/** An extra command that Git and Graph offer for a checkout or for selected commits. */
+/** An extra command that the Git panel offers for a checkout or for selected commits. */
 export interface GitAction {
     id: string;
     title: string;

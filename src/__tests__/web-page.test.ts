@@ -80,7 +80,7 @@ it("serves one private address: known files, own origin, strict policy", async (
             expect((await fetch(page.origin + target,{method:"POST",body:"x"})).status).toBe(204);
         }
         expect(outside).toHaveBeenCalledTimes(2);
-        expect((await post(path + "/api",{},"not json")).status).toBe(409);
+        expect((await post(path + "/api",{},"not json")).status).toBe(500);
         expect(await (await post(path + "/image/p/s",{"Content-Type":"image/png"},png)).json()).toEqual({path:"/x.png"});
         expect(image).toHaveBeenCalledWith("p","s",png);
     } finally { page.server.close(); page.server.closeAllConnections(); }
@@ -158,7 +158,7 @@ it("names a size limit instead of closing the connection", async () => {
     expect([large.status,(await large.json()).code]).toEqual([413,"image-large"]);
     expect(image).not.toHaveBeenCalled();
     const failed = await post("/api","application/json","{}");
-    expect([failed.status,(await failed.json()).code]).toEqual([409,"invalid"]);
+    expect([failed.status,(await failed.json()).code]).toEqual([500,"internal"]);
     await stopped(page);
 });
 

@@ -21,7 +21,7 @@ export function connectionsView(host: Host): View {
             if (type === "boolean") return h("div",{className:"ig-field"},check(title,(value ?? initial) === true,v => put(key,v)),description ? h("small",{},description) : undefined);
             if (type === "choice") return field(title,select(String(value ?? ""),[["",hint || "선택"],...choices.map((c): [string,string] => [c,c])],v => put(key,v)),description);
             if (type === "secret") return field(title,input(secrets[key] ?? "",v => { if (v) secrets[key] = v; else delete secrets[key]; touched = true; },{type:"password",autocomplete:"off",placeholder:saved.includes(key) ? "바꿀 때만 입력" : ""}),
-                [description,"이 컴퓨터에만 저장합니다."].filter(Boolean).join(" "));
+                [description,"이 컴퓨터에만 저장합니다. 비워 두면 Extension 설정에 저장한 값을 씁니다."].filter(Boolean).join(" "));
             return field(title,input(String(value ?? ""),v => put(key,type === "number" ? v.trim() ? Number(v) : undefined : v),{placeholder:hint,...(type === "number" ? {type:"number",step:"any"} : {})}),description);
         });
     }
@@ -33,7 +33,9 @@ export function connectionsView(host: Host): View {
             const {kind,name} = d;
             const saved = await host.request<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...(builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings})});
             d.id = saved.id;
-            if (builtin ? d.secret : Object.keys(d.secrets).length) await host.request("integrationTokenSet",{id:saved.id,baseUrl:saved.baseUrl,...(builtin ? {token:d.secret} : {secrets:d.secrets})});
+            const entered = builtin ? {token:d.secret} : {secrets:d.secrets};
+            if (builtin ? d.secret : Object.keys(d.secrets).length)
+                await host.request("integrationTokenSet",{id:saved.id,baseUrl:saved.baseUrl,place:saved.place,...entered});
             edit(undefined);
             await host.reload();
             host.say("연결을 저장했습니다.");

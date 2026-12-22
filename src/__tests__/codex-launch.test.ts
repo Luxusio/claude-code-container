@@ -53,7 +53,7 @@ function execFixture() {
             expect(stateHeld).toBe(false); expect(lifecycleHeld).toBe(false);
             expect(id).toBe(readyId); expect(cleanupEnabled).toBe(false);
         } }),
-        startContainer: (_path, _directories, _mounts, _port, _profile, _recreate, _replacement, onReady, expectedId, _onStarted, guard) => {
+        startContainer: (_path, _directories, { onReady, expectedRunningId: expectedId, bindGuard: guard }) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true); expect(guard).toBe(bindGuard);
             expect(expectedId).toBe("final-id");
             expect(ports.beginSessionStartupInHeldLifecycleLock).not.toHaveBeenCalled();

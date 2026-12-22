@@ -1,15 +1,10 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { ask } from "../../git/adapters/process.js";
 import { targetBranch } from "../domain/index.js";
 
-const run = promisify(execFile);
-// An outer Git command must not redirect ours to another repository.
-const selectors = /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX|CONFIG_PARAMETERS)$/;
 /** Reads only, contacts nothing. The answer is small, whoever wrote the configuration. */
 async function git(cwd: string, ...args: string[]) {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !selectors.test(name)));
-    try { return (await run("git",["-C",cwd,...args],{timeout:5000,maxBuffer:65536,env:{...env,GIT_OPTIONAL_LOCKS:"0",GIT_TERMINAL_PROMPT:"0"}})).stdout.trim() || undefined; }
-    catch { return undefined; }
+    const {code,out,stopped} = await ask(args,{cwd,timeout:5000,limit:65536}).catch(() => ({code:null,out:Buffer.alloc(0),stopped:undefined}));
+    return code === 0 && !stopped ? out.toString("utf8").trim() || undefined : undefined;
 }
 const refs = async (cwd: string, ...patterns: string[]) => (await git(cwd,"for-each-ref","--format=%(refname)",...patterns))?.split("\n") ?? [];
 

@@ -45,7 +45,7 @@ it("the sample adds a screen, settings, a step and a session event, and disablin
     await until(async () => ((await query("summary")).value as {ended: unknown[]}).ended.length === 1,"session event");
     expect((await query("summary")).value).toMatchObject({prefix:"메모",token:true,ended:[{session:"one"}]});
     expect((await query("projects.list")).value).toMatchObject([{id:project.id}]);
-    expect(await query("sessions.list")).toMatchObject({status:409,code:"permission-denied"});
+    expect(await query("sessions.list")).toMatchObject({status:502,code:"permission-denied"});
     const page = await s.call("extensionPage",{extension:"example.session-notes",page:"pages/notes.html"});
     expect(page).toMatchObject({status:200,revision,queries:["projects.list","summary"]});
     expect(await s.call("extensionPage",{extension:"example.session-notes",page:"main.mjs"})).toMatchObject({status:409});
@@ -254,7 +254,7 @@ it("ends a version that never finishes starting, and everything it started itsel
     const s = server({activate:1500}), pids = join(home,"pids");
     const folder = writeExtension(join(home,"one"),`import { spawn } from "node:child_process"; import { appendFileSync } from "node:fs";
 export function activate() { const c = spawn("/bin/sleep",["600"]); appendFileSync(${JSON.stringify(pids)},process.pid + "\\n" + c.pid + "\\n"); return new Promise(() => {}); }`);
-    await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:409,code:"activation-timeout"});
+    await expect(s.connect(folder).then(c => c.answer)).resolves.toMatchObject({status:502,code:"activation-timeout"});
     for (const pid of readFileSync(pids,"utf8").trim().split("\n")) expect(await gone(Number(pid))).toBe(true);
     expect(await s.find("test.one")).toMatchObject({state:"failed",contributions:[]});
 });
@@ -321,6 +321,44 @@ it("triggers follow a reload and end when the watcher or the extension stops", a
     expect(seen).toEqual([]);
 });
 
+it("a trigger that is registered after the start is watched again after a crash", async () => {
+    const s = server(), code = reporter("a",`setTimeout(() => context.register("triggers",{id:"late",title:"Late",settings:[],output:{},watch(settings,emit,signal) {
+        const timer = setInterval(() => emit({id:process.pid + "-" + Date.now(),data:{}}),20); signal.addEventListener("abort",() => clearInterval(timer)); }}),400);`);
+    await s.connect(writeExtension(join(home,"one"),code,{capabilities:["queries","triggers"]}));
+    const find = () => s.service.get("triggers","test.one/late");
+    await until(() => find(),"late registration");
+    const seen = new Set<number>(), stop = new AbortController();
+    find()!.watch({},event => { seen.add(parseInt(event.id)); },stop.signal);
+    const {pid} = await who(s);
+    await until(() => seen.has(pid),"event before the crash");
+    process.kill(pid,"SIGKILL");
+    // The list of the crashed process does not stay.
+    await until(() => !find(),"the trigger is not there yet");
+    await until(() => find(),"registration after the crash");
+    const next = (await who(s)).pid;
+    expect(next).not.toBe(pid);
+    await until(() => seen.has(next),"event after the crash");
+    stop.abort();
+    await new Promise(done => setTimeout(done,100));
+    seen.clear();
+    await new Promise(done => setTimeout(done,150));
+    expect([...seen]).toEqual([]);
+});
+
+it("a panel is asked for by its ID, whatever file the running version names", async () => {
+    const s = server(), code = (page: string) => reporter(page,`context.register("panels",{id:"board",title:"Board",place:"right",page:"${page}"});`), more = {capabilities:["queries","panels"]};
+    const folder = join(home,"one"), files = (page: string) => { mkdirSync(folder,{recursive:true}); writeFileSync(join(folder,page),"<p>" + page); };
+    files("a.html");
+    await s.connect(writeExtension(folder,code("a.html"),more));
+    const board = () => s.call("extensionPage",{extension:"test.one",panel:"test.one/board"});
+    expect(await board()).toMatchObject({html:"<p>a.html"});
+    files("b.html");
+    writeExtension(folder,code("b.html"),{...more,version:"2.0.0"});
+    await until(async () => (await who(s)).version === "b.html","the next version");
+    expect(await board()).toMatchObject({html:"<p>b.html"});
+    expect(await s.call("extensionPage",{extension:"test.one",panel:"test.one/none"})).toMatchObject({code:"not-found"});
+});
+
 it("built-in modules use the same registry", async () => {
     const s = server(), handle = vi.fn();
     const remove = s.service.registerBuiltin("ccc.demo","1.0.0",{settings:[{id:"limit",key:"limit",title:"Limit",type:"number",default:3}],sessionListeners:[{id:"demo",events:["session.ended"],handle}]});
@@ -335,5 +373,5 @@ it("built-in modules use the same registry", async () => {
     await new Promise(next => setTimeout(next,20));
     expect(handle).toHaveBeenCalledTimes(1);
     mkdirSync(join(home,"empty"));
-    expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:409,code:"folder-invalid"});
+    expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:400,code:"folder-invalid"});
 });

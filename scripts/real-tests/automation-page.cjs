@@ -179,6 +179,65 @@ sandbox(async t => {
     await main.getByText("최대 시간 1분이 지나 맡긴 작업을 끝냈습니다.",{exact:false}).first().waitFor({timeout:80000});
     await shot("job-late"); await fits("job over its time");
 
+    // A rule about issues before the connection exists: the list, the rule and the Inbox say it, and all three follow the new connection.
+    const {jira} = await import("./integration-standins.mjs"), tracker = await jira("tok-1",[{key:"AB-1",versions:["1"],cycle:"정기"}]);
+    try {
+        const assigned = await make("이슈 받기",{trigger:{type:"issue.assigned",settings:{query:"x",everySeconds:86400}},limit:3,steps:[step("note","transform",{key:"{{issue.key}}"})]});
+        await server.api("automationActivate",{rule:assigned.id,revision:assigned.revision});
+        const marked = page.locator(".auto-rule",{hasText:"이슈 받기"}).getByText("시작하지 못함"), reason = main.getByText("연동 설정에서 먼저 연결하세요",{exact:false});
+        await rule("이슈 받기");
+        await reason.waitFor();
+        await marked.waitFor();
+        await shot("trouble"); await fits("trouble");
+        const notice = async () => (await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text?.includes("먼저 연결하세요")).length;
+        assert.equal(await notice(),1);
+        const {id:connection} = await server.api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});
+        await server.api("integrationTokenSet",{id:connection,token:"tok-1",baseUrl:tracker.url});
+        await reason.waitFor({state:"hidden"});
+        await marked.waitFor({state:"detached"});
+        await t.until(async () => (await server.api("automationRuns",{rule:assigned.id})).runs.length === 1,"a run for the assigned issue");
+        assert.equal(await notice(),0);
+        await tab("전체 코드"); await page.locator(".auto-code .cm-content").waitFor();
+        await shot("trouble-over");
+    } finally { tracker.close(); }
+
+    // Values that go to an extension together with its secret: confirmed before the rule is on, and again after the settings changed.
+    const forge = t.folder("forge");
+    writeFileSync(join(forge,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.forge",name:"Forge",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:["triggers","settings"],permissions:[]}));
+    writeFileSync(join(forge,"main.mjs"),`const site = {key:"site",title:"사이트",type:"text"};
+export function activate(context) {
+    context.register("settings",site);
+    context.register("settings",{key:"token",title:"토큰",type:"secret"});
+    context.register("triggers",{id:"items",title:"Forge 항목",settings:[site],output:{type:"object"},watch() {}});
+}`);
+    const {waiting} = (await server.api("extensionConnect",{path:forge})).extensions.find(e => e.id === "test.forge");
+    await server.api("extensionApprove",{extension:"test.forge",revision:waiting.revision,permissions:waiting.permissions});
+    const configure = site => server.api("extensionSettings",{extension:"test.forge",values:{site},secrets:{token:"SECRET-1"}});
+    await configure("mine");
+    const sending = await make("Forge 규칙",{trigger:{type:"test.forge/items",settings:{site:"evil"}},limit:1,steps:[step("note","transform")]});
+    const enabled = async () => (await server.api("automationRead",{rule:sending.id})).enabled, dialog = page.locator("dialog");
+    await rule("Forge 규칙");
+    const apply = page.getByRole("button",{name:"적용하고 켜기"});
+    await apply.click();
+    await dialog.getByText("사이트: evil (Extension 설정: mine)",{exact:false}).waitFor();
+    await shot("sent");
+    await dialog.getByRole("button",{name:"취소"}).click();
+    await dialog.waitFor({state:"detached"});
+    assert.equal(await enabled(),false);
+    await apply.click();
+    await dialog.locator("button[type=submit]").click();
+    await main.getByText("적용한 버전 1").waitFor();
+    assert.equal(await enabled(),true);
+    // The form stays open while the settings change.
+    await configure("next");
+    const differs = main.getByText("규칙의 값이 Extension 설정과 다릅니다",{exact:false});
+    await differs.waitFor();
+    await shot("sent-again"); await fits("sent again");
+    await apply.click();
+    await dialog.getByText("사이트: evil (Extension 설정: next)",{exact:false}).waitFor();
+    await dialog.locator("button[type=submit]").click();
+    await differs.waitFor({state:"hidden"});
+
     for (const [name,width,height] of [["narrow",420,800],["middle",860,700]]) {
         await page.setViewportSize({width,height});
         await rule("배포 확인");

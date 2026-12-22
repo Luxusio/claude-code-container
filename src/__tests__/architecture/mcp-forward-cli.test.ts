@@ -1,3 +1,4 @@
+import type { ContainerStartOptions } from "../../container/ports/container-exec.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -121,11 +122,11 @@ beforeEach(() => {
         expect(f.events.at(-1)).toBe("confirm");
         f.events.push("command"); return 0;
     });
-    f.start.mockImplementation((...args: unknown[]) => { f.events.push("start");
-        expect(args[10]).toMatchObject({ root: join(f.home, ".ccc") });
+    f.start.mockImplementation((_path: string, _ensureDirectories: () => void, options: ContainerStartOptions) => { f.events.push("start");
+        expect(options.bindGuard).toMatchObject({ root: join(f.home, ".ccc") });
         const started = f.handoffStarted ?? !f.running;
-        if (started) (args[9] as (id: string) => void)("final-id");
-        (args[7] as (id: string, handoff: { startedByInvocation: boolean }) => void)("final-id", { startedByInvocation: started }); return "ccc-fixture"; });
+        if (started) options.onStarted!("final-id");
+        options.onReady!("final-id", { startedByInvocation: started }); return "ccc-fixture"; });
     f.restore.mockImplementation((id, profile) => { expect(id).toBe("final-id"); expect(profile).toBe(f.profile); expect(f.locked).toBe(true); f.restorePositions.push(existsSync(f.codex)); f.events.push("restore"); });
     f.prepare.mockImplementation((id, profile) => { expect(id).toBe("final-id"); expect(profile).toBe(f.profile); expect(f.locked).toBe(true); f.events.push("prepare"); });
     f.state.mockImplementation((id, profile) => { expect(id).toBe("final-id"); expect(profile).toBe(f.profile); f.events.push("state"); if (f.failState) throw new Error("state inaccessible"); });

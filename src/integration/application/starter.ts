@@ -1,3 +1,4 @@
+import { refusal } from "../../automation/domain/index.js";
 import { IntegrationError, accountText, decide, isExtension, issueBranch, issueId, issueUrl, obstacle, repairOf, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
     type MainSession, type Obstacle, type PlannedRepository } from "../domain/index.js";
 import type { IssuePage, RecordChange, StartPorts } from "../ports/index.js";
@@ -252,18 +253,18 @@ export function createStarter(ports: StartPorts) {
             blocked.delete(meaning(plan));
             return keep({...current,state:"started",session});
         } catch (error) {
-            const {code,message,details} = ports.describe(error), now = ports.now();
+            const {code,message,details} = ports.describe(error), now = ports.now(), refused = refusal(code);
             // Nobody knows whether it started. The same IDs find it or start it later.
-            if (code === "unconfirmed" || code === "owner-unresponsive" || code === "closing" || code === "in-use")
+            if (code === "unconfirmed" || code === "in-use" || refused?.unclear)
                 return keep({...current,reason:"unconfirmed",text:"세션이 열렸는지 확인하지 못했습니다. 같은 세션을 다시 찾습니다.",until:now + soon});
             const {startId:_start,prepareId:_prepare,existing:_existing,...queued} = current;
-            if (code === "limit") return keep({...queued,state:"waiting",reason:"limit",text:"열 수 있는 터미널 수에 도달했습니다. 자리가 나면 시작합니다.",until:now + soon});
+            if (refused?.about === "room") return keep({...queued,state:"waiting",reason:"limit",text:refused.text + " 자리가 나면 시작합니다.",until:now + soon});
             const known = obstacle(code,details,plan,branch);
             if (!known) return keep({...current,state:"failed",text:message});
             const retryAt = (details as {retryAt?: unknown} | undefined)?.retryAt;
             const until = known.reason === "copy" ? undefined : known.reason === "account" && typeof retryAt === "number" ? Math.max(retryAt,now + soon)
                 // A filter needs the user, and each attempt fills a whole folder.
-                : now + (known.reason === "mapping" || code === "filter-local" ? later : soon);
+                : now + (known.reason === "mapping" || refused?.slow ? later : soon);
             // Each separate copy needs a container of its own, so this says nothing about the other issues.
             if (until !== undefined && !(code === "environment-not-ready" && plan.repositories.some(r => r.mode === "fork"))) blocked.set(meaning(plan),{...known,until});
             return keep({...queued,...known,state:"waiting",...(until === undefined ? {} : {until})});

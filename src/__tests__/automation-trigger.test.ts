@@ -1,0 +1,240 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { AutomationTrigger } from "@ccc/extension-sdk";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { sessionStore } from "../automation/adapters/state.js";
+import { localRegistry } from "../automation/adapters/steps.js";
+import { createAutomations } from "../automation/composition/automations.js";
+import { mismatches, refusal, triggerValues, type Declared, type Definition } from "../automation/domain/index.js";
+import { nativeProjects } from "../project/composition/native.js";
+import { createEvents } from "../server/application/events.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
+import type { NewNotice } from "../server/presentation/services.js";
+import type { TerminalErrorCode } from "../terminal/domain/session.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+/** The real engine, storage and rules. Stand-ins: the extension `fake`, the sessions and the Inbox. */
+const report = vi.fn(), servers: ReturnType<typeof createAutomations>[] = [];
+const watch = vi.fn<AutomationTrigger["watch"]>();
+let home: string, clock: number, project: string, context: FeatureContext, notices: Map<string,NewNotice>, saved: Record<string,unknown>;
+let list: () => Promise<{sessions: object[]}>, change: () => void, withdraw: () => void, declared: Declared[];
+beforeEach(() => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    mkdirSync(join(home,"app"));
+    const projects = nativeProjects();
+    project = projects.open(join(home,"app")).project.id;
+    clock = Date.parse("2026-12-21T00:00:00Z");
+    notices = new Map();
+    saved = {};
+    declared = [{key:"query",title:"조건",type:"text"}];
+    list = async () => ({sessions:[]});
+    watch.mockReset();
+    const registry = localRegistry(), extensions = {...registry,settings:(id: string) => id === "fake" ? saved : {}};
+    withdraw = () => { /* set below */ };
+    change = () => {
+        withdraw();
+        withdraw = registry.registerBuiltin("fake","1",{triggers:[{id:"fake/issues",title:"이슈",settings:declared,output:{},watch:(...args) => watch(...args)}],
+            settings:[{id:"url",key:"url",title:"주소",type:"text"},{id:"token",key:"token",title:"토큰",type:"secret"}]});
+    };
+    change();
+    context = {projects,owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
+        sessions:{list:() => list()} as never,
+        services:{extensions,inbox:{raise(n) { notices.set(n.key,n); return n.key; },
+            close(key) { notices.delete(key); },onAnswer() { /* nobody answers */ }}}} as FeatureContext;
+});
+afterEach(async () => {
+    for (const s of servers.splice(0)) {
+        s.stop();
+        await s.engine.idle();
+    }
+    vi.unstubAllEnvs();
+    expect(report.mock.calls).toEqual([]);
+    report.mockReset();
+    rmSync(home,{recursive:true,force:true});
+});
+function create() {
+    const made = createAutomations(context,() => clock);
+    servers.push(made);
+    return made;
+}
+type Server = ReturnType<typeof create>;
+const draft = (type: string, settings: Definition["trigger"]["settings"] = {}): Definition =>
+    ({trigger:{type,settings},limit:3,steps:[{id:"note",type:"transform",input:{a:"b"}}]});
+function enable(s: Server, d: Definition) {
+    const {id} = s.rules.create(randomUUID(),{name:"규칙",draft:d});
+    s.rules.review(id,s.rules.unread(s.rules.read(id),d).map(u => u.hash));
+    s.rules.activate(id,1);
+    s.publishRules();
+    return id;
+}
+const texts = () => [...notices.values()].map(n => n.text);
+const runsOf = (s: Server, rule: string) => s.runs.list().filter(r => r.rule === rule);
+
+it("never gives a saved secret to an address that a rule names", async () => {
+    saved = {url:"https://mine.example",token:"SECRET"};
+    const s = create();
+    await s.open();
+    const problems = (settings: Definition["trigger"]["settings"]) => s.rules.check(draft("fake/issues",settings),undefined).map(p => p.text);
+    expect(problems({url:"https://other.example"})).toEqual([expect.stringContaining("없는 설정입니다")]);
+    expect(problems({query:"repo:team/app is:open"})).toEqual([]);
+    enable(s,draft("fake/issues",{query:"a"}));
+    expect(watch.mock.calls[0][0]).toEqual({url:"https://mine.example",token:"SECRET",query:"a"});
+
+    declared = [{key:"url",title:"주소",type:"text"}];
+    saved = {url:"https://mine.example"};
+    change();
+    const rule = enable(s,draft("fake/issues",{url:"https://other.example"}));
+    const seen = () => watch.mock.calls.filter(([v]) => v.url === "https://other.example");
+    expect(seen()).toHaveLength(1);
+    // The user saves a token for his own address while the rule is on.
+    saved = {url:"https://mine.example",token:"SECRET"};
+    change();
+    expect(seen().at(-1)![2].aborted).toBe(true);
+    expect(seen().every(([v]) => !("token" in v))).toBe(true);
+    expect(s.trouble(rule)).toContain("다른 주소로 보내지 않습니다");
+    expect(texts()).toContainEqual(expect.stringContaining("다른 주소로 보내지 않습니다"));
+});
+
+it("recognises an address however a rule writes it, and leaves other values alone", () => {
+    const fields: Declared[] = [{key:"url",title:"주소",type:"text"},{key:"query",title:"조건",type:"text"},{key:"size",title:"개수",type:"number"},
+        {key:"kind",title:"종류",type:"choice",choices:["a","b"]}];
+    const shared: Declared[] = [{key:"token",title:"토큰",type:"secret"}], own = {url:"https://mine.example/",token:"S",query:"x"};
+    const refused = (given: object) => triggerValues(fields,shared,own,given as never).problems.length > 0;
+    const bad = [{url:"evil"},{url:" ht\ntps://evil.example"},{query:"https:evil.example"},{query:"//evil.example/x"},
+        {query:"git+ssh://evil.example"},
+        {url:["https://evil.example"]},{kind:"https://evil.example"},{size:"https://evil.example"},{token:"x"}];
+    for (const given of bad) expect(refused(given),JSON.stringify(given)).toBe(true);
+    const good = [{},{url:"https://mine.example"},{url:""},{query:"status = Open and x.y = 1"},{query:"team/app"},{query:""},{size:5},{size:"5"},{kind:"b"},
+        {query:"kim@example.com"},{query:"socket.io/client"},{query:"next.js"}];
+    for (const given of good) expect(refused(given),JSON.stringify(given)).toBe(false);
+    expect(triggerValues(fields,shared,own,{url:"",size:"5"}).values).toEqual({...own,size:5});
+});
+
+it("goes by what an extension says about a setting, and lets the user confirm the rest", () => {
+    const token: Declared = {key:"token",title:"토큰",type:"secret"}, site: Declared = {key:"site",title:"사이트",type:"text"};
+    const check = (setting: Declared, saved: object, value: string, shared: Declared[] = [token]) => {
+        const {problems,sent} = triggerValues([setting],shared,{token:"S",...saved} as never,{[setting.key]:value});
+        return [problems.length,sent.map(({value,usual,kept}) => [value,usual,kept])];
+    };
+    expect(check(site,{site:"mine"},"evil")).toEqual([0,[["evil","mine",false]]]);
+    expect(check(site,{site:"mine"},"evil",[token,site])).toEqual([0,[["evil","mine",true]]]);
+    expect(check(site,{site:"mine"},"mine")).toEqual([0,[]]);
+    expect(check({...site,address:true},{site:"mine"},"evil")).toEqual([1,[]]);
+    expect(check(site,{site:"mine"},"evil",[token,{...site,address:true}])).toEqual([1,[]]);
+    expect(check({...site,address:false},{},"https://a.example")).toEqual([0,[]]);
+    // Nothing saved: the default is what the secret was entered for.
+    const url: Declared = {key:"baseUrl",title:"주소",type:"text",default:"https://a.example"};
+    expect(check(url,{},"https://a.example/")).toEqual([0,[]]);
+    expect(check(url,{},"https://b.example")).toEqual([1,[]]);
+    for (const key of ["security","originalTitle","observer"]) expect(check({...site,key},{},"x")[0],key).toBe(0);
+    for (const key of ["server_name","hostName","serverurl","hostname","domainname","SERVERNAMES"]) expect(check({...site,key},{},"x")[0],key).toBe(1);
+    // A mark counts for every type, and a number without one is only a number.
+    const tenant: Declared = {key:"tenant",title:"테넌트",type:"number"};
+    const other = (setting: Declared, saved: unknown, given: unknown) =>
+        triggerValues([setting],[token],{token:"S",[setting.key]:saved},{[setting.key]:given} as never).problems.length;
+    const marked = {...tenant,address:true}, flag: Declared = {...marked,type:"boolean"};
+    expect([other(marked,1,2),other(marked,1,"1"),other(marked,1,0),other(tenant,1,2)]).toEqual([1,0,1,0]);
+    expect([other(flag,true,false),other(flag,true,true)]).toEqual([1,0]);
+    // An extension without secrets has nothing to lose.
+    expect(check(site,{},"evil",[])).toEqual([0,[]]);
+});
+
+it("asks a trigger again that could not begin, and tells about a missing one only when it stays away", async () => {
+    watch.mockImplementationOnce(() => { throw new Error("아직 준비되지 않았습니다."); });
+    const s = create();
+    await s.open();
+    const rule = enable(s,draft("fake/issues"));
+    expect([s.trouble(rule),texts()]).toEqual(["아직 준비되지 않았습니다.",[expect.stringContaining("아직 준비되지 않았습니다.")]]);
+    clock += 60000;
+    s.round();
+    expect([watch.mock.calls.length,s.trouble(rule),texts()]).toEqual([2,undefined,[]]);
+
+    const told = watch.mock.calls[1][3]!;
+    told({message:"응답이 없습니다."});
+    expect([s.trouble(rule),texts()]).toEqual(["응답이 없습니다.",[]]);
+    clock += 30 * 60000;
+    s.round();
+    expect(texts()).toHaveLength(1);
+    told();
+    expect([s.trouble(rule),texts()]).toEqual([undefined,[]]);
+
+    withdraw();
+    expect([s.trouble(rule),texts()]).toEqual([expect.stringContaining("Extension을 찾을 수 없습니다"),[]]);
+    clock += 60000;
+    s.round();
+    expect(texts()).toHaveLength(1);
+    change();
+    expect([s.trouble(rule),texts(),watch.mock.calls.length]).toEqual([undefined,[],3]);
+});
+
+it("takes webhooks up to the size that it promises, and says when an event is too large", async () => {
+    const s = create();
+    await s.open();
+    const rule = enable(s,draft("webhook")), {secret} = s.webhook.renew(rule);
+    const send = (size: number, headers: object = {"x-ccc-delivery":randomUUID()}) =>
+        s.webhook.receive({path:rule,headers:{authorization:"Bearer " + secret,...headers},body:Buffer.from(JSON.stringify({text:"x".repeat(size)}))});
+    expect((await send(200000)).status).toBe(202);
+    expect(await send(262144)).toMatchObject({status:413,body:{code:"too-large",message:expect.stringContaining("256KB")}});
+    expect(texts()).toEqual([expect.stringContaining("256KB")]);
+    notices.clear();
+    enable(s,draft("fake/issues"));
+    watch.mock.calls[0][1]({id:"1",data:{text:"x".repeat(262144)}});
+    await vi.waitFor(() => expect(texts()).toEqual([expect.stringContaining("256KB")]));
+
+    // GitLab gives an event that another one caused the same event ID.
+    const event = randomUUID(), keys = [randomUUID(),randomUUID()], before = runsOf(s,rule).length;
+    for (const key of [...keys,keys[1]]) await send(1,{"x-gitlab-event-uuid":event,"idempotency-key":key});
+    expect(runsOf(s,rule)).toHaveLength(before + 2);
+    await s.engine.idle();
+});
+
+const session = (state: string, more: object = {}) => ({id:randomUUID(),project,state,refs:{runtime:"claude",checkouts:[]},...more});
+const stored = () => sessionStore().read().map(s => s.id);
+
+it("does not take a session for ended while nobody knows, and notices its real end later", async () => {
+    const one = session("running");
+    list = async () => ({sessions:[one]});
+    const first = create();
+    const rule = enable(first,{...draft("event",{event:"session.ended"})});
+    await first.open();
+    first.stop();
+    one.state = "unknown";
+    const next = create();
+    await next.open();
+    expect([runsOf(next,rule).length,stored()]).toEqual([0,[one.id]]);
+    Object.assign(one,{state:"exited",exitCode:3});
+    clock += 30000;
+    next.round();
+    await vi.waitFor(() => expect(runsOf(next,rule).map(r => r.event.data)).toEqual([{session:one.id,runtime:"claude",known:true,exitCode:3}]));
+    await vi.waitFor(() => expect(stored()).toEqual([]));
+    await next.engine.idle();
+});
+
+it("keeps a session that starts, and forgets one that ends, while the server reads the lists", async () => {
+    const old = session("running"), fresh = session("running");
+    let answer = (_: {sessions: object[]}) => { /* set below */ };
+    list = () => new Promise(done => { answer = done; });
+    const s = create(), opened = s.open();
+    context.events.publish({type:"session.started",project,session:fresh.id,data:{runtime:"claude",checkouts:[]}});
+    context.events.publish({type:"session.ended",project,session:old.id,data:{runtime:"claude",known:true}});
+    answer({sessions:[old]});
+    await opened;
+    expect(stored()).toEqual([fresh.id]);
+});
+
+it("lets an event fill in arguments only after the whole name of a command", () => {
+    const at = () => ({type:"string"}), problems = (text: string) => mismatches(text,{type:"string","x-ccc-fixed-start":true},at).length;
+    for (const text of ["/{{issue.title}}","/talos:{{issue.key}}","/ {{issue.key}}"," /{{a}} x","/a/{{b}} c","{{a}}","-x"]) expect(problems(text),text).toBe(1);
+    for (const text of ["/talos:develop {{issue.key}}","/clear","이슈 {{issue.key}}","/a\n{{b}}"]) expect(problems(text),text).toBe(0);
+});
+
+it("knows what every refusal of a start means", () => {
+    const starts: TerminalErrorCode[] = ["limit","history-full","busy","closing",
+        "owner-not-started","owner-unresponsive","owner-incompatible","restart-needed","undelivered"];
+    expect(starts.filter(code => !refusal(code))).toEqual([]);
+    expect(["busy","owner-not-started","undelivered","older-server","unsupported","limit"].map(code => refusal(code)!.means))
+        .toEqual(["again","again","again","user","final","event"]);
+    expect([refusal("toString"),refusal(undefined),refusal("unconfirmed")]).toEqual([undefined,undefined,undefined]);
+});

@@ -1,9 +1,11 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
+import { ask, missing } from "../../git/adapters/process.js";
 import { checkFiles, ExtensionError, limits, type SourceFile } from "../domain/index.js";
 
+/** The signal of a request ends earlier. */
+const maximum = 30 * 60000;
 /** Kept in the state and shown, so an address with a password or token is refused. */
 export function checkRepository(url: string, ref?: string) {
     const scp = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s\\]+$/.test(url);
@@ -14,35 +16,18 @@ export function checkRepository(url: string, ref?: string) {
     if (ref !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) || ref.includes("..") || ref.endsWith(".lock"))) throw new ExtensionError("repository-invalid","브랜치나 태그 이름을 확인하세요.");
 }
 
-// The user's own Git settings stay in use, because they hold the login for company servers.
-// Everything that could run a program from the repository, or change something, is off.
-const safe = ["-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","gc.auto=0","-c","maintenance.auto=false","-c","fetch.fsckObjects=true",
-    "-c","fetch.recurseSubmodules=false","-c","submodule.recurse=false","-c","fetch.writeCommitGraph=false"];
-function git(directory: string, args: string[], input: string | undefined, most: number, signal: AbortSignal) {
-    return new Promise<Buffer>((resolve,reject) => {
-        const env: NodeJS.ProcessEnv = {...process.env,GIT_TERMINAL_PROMPT:"0",GIT_ALLOW_PROTOCOL:"https:http:ssh",GIT_LFS_SKIP_SMUDGE:"1",GIT_OPTIONAL_LOCKS:"0",LC_ALL:"C"};
-        for (const name of Object.keys(env)) if (/^(GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|TEMPLATE_DIR|TRACE.*|EXTERNAL_DIFF)|CCC_.*)$/.test(name)) delete env[name];
-        // Its own session has no terminal, so ssh cannot stop and ask for a password there.
-        const child = spawn("git",[...safe,"-C",directory,...args],{env,stdio:["pipe","pipe","pipe"],detached:process.platform !== "win32",windowsHide:true});
-        const chunks: Buffer[] = [];
-        let size = 0, errors = "", failure: Error | undefined;
-        const kill = (error: Error) => { failure ??= error; try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid!,"SIGKILL"); } catch { /* already gone */ } };
-        const cancel = () => kill(signal.reason instanceof ExtensionError ? signal.reason : new ExtensionError("timeout","저장소에서 제시간에 응답이 오지 않았습니다."));
-        signal.addEventListener("abort",cancel,{once:true});
-        if (signal.aborted) cancel();
-        child.stdout.on("data",(chunk: Buffer) => { size += chunk.length; if (size > most) kill(new ExtensionError("package-too-large","저장소의 파일이 너무 큽니다.")); else chunks.push(chunk); });
-        child.stderr.on("data",(chunk: Buffer) => { errors = (errors + chunk.toString("utf8")).slice(-4000); });
-        child.stdin.on("error",() => undefined);
-        child.stdin.end(input ?? "");
-        child.on("error",() => { failure ??= new ExtensionError("git-missing","이 컴퓨터에 Git이 설치되어 있지 않습니다."); });
-        child.on("close",code => {
-            signal.removeEventListener("abort",cancel);
-            if (failure) return reject(failure);
-            if (code === 0) return resolve(Buffer.concat(chunks));
-            const line = errors.split("\n").filter(l => /^(fatal|error|ssh|remote):/i.test(l)).at(-1) ?? "";
-            reject(new ExtensionError("git-failed","저장소를 읽지 못했습니다. 주소와 접근 권한을 확인하세요. " + line.replace(/\/\/[^/@\s]*@/g,"//").slice(0,300)));
-        });
-    });
+// The user's own Git settings stay in use, because they hold the login for company servers. Nothing else may run or change.
+const config = ["core.hooksPath=" + devNull,"fetch.fsckObjects=true","fetch.recurseSubmodules=false","submodule.recurse=false","fetch.writeCommitGraph=false"];
+async function git(cwd: string, args: string[], input: string | undefined, limit: number, signal: AbortSignal) {
+    const own = Object.fromEntries(Object.keys(process.env).filter(name => name.startsWith("CCC_")).map(name => [name,undefined]));
+    const env = {...own,GIT_ALLOW_PROTOCOL:"https:http:ssh",GIT_LFS_SKIP_SMUDGE:"1"};
+    const {code,out,err,stopped} = await ask(args,{cwd,config,input,limit,signal,timeout:maximum,env})
+        .catch(error => { throw missing(error) ? new ExtensionError("git-missing","이 컴퓨터에 Git이 설치되어 있지 않습니다.") : error; });
+    if (stopped === "size") throw new ExtensionError("package-too-large","저장소의 파일이 너무 큽니다.");
+    if (stopped) throw signal.reason instanceof ExtensionError ? signal.reason : new ExtensionError("timeout","저장소에서 제시간에 응답이 오지 않았습니다.");
+    if (code === 0) return out;
+    const line = err.split("\n").filter(l => /^(fatal|error|ssh|remote):/i.test(l)).at(-1) ?? "";
+    throw new ExtensionError("git-failed","저장소를 읽지 못했습니다. 주소와 접근 권한을 확인하세요. " + line.slice(0,300));
 }
 
 async function packed(directory: string) {

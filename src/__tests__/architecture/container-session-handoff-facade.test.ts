@@ -263,13 +263,9 @@ function fixture(path: Path) {
         native.authorityEvents = [];
     }
     const start = (ready?: (target: string, handoff: { startedByInvocation: boolean }) => void, started?: (target: string) => void) => docker.startProjectContainer(
-        project, () => {}, undefined, undefined, undefined, undefined,
-        path === "deferred" ? () => false : undefined, ready, undefined, started,
-    );
+        project, () => {}, { replacementGuard: path === "deferred" ? () => false : undefined, onReady: ready, onStarted: started });
     const startPrepared = () => docker.prepareProjectContainerStartup().start(
-        project, () => {}, undefined, undefined, undefined, undefined,
-        path === "deferred" ? () => false : undefined,
-    );
+        project, () => {}, { replacementGuard: path === "deferred" ? () => false : undefined });
     return { state, trace, start, startPrepared };
 }
 

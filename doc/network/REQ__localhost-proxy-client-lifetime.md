@@ -48,6 +48,6 @@ facets through the existing strict type contracts.
 
 ## Related sources
 
-- [Application](../../src/application/localhost-proxy.ts)
-- [Stream contract](../../src/ports/localhost-proxy.ts)
+- [Application](../../src/network/application/localhost-proxy.ts)
+- [Stream contract](../../src/network/ports/localhost-proxy.ts)
 - [Routing guide](GUIDE__localhost-proxy.md)

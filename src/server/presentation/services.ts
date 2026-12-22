@@ -142,6 +142,8 @@ export interface NewNotice {
     choices?: {id: string; label: string}[];
     reply?: boolean;
     source: {feature: string; id: string};
+    /** Who caused it, if that can be many times. One origin cannot push the notices of others out. */
+    origin?: string;
 }
 export interface InboxAnswer { notice: string; id: string; choice?: string; text?: string }
 /** src/inbox */
