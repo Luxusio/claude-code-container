@@ -32,6 +32,14 @@ try {
     assert.equal(await changing.getAttribute("aria-disabled"),"true");
     await part("button").getByRole("switch").check();
     assert.equal(await changing.getAttribute("aria-disabled"),null);
+    const looks = b => { const {color,backgroundColor,borderColor} = getComputedStyle(b); return [color,backgroundColor,borderColor]; };
+    for (const button of await part("button").getByRole("button",{name:"막힘"}).all()) {
+        await page.mouse.move(0,0);
+        const plain = await button.evaluate(looks);
+        await button.hover({force:true});
+        assert.equal(await button.evaluate(b => b.matches(":hover")),true);
+        assert.deepEqual(await button.evaluate(looks),plain,"the pointer changes nothing on a blocked button");
+    }
     pass("a blocked button is reachable, says why and does nothing");
 
     const start = part("button").getByRole("button",{name:"세션 시작"}), before = await start.boundingBox();
@@ -64,6 +72,8 @@ try {
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
     await more.focus(); await page.keyboard.press("Enter");
     await page.getByRole("menu").waitFor();
+    // The menu is visible a moment before its first entry has the focus.
+    await page.waitForFunction(() => document.activeElement.closest('[role="menu"]'));
     assert.match(await focused(),/이름 바꾸기/);
     await page.keyboard.press("ArrowDown"); assert.match(await focused(),/마지막 폴더입니다/);
     await page.keyboard.press("Enter");

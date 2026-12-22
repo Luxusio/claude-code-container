@@ -1,8 +1,10 @@
 .ui-button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--target);padding:4px 11px;border:1px solid var(--border-strong);border-radius:var(--radius);
     background:none;color:var(--text);font:inherit;text-align:center;white-space:nowrap;cursor:pointer}
 .ui-button:hover{background:var(--hover)}
-.ui-button.main{background:var(--main);border-color:var(--main);color:var(--on-main);font-weight:550}.ui-button.main:hover{background:var(--main-hover)}
-.ui-button.danger{background:var(--danger);border-color:var(--danger);color:var(--on-danger);font-weight:550}.ui-button.danger:hover{background:var(--danger-hover)}
+.ui-button.main{background:var(--main);border-color:var(--main);color:var(--on-main);font-weight:550}
+.ui-button.main:not([aria-disabled=true]):hover{background:var(--main-hover)}
+.ui-button.danger{background:var(--danger);border-color:var(--danger);color:var(--on-danger);font-weight:550}
+.ui-button.danger:not([aria-disabled=true]):hover{background:var(--danger-hover)}
 .ui-button.quiet{border-color:transparent}
 .ui-button.icon{width:var(--target);padding:0;border-color:transparent;color:var(--text-soft)}
 .ui-button[aria-disabled=true]{background:none;border:1px dashed var(--border-strong);color:var(--muted);font-weight:400;cursor:not-allowed}
