@@ -473,7 +473,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 ready && folder.target && make("로컬에서 합치기",() => merge(folder)),
                 folder.state !== "ready" && make("새 위치 연결",() => openMove(folder)),
                 inside && !connected.has(inside) && make("저장소 폴더 연결",() => connectFolder(inside)),
-                h("div",{class:"repos-apart"},copy && make("정리",() => clean(copy,folder.path,folder),"quiet"),!alone && make("연결 해제",() => disconnect(folder),"quiet"))));
+                h("div",{class:"repos-apart"},copy && make("정리",() => clean(copy,folder.path,folder),"quiet"),
+                    !alone && make("연결 해제",() => disconnect(folder),"quiet"))));
     }
     function otherRow(other: Other) {
         const make = inRow(other.copy), {path,branch,state,missing} = other;

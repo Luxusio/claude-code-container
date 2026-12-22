@@ -22,7 +22,8 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    const id="a".repeat(64);
    w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
    let own=null,standard={environment:"docker",profile:"default"};
-   w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
+   w.app={async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
+    onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
      w.log.push([action,params]);
      if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});

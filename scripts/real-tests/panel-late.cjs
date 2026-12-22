@@ -126,9 +126,9 @@ sandbox(async t => {
             assert.equal(await panel.locator(".repos-status").textContent(),"","nothing about it in the other project");
         },
         "a merge opens its folder only in its own project": async () => {
-            await api("repositoryFork",{project:id("two"),checkout:projects.find(p => p.name === "two").checkouts[0].id,branch:"feature",requestId:crypto.randomUUID()})
-                .catch(async () => { await repositories("two"); await copy("feature"); await folder("feature").waitFor(); });
             await repositories("two");
+            await copy("feature");
+            await folder("feature").waitFor();
             const path = (await list("two")).folders.find(f => f.branch === "feature").path;
             writeFileSync(join(path,"b.txt"),"two\n");
             git(path,"add",".");

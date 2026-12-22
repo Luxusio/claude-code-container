@@ -53,7 +53,8 @@ function overview(app: App, project: Project) {
         h("h2",{},"작업 사본"),...project.checkouts.map(c => h("div",{class:"checkout"},h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
             c.state !== "ready" && h("button",{type:"button",class:"plain",onclick:() => void connectFolder(app,project,c.id)},"새 위치 연결"),
             project.checkouts.length > 1 && h("button",{type:"button",class:"plain",onclick:async () => {
-                if (await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"})) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
+                const text = c.path + " 폴더와 파일은 삭제하지 않습니다.";
+                if (await app.confirm({title:"연결을 해제할까요?",text,action:"연결 해제"})) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
             }},"연결 해제"))),
         h("button",{type:"button",class:"plain",onclick:() => void connectFolder(app,project)},"＋ 폴더 연결"));
 }

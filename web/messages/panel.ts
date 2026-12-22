@@ -228,7 +228,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     async function startChild() {
         const text = task.value, id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
-        if (await act("작업 위임","시작했습니다.",(send,target) => send("delegateStart",{...target,...choice,task:text,requestId:requestId("task",JSON.stringify([text,choice]))}))) sent(id,"task",text);
+        const started = await act("작업 위임","시작했습니다.",(send,target) => send("delegateStart",
+            {...target,...choice,task:text,requestId:requestId("task",JSON.stringify([text,choice]))}));
+        if (started) sent(id,"task",text);
     }
     const link = (other: string, enabled: boolean) => act("세션 연결","바꿨습니다.",(send,target) => send("messageLink",{...target,other,enabled}));
     async function result(id: string) {

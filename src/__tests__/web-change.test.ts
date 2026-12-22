@@ -165,8 +165,8 @@ describe("App.request", () => {
                     if (!parent.arguments[0] || !readings(parent.arguments[0])) report(parent,parent.arguments[0]?.getText() ?? "");
                     return;
                 }
-                const taken = ts.isParameter(parent) ? parent
-                    : ts.isCallExpression(parent) ? checker.getResolvedSignature(parent)?.parameters[parent.arguments.indexOf(use)]?.valueDeclaration : undefined;
+                const given = (call: ts.CallExpression) => checker.getResolvedSignature(call)?.parameters[call.arguments.indexOf(use)]?.valueDeclaration;
+                const taken = ts.isParameter(parent) ? parent : ts.isCallExpression(parent) ? given(parent) : undefined;
                 if (!taken || !ts.isParameter(taken) || !(taken.parent as ts.FunctionLikeDeclaration).body) report(use,"passed on");
                 else follow(taken);
             };
