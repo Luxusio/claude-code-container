@@ -50,7 +50,9 @@ export function connectArrangement(app: App, dock: DockPort) {
             const titles = dock.titles(), doc = {...base.doc,root:adopt(base.doc.root,root,id => titles.has(id) && !absent.has(id))};
             if (sameDocument(doc,base.doc)) continue;
             try {
-                const {revision} = await app.request<{revision: number}>("dashboardSave",{kind:"layout",id:base.id,base:base.revision,doc});
+                const params = {kind:"layout",id:base.id,base:base.revision,doc};
+                const {value:{revision}} = await app.change({about:"화면 배치",done:() => undefined,
+                    run:send => send<{revision: number}>("dashboardSave",params)});
                 current = {id:base.id,doc,revision};
             } catch (error) {
                 if ((error as {code?: string}).code !== "changed") throw error;

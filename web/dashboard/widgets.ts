@@ -137,11 +137,12 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
         // Pressing again after a lost response asks for the same run, not for a second one.
         request ||= crypto.randomUUID();
         try {
-            await app.request("dashboardStart",{automation:id,requestId:request});
+            await app.change({about:"자동화 ‘" + (rule?.title ?? "이름 모름") + "’",done:() => "시작했습니다.",
+                run:send => send("dashboardStart",{automation:id,requestId:request})});
             state.textContent = "시작했습니다. " + timeText(Date.now());
             request = "";
         } catch (error) {
-            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline" || error.code === "aborted");
+            const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain || error.code === "offline");
             if (!open) request = "";
             state.textContent = open ? "시작됐는지 확인하지 못했습니다. 다시 누르면 같은 실행을 요청합니다." : "시작하지 못했습니다.";
             app.failed(error,{check:() => app.open("automation")});

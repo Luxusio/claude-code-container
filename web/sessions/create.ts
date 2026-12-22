@@ -38,7 +38,8 @@ export async function createProject(app: App, back?: Element | null) {
 }
 /** Connects a folder as a project, or finds the project that has it. */
 export async function openProject(app: App, path: string) {
-    const project = await app.request<Project>("projectOpen",{path});
+    const about = path + " 프로젝트 추가";
+    const {value:project} = await app.change({about,done:() => "추가했습니다.",run:send => send<Project>("projectOpen",{path})});
     await page().store.load();
     return project;
 }
@@ -46,7 +47,9 @@ export async function openProject(app: App, path: string) {
 export async function connectFolder(app: App, project: Project, checkout?: string) {
     await chooseFolder(app,{title:checkout ? "폴더의 새 위치 연결" : "폴더 연결",
         note:checkout ? "폴더를 옮긴 뒤 새 위치를 알려줄 때 사용합니다." : "같은 프로젝트에서 함께 쓸 저장소나 작업 사본을 연결합니다.",async submit(path) {
-            await app.request(checkout ? "checkoutRelink" : "checkoutConnect",{project:project.id,path,...(checkout ? {checkout} : {})});
+            const params = {project:project.id,path,...(checkout ? {checkout} : {})};
+            await app.change({about:path + " 폴더 연결",done:() => "연결했습니다.",
+                run:send => send(checkout ? "checkoutRelink" : "checkoutConnect",params)});
             await page().store.load();
         }});
 }

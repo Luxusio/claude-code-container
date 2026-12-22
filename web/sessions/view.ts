@@ -26,17 +26,25 @@ const absent = {
 
 function overview(app: App, project: Project) {
     const {store} = page();
-    const run = async (action: string, params: object) => {
-        try { await app.request(action,{project:project.id,...params}); await store.load(); }
-        catch (error) { app.say((error as Error).message,"error"); }
+    /** `about` is what changes in the project, and `done` how it ended. */
+    const run = async (about: string, done: string, action: string, params: object) => {
+        const of = {project:project.id};
+        try {
+            await app.change({about,of,done:() => done,run:send => send(action,{...of,...params})});
+            await store.load();
+        } catch (error) { app.failed(error); }
     };
     const rename = async () => {
         const name = h("input",{type:"text",required:true,maxLength:200,value:project.name});
-        await form({title:"프로젝트 이름",action:"저장",body:[field("이름",name)],async submit() { await app.request("projectRename",{project:project.id,name:name.value}); await store.load(); }});
+        await form({title:"프로젝트 이름",action:"저장",body:[field("이름",name)],async submit() {
+            const params = {project:project.id,name:name.value};
+            await app.change({about:project.name + " 프로젝트 이름",done:() => "바꿨습니다.",run:send => send("projectRename",params)});
+            await store.load();
+        }});
     };
     const archive = async () => {
         if (!project.archived && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
-        await run("projectArchive",{archived:!project.archived});
+        await run("프로젝트 보관",project.archived ? "복원했습니다." : "보관했습니다.","projectArchive",{archived:!project.archived});
     };
     return h("div",{class:"overview"},h("h1",{},project.name),
         h("div",{class:"line"},!project.archived && h("button",{type:"button",class:"primary",data:{action:"new-session"},onclick:() => page().newSession(project.id)},"새 세션"),
@@ -44,7 +52,7 @@ function overview(app: App, project: Project) {
         h("h2",{},"작업 사본"),...project.checkouts.map(c => h("div",{class:"checkout"},h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
             c.state !== "ready" && h("button",{type:"button",class:"plain",onclick:() => void connectFolder(app,project,c.id)},"새 위치 연결"),
             project.checkouts.length > 1 && h("button",{type:"button",class:"plain",onclick:async () => {
-                if (await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"})) await run("checkoutDisconnect",{checkout:c.id});
+                if (await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"})) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
             }},"연결 해제"))),
         h("button",{type:"button",class:"plain",onclick:() => void connectFolder(app,project)},"＋ 폴더 연결"));
 }
@@ -61,8 +69,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     root.append(terminal,project);
 
     async function complete(s: Session, completed: boolean) {
-        try { await app.request("sessionComplete",{project:s.project,id:s.id,completed}); }
-        catch (error) { app.say((error as Error).message,"error"); }
+        const of = {project:s.project,session:s.id}, done = () => completed ? "완료로 표시했습니다." : "다시 목록에 표시했습니다.";
+        try { await app.change({about:"‘" + s.title + "’ 세션",of,done,run:send => send("sessionComplete",{project:s.project,id:s.id,completed})}); }
+        catch (error) { app.failed(error); }
         await store.loadSessions(s.project);
     }
     function sessionBar(s: Session, p?: Project) {

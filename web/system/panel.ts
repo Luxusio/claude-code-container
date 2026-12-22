@@ -1,5 +1,5 @@
 import "./panel.css";
-import { RequestError, type PanelModule } from "../app/contract";
+import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, h, loading, notice, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
 
@@ -165,7 +165,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         draw();
         let problem: unknown;
         try {
-            const {login} = await app.request<{login: State["login"]}>("systemLogin",{on});
+            const {value:{login}} = await app.change({about:"로그인할 때 서버 시작",done:() => on ? "켰습니다." : "껐습니다.",
+                run:send => send<{login: State["login"]}>("systemLogin",{on})});
             if (state) state.login = login;
             clear();
         } catch (error) { problem = error; }
@@ -182,7 +183,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const text = "실행 중인 세션은 계속되지만 이 화면은 쓸 수 없습니다. 다시 열려면 " + startAgain;
         if (await app.confirm({title:"서버를 끌까요?",text,action:"서버 끄기"})) {
             try {
-                await app.request("systemStop");
+                // Without a server the footer says so wherever the user is.
+                await app.change({about:"서버 끄기",done:() => undefined,run:send => send("systemStop")});
                 say("서버를 껐습니다. 다시 열려면 " + startAgain);
             } catch (error) { failed(error); }
         }
@@ -203,7 +205,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
         if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return;
         say("다시 시작하는 중입니다.");
-        try { await app.request("systemRestart",{requestId:crypto.randomUUID()}); }
+        // The footer tells wherever the user is that the server is gone, and that it is back.
+        const run = (send: Send) => send("systemRestart",{requestId:crypto.randomUUID()});
+        try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
         catch (error) { if (!lost(error)) return failed(error); }
         let next: State | undefined;
         for (const end = Date.now() + 40000; Date.now() < end && visible && !disposed; await pause(500)) {

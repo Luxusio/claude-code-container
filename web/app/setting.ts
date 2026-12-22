@@ -1,4 +1,4 @@
-import type { App } from "./contract";
+import type { App, Send } from "./contract";
 
 export interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number};
     /** Why the stored settings cannot be used as they are. */
@@ -24,11 +24,15 @@ export const ranges = {seconds:[3,300],warning:[0,100]} as const;
 export type Name = keyof typeof fields;
 
 /** Changes one setting and leaves the others as they are now, also if another window or a file changed them meanwhile. */
-export async function changeSetting(app: Pick<App,"request">, name: Name, value: Value): Promise<{before: Value; saved: Settings}> {
+export async function changeSetting(app: Pick<App,"change">, name: Name, value: Value) {
+    const of: Field = fields[name];
+    return (await app.change({about:"설정 ‘" + of.label + "’",done:() => of.say(value) + "(으)로 저장했습니다.",run:send => write(send,name,value)})).value;
+}
+async function write(send: Send, name: Name, value: Value): Promise<{before: Value; saved: Settings}> {
     for (let attempt = 0; ; attempt++) {
-        const current = await app.request<Settings>("pageSettings");
+        const current = await send<Settings>("pageSettings");
         try {
-            const saved = await app.request<Settings>("pageSettingsApply",{candidate:fields[name].set(current,value),expected:current});
+            const saved = await send<Settings>("pageSettingsApply",{candidate:fields[name].set(current,value),expected:current});
             return {before:fields[name].get(current),saved};
         } catch (error) {
             if ((error as {code?: string}).code !== "changed" || attempt === 2) throw error;
