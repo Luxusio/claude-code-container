@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, profileCodexDir } from "../../home-layout.js";
@@ -49,6 +49,11 @@ export function codexLogin({tokens}: CodexFile): Login {
 export function keptDirectory(profile: string) {
     if (!validateProfileName(profile)) throw new Error("Invalid profile name.");
     return join(cccHome(),"server/account/logins",profile);
+}
+/** Profiles with such a folder. The profile itself can be gone. */
+export function keptProfiles(): string[] {
+    try { return readdirSync(join(cccHome(),"server/account/logins")).filter(validateProfileName); }
+    catch { return []; }
 }
 const keptFile = (profile: string) => join(keptDirectory(profile),"auth.json");
 const mountedFile = (profile: string) => join(profileCodexDir(profile),"auth.json");

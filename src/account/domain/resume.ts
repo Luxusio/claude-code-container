@@ -1,18 +1,19 @@
+import { runtimeFacts, type RuntimeFacts } from "../../agent/domain/index.js";
 import type { Runtime } from "./connections.js";
 
 /** Limits for continuing an earlier conversation. Evidence: doc/account/GUIDE__profiles-and-accounts.md */
-export interface ResumeRange {
-    /** Where the conversation is kept. */
-    kept: "profile" | "container";
-    /** Its files outlive the container. */
-    survivesContainer: boolean;
+export interface ResumeRange extends Pick<RuntimeFacts, "kept" | "survivesContainer"> {
     /** Continue with another account. False: refused, because it was never verified. */
     otherAccount: boolean;
     /** A running CLI picks up a renewed login. False: it has to be resumed. */
     readsRenewedLogin: boolean;
 }
+const range = (runtime: Runtime, readsRenewedLogin: boolean): ResumeRange => {
+    const {kept,survivesContainer} = runtimeFacts[runtime];
+    return {kept,survivesContainer,otherAccount:false,readsRenewedLogin};
+};
 export const resumeRanges: Record<Runtime, ResumeRange> = {
-    claude:{kept:"profile",survivesContainer:true,otherAccount:false,readsRenewedLogin:true},
-    codex:{kept:"profile",survivesContainer:true,otherAccount:false,readsRenewedLogin:true},
-    antigravity:{kept:"container",survivesContainer:false,otherAccount:false,readsRenewedLogin:false},
+    claude:range("claude",true),
+    codex:range("codex",true),
+    antigravity:range("antigravity",false),
 };
