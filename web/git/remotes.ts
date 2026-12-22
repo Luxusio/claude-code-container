@@ -33,8 +33,8 @@ export class Remotes {
             branch:remote ? up.slice(remote.length + 1) : this.git.folder.status?.branch ?? ""};
     }
     private async cancel() {
-        const {folder} = this.git;
-        const stop = async (send: Send, project: string | undefined, requestId: string) => {
+        const {app,folder} = this.git, {project} = folder.scope;
+        const stop = async (send: Send, requestId: string) => {
             // The server may not have begun with it yet, and then has nothing to stop.
             while (folder.fetches.has(requestId)) {
                 const {stopped} = await send<{stopped: boolean}>("gitCancel",{project,requestId});
@@ -43,8 +43,10 @@ export class Remotes {
             }
         };
         // The end of the fetch says that it was cancelled.
-        const quiet = () => undefined;
-        try { await folder.change("가져오기 취소",quiet,(send,{project}) => Promise.all([...folder.fetches.keys()].map(id => stop(send,project,id)))); }
+        const done = () => undefined;
+        // It is about running requests, whichever folder is shown by now.
+        const run = (send: Send) => Promise.all([...folder.fetches.keys()].map(id => stop(send,id)));
+        try { await app.change({about:"가져오기 취소",of:{project},done,run}); }
         catch (error) { this.git.failed(error); }
     }
     private chooseFetch() {
@@ -57,8 +59,13 @@ export class Remotes {
             {label:"모든 원격",run:() => void this.fetchAll(names)}]);
     }
     private async fetchAll(names: string[]) {
-        for (const name of names) if (!await this.fetch(name)) return;
-        this.git.message.say("모든 원격의 브랜치를 새로 읽었습니다: " + names.join(", "));
+        const end = this.git.message.progress(names.join(", ") + "에서 가져오는 중…");
+        try {
+            await this.git.runAll(names.map(remote => ({request:{kind:"fetch",remote},seen:{}})),{
+                done:"모든 원격의 브랜치를 새로 읽었습니다: " + names.join(", "),
+                missed:left => "완료를 확인하지 못한 원격: " + left.flatMap(r => r.kind === "fetch" ? [r.remote] : []).join(", "),
+            });
+        } finally { end(); }
     }
     private async fetch(remote = this.target.remote) {
         if (!remote) return false;

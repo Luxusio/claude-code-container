@@ -93,11 +93,14 @@ export class Changes {
         event.preventDefault();
     }
     private async stage(rows: Row[]) {
-        const usable = this.git.folder.locked() ? [] : rows.filter(r => r.layer !== "conflict");
-        for (const kind of ["unstage","stage"] as const) {
+        const usable = this.git.folder.locked() ? [] : rows.filter(r => r.layer !== "conflict"), here = this.git.choices.now("folder");
+        const steps = (["unstage","stage"] as const).flatMap(kind => {
             const some = usable.filter(r => (r.layer === "staged") === (kind === "unstage"));
-            if (some.length && !await this.git.run({kind,files:some.map(r => r.id)},Object.fromEntries(some.map(r => [r.id,r.seen])))) return;
-        }
+            return some.length ? [{request:{kind,files:some.map(r => r.id)},seen:Object.fromEntries(some.map(r => [r.id,r.seen]))}] : [];
+        });
+        if (steps.length && !await this.git.runAll(steps)) return;
+        // What is picked now belongs to another folder.
+        if (!here()) return;
         this.picked.clear();
         this.draw();
     }

@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
-const { writeFileSync } = require("node:fs");
+const { rmSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:net");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
@@ -44,7 +44,8 @@ sandbox(async t => {
         git("commit","-qm","first of " + name);
         return {root,git,put};
     }
-    const one = repository("one"), two = repository("two"), long = repository("long"), deep = repository("deep"), server = await t.serve(one.root);
+    const one = repository("one"), two = repository("two"), long = repository("long"), deep = repository("deep"), left = repository("left"), beside = repository("beside");
+    const server = await t.serve(one.root);
     for (let i = 1; i <= 150; i++) long.git("commit","-q","--allow-empty","-m",`long ${i}.`);
     // More than two pages of the graph.
     deep.git("switch","-qc","work");
@@ -53,8 +54,13 @@ sandbox(async t => {
     execFileSync("git",["fast-import","--quiet"],{cwd:deep.root,env,input:all.join("")});
     deep.git("switch","-q","main");
     deep.git("branch","-qD","work");
-    for (const {root} of [two,long,deep]) await server.api("projectOpen",{path:root});
+    for (const {root,git} of [left,beside]) for (const name of ["ra","rb"]) {
+        git("remote","add",name,t.folder("remotes/" + root.split("/").pop() + "/" + name));
+        execFileSync("git",["clone","-q","--bare",root,git("remote","get-url",name)],{env,stdio:"ignore"});
+    }
+    for (const {root} of [two,long,deep,left]) await server.api("projectOpen",{path:root});
     const {projects} = await server.api("projectList"), id = name => projects.find(p => p.name === name).id;
+    await server.api("checkoutConnect",{project:id("left"),path:beside.root});
     const start = name => server.api("sessionStart",{project:id(name),environment:"local",runtime:"shell",client:randomUUID(),
         requestId:randomUUID(),cols:80,rows:24});
     const sessions = {one:await start("one"),again:await start("one"),two:await start("two"),long:await start("long"),deep:await start("deep")};
@@ -890,6 +896,53 @@ sandbox(async t => {
             await v.panel.locator(".git-detail").getByText("first of deep").waitFor({timeout:5000});
             await inView(v,"first of deep","the last line");
         },
+        async "a line that is still being read is selected also if a new history comes first"() {
+            const {git} = deep, ways = {
+                "the last line":{subject:"first of deep",above:"deep 1.",go:list => list.press("End")},
+                "a line in the middle":{subject:"deep 250.",above:"deep 251.",async go(list, v) {
+                    // The last line of the first page.
+                    await list.evaluate(e => { e.scrollTop = 195 * 28; });
+                    await v.subject("deep 251.").click();
+                    await v.panel.locator(".git-detail").getByText("deep 251.",{exact:true}).waitFor();
+                    await list.press("ArrowDown");
+                }},
+            };
+            for (const [name,{subject,above,go}] of Object.entries(ways)) for (const scrolled of [false,true]) {
+                const answers = {}, v = await open(answers,"s:" + sessions.deep.id), rows = holding(), list = v.panel.locator(".git-graph");
+                const height = () => list.locator(".git-sizer").evaluate(e => e.offsetHeight), detail = v.panel.locator(".git-detail");
+                await v.tab("기록");
+                await v.subject("deep 450.").click();
+                await detail.getByText("deep 450.").waitFor();
+                answers.gitGraph = (route, body) => body.from ? rows.answer(route) : route.continue();
+                await go(list,v);
+                await t.until(() => rows.waiting,"held");
+                const total = await height();
+                if (scrolled) await list.evaluate(e => { e.scrollTop = 0; });
+                git("commit","-q","--allow-empty","-m","meanwhile");
+                await t.until(async () => await height() > total,"the new history",patience);
+                rows.go();
+                await detail.getByText(subject,{exact:true}).waitFor({timeout:5000}).catch(() => assert.fail(name + ": not selected"));
+                if (!scrolled) await inView(v,subject,name);
+                await list.press("ArrowUp");
+                await detail.getByText(above,{exact:true}).waitFor({timeout:5000}).catch(() => assert.fail(name + ": one line up"));
+                git("reset","-q","--hard","HEAD^");
+                await v.context.close();
+            }
+        },
+        async "another file begins at the first letter of its first line"() {
+            const {root,put} = left, v = await open({},"p:" + id("left")), code = v.panel.locator(".git-code");
+            const text = name => Array.from({length:100},(_,i) => name + " " + i + " " + "x".repeat(600)).join("\n") + "\n";
+            for (const name of ["long-1","long-2"]) put(name,text(name));
+            await v.row("long-1").click();
+            await code.getByText("long-1 0 ").waitFor();
+            const place = () => code.evaluate(e => [e.scrollLeft,e.scrollTop]);
+            await code.evaluate(e => e.scrollTo(700,300));
+            await t.until(async () => (await place())[0] === 700,"scrolled");
+            await v.row("long-2").click();
+            await code.getByText("long-2 0 ").waitFor();
+            assert.deepEqual(await place(),[0,0]);
+            for (const name of ["long-1","long-2"]) rmSync(join(root,name));
+        },
         async "another way to compare ends the earlier reading of a file"() {
             const {git,put} = one, gate = holding(true), answers = {}, v = await open(answers);
             put("a.txt",lines.join("\n").replace("line 5","line  5") + "\n");
@@ -1057,6 +1110,59 @@ sandbox(async t => {
             await v.notice.locator(".ui-notice").waitFor();
             assert.equal(await v.page.getByText("저장소의 스테이징").count(),0);
             git("reset","-q","--hard");
+        },
+        async "a change of several steps stays in the folder where it began"() {
+            const leave = {
+                "another project":v => v.show(sessions.two),
+                "another folder":v => v.panel.locator(".git-bar select").selectOption({index:0}),
+                "closed":async v => {
+                    await v.page.locator('.icon[aria-label="Git 닫기"]').click();
+                    await v.panel.waitFor({state:"detached"});
+                },
+            };
+            const {git,put} = beside, {checkouts} = (await server.api("projectList")).projects.find(p => p.name === "left");
+            const at = {project:id("left"),checkout:checkouts.find(c => c.path === beside.root).id};
+            const changes = {
+                async fetch(v) {
+                    await t.until(async () => await v.button("Fetch").getAttribute("aria-disabled") !== "true","remotes known",patience);
+                    await v.button("Fetch").click();
+                    await v.page.getByRole("menuitem",{name:"모든 원격"}).click();
+                },
+                async stage(v) {
+                    await v.row("a.txt").click({modifiers:["ControlOrMeta"]});
+                    await v.row("c.txt").click({modifiers:["ControlOrMeta"]});
+                    await v.panel.locator(".git-work .git-list").press("Space");
+                },
+            };
+            for (const [what,change] of Object.entries(changes)) for (const [where,go] of Object.entries(leave)) for (const works of [true,false]) {
+                const name = [what,where,works ? "done" : "failed"].join(", "), gate = holding(), answers = {};
+                put("a.txt","staged\n");
+                git("add","a.txt");
+                put("c.txt","changed\n");
+                for (const remote of ["ra","rb"]) git("update-ref","-d",`refs/remotes/${remote}/main`);
+                const v = await open(answers,"p:" + id("left"));
+                await v.panel.locator(".git-bar select").selectOption({label:await v.panel.locator(".git-bar option",{hasText:"beside —"}).textContent()});
+                await v.row("c.txt").waitFor();
+                await v.row("a.txt").waitFor();
+                answers.gitRun = route => v.count("gitRun") === 1 ? gate.answer(route) : works ? route.continue() : fail(route);
+                await change(v);
+                await t.until(() => gate.waiting,"held");
+                await go(v);
+                gate.go();
+                const about = "‘beside’ 저장소의 " + (what === "fetch" ? "가져오기" : "스테이징 해제, 스테이징") + " (프로젝트 left):";
+                const told = v.page.getByText(about);
+                await told.waitFor({timeout:8000}).catch(() => assert.fail(name + ": nobody says it"));
+                const runs = v.sent.filter(b => b.action === "gitRun");
+                assert.deepEqual(runs.map(({project,checkout}) => ({project,checkout})),[at,at],name);
+                const words = await told.textContent();
+                if (what === "stage") assert.equal(git("diff","--cached","--name-only"),works ? "c.txt" : "",name);
+                else {
+                    assert(words.includes(works ? "새로 읽었습니다: ra, rb" : "완료를 확인하지 못한 원격: rb"),name + ": " + words);
+                    assert.equal(git("for-each-ref","--format=%(refname:short)","refs/remotes/*/main"),works ? "ra/main\nrb/main" : "ra/main",name);
+                }
+                git("reset","-q","--hard");
+                await v.context.close();
+            }
         },
         async "a cancelled fetch is no failure, also when cancelled at once"() {
             const {git} = one, sockets = [], silent = createServer(s => {

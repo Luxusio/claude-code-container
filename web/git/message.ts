@@ -25,6 +25,8 @@ export interface Reading {
     choice?: Choice;
     /** The panel tries again by itself. The user hears of that only the first time. */
     repeat?: boolean;
+    /** Replaces the text, for a place that knows more. */
+    why?: string;
 }
 /** The one line of the panel that says how the last action went. */
 export class Message {
@@ -56,8 +58,8 @@ export class Message {
         const line = this.root.firstChild;
         return () => { if (this.root.firstChild === line) this.clear(); };
     }
-    fail(error: unknown, {about = "",again,choice = () => true,repeat = false}: Reading = {}) {
-        const shown = explain(error);
+    fail(error: unknown, {about = "",again,choice = () => true,repeat = false,why}: Reading = {}) {
+        const shown = explain(error,"",why);
         if (!shown || (repeat && this.told.has(about))) return;
         const same = about && about === this.about && shown.text === this.text;
         this.again = again;

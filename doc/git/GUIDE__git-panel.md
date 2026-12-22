@@ -50,6 +50,9 @@ What changes something goes through `App.change`, for the shown folder with `fol
 closed or shows another folder. The page then says how it ended (`told`), and the panel does not say it again. `folder.read`
 takes only the names of requests that read. The words about a result that the user must know are in `says` of a sheet,
 because the page needs them too. What follows from the result in the panel is in `done`.
+An action of several requests, such as fetching all remotes or staging a mixed selection, is one change (`runAll`). Its
+project and folder are taken once at the start, so what the user turns to meanwhile does not redirect the rest. Without a
+shown folder nothing is sent, because the server would take the first one of the project.
 
 `choices.ts` is the one owner of what is chosen now: the folder, the conversation, what is looked at or looked up in the
 history, the drawn history, the file, and the message that is written. Every change gives a new identity, also when the same
@@ -79,6 +82,9 @@ stay in their place. There is one reading at a time. What asks for another one m
 `graph.ts` keeps the lines of the commits it has read. How far the list moves is the way of the commit chosen last, or of the
 first line in view if none is chosen, from its line in the former history to its line in the new one. If one of the two is not
 known, the list is not moved.
+
+A key can lead to a line that is still being read (`going`). A new history does not end this. The last line then means the last
+line of the new history, and any other line moves by as much as the list.
 
 The cursor belongs to the commit chosen last. If its line in the drawn history is not known, `find` asks for it once, and the
 page of the graph that has it answers as well. Until then there is no cursor (`lost`): arrow keys do nothing, because nobody

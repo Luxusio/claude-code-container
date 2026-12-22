@@ -96,6 +96,8 @@ export class GraphView {
         const first = await this.host.load({scope:this.scope,from:0,count:1,...(locate ? {locate} : {})});
         if (!current()) return;
         const line = first.at === undefined ? undefined : first.at + 1, before = locate && this.lines.get(locate);
+        // The user is on the way to the last line, whichever commit that is. Its end tells then how far the lines moved.
+        const toEnd = this.going && list.at === this.total, longer = first.total - this.total;
         // Nobody has seen its place yet.
         if (!this.known && this.last) list.want("middle");
         // Rows of the former history do not fit into this one.
@@ -103,15 +105,22 @@ export class GraphView {
         this.graph = first.graph;
         this.total = first.total;
         this.forget();
-        // Only the way of one and the same commit tells how far the lines moved.
-        if (line && before) {
+        if (!this.total) this.going = undefined;
+        // Otherwise only the way of one and the same commit tells it.
+        if (toEnd) {
+            list.move(longer);
+            list.at = this.total;
+        } else if (line && before) {
             list.move(line - before);
             // The first line is no commit and stays where it is.
             if (list.at) list.at = Math.max(1,list.at + line - before);
         }
         if (locate) this.lines.set(locate,line);
-        if (locate && locate === this.last) this.place();
+        // The cursor stays where the user went, also if the commit there is not known yet.
+        if (locate && locate === this.last && !this.going) this.place();
         this.redraw();
+        // Its page is wanted even if the user scrolled on.
+        if (this.going) this.need(list.at,list.at + 1);
         return first;
     }
     /** Asks for the line of the selected commit in the history that is drawn, if nothing told it yet. */
@@ -154,7 +163,6 @@ export class GraphView {
         this.pages.clear();
         this.loading.clear();
         this.lines.clear();
-        this.going = undefined;
     }
     /** What is selected stays. */
     clear() {
@@ -162,6 +170,7 @@ export class GraphView {
         this.graph = undefined;
         this.total = 0;
         this.lanes = 1;
+        this.going = undefined;
         this.forget();
         this.list.home();
         this.redraw();

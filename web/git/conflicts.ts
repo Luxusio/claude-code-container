@@ -52,7 +52,7 @@ export class Conflicts {
             if (!sure || !here()) return;
         }
         try {
-            const {told} = await folder.write({kind:"resolve",file:conflict.id,...how},{[conflict.id]:conflict.seen},() => "해결했습니다.");
+            const {told} = await folder.write([{request:{kind:"resolve",file:conflict.id,...how},seen:{[conflict.id]:conflict.seen}}],{done:() => "해결했습니다."});
             // The lines of another folder are nothing to close.
             if (!here()) return;
             this.clear();
@@ -62,7 +62,7 @@ export class Conflicts {
             const marked = error instanceof RequestError && error.code === "confirm";
             if (!marked || !here() || !folder.visible) this.git.failed(error);
             else if (await app.confirm({title:"충돌 표시가 남아 있습니다",text:"파일에 <<<<<<< 같은 표시가 남아 있습니다. 그대로 해결로 처리할까요?",
-                action:"그대로 처리",danger:true})) return this.resolve(conflict,{...how,markers:true});
+                action:"그대로 처리",danger:true}) && here()) return this.resolve(conflict,{...how,markers:true});
         }
         await folder.poll();
         const next = folder.status?.changes.find(r => r.layer === "conflict");
