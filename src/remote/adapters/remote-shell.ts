@@ -614,6 +614,9 @@ export function remoteClaudeDirScript(profile?: string): string {
         + `else _ccc_claude_dir="$_ccc_default/claude"; fi; mkdir -p "$_ccc_claude_dir"`;
 }
 
+/** The line that says why the container was refused. This computer turns it into words for the user. */
+export const remoteSocketAccess = "ccc-remote-socket-access";
+
 /** Resolve image identity remotely only when creating a container; retained mounts stay intact. */
 export function remoteContainerStartScript(projectPath: string, profile?: string, lifecycleHeld = false): string {
     const projectId = getProjectId(projectPath);
@@ -625,7 +628,7 @@ export function remoteContainerStartScript(projectPath: string, profile?: string
         while IFS= read -r _ccc_destination; do
             case "$_ccc_destination" in
                 /var/run/docker.sock|/run/docker.sock)
-                    echo 'Existing container has host Docker access. Recreate it or set CCC_DOCKER_SOCKET=1.' >&2
+                    echo ${remoteSocketAccess} >&2
                     exit 1 ;;
             esac
         done <<CCC_MOUNTS
