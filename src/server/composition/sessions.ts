@@ -11,9 +11,11 @@ import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.j
 import { alreadyEnded } from "../../terminal/application/sessions.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
+import { preparedContainerVariable } from "../../environment/domain/environment.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import { settleStart } from "../adapters/jobs.js";
+import { sessionContainers } from "../adapters/session-containers.js";
 import type { AccountService } from "../presentation/services.js";
 import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer, type StartingAgent } from "./agent-start.js";
 
@@ -78,6 +80,10 @@ const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvid
 
 const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
 
+/** Its conversations are deleted with the container. */
+const inContainer = ({runtime,environment}: {runtime: string; environment: string}) =>
+    environment === "docker" && isProvider(runtime) && !runtimeFacts[runtime].survivesContainer;
+
 export function createSessions(ports: SessionPorts) {
     const {projects,owner} = ports;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>();
@@ -109,6 +115,19 @@ export function createSessions(ports: SessionPorts) {
     const conversationsOf = (all: {id: string}[]) => ports.accounts?.()?.conversationsOf?.(all.map(s => s.id)) ?? new Map<string,string>();
     /** Conversations that requests are opening now, and so in no list yet. */
     const opening = new Map<string,string>();
+    /** Only decides about a button, so a list that cannot be read must not hide the sessions. */
+    function replacedContainers() {
+        try { return sessionContainers.replaced(); }
+        catch (error) { return void ports.report?.(error); }
+    }
+    /** Refuses a conversation that ended with its container. The CLI would silently begin an empty one. */
+    function checkContainer(session: string, {refs,container,resumeOf}: {refs: OwnerReplies["start"]["refs"]; container: string; resumeOf?: string}) {
+        const before = resumeOf && sessionContainers.of(resumeOf);
+        // Also recorded for a refusal, so that the page no longer offers what is gone.
+        try { sessionContainers.remember(session,refs.cwdRef + " " + refs.profile,container); }
+        catch (error) { ports.report?.(error); }
+        if (before && before !== container) throw new ServerError("conversation-gone","The container with this conversation was replaced. The conversation was deleted with it.");
+    }
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
         const hosted = await terminals(project);
@@ -116,7 +135,8 @@ export function createSessions(ports: SessionPorts) {
         const links = new Map(agents.map(a => [a.id,{phase:a.phase,peers:a.peers,queued:a.queued,lost:a.lost ?? 0}]));
         const ended = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty" && (s.state === "exited" || s.state === "lost"));
         const known = ended.length ? conversationsOf(ended) : undefined;
-        const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known!.has(s.id)).map(s => s.id));
+        const gone = ended.some(s => inContainer(s.refs)) ? replacedContainers() : undefined;
+        const resumable = new Set(ended.filter(s => (!reports(s.refs.runtime) || known!.has(s.id)) && !gone?.has(s.id)).map(s => s.id));
         return {sessions:[
             ...hosted.map(s => ({...s,...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
@@ -216,6 +236,8 @@ export function createSessions(ports: SessionPorts) {
         let agent: StartingAgent | undefined;
         try {
             agent = await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn});
+            const container = agent.command.env[preparedContainerVariable];
+            if (container && inContainer(refs)) checkContainer(id,{refs,container,resumeOf});
             const session = await start(id,agent.command);
             agent.started(session.pid);
             host.watch(id);

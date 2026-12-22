@@ -8,15 +8,17 @@ Post JSON to `<private address>/api` from the page's own origin. Errors are 409 
 | `projectOpen` | `path` | The project of this folder, created if needed |
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
-| `sessionList` | `project` | Sessions with `parent`, `refs`, `state`, `pid`, `agent?` |
-| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was stopped or removed, the answer is `exited`, and nothing is started. |
+| `sessionList` | `project` | Sessions with `parent`, `refs`, `state`, `pid`, `agent?`, `resumable?` |
+| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was removed, the answer is `exited`, and nothing is started. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |
 | `sessionClaim` | `project, id, client` | `lease` |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
-| `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | - |
-| `sessionForget` | `project, id` | Drops an `unknown` session that cannot be reached. Ends nothing. |
+| `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | -. A stopped session stays listed as `exited` with its output. |
+| `sessionForget` | `project, id` | Removes a session without a running program for good, with its output. Ends nothing: a running one is refused with `invalid`. |
 | `sessionComplete` | `project, id, completed` | Marks the work, not the process |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
+
+`resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. Sessions from before this record are tried as before.
 
 `checkoutDisconnect` answers `in-use` while a session works in the folder and also while one is being started in it.
 
