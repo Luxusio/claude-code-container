@@ -359,7 +359,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             newBranch ? {text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다.",tone:"wait"} : {text:"브랜치는 남습니다.",tone:"good"}];
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
-        if (tags.length) items.push({tone:"bad",text:"다음 태그나 서브모듈 기록에만 남은 커밋도 함께 지워지고, 원격에 없으면 되찾을 수 없습니다: " + tags.join(", ")});
+        if (tags.length) items.push({tone:"bad",text:"다른 곳에 없는 다음 커밋도 함께 지워지고 되찾을 수 없습니다: " + tags.join(", ")});
         return effects(items);
     }
     const openGit = (checkout: string) => app.open("git",{project:scope.project,checkout});

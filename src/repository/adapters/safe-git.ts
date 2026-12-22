@@ -32,7 +32,7 @@ export const clone = (options: string[], cwd: string, timeout: number, env: Node
 async function lasting(args: Args, cwd: string, timeout: number, env: NodeJS.ProcessEnv): Promise<Result> {
     const all = {LC_ALL:"C",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...quiet,...env};
     const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all}).catch(absent);
-    if (timedOut) throw new RepositoryError("git-failed","Git did not finish in time.");
+    if (timedOut) throw new RepositoryError("unconfirmed","Git did not finish in time. A part of this may have been done. Check the current state.");
     return {code,out:"",err:output};
 }
 /** One line for the user, without control characters. */

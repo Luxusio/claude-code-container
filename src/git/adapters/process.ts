@@ -38,19 +38,38 @@ interface Rule {
     kind: "safe" | "question" | "note" | "change";
     /** The answer depends on the real place of the settings. */
     real?: true;
-    /** How many arguments may follow, if more of them would make it another kind of command. */
-    most?: 0 | 1;
+    /**
+     * For a safe command: every argument that may follow. A `*` at the end stands for any text, and alone for a name, which never
+     * starts with a dash. Whatever is not here is refused, because a new option or field may start a program.
+     */
+    known?: readonly string[];
+    /** Only one argument may follow, because a second one would make it a change. */
+    single?: true;
     /** Always given, before those of the caller, so that a caller can still ask for something else by name. */
     options?: readonly string[];
 }
 /** Every command of Git that CCC uses. Another one does not compile until somebody has decided here what it may see.
  *  Where the first argument decides what a command does, it belongs to the name. */
 export const commands = {
-    "config --get":{kind:"safe",real:true}, "config --get-regexp":{kind:"safe",real:true}, "config --list":{kind:"safe",real:true},
-    "remote":{kind:"safe",real:true,most:0}, "remote get-url":{kind:"safe",real:true}, "worktree list":{kind:"safe",real:true},
-    "symbolic-ref --quiet":{kind:"safe",real:true,most:1}, "rev-parse":{kind:"safe",real:true}, "for-each-ref":{kind:"safe",real:true},
-    "var":{kind:"safe",real:true,most:1}, "cat-file -e":{kind:"safe",most:1}, "cat-file blob":{kind:"safe",most:1}, "cat-file --batch":{kind:"safe",most:0},
-    "ls-files --stage":{kind:"safe",most:1}, "ls-tree":{kind:"safe"}, "merge-base":{kind:"safe"}, "check-ref-format":{kind:"safe",most:1},
+    "config --get":{kind:"safe",real:true,known:["--file","--no-includes","--type=bool","*"]},
+    "config --get-regexp":{kind:"safe",real:true,known:["*"]},
+    "config --list":{kind:"safe",real:true,known:["--file","--no-includes","--show-scope","--null","-z","*"]},
+    "remote":{kind:"safe",real:true,known:[]}, "remote get-url":{kind:"safe",real:true,known:["--push","--all","*"]},
+    "worktree list":{kind:"safe",real:true,known:["--porcelain","-z"]}, "symbolic-ref --quiet":{kind:"safe",real:true,known:["*"],single:true},
+    "rev-parse":{kind:"safe",real:true,known:["--verify","--quiet","--symbolic-full-name","--path-format=absolute","--git-dir","--git-common-dir",
+        "--absolute-git-dir","--git-path","--show-toplevel","--end-of-options","*"]},
+    // A field such as %(signature) starts a program, also as an order. So each format is here as a whole.
+    "for-each-ref":{kind:"safe",real:true,known:["--count=1","--count=100","--sort=-committerdate","--contains=*","refs/*","--format=x","--format=%(refname)",
+        "--format=%(refname) %(objectname)","--format=%(refname) %(symref)","--format=%(refname:lstrip=2) %(symref)",
+        "--format=%(objecttype) %(objectname) %(*objecttype) %(*objectname)",
+        "--format=%(refname)%00%(objectname)%00%(*objectname)%00","--format=%(refname)%00%(upstream:track,nobracket)%00",
+        "--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)",
+        "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(objecttype)%09%(*objecttype)",
+        "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream)%00%(worktreepath)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)%00"]},
+    "var":{kind:"safe",real:true,known:["GIT_AUTHOR_IDENT"]}, "cat-file -e":{kind:"safe",known:["*"]}, "cat-file blob":{kind:"safe",known:["*"]},
+    "cat-file --batch":{kind:"safe",known:[]}, "ls-files --stage":{kind:"safe",known:["-z"]}, "merge-base":{kind:"safe",known:["--is-ancestor","*"]},
+    "ls-tree":{kind:"safe",known:["-r","-z","-l","--full-tree","--name-only","--format=%(objectmode) %(objectname) %(path)","*"]},
+    "check-ref-format":{kind:"safe",known:["*"]},
 
     "status":{kind:"question",options:[outside]}, "diff":{kind:"question",options:[...plain,outside]}, "diff-index":{kind:"question",options:[...plain,outside]},
     "diff-tree":{kind:"question",options:plain}, "log":{kind:"question",options:[...plain,unsigned]}, "rev-list":{kind:"question"}, "ls-files":{kind:"question"},
@@ -70,19 +89,22 @@ export const commands = {
 type Commands = typeof commands;
 type Command = keyof Commands;
 type Name<C extends string> = C extends `${infer First} ${infer Second}` ? [First,Second] : [C];
-type Rest<R> = R extends {most: 0} ? [] : R extends {most: 1} ? [] | [string] : string[];
+type Text<K> = K extends `${infer Start}*` ? `${Start}${string}` : K;
+type Rest<R> = R extends {known: readonly (infer K)[]} ? R extends {single: true} ? [] | [Text<K>] : Text<K>[] : string[];
 type Call<C> = C extends Command ? readonly [...Name<C>,...Rest<Commands[C]>] : never;
 /** The arguments of the commands of these kinds. */
 export type Args<K extends Rule["kind"] = Rule["kind"]> = Call<{[C in Command]: Commands[C]["kind"] extends K ? C : never}[Command]>;
+const fits = (arg: string, known: string) => known === "*" ? !arg.startsWith("-") : known.endsWith("*") ? arg.startsWith(known.slice(0,-1)) : arg === known;
 export function ruleOf(args: Args): Rule {
     const all: Record<string,Rule | undefined> = commands, both = all[args[0] + " " + args[1]], rule = both ?? all[args[0]];
-    if (!rule || args.length - (both ? 2 : 1) > (rule.most ?? Infinity)) throw new Error("Not a known Git command: " + args[0]);
+    if (!rule) throw new Error("Not a known Git command: " + args[0]);
+    const {known,single} = rule, rest = args.slice(both ? 2 : 1);
+    const strange = known && rest.find(arg => !known.some(one => fits(arg,one)));
+    if (strange !== undefined || (single && rest.length > 1)) throw new Error("Not a known use of git " + args[0] + ": " + (strange ?? rest[1]));
     return rule;
 }
 function given(args: Args): string[] {
-    const {kind,options = []} = ruleOf(args), [name,...rest] = args;
-    // The one format that starts a program, to check a signature.
-    if (kind === "safe" && rest.some(arg => arg.includes("%(signature"))) throw new Error("Not a safe question: " + name);
+    const {options = []} = ruleOf(args), [name,...rest] = args;
     return [name,...options,...rest];
 }
 

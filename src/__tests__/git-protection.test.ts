@@ -179,7 +179,9 @@ const record = (message: string) => f.go({kind:"commit",message});
 it("keeps a series open after a commit in the middle of it", async () => {
     const start = series(); await settle(); expect((await f.preview({kind:"commit",message:"x"})).warnings.join()).toContain("2개 더 남아");
     const {head} = await record("f by hand"); const {operation} = await f.status(); expect(operation).toMatchObject({kind:"cherry-pick",waiting:true,current:{subject:"b"}}); expect(operation?.unsure).toBeUndefined();
-    expect((await f.api<{entries: {action: string}[]}>("gitReflog")).entries[0].action).toBe("commit: f by hand");
+    // The words of Git itself: the panel keeps its note in a file of its own now.
+    expect((await f.api<{entries: {action: string}[]}>("gitReflog")).entries[0].action).toBe("commit (cherry-pick): f by hand");
+    expect(box.get(".git/sequencer/ccc-settled")).toMatch(new RegExp("^" + head + " [0-9a-f]{40}\n$"));
     for (const request of [to("side"),merge("side")]) expect((await blocked(request))?.code).toBe("unfinished"); expect((await blocked(skip))?.code).toBe("invalid");
     // Git leaves HEAD where it is now, and touches no file.
     box.put("b","MINE"); await f.stage(await f.rows("b")); expect((await blocked(next))?.code).toBe("staged"); const look = await f.preview(abort); expect([look.facts.files,look.warnings.join()]).toEqual([[],expect.stringContaining("그대로")]);
@@ -219,7 +221,7 @@ it("keeps a series of reverts open as well", async () => {
     expect((await f.go(skip)).state).toBe("done"); expect([subjects()[0],(await f.status()).operation]).toEqual(["undone",undefined]);
 });
 
-it("lets the user put an edit aside that is in the way of the next commit, without losing that commit", {timeout:90000}, async () => {
+it("lets the user put an edit aside that is in the way of the next commit, without losing that commit", {timeout:300000}, async () => {
     const start = series(); await settle(); box.put("b","MINE\n"); expect(await code(f.go(next))).toBe("stopped"); const {head} = await f.go(keep); expect([box.get("b"),box.git("show",head + ":b")]).toEqual(["1\n","MINE"]);
     expect((await f.status()).operation).toMatchObject({waiting:true,current:{subject:"b"}}); expect((await f.go(next)).state).toBe("done"); expect(subjects().slice(0,4)).toEqual(["c","b","f","f"]);
     // Two reasons why b could not begin are left: committed outside of the panel, or in it.

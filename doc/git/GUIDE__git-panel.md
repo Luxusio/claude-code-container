@@ -27,7 +27,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - A commit is made from a private copy of the index whose hash was compared. What others stage from then on, even during
   a hook, is not in it. The tree of the finished commit is compared as well, and files changed by a hook are named.
   If another program commits at the same moment, the branch goes back to the commit of that program. The commit is found
-  by a mark in the reflog. A stash or reset inside a hook leaves the same mark without moving HEAD, and does not count.
+  among those that HEAD moved to by its content, which is that of the private copy. If that does not settle it, the answer
+  is `unconfirmed`. No message of a reflog is read for this.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
   file whose content changed is named with its present diff before the button works again.
 - Switch, merge, rebase, continue, abort, skip, stash and stash apply are refused, with the names, when they would write
@@ -40,8 +41,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Between two of these commits Git only has its list in `.git/sequencer`: after a commit by hand, or when the next commit
   could not begin because of a local edit. The panel then shows the series with `waiting` and its next commit, and the
   sheets name what follows. A plain `git cherry-pick --continue` leaves out the first commit of the list, applied or not,
-  so the panel first looks whether it is in the branch: by the ID that `-x`, a revert or the panel's own record of HEAD
-  names, by author and time, or by the same change. If it is not, the panel applies it before the others.
+  so the panel first looks whether it is in the branch: by the ID that `-x`, a revert or the panel's own note in
+  `.git/sequencer/ccc-settled` names, by author and time, or by the same change. If it is not, the panel applies it before the others.
   If the traces do not settle it (`unsure`), for example after a commit in a terminal, the panel says so. Continue then
   applies that commit, skip leaves it out, and the text names the command for the terminal.
   A series with options such as `-x` is not repeated here. The text names the commands. Signing and `--no-edit` are repeated.
@@ -75,13 +76,15 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   says so and clears the message.
 - A diff on the screen counts as seen: staging refers to it, also if the list is still older.
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
-  containers, a lock, edits hidden with skip-worktree or assume-unchanged, work in a submodule, or commits that no branch
+  containers, a lock, edits hidden with skip-worktree or assume-unchanged, changed files in a submodule, or commits that no branch
   or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
-  Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again. The registration of a
-  missing folder also holds the commits of its submodules, so it stays while one of them exists nowhere else.
-- Commits in a submodule or an ignored clone that only tags hold do not refuse the removal. The sheet names every such tag
-  and asks. Those that the submodule of the repository itself also has are not lost and not named.
-  The same goes for the commit that the repository records for its submodule, if it was checked out there, not made there.
+  Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again.
+- Commits of a submodule disappear with the copy, also with the registration of a missing folder. The sheet names every
+  one that would be lost, whoever made it, and removes the copy only after the user agreed to exactly this list. A commit
+  is not lost if a remote branch has it, or the same submodule in the repository or in another copy. Positions in a
+  reflog count as commits that can be lost. Their messages are never read for a decision. If Git cannot read one of these
+  places, nobody knows what would be lost, and the copy stays. An ignored clone also names what only its tags or its
+  reflog hold, but its branches, stash and HEAD have to be saved first.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
   only its words and confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.

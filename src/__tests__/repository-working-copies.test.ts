@@ -207,12 +207,15 @@ it("keeps submodules and linked worktrees, and never repairs a link", async () =
     const {checkouts:[copy]} = await repositories.prepare({requestId:id(),project,repositories:[{repository:known[0].id,mode:"fork",branch:"job"}]});
     expect([photograph(join(folder,"lib"),whole),photograph(at("mine"),whole),photograph(join(folder,".git/modules"),whole),photograph(join(folder,".git/worktrees/mine"),whole)]).toEqual(before);
 
-    // Git leaves submodules of a new worktree empty. That is shown, and work that lives only in one is protected.
+    // Git leaves submodules of a new worktree empty. That is shown, and commits that live only in one are named.
     expect((await repositories.overview(project)).folders.map(f => "emptySubmodules" in f ? f.emptySubmodules : undefined)).toEqual([0,1,0,1]);
     git(copy.path,"submodule","--quiet","update","--init");
     const mine = (await repositories.overview(project)).folders.find(f => f.checkout === copy.checkout)!.copy!;
     writeFileSync(join(copy.path,"lib/a.txt"),"hidden\n");git(join(copy.path,"lib"),"stash","-q");
-    expect((await repositories.inspect(project,mine)).objections.map(o => o.code)).toEqual(["submodule-work"]);
+    // A stash is a commit: it is named, and nothing goes without an agreement to exactly that.
+    const stashed = await repositories.inspect(project,mine);
+    expect(stashed).toMatchObject({objections:[],tags:expect.arrayContaining([expect.stringMatching(/^lib: stash \([0-9a-f]{8}\)$/)])});
+    expect((await refusal(repositories.clean({requestId:id(),project,copy:mine,head:stashed.head}))).code).toBe("changed");
     git(join(copy.path,"lib"),"stash","drop","-q");
     expect((await repositories.inspect(project,mine)).objections).toEqual([]);
 
