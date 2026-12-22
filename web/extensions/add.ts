@@ -15,8 +15,8 @@ interface Source {
 
 /** Asks for a new extension. `add` sends a request that answers with the new list, and rejects with its failure. */
 export function addExtension(app: App, {kit,add,check}: {kit?: string; add(action: string, params: object): Promise<unknown>; check(): unknown}) {
-    /** `sent` is the place whose request runs or ran last. The user may look at another one, or close the dialog, before it ends. */
-    let selected = "folder", sent = selected, closed = false, main: (state: {blocked?: string}) => void = () => undefined;
+    /** `sent` is the place whose request runs or ran last. The user may look at another one before it ends. */
+    let selected = "folder", sent = selected, main: (state: {blocked?: string}) => void = () => undefined;
     const update = () => main({blocked:sources[selected].blocked()});
     const text = (name: string, placeholder: string) => {
         const control = input({code:true,placeholder,oninput:update});
@@ -66,18 +66,13 @@ export function addExtension(app: App, {kit,add,check}: {kit?: string; add(actio
     }
     const choice = tabs("가져올 곳",Object.entries(sources).map(([id,{label}]) => ({id,label})),{selected,panel:body,onselect:open});
     show();
-    const added = form({title:"확장 추가",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
+    return form({title:"확장 추가",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
         async submit() {
             sent = selected;
             for (const f of sources[sent].fields) f.error();
             await sources[sent].submit();
-            if (closed) app.say("취소하기 전에 시작한 추가가 끝났습니다. 확장 목록에서 확인하세요.");
         },
         failed(error) {
-            if (closed) {
-                app.failed(error,{check});
-                return undefined;
-            }
             if (selected !== sent) {
                 choice.select(sent);
                 open(sent);
@@ -87,6 +82,4 @@ export function addExtension(app: App, {kit,add,check}: {kit?: string; add(actio
             fields[0].error(shown.text);
             return undefined;
         }});
-    void added.then(() => { closed = true; });
-    return added;
 }
