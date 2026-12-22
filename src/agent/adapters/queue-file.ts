@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { CccError } from "../../failure/domain/index.js";
 import { readPrivateJson } from "../../private-json.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 
@@ -17,8 +18,8 @@ export function queueFile(project: string, report: (error: unknown) => void) {
                 const found = readPrivateJson(path(),8 * 1024 * 1024);
                 if (found.kind === "missing") return [];
                 if (found.kind === "value") return content.parse(found.value).texts;
-            } catch { /* Told below. Neither the cause nor the log may repeat a message text. */ }
-            report(new Error("Waiting messages of one project could not be read."));
+            } catch { /* Told below, by a code because the log shows no message. Neither the cause nor the log may repeat a message text. */ }
+            report(new CccError("messages-unreadable","Waiting messages of one project could not be read."));
             return [];
         },
         keep(texts: {id: string; text: string}[]) {

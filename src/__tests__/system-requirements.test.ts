@@ -1,20 +1,24 @@
 // The requirements of doc/server/REQ__access-and-data.md that no test of a single area covers.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { queueFile } from "../agent/adapters/queue-file.js";
 import { coordinator } from "../agent/adapters/server.js";
 import { visualEditor } from "../../web/automation/editor.js";
 import type { Catalog, Definition } from "../../web/automation/model.js";
 import { notes } from "../../web/sessions/create.js";
 import { builtinSteps } from "../automation/adapters/steps.js";
+import { hostSocketAllowed } from "../container-restart-guidance.js";
 import { noted } from "../failure/adapters/incidents.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { protectShell } from "../server/adapters/environments.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { jsonStore } from "../server/adapters/json-store.js";
 import { agentHosts } from "../server/composition/agent-hosts.js";
@@ -101,6 +105,39 @@ it("logs a failure of background work without its message, which can hold foreig
     expect(lines.join()).not.toContain("private-text");
 });
 
+it("logs that waiting messages were lost, without their text", () => {
+    const project = randomUUID(), lines: string[] = [];
+    const ports = {now:() => new Date(0),number:() => "",log:(line: string) => { lines.push(line); }};
+    const queue = queueFile(project,error => noted("Background work",error,ports));
+    queue.keep([{id:"one",text:"private-text"}]);
+    writeFileSync(join(home,".ccc/server/messages",project + ".json"),"{private-text");
+    expect(queue.read()).toEqual([]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("Background work: CccError messages-unreadable");
+    expect(lines[0]).not.toContain("private-text");
+});
+
+it("logs that the guard of a container did not start, without the path of the program", async () => {
+    const log = vi.spyOn(console,"error").mockImplementation(() => undefined);
+    const program = process.execPath;
+    process.execPath = join(home,"private-folder/node");
+    try {
+        await protectShell(home,undefined,process.pid,randomUUID());
+        await vi.waitFor(() => expect(log).toHaveBeenCalled());
+    } finally { process.execPath = program; }
+    expect(log.mock.calls.flat().join()).toMatch(/A container may keep running after its shell: Error ENOENT/);
+    expect(log.mock.calls.flat().join()).not.toContain("private-folder");
+});
+
+it("gives a new container the Docker socket only for the one documented value", () => {
+    for (const value of [undefined,"","0","true"]) {
+        vi.stubEnv("CCC_DOCKER_SOCKET",value);
+        expect(hostSocketAllowed(),String(value)).toBe(false);
+    }
+    vi.stubEnv("CCC_DOCKER_SOCKET","1");
+    expect(hostSocketAllowed()).toBe(true);
+});
+
 it("answers with exactly the documented fields of a session", async () => {
     const shell = {pid:7,started:"private",write:() => undefined,resize:() => undefined,kill:async () => true};
     const host: TerminalHost = {id:randomUUID,now:() => 1,open:() => shell,
@@ -134,13 +171,82 @@ it("gives an extension only the documented variables", async () => {
     } finally { await s.feature.stop?.(); }
 });
 
+/** Sources that write below ~/.ccc/server without a literal name in `jsonStore`, and what they write there. */
+const writers: Record<string,string[]> = {
+    "agent/adapters/queue-file.ts":["messages/<project>.json"],
+    "automation/adapters/run-store.ts":["automation-runs/<run>.json","automation-ended/"],
+    "credentials/adapters/kept-login.ts":["account/logins/<profile>/"],
+    "extension/adapters/copies.ts":["extensions/copies/","extensions/data/"],
+    "git/adapters/lock.ts":["repositories/git-<hash>.run.json"],
+    "project/adapters/store.ts":["projects.json"],
+    "server/adapters/state.ts":["state/server.json","state/coordinator-<project>.json"],
+    "server/composition/operations.ts":["operations/used-requests"],
+    "system/adapters/login-item.ts":["system/login.log"],
+    "terminal/adapters/node-pty.ts":["pty/used-requests","pty/spawn-helper"],
+    "terminal/adapters/owner-client.ts":["pty/owner.log"],
+    "terminal/adapters/state.ts":["pty/owner.json","pty/sessions.json"],
+    "web/adapters/address.ts":["state/page.json"],
+    "web/adapters/images.ts":["images/"],
+    // Only the store itself, locks, folders, and reading.
+    "repository/adapters/store.ts":[],
+    "server/adapters/json-store.ts":[],
+    "server/composition/user-server.ts":[],
+    "system/composition/server-process.ts":[],
+    "terminal/composition/owner-process.ts":[],
+    // Other folders than ~/.ccc/server.
+    "device-lab-cleanup.ts":[],
+    "profile.ts":[],
+    "runtime/adapters/runtime-bind-authority.ts":[],
+};
+/** Whoever uses one of these can write there. */
+const places = new Set(["featureDirectory","persistentDirectory","ownerDirectory","serverDirectory","helperFile","projectsFile","usedRequests",
+    "writeJsonFileAtomically"]);
+/** Names in calls of `jsonStore`, and whether the source can write a file that they do not tell. */
+function stateFiles(text: string) {
+    const files: string[] = [];
+    let more = false;
+    // Most sources have none of these words, and parsing all of them takes seconds.
+    if (!["jsonStore",'"server',...places].some(word => text.includes(word))) return {files,more};
+    const visit = (node: ts.Node): void => {
+        if (ts.isImportDeclaration(node)) return;
+        // Not where something only has the same name.
+        const isName = (node.parent as {name?: ts.Node} | undefined)?.name === node;
+        if (ts.isIdentifier(node) && places.has(node.text) && !isName) more = true;
+        // A path below the home of CCC that is put together by hand.
+        if (ts.isStringLiteralLike(node) && /^server(\/|$)/.test(node.text) && ts.isCallExpression(node.parent)
+            && node.parent.arguments[0].getText() === "cccHome()") more = true;
+        if (ts.isIdentifier(node) && node.text === "jsonStore" && !ts.isFunctionDeclaration(node.parent)) {
+            const options = ts.isCallExpression(node.parent) ? node.parent.arguments[0] : undefined;
+            const file = options && ts.isObjectLiteralExpression(options)
+                ? options.properties.find(p => p.name?.getText() === "file") : undefined;
+            if (file && ts.isPropertyAssignment(file) && ts.isStringLiteralLike(file.initializer)) files.push(file.initializer.text);
+            else more = true;
+        }
+        ts.forEachChild(node,visit);
+    };
+    visit(ts.createSourceFile("x.ts",text,ts.ScriptTarget.Latest,true));
+    return {files,more};
+}
+
 it("names every state file and what it holds in the document", () => {
-    const sources = readdirSync(join(repository,"src"),{recursive:true,encoding:"utf8"}).filter(name => name.endsWith(".ts") && !name.startsWith("__tests__"));
-    const stores = /jsonStore(?:<.*>)?\(\{\s*file:"([^"]+)"/g;
-    const files = sources.flatMap(name => [...readFileSync(join(repository,"src",name),"utf8").matchAll(stores)].map(([,file]) => file));
+    const sources = readdirSync(join(repository,"src"),{recursive:true,encoding:"utf8"}).map(name => name.split("\\").join("/"))
+        .filter(name => name.endsWith(".ts") && !name.startsWith("__tests__"));
+    const found = sources.map(name => ({name,...stateFiles(readFileSync(join(repository,"src",name),"utf8"))}));
+    const files = [...found.flatMap(source => source.files),...Object.values(writers).flat()];
     const document = readFileSync(join(repository,"doc/server/REQ__access-and-data.md"),"utf8");
-    expect(files.length).toBeGreaterThan(15);
-    expect(files.filter(file => !document.includes("`" + file + "`"))).toEqual([]);
+    const table = document.slice(document.indexOf("## State files"));
+    const cells = table.split("\n").filter(line => line.startsWith("| `")).map(line => line.split("|")[1]);
+    const named = new Set(cells.flatMap(cell => [...cell.matchAll(/`([^`]+)`/g)].map(([,file]) => file)));
+    const own = found.filter(source => source.more).map(source => source.name).sort();
+    expect(own,"sources that write state in their own way").toEqual(Object.keys(writers).sort());
+    expect([...named].sort()).toEqual([...new Set(files)].sort());
+});
+
+it("notices a state file however its name is written", () => {
+    expect(stateFiles('jsonStore<A<B>>({version:1,file:"a/b.json"})')).toEqual({files:["a/b.json"],more:false});
+    const unnamed = ['const file = "a/b.json"; jsonStore({file,version:1})','jsonStore({file:"a/" + id})','jsonStore(options)','const make = jsonStore;',
+        'join(cccHome(),"server/a")','writeJsonFileAtomically(path,{})','featureDirectory("a")'];
+    for (const text of unnamed) expect(stateFiles(text),text).toEqual({files:[],more:true});
 });
 
 it("says where something runs with all rights of the user", () => {

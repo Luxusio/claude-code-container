@@ -19,7 +19,7 @@ What the server must keep, the one place in the code that ensures it, and the te
 | Answers about sessions have only the [documented fields](../terminal/GUIDE__session-api.md): no command, environment, cleanup, process handle or lease. | `describe` in `terminal/application/sessions.ts` | `system-requirements` |
 | Answers about accounts have no token, identity or path. | `account/presentation/feature.ts` | `account-feature`: "answers without identities" |
 | The log and the answer to a defect have no message of an exception and no parameters. | `failed` and `noted` in `failure/adapters/incidents.ts` | `failure-answers`, `system-requirements` |
-| A new container has no Docker socket unless `CCC_DOCKER_SOCKET=1` is set. | `hostSocketAllowed` in `container-restart-guidance.ts` | `docker-args`, `remote-cache-identity.integration` |
+| A new container has no Docker socket unless `CCC_DOCKER_SOCKET=1` is set. | `hostSocketAllowed` in `container-restart-guidance.ts` | the setting: `system-requirements`; what a new container gets: `container-create-lifecycle-facade`; the remote start: `remote-cache-identity.integration` |
 | An existing container with the socket is not used without that choice. | `docker.ts`, `environment/composition/container-jobs.ts` | `docker`: "refuses legacy" |
 | The page and its agents replace a container only after the user confirmed the effects shown for exactly this container. | `replacementGuard` in `environment/composition/container-jobs.ts` and `prepared-container.ts`, `environment/application/environments.ts` | `environment-jobs`, `environment-prepared`, `environment-operations`: "stops and replaces only what the user has seen" |
 | Every state file is listed below. | this document | `system-requirements` |
@@ -28,37 +28,50 @@ What the server must keep, the one place in the code that ensures it, and the te
 ## Limits
 
 - `ccc` in a terminal is not the page. It can replace an outdated container without a question when no session uses it, see [execution environments](../environment/GUIDE__execution-environments.md).
-- Startup errors and errors about the list of sessions are written with their message, so that the user can correct the cause. They come from CCC or name a file of CCC.
+- Startup errors and errors about the list of sessions or the agent links of a project are written with their message, so that the user can correct the cause. They come from CCC or name a file of CCC.
 - What an extension prints is shown on its card without saved secrets. It is not in the log of the server.
 
 ## State files
 
-Below `~/.ccc/server`. Logins and text of conversations are stored only where the last column gives the reason. What belongs to sessions and has no such file is in [the session server](../terminal/REQ__session-server.md#what-is-on-disk).
+Below `~/.ccc/server`, without locks and local sockets. Logins and text of conversations are stored only where the last column gives the reason.
 
 | File | Holds | Login or text, and why |
 | --- | --- | --- |
 | `account/connections.json` | Accounts of each profile, order, own settings | No. Names and hashes |
 | `account/conversations.json` | ID of the conversation of a session, hash of its login | No |
 | `account/copied-servers.json` | Names of copied MCP servers | No |
+| `account/logins/<profile>/` | Codex login of a connected profile, with its refresh token | Login. [Containers must not reach it, and only the host renews it](../account/GUIDE__profiles-and-accounts.md#who-renews) |
 | `account/sessions.json` | Account of each session | No |
+| `automation/rules.json` | Automation rules: triggers, steps with their prompts and code, earlier versions | Text that the user entered. [A rule starts by itself, also after a restart](../automation/GUIDE__automation-engine.md#rules) |
 | `automation/sessions.json` | Sessions that were open, to notice their end | No |
 | `automation/webhook-origins.json` | Address of the server that each sender was told | No |
 | `automation/webhooks.json` | Secret of each webhook | Secret. [A signature cannot be checked without it](../automation/GUIDE__automation-engine.md) |
 | `dashboard/documents.json` | Screens and layouts | No. [Settings of widgets are no secrets](../dashboard/GUIDE__screens-and-inbox.md) |
 | `environment/operations.json` | Preparing, stopping and replacing containers: state, time, code of a failure | No |
 | `environment/settings.json` | Chosen environment and profile of each project | No |
+| `extensions/copies/`, `extensions/data/` | Installed code; the working folder of each extension | What an extension writes there is its own. CCC does not read it |
 | `extensions/secrets.json` | Secrets that the user entered for an extension | Secret. [The extension needs it at its next start](../integration/GUIDE__integrations.md) |
 | `extensions/state.json` | Installed versions, permissions, settings, last problem | No |
 | `git/points.json` | Commits and branches at a moment that the user marked, with the user's note | The note only |
 | `git/trust.json` | Digests of Git commands that the user allowed | No |
+| `images/` | Images pasted into sessions on this computer | The image. [The CLI reads it from there](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `inbox/notices.json` | Open notices and answers that were not delivered | Text. [A question must survive a restart](../dashboard/GUIDE__screens-and-inbox.md) |
 | `inbox/sessions.json` | Sessions that were running, to notice their end | No |
 | `integration/issues.json` | State of each issue and its session | Key, title and link of the issue. [Assignments go on after a restart](../integration/GUIDE__integrations.md) |
 | `integration/secrets.json` | Tokens of connected services | Secret. [Issues are read while no page is open](../integration/GUIDE__integrations.md) |
 | `integration/settings.json` | Connections and mapping, without tokens | The start command of the user |
 | `operations/records.json` | Requests that change something, and their answers | Can hold text. [A repeated request must not run twice](../terminal/REQ__session-server.md#what-is-on-disk) |
+| `operations/used-requests` | Hashes of the IDs of older requests | No |
+| `projects.json` | Projects and the paths of their folders | No |
+| `pty/owner.json` | Address and key of the terminal owner | Key. [The server types into sessions with it](../terminal/REQ__session-server.md#what-is-on-disk) |
+| `pty/sessions.json` | Sessions with folder, title and state, without environment, input and output | The title, as in `sessions/names.json` |
+| `pty/used-requests`, `pty/spawn-helper`, `pty/owner.log` | Hashes of the IDs of older starts; a program of node-pty; output of the terminal owner | No |
+| `repositories/git-<hash>.run.json` | Folder and process of a Git command that changes a repository now | No |
 | `repositories/records.json` | Repositories and working copies | No |
 | `sessions/containers.json` | Container of each Docker session | No |
 | `sessions/names.json` | Name of each session | First line of a prompt, at most 60 characters. [It can be turned off](../terminal/REQ__session-server.md#what-is-on-disk) |
+| `state/coordinator-<project>.json` | Hashes of agent keys, relations, states of messages, port | No |
+| `state/server.json`, `state/page.json` | Address and keys of the server | Key. [A browser and `ccc` find the server with it](../terminal/REQ__session-server.md#what-is-on-disk) |
+| `system/login.log` | Errors of a server that started at login | No |
 | `automation-runs/<run>.json`, `automation-ended/` | Runs with event, prompts and results; IDs of runs that were removed | Text. [A run goes on after a restart](../automation/GUIDE__automation-engine.md) |
 | `messages/<project>.json` | Messages that wait for a session | Text. [A queued message must not vanish](../agent/REQ__session-delegation.md#why-the-queue-is-on-disk) |

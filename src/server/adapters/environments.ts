@@ -10,6 +10,7 @@ import { worker } from "../../environment/adapters/worker.js";
 import type { EngineProblem } from "../../environment/domain/environment.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { locksDir } from "../../home-layout.js";
+import { noted } from "../../failure/adapters/incidents.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { withContainerLifecycleLockAsync } from "../../session.js";
 import { encodeSessionClaim, sessionClaimName, sessionClaimPrefix } from "../../session/domain/session-claims.js";
@@ -56,7 +57,7 @@ export async function claimContainer(root: string, profile: string | undefined, 
 /** Protects the container while a shell of the page runs, and stops it afterwards like any last CCC session. */
 export async function protectShell(root: string, profile: string | undefined, pid: number, session: string) {
     const claim = await claimContainer(root,profile,pid,session);
-    if (claim) worker().shell(root,profile ?? "default",pid,claim.started,error => console.error("A container may keep running after its shell: " + error.message));
+    if (claim) worker().shell(root,profile ?? "default",pid,claim.started,error => noted("A container may keep running after its shell",error));
 }
 
 /** Finds a program the way a shell would, so a missing CLI is reported before a session exists. */

@@ -115,7 +115,7 @@ const withoutText = `
     container contribution-refused conversation-account conversation-open conversation-unknown crashed delivery-missing disabled diverged
     duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first flood git-refused git-slow gone hang
     held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing lost-commits main
-    manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
+    manifest-invalid merge-commit messages-unreadable missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
     not-allowed not-configured not-connected not-linked not-permitted not-readable not-saved nothing nothing-staged options other-account
     others-staged output outside overlap overwrites package-invalid package-too-large package-unsafe permission-denied permission-review
     place-unknown project-needed protocol push-refused raced redirected refused replay repository-invalid resolve-failed review-needed running
