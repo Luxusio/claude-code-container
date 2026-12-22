@@ -51,13 +51,20 @@ function resumeArguments(provider: Provider, id: string, fork: boolean) {
     return [provider === "claude" ? "--resume" : "resume",id];
 }
 
+/** In place of a container ID: `ccc` itself chooses the account and with it the container. */
+const routed = "routed";
+/** The container that an agent joins. Undefined if `ccc` chooses it, so nobody here knows it. */
+export function joinedContainer({env}: Command) {
+    const container = env[preparedContainerVariable];
+    return container === routed ? undefined : container;
+}
+
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
 export function agentContainer(request: {provider: Provider; cwd: string; profile: string; account?: AccountAssignment}, find: FindContainer = preparedContainer) {
     const {provider,cwd,profile,account} = request;
     const named = profile === "default" ? undefined : profile;
-    // `ccc` itself chooses the account and with it the container.
-    const routed = !account && !named && sessionPool(runtimeFacts[provider].tool,[],{...process.env,CCC_PROFILE:undefined}) !== undefined;
-    return routed ? "routed" : find(cwd,cwd,named).containerId;
+    const choosesItself = !account && !named && sessionPool(runtimeFacts[provider].tool,[],{...process.env,CCC_PROFILE:undefined}) !== undefined;
+    return choosesItself ? routed : find(cwd,cwd,named).containerId;
 }
 function checkPrompt(provider: Provider, {text,mode}: Prompt) {
     // Antigravity takes a first input only for work that ends with its answer.
@@ -169,7 +176,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
         const accounts = ports.accounts?.();
         const account = docker ? await accounts?.assign({session,profile,runtime:provider,account:work.account,resumeOf,signIn}) : undefined;
         if (account) hold.take({opened:({pid}) => account.started(pid),never:() => account.failed()});
-        const container = prepared === "routed" && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
+        const container = prepared === routed && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
         // Until its CLI reports, the new session shows the conversation it was opened with. A copy is another conversation.
         if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
         return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,folders:others.map(o => o.cwd),

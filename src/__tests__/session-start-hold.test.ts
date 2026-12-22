@@ -69,7 +69,7 @@ function world(mode: Outcome) {
         }});
     const start = (runtime: StartSession["runtime"], more: Partial<StartSession> = {}) => sessions.start({project:project.id,environment:"local",
         origin:"user",runtime,client:randomUUID(),requestId:randomUUID(),cols:80,rows:24,...more});
-    const resume = (requestId = randomUUID()) => start("antigravity",{environment:"docker",resumeOf:earlier,requestId});
+    const resume = (requestId = randomUUID()) => start("antigravity",{environment:"docker",resumeOf:earlier,evenIfGone:true,requestId});
     return {resumeOwner() { suspended = false; },project:project.id,sessions,started,never,start,resume,agents,host,isStarting:() => sessions.isStarting(project.id,checkout)};
 }
 

@@ -14,14 +14,13 @@ import type { Origin } from "../../terminal/domain/index.js";
 import { Hold } from "../../terminal/application/hold.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
-import { preparedContainerVariable } from "../../environment/domain/environment.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import { sessionContainers } from "../adapters/session-containers.js";
 import { foldersOf, inside } from "../adapters/session-folders.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { AccountService } from "../presentation/services.js";
-import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
+import { agentProfile, joinedContainer, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
 
 export { agentCommand, agentContainer, agentProfile, checkAgentFolder, profileId } from "./agent-start.js";
 
@@ -39,6 +38,8 @@ export interface StartSession {
     account?: string;
     /** Continues exactly the conversation of this ended session in a new one, with the account it had. */
     resumeOf?: string;
+    /** The user agreed to an empty conversation if the one of `resumeOf` was deleted with its container, which nobody can tell. */
+    evenIfGone?: boolean;
     /** Opens a copy of the conversation of this session, which goes on unchanged, with the account it had. */
     forkOf?: string;
     /** Opens the CLI with the login of the profile itself, so the user can sign in there. */
@@ -164,13 +165,26 @@ export function createSessions(ports: SessionPorts) {
         try { return sessionContainers.replaced(); }
         catch (error) { return void ports.report?.(error); }
     }
-    /** Refuses a conversation that ended with its container. The CLI would silently begin an empty one. */
-    function checkContainer(session: string, {refs,container,resumeOf}: {refs: OwnerReplies["start"]["refs"]; container: string; resumeOf?: string}) {
-        const before = resumeOf && sessionContainers.of(resumeOf);
-        // Also recorded for a refusal, so that the page no longer offers what is gone.
-        try { sessionContainers.remember(session,refs.cwdRef + " " + refs.profile,container); }
+    /** Undefined if nobody knows it, also because the records cannot be read. */
+    function containerOf(session: string) {
+        try { return sessionContainers.of(session); }
+        catch (error) { return void ports.report?.(error); }
+    }
+    /** Refuses a conversation that ended with its container, and one of which nobody knows that, unless the user agreed.
+     *  The CLI would silently begin an empty one. */
+    function checkContainer({resumeOf,evenIfGone}: StartSession, container?: string) {
+        if (resumeOf === undefined) return;
+        const before = containerOf(resumeOf);
+        const known = before !== undefined && container !== undefined;
+        if (known && before !== container)
+            throw new ServerError("conversation-gone","The container with this conversation was replaced. The conversation was deleted with it.");
+        if (!known && !evenIfGone)
+            throw new ServerError("conversation-unverified","CCC does not know whether the container with this conversation was replaced. The conversation may be deleted.");
+    }
+    function rememberContainer(session: string, {cwdRef,profile}: OwnerReplies["start"]["refs"], container?: string) {
+        if (container === undefined) return;
+        try { sessionContainers.remember(session,cwdRef + " " + profile,container); }
         catch (error) { ports.report?.(error); }
-        if (before && before !== container) throw new ServerError("conversation-gone","The container with this conversation was replaced. The conversation was deleted with it.");
     }
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
@@ -359,8 +373,12 @@ export function createSessions(ports: SessionPorts) {
             },
         });
         const command = await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn},hold);
-        const container = command.env[preparedContainerVariable];
-        if (container && inContainer(refs)) checkContainer(id,{refs,container,resumeOf});
+        if (inContainer(refs)) {
+            const container = joinedContainer(command);
+            try { checkContainer(request,container); }
+            // Also after a refusal, so that the page no longer offers what is gone.
+            finally { rememberContainer(id,refs,container); }
+        }
         return start(id,command);
     }
     return {
