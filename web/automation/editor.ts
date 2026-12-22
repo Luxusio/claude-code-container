@@ -156,7 +156,8 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             }
             redraw();
         }
-        const chosen = () => settings.days as number[];
+        // A document that somebody wrote may lack them. The server says so.
+        const chosen = () => Array.isArray(settings.days) ? settings.days as number[] : [];
         const day = (name: string, n: number) => checkbox(name,{checked:chosen().includes(n),onchange(on) {
             settings.days = days.map((_,i) => i).filter(i => i === n ? on : chosen().includes(i));
             changed();
@@ -199,11 +200,14 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             open.push(view);
         });
         const usable = catalog.operations.filter(o => o.id !== "condition" && o.id !== "transform");
+        const granted = () => `허용한 작업 ${step.grants?.length ?? 0}개`;
         const grant = (o: typeof usable[number]) => checkbox(`${o.title} (${o.id})${o.effect === "write" ? " · 쓰기" : ""}`,{
             checked:!!step.grants?.includes(o.id),onchange(on) {
                 step.grants = [...(step.grants ?? []).filter(g => g !== o.id),...(on ? [o.id] : [])];
+                allowed.querySelector("summary")!.textContent = granted();
                 changed();
             }});
+        const allowed = details(granted(),[h("div",{class:"auto-grants"},...usable.map(grant))]);
         const schema = textarea({rows:5,code:true,value:step.output ? JSON.stringify(step.output,null,2) : "",oninput(v) {
             try { if (v.trim()) step.output = JSON.parse(v) as Schema; else delete step.output; }
             catch { return output.error(notJson); }
@@ -214,7 +218,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             catalog.codeError && notice({kind:"state",text:catalog.codeError}),
             h("p",{class:"ui-quiet"},"ccc.input, ccc.event, ccc.now와 await ccc.call(\"작업\", 입력)을 쓸 수 있습니다. 파일, 네트워크, 환경변수는 쓸 수 없습니다."),
             host,
-            details(`허용한 작업 ${step.grants?.length ?? 0}개`,[h("div",{class:"auto-grants"},...usable.map(grant))]),
+            allowed,
             group("코드에 전달할 입력",named(step.input,from)),
             details("출력 형식(JSON Schema)",[output.root]),
         ];

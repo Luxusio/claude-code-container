@@ -4,7 +4,8 @@ import { explain } from "../app/errors";
 import { button, confirm, field, h, iconButton, input, loading, menu, notice, row, section, select, tabs, textarea, timeText, toggle,
     type Child, type Tone } from "../ui";
 import { visualEditor } from "./editor";
-import type { Catalog, Choices, Definition, Json, Problem, RuleDetail, RuleSummary, RunDetail, RunSummary, Sent, StepDefinition } from "./model";
+import { parsed, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary,
+    type Sent, type StepDefinition } from "./model";
 import { previewResult, type Preview } from "./preview";
 import { runDetail, runList } from "./runs";
 
@@ -38,13 +39,6 @@ function example({sample,draft:{trigger:{type,settings:{event}}}}: Work) {
     else if (type === "event" && event === "git.changed") value = {checkout:id,outside:true,head:"0000000",branch:"main",dirty:false};
     else if (type === "event" && String(event).startsWith("session.")) value = {session:id,runtime:"claude",known:true,exitCode:0};
     return JSON.stringify(value,null,2);
-}
-/** The server checks everything else. This is what the form needs to draw it. Nothing for any other document. */
-function parsed(source: string): Definition | undefined {
-    let value: Definition;
-    try { value = JSON.parse(source) as Definition; } catch { return undefined; }
-    const isStep = (s: StepDefinition) => s && typeof s.id === "string" && typeof s.type === "string" && s.input && typeof s.input === "object";
-    return value?.trigger?.settings && Array.isArray(value.steps) && value.steps.every(isStep) ? value : undefined;
 }
 function reviewing({id,grants,code = ""}: StepDefinition) {
     return confirm({title:"코드 검토: " + id,action:"검토함",text:"허용한 작업: " + (grants?.join(", ") || "없음"),effects:h("pre",{class:"auto-review"},code)});
@@ -145,15 +139,20 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     function openWork(value: {rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]}, keep = false) {
         const before = work?.rule?.id === value.rule?.id ? work : undefined;
-        work = {requestId:crypto.randomUUID(),problems:[],...value,saved:"",sample:before?.sample,startIn:before?.startIn};
-        work.saved = value.rule ? text(work) : "";
+        const w: Work = {requestId:crypto.randomUUID(),problems:[],...value,saved:"",sample:before?.sample,startIn:before?.startIn};
+        w.saved = value.rule ? text(w) : "";
+        work = w;
         importing = false;
         if (!keep) { view = "edit"; run = undefined; }
         drawList();
         show("main");
         // What is on screen still belongs to the rule before.
         main.inert = true;
-        void loadChoices().then(() => { drawHead(); return draw(); });
+        void loadChoices().then(() => {
+            if (work !== w) return;
+            drawHead();
+            void draw();
+        });
     }
     const adopt = (rule: RuleDetail) => openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? blank()),
         problems:rule.problems});
@@ -166,24 +165,31 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         } catch (error) { if (mine === turn) failed(error,{again:() => open(id)}); }
     }
 
+    /** `sent` is what the server has now. Typing may have gone on meanwhile, so the form is drawn again only if it says the same. */
+    function stored(w: Work, rule: RuleDetail, sent: string) {
+        w.rule = rule;
+        w.problems = rule.problems;
+        w.saved = sent;
+        const active = document.activeElement, naming = active instanceof HTMLInputElement && head.contains(active);
+        if (!dirty()) {
+            drawHead();
+            void draw();
+        } else if (!naming) drawHead();
+    }
     async function save() {
-        const w = work!, {name,project,draft} = w;
+        const w = work!, {name,project,draft} = w, sent = text(w);
         const rule = w.rule ? await app.request<RuleDetail>("automationSave",{rule:w.rule.id,revision:w.rule.revision,name,project,draft})
             : await app.request<RuleDetail>("automationCreate",{requestId:w.requestId,name,project,draft});
-        // Typing went on while the answer was under way. Keep it.
-        if (work === w) {
-            const now = text(w);
-            w.rule = rule;
-            w.problems = rule.problems;
-            w.saved = JSON.stringify([name,project,draft]);
-            if (now === w.saved) { drawHead(); void draw(); }
-        }
+        if (work === w) stored(w,rule,sent);
         await list();
         return rule;
     }
     async function apply() {
-        let rule = dirty() || !work!.rule ? await save() : work!.rule!;
+        const w = work!;
+        let rule = dirty() || !w.rule ? await save() : w.rule;
+        const sent = w.saved;
         if (rule.problems.some(p => !p.warning)) {
+            if (work !== w) return;
             showProblems(rule.problems);
             tell("표시된 문제를 먼저 고치세요.");
             return;
@@ -198,7 +204,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const applied = await app.request<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision});
         // Shown last, because a click on the new buttons does nothing while this one still works.
         await list();
-        adopt(applied);
+        if (work === w) {
+            if (dirty()) stored(w,applied,sent); else adopt(applied);
+        }
         app.say("적용하고 켰습니다.");
     }
     async function enable(rule: RuleDetail) {
@@ -273,7 +281,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         // Among the runs nothing is edited, and the main button is the one that a run waits for.
         if (view !== "runs") actions.push(button("저장",() => once(save)),button("적용하고 켜기",() => once(apply),{kind:"main"}));
         const more = rule && iconButton("more","자동화 메뉴");
-        const {root:shown} = tabs("자동화 보기",views,{selected:view,panel:body,onselect:id => choose(id as View)});
+        const {root:shown} = tabs("자동화 보기",views,{selected:view,panel:body,onselect:id => choose(id as View),
+            onagain() { if (run) choose("runs"); }});
         fill(head,back(),h("div",{class:"auto-bar auto-names"},name,place),
             h("div",{class:"auto-bar"},!!rule?.active && toggle("켜짐",{checked:rule.enabled,onchange:() => enable(rule)}),h("span",{class:"ui-quiet"},version),
                 h("div",{class:"auto-actions"},...actions,more)),told,trouble,shown);
@@ -327,6 +336,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         close();
         importing = true;
         turn++;
+        // A rule may still have been opening.
+        main.inert = false;
         drawList();
         drawHead();
         show("main");
@@ -360,7 +371,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** What is on screen stays until the answer is there, so an update does not flicker. */
     async function drawRuns(mine: number) {
         const rule = work?.rule?.id, id = run, place = JSON.stringify([rule,id]);
-        if (!shownRuns.startsWith(place)) fill(body,loading());
+        if (!shownRuns.startsWith(place)) {
+            fill(body,loading());
+            shownRuns = "";
+        }
         try {
             const answer = id ? await app.request<RunDetail>("automationRun",{run:id})
                 : (await app.request<{runs: RunSummary[]}>("automationRuns",{...(rule ? {rule} : {}),limit:100})).runs;
@@ -376,7 +390,13 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             for (const d of body.querySelectorAll("details")) if (opened.includes(d.dataset.key ?? "")) d.open = true;
             body.scrollTop = scroll;
             shownRuns = state;
-        } catch (error) { if (mine === turn) failed(error,{again:draw}); }
+        } catch (error) {
+            if (disposed || mine !== turn) return;
+            const shown = !shownRuns && explain(error);
+            if (!shown) return failed(error,{again:draw});
+            // Nothing else is on screen, so the failure stands where the runs would be.
+            fill(body,id && h("div",{class:"auto-bar"},button("← 목록",() => choose("runs"),{kind:"quiet"})),notice(shown,{again:draw,check:draw}));
+        }
     }
     async function draw() {
         if (disposed || importing) return;
@@ -395,7 +415,10 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         body.scrollTop = scroll;
     }
     async function loadChoices() {
-        const known = work?.project ? await app.request<Choices>("automationChoices",{project:work.project}).catch(() => noChoices) : noChoices;
+        const place = work?.project;
+        const known = place ? await app.request<Choices>("automationChoices",{project:place}).catch(() => noChoices) : noChoices;
+        // Another project was chosen meanwhile, and its own answer comes.
+        if (place !== work?.project) return;
         choices = {...known,accounts};
     }
     /** Looking the logins up takes a while. No form waits for it. */

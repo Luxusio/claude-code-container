@@ -22,6 +22,23 @@ export interface RuleDetail extends Rule { definition?: Definition; problems: Pr
 export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> { event: RunEvent; retried: boolean; steps: {id: string; type: string; title?: string; activity?: Activity}[] }
 
+const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
+const isTests = (v: unknown) => v === undefined || Array.isArray(v) && v.every(isObject);
+function isStep(s: unknown) {
+    if (!isObject(s) || typeof s.id !== "string" || typeof s.type !== "string" || !isObject(s.input)) return false;
+    const {code,grants,output,when} = s;
+    return isTests(when) && (code === undefined || typeof code === "string") && (output === undefined || isObject(output))
+        && (grants === undefined || Array.isArray(grants));
+}
+/** Has the shape that the form can draw. The server checks everything else. Nothing for any other document. */
+export function parsed(source: string): Definition | undefined {
+    let value: unknown;
+    try { value = JSON.parse(source); } catch { return undefined; }
+    if (!isObject(value) || !isObject(value.trigger) || !isObject(value.trigger.settings) || typeof value.trigger.type !== "string") return undefined;
+    const fits = Array.isArray(value.steps) && value.steps.every(isStep) && isTests(value.when);
+    return fits ? value as unknown as Definition : undefined;
+}
+
 export const comparisons: Option[] = [["equals","같음"],["not-equals","다름"],["contains","포함"],["one-of","다음 중 하나"],["exists","값이 있음"],["missing","값이 없음"],["above","초과"],["below","미만"]].map(([value,label]) => ({value,label}));
 
 export interface Source { path: string; label: string; schema: Schema }
@@ -31,7 +48,7 @@ export function sources(d: Definition, before: number, catalog: Catalog): Source
     const found: Source[] = [], outputs = new Map<string,Schema>();
     const leaves = (schema: Schema, path: string, label: string, depth = 0) => {
         found.push({path,label,schema});
-        if (depth < 3) for (const [key,child] of Object.entries(schema.properties ?? {})) leaves(child,path ? path + "." + key : key,label + " › " + (child.title ?? key),depth + 1);
+        if (depth < 3) for (const [key,child] of Object.entries(schema.properties ?? {})) if (child) leaves(child,path ? path + "." + key : key,label + " › " + (child.title ?? key),depth + 1);
         if (depth < 3 && schema.items) leaves(schema.items,path + ".0",label + " › 첫 항목",depth + 1);
     };
     for (const [key,child] of Object.entries(event?.properties ?? {})) leaves(child,key,"이벤트 › " + (child.title ?? key));

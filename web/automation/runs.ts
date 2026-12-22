@@ -1,6 +1,6 @@
 import { kindOf } from "../../src/failure/domain/index.js";
 import { RequestError, type App } from "../app/contract";
-import { explain } from "../app/errors";
+import { explain, register } from "../app/errors";
 import { badge, button, details, empty, h, input, notice, section, setButton, timeText, type ButtonOptions, type Child, type Tone } from "../ui";
 import type { Activity, RunDetail, RunSummary } from "./model";
 import { runBadge, runRow } from "./parts/run";
@@ -16,6 +16,9 @@ export interface RunPorts {
     replies: Map<string,string>;
 }
 type Shown = RunDetail["steps"][number];
+
+// The message of this failure comes from the program of the user. All others are sentences of CCC.
+register("automation",{code:"TypeScript 코드가 오류로 끝났습니다. 받은 오류를 보고 코드를 고치세요."});
 
 const about = ({subject}: Pick<RunSummary,"subject">) => subject ? [subject.key,subject.title].filter(Boolean).join(" ") : "";
 /** With seconds, for the record of what happened. */
@@ -72,7 +75,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
     function failure({error}: Activity, lost: unknown): Child[] {
         if (!error) return [];
         const {code,message:original,details:more} = error;
-        const shown = explain(new RequestError(code,"",more,{kind:kindOf(code) ?? "outside",original})), next = shown?.next;
+        const shown = explain(new RequestError(code,"",more,{kind:kindOf(code) ?? "outside",action:"automationRun",original})), next = shown?.next;
         // What a program or an extension said itself is not in the words of CCC, and the user may need it.
         const foreign = original && !shown?.text.includes(original), given = more !== undefined && lost === undefined;
         return [shown && notice(shown,next && {next:{label:next.label,run:() => app.open(next.panel,next.scope)}}),
