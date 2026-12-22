@@ -7,6 +7,8 @@ export function followMarked(list: HTMLElement) {
         if (now) seen = now.bottom > place.top && now.top < place.bottom;
     });
     function follow() {
+        // Nobody sees a closed list, and nothing in it can be scrolled. It is looked at again when it opens.
+        if (!list.clientHeight) return;
         const now = markedRow();
         const same = now?.dataset.key === marked;
         marked = now?.dataset.key;
@@ -16,5 +18,6 @@ export function followMarked(list: HTMLElement) {
     }
     // The list is drawn anew with every change.
     new MutationObserver(follow).observe(list,{childList:true});
-    follow();
+    // Also calls at the start.
+    new ResizeObserver(follow).observe(list);
 }

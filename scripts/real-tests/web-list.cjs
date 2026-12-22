@@ -22,13 +22,16 @@ sandbox(async t => {
         return own.top >= list.top - 1 && own.bottom <= list.bottom + 1;
     });
     const shown = title => t.until(() => seen(title),title + " in sight",3000);
+    const open = async title => {
+        await page.keyboard.press("ControlOrMeta+k");
+        await page.locator("dialog[open] input").fill(title);
+        await page.keyboard.press("Enter");
+        await page.locator(`[data-key="s:${sessions.get(title)}"][aria-current]`).waitFor({state:"attached"});
+    };
     await row(last).waitFor();
     assert.equal(await seen(last),false,"the list must be longer than its place for this check");
 
-    await page.keyboard.press("ControlOrMeta+k");
-    await page.locator("dialog[open] input").fill(last);
-    await page.keyboard.press("Enter");
-    await page.locator(`[data-key="s:${sessions.get(last)}"][aria-current]`).waitFor();
+    await open(last);
     await shown(last);
     console.log("PASS a session opened by search comes into sight in the list");
 
@@ -48,6 +51,24 @@ sandbox(async t => {
     await page.locator(".filter input").fill("");
     await shown(last);
     console.log("PASS news about sessions does not move a list that the user scrolled");
+
+    const collapse = page.getByRole("button",{name:"사이드바 접기"});
+    await open(projects[0].name + " 1");
+    await shown(projects[0].name + " 1");
+    await collapse.click();
+    await tree.waitFor({state:"hidden"});
+    await open(last);
+    await collapse.click();
+    await shown(last);
+    console.log("PASS a session opened while the list was closed is in sight when the list comes back");
+    await tree.evaluate(e => { e.scrollTop = 0; });
+    await t.delay(200);
+    await collapse.click();
+    await tree.waitFor({state:"hidden"});
+    await collapse.click();
+    await t.delay(500);
+    assert.equal(await seen(last),false,"the user had scrolled away from it");
+    console.log("PASS closing the list does not move it for a user who had scrolled away");
 
     const phone = await browser.newPage({viewport:{width:390,height:640}});
     await phone.goto(page.url());
