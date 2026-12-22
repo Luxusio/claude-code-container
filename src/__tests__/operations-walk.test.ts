@@ -43,7 +43,7 @@ function world(): World {
         if (text !== disk && full) throw diskFull();
         disk = text;
         return result;
-    }};
+    },dropped:new Set<string>()};
     function lives({pid}: Executor) {
         const found = servers.find(s => s.pid === pid);
         if (found && found === doomed) end(found);

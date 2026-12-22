@@ -5,6 +5,7 @@ const native = vi.hoisted(() => ({ lstat: vi.fn(), readdir: vi.fn(), spawn: vi.f
 vi.mock("fs", async original => ({ ...await original<typeof import("node:fs")>(), lstatSync: native.lstat, readdirSync: native.readdir }));
 vi.mock("child_process", async original => ({ ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn }));
 import { DamagedWorkspaceMetadataError, detectWorktreeWorkspaceBranch, getWorkspacePath, WORKTREE_SEPARATOR } from "../../worktree.js";
+import { gitArguments } from "../helpers/git-arguments.js";
 
 const root = path.resolve("/ccc-workspace-naming-fixture");
 const workspace = path.join(root, "a--b--c");
@@ -36,7 +37,8 @@ function fixture() {
         if (selected === state.failSource && count === state.failScan) throw state.failure;
         return [];
     });
-    native.spawn.mockImplementation((command: string, args: string[], options: { cwd: string }) => {
+    native.spawn.mockImplementation((command: string, given: string[], options: { cwd: string }) => {
+        const args = gitArguments(given);
         expect(command).toBe("git"); expect(sources).toContain(options.cwd);
         if (args.join(" ") === "worktree list --porcelain") {
             events.push(`registry:${path.basename(options.cwd)}`);

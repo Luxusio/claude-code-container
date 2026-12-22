@@ -87,7 +87,7 @@ try {
             await button.click();
             await delay(400);
         }
-        for (const name of ["알림","세션 관계","대시보드","자동화"]) { await page.locator("aside button",{hasText:name}).first().click(); await delay(400); }
+        for (const button of await page.locator("aside [data-key^=\"v:\"]").all()) { await button.click(); await delay(400); }
         await page.locator("#settings").click();
         for (const section of await page.locator("[data-section]").evaluateAll(all => all.map(e => e.dataset.section))) { await page.locator("[data-section=" + section + "]").click(); await delay(400); }
         await page.locator("[data-section=system]").click();

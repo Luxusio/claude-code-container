@@ -72,7 +72,7 @@ async function serve() {
     let host: HostedProject | undefined, port = 0;
     const accounts = {conversationsOf:(ids: string[]) => new Map([...talks].filter(([id]) => ids.includes(id)))} as never;
     const sessions = createSessions({projects,owner,entry:"/ccc.js",names,hosted:() => host,host:async () => host!,accounts:() => accounts});
-    const work = delegation({projects,events,entry:"/ccc.js",client,sessions:() => sessions,accounts:() => accounts,observe:() => undefined,report,names});
+    const work = delegation({projects,events,entry:"/ccc.js",client,sessions:() => sessions,accounts:() => accounts,started:() => undefined,report,names});
     const coordinator = work.coordinate(project,delegatedJobs(owner,project,client),readCoordinator(project),() => port);
     coordinator.server.listen(0,"127.0.0.1");
     await once(coordinator.server,"listening");

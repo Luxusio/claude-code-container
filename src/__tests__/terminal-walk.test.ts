@@ -6,6 +6,8 @@ import { one, planned, walk, type World } from "./helpers/walk.js";
 
 function world(): World {
     let owner!: ReturnType<typeof terminalSessions>, journal: SessionRecord[] = [], ids = 0;
+    /** On the disk, so it survives every crash. */
+    const used = new Set<string>();
     const running = new Map<number,{exit(code: number): void}>();
     const ending: {pid: number; end(confirmed: boolean): void}[] = [];
     // What the owner answered: which session each request opened, and which processes nobody has seen end.
@@ -32,11 +34,10 @@ function world(): World {
             },
             reclaim:({pid}) => kill(pid),
             survivor,
+            requests:used,
             changed:() => { journal = structuredClone(owner.records()); },
         },earlier);
         journal = structuredClone(owner.records());
-        // Only the server remembers requests whose session was removed before the owner restarted.
-        for (const [request,id] of opened) if (!journal.some(r => r.id === id)) opened.delete(request);
     }
     boot();
 
