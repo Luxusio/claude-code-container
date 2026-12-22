@@ -32,19 +32,22 @@ const run = (command: string, input: unknown, env: Record<string,string>) => new
     const child = execFile("/bin/sh",["-c",command],{env:{PATH:process.env.PATH!,...env}},(error,out) => done({out,code:error?.code ?? 0}));
     child.stdin!.on("error",() => undefined).end(typeof input === "string" ? input : JSON.stringify(input));
 });
-/** What Claude Code does with an event: every hook whose matcher fits gets the event on its standard input. */
+/** What Claude Code does with an event: every hook whose matcher fits gets it on its standard input, all of them at the same time. */
 async function claude(url: string, key: string, event: Event) {
-    for (const {matcher,hooks} of claudeHooks(url)[event.hook_event_name] ?? [])
-        if (!matcher || matcher.split("|").includes(String(event.notification_type))) for (const {command} of hooks) {
-            const {out,code} = await run(command,event,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key});
-            expect([out,code]).toEqual(["",0]);
-        }
+    const groups = (claudeHooks(url)[event.hook_event_name] ?? [])
+        .filter(({matcher}) => !matcher || matcher.split("|").includes(String(event.notification_type)));
+    const ended = await Promise.all(groups.flatMap(g => g.hooks).map(({command}) => run(command,event,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})));
+    for (const {out,code} of ended) expect([out,code]).toEqual(["",0]);
+}
+async function openClaude() {
+    const served = await serve(), {id,key} = served.host.open("claude");
+    const says = (hook_event_name: string, more = {}) => claude(served.url,key,{hook_event_name,session_id:randomUUID(),...more});
+    return {...served,id,key,says};
 }
 
+// Every event starts real programs, about half a second each on a busy computer. So one test follows one thing only.
 it("follows an agent through the hooks that Claude Code runs", async () => {
-    const {host,url,state,states} = await serve();
-    const {id,key} = host.open("claude");
-    const says = (hook_event_name: string, more = {}) => claude(url,key,{hook_event_name,session_id:randomUUID(),...more});
+    const {host,url,state,states,id,key,says} = await openClaude();
     expect(state(id)).toBeUndefined();
     await says("UserPromptSubmit",{prompt:"SECRET PROMPT"});
     expect(state(id)).toBe("working");
@@ -52,12 +55,6 @@ it("follows an agent through the hooks that Claude Code runs", async () => {
     expect(state(id)).toBe("waiting");
     await says("PostToolUse",{tool_response:"SECRET"});
     expect(state(id)).toBe("working");
-    for (const notification_type of ["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"]) {
-        await says("Notification",{notification_type,message:"SECRET"});
-        expect(state(id),notification_type).toBe("waiting");
-        await says("PostToolUseFailure",{error:"SECRET"});
-        expect(state(id)).toBe("working");
-    }
     await says("Notification",{notification_type:"idle_prompt"});
     expect(state(id)).toBe("working");
     await says("Stop",{last_assistant_message:"SECRET"});
@@ -67,16 +64,32 @@ it("follows an agent through the hooks that Claude Code runs", async () => {
     host.registry.seen(id);
     host.registry.seen(id);
     expect(state(id)).toBe("idle");
-    for (const end of ["StopFailure","Interrupt"]) {
-        await says("UserPromptSubmit",{prompt:"x"});
-        await says(end);
-        expect(state(id),end).toBe("ready");
-    }
-    expect(states()).toEqual(["working",...Array(5).fill(["waiting","working"]).flat(),"ready","idle","working","ready","working","ready"]);
+    expect(states()).toEqual(["working","waiting","working","ready","idle"]);
     host.close(id);
     expect(host.registry.list()[0].activity).toBeUndefined();
     await expect(run(claudeHooks(url).Stop[0].hooks[0].command,{hook_event_name:"Stop"},
         {CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).resolves.toEqual({out:"",code:0});
+},20000);
+
+it.each(["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"])("waits for the user after the notification %s",
+    async notification_type => {
+        const {state,states,id,says} = await openClaude();
+        await says("UserPromptSubmit",{prompt:"x"});
+        await says("Notification",{notification_type,message:"SECRET"});
+        expect(state(id)).toBe("waiting");
+        await says("PostToolUseFailure",{error:"SECRET"});
+        expect(state(id)).toBe("working");
+        expect(states()).toEqual(["working","waiting","working"]);
+    },20000);
+
+it.each(["StopFailure","Interrupt"])("is ready again after %s", async end => {
+    const {state,states,id,says} = await openClaude();
+    for (let turn = 0; turn < 2; turn++) {
+        await says("UserPromptSubmit",{prompt:"x"});
+        await says(end);
+        expect(state(id)).toBe("ready");
+    }
+    expect(states()).toEqual(["working","ready","working","ready"]);
 },20000);
 
 it("sends event names only, in the background, and gives up without a word", async () => {

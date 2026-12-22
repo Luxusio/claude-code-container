@@ -10,6 +10,7 @@ Object.assign(common,{
     "folder-replaced":"같은 경로에 다른 폴더가 있습니다. 사용하려면 다시 연결하세요.",
     "folder-outside":"프로젝트 안의 폴더를 선택하세요.",
     "folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다.",
+    "folder-connected":"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요.",
     "folder-invalid":"폴더의 전체 경로를 입력하세요.",
     "folder-unreadable":"이 폴더를 읽을 수 없습니다. 시스템 설정에서 접근 권한을 확인하세요.",
     archived:"보관한 프로젝트입니다. 먼저 복원하세요.",
@@ -40,7 +41,8 @@ Object.assign(common,{
     closing:"서버가 종료되는 중입니다. 다시 연결된 뒤 시도하세요.",
     undelivered:"터미널 프로세스에 연결하지 못했습니다. 실행되지 않았으니 다시 시도하세요.",
     unsupported:"선택한 도구, 실행 위치, 프로필, 폴더 조합은 지원하지 않습니다. 이 컴퓨터에서 직접 실행하면 컴퓨터의 로그인을 사용하고, CCC 프로필은 Docker에서만 쓸 수 있습니다.",
-    "state-unreadable":"CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 서버 기록에서 파일 위치를 확인하세요.",
+    "state-unreadable":({file}: Record<string,unknown>) => "CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다."
+        + (typeof file === "string" ? "\n파일: " + file : ""),
     "not-responding":"실행 중인 CCC 서버가 응답하지 않습니다.",
     changed:"그 사이 내용이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 시도하세요.",
     invalid:"요청을 처리하지 못했습니다. 입력한 내용과 현재 상태를 확인하세요.",
