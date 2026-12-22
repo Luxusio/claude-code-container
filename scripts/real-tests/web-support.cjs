@@ -44,7 +44,9 @@ async function sandbox(run, extra = {}) {
             for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
             const url = await until(() => { if (child.exitCode !== null) throw new Error("Server failed: " + text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },"server");
             const api = async (action, params = {}) => {
-                const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
+                // Every call has its own connection: a check that was held up would use one that the server has closed.
+                const headers = {"Content-Type":"application/json",Origin:new URL(url).origin,Connection:"close"};
+                const response = await fetch(url + "/api",{method:"POST",headers,body:JSON.stringify({action,...params})});
                 const value = await response.json();
                 if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
                 return value;
@@ -78,12 +80,15 @@ async function sandbox(run, extra = {}) {
         async heap(page) { await page.cdp.send("HeapProfiler.collectGarbage"); return (await page.cdp.send("Runtime.getHeapUsage")).usedSize / 1048576; },
         transfer: page => page.evaluate(() => performance.getEntriesByType("navigation").concat(performance.getEntriesByType("resource").filter(e => /\.(js|css)$/.test(e.name))).reduce((n,e) => n + e.encodedBodySize,0)),
         /** Chooses the only runtime these checks may start. */
-        async start(page, project, runtime = "shell") {
+        async create(page, project, runtime = "shell") {
             await page.locator(".project").filter({hasText:project}).getByLabel(project + "에 새 세션").click();
             await page.locator("dialog select[name=runtime]").selectOption(runtime);
             await page.locator("dialog select[name=environment]").selectOption("local");
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").waitFor({state:"detached"});
+        },
+        async start(page, project, runtime) {
+            await t.create(page,project,runtime);
             await page.locator(center + " .stage[data-owner=true]").waitFor();
         },
         /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
@@ -110,7 +115,7 @@ async function sandbox(run, extra = {}) {
         await run(t);
         if (problems.length) throw new Error("Page problems:\n" + problems.join("\n"));
     } catch (error) {
-        console.error(hide(error.stack),hide(problems.join("\n")));
+        console.error(hide(error.stack),error.cause ? "Cause: " + hide(error.cause) : "",hide(problems.join("\n")));
         if (last && process.env.CCC_WEB_TEST_ARTIFACTS) await last.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,"failed.png")}).catch(() => undefined);
         process.exitCode = 1;
     } finally {

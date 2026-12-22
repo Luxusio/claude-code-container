@@ -95,7 +95,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const state = JSON.stringify([scope,p,s]);
         const changed = state !== drawn;
         drawn = state;
-        const id = s ? s.id : scope.session ? "missing" : "";
+        // While it starts, a session is listed without its terminal. It takes the focus once that is there.
+        const id = s ? s.source + " " + s.id : scope.session ? "missing" : "";
         const chosen = id !== shown || visit !== store.visits();
         shown = id;
         visit = store.visits();

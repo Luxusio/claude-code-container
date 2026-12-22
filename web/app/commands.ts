@@ -1,5 +1,8 @@
-import { h, icon } from "./dom";
+import { h, icon } from "../ui";
+import "./commands.css";
+import type { PanelEntry } from "./contract";
 import { runtimes, sessionState } from "./labels";
+import { panels } from "./panels";
 import { search } from "./search";
 import type { Store } from "./store";
 
@@ -29,11 +32,23 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
         ...projects.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
 }
 
+/** Tools, pages and settings, after the sessions and projects. */
+export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool,newProject}: {tools: PanelEntry[]; external: PanelEntry[];
+    openTool(id: string): void; newProject(back?: Element | null): void}): Command[] {
+    const go = (id: string) => () => store.show({page:id});
+    const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:"도구",icon,run:() => openTool(t.id)});
+    return [...tools.map(t => tool(t)),...external.map(t => tool(t,"extension")),
+        ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
+        {label:"프로젝트 추가",hint:"폴더 연결",icon:"plus",run:newProject},
+        {label:"기본 설정",hint:"설정",icon:"account",run:go("settings")},
+        ...panels.filter(p => p.entry === "settings").map(p => ({label:p.title,hint:"설정",icon:"account",run:go(p.id)}))];
+}
+
 /** One field that finds everything the user can go to. The keyboard is enough. */
 export function openCommands(all: Command[], back: Element | null) {
     document.querySelector("dialog.commands")?.remove();
     let found = all, at = 0;
-    const list = h("ul",{id:"command-list",role:"listbox",ariaLabel:"이동과 명령"}), none = h("p",{class:"empty",hidden:true},"찾는 항목이 없습니다.");
+    const list = h("ul",{id:"command-list",role:"listbox",ariaLabel:"이동과 명령"}), none = h("p",{class:"none",hidden:true},"찾는 항목이 없습니다.");
     none.setAttribute("role","status");
     const input = h("input",{type:"text",role:"combobox",ariaLabel:"이동과 명령",ariaExpanded:"true",autocomplete:"off",spellcheck:false,
         placeholder:"세션, 프로젝트, 도구 찾기",oninput() {
@@ -42,7 +57,7 @@ export function openCommands(all: Command[], back: Element | null) {
         draw();
     }});
     input.setAttribute("aria-controls",list.id);
-    const dialog = h("dialog",{class:"dialog commands",ariaLabel:"이동과 명령",onclose:() => {
+    const dialog = h("dialog",{class:"ui-dialog commands",ariaLabel:"이동과 명령",onclose:() => {
         // The next list was opened before the browser told of the end of this one.
         if (!dialog.isConnected) return;
         dialog.remove();

@@ -1,11 +1,13 @@
 import { h } from "../element";
+import "./tabs.css";
 
 export interface Tab { id: string; label: string; count?: number }
-/** Chooses one of several views. `panel` is the element whose content they change. */
+/** Chooses one of several views. `panel` is the element whose content they change.
+ *  `onagain` is for a view that leads further inside: a click on its own tab can lead back to its start. */
 export function tabs(label: string, items: Tab[], {selected = items[0]?.id,panel,
-    onselect}: {selected?: string; panel?: HTMLElement; onselect(id: string): void}) {
+    onselect,onagain}: {selected?: string; panel?: HTMLElement; onselect(id: string): void; onagain?(): void}) {
     const buttons = items.map(({id,label,count}) => h("button",{type:"button",class:"ui-tab",data:{tab:id},attrs:{role:"tab"},
-        onclick:() => choose(id)},label,count !== undefined && h("span",{class:"ui-count"},String(count))));
+        onclick:() => { if (id === selected) onagain?.(); else choose(id); }},label,count !== undefined && h("span",{class:"ui-count"},String(count))));
     const root = h("div",{class:"ui-tabs",attrs:{role:"tablist","aria-label":label},onkeydown(event) {
         const at = buttons.findIndex(b => b.dataset.tab === selected), length = buttons.length;
         const next = ({ArrowRight:at + 1,ArrowLeft:at - 1 + length,Home:0,End:length - 1} as Record<string,number>)[event.key];

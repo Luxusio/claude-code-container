@@ -17,7 +17,7 @@ import { createEvents } from "../server/application/events.js";
 import { agentCommand, createSessions, type HostedProject } from "../server/composition/sessions.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createOperations, nobodyCanTell, type OperationRecord, type Reconcile } from "../server/application/operations.js";
-import { nativeOperations } from "../server/composition/operations.js";
+import { nativeOperations, operationErrors } from "../server/composition/operations.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { mayHaveHappened, TerminalError } from "../terminal/domain/session.js";
@@ -109,8 +109,8 @@ it("makes room for new agent sessions and does not call finished work lost", asy
 
 it("carries out an operation once, and never while another living process may be doing it", async () => {
     const records: OperationRecord[] = [];
-    const errors = {conflict:() => Error("conflict"),unconfirmed:() => Error("unconfirmed"),repeat:(_code: string | undefined,message: string) => Error(message),
-        refusal:(error: unknown) => ({code:"failed",message:(error as Error).message})};
+    const errors = {conflict:() => Error("conflict"),unconfirmed:() => Error("unconfirmed"),repeat:({message}: {message?: string}) => Error(message),
+        refusal:(error: unknown) => ({code:"failed",message:(error as Error).message,kind:"outside" as const}),unclear:(error: unknown) => error as Error};
     const alive = new Set([1,2,3]);
     const make = (pid: number) => createOperations({update:change => change(records)},() => 1,errors,{pid},e => alive.has(e.pid));
     let finish = (_value: string) => {};
@@ -169,6 +169,50 @@ it("counts a write as failed only if its error says for certain that nothing was
     // The request never left this server.
     expect(await repeated(new TerminalError("owner-unresponsive","x"),nobodyCanTell)).toEqual(["owner-unresponsive","owner-unresponsive",1]);
     expect([new TerminalError("owner-unresponsive","x"),new TerminalError("closing","x"),new TerminalError("unconfirmed","x"),new Error("x")].map(mayHaveHappened)).toEqual([false,true,true,false]);
+});
+
+it("answers what happened to a write also if the disk is full or nobody can look now", async () => {
+    let disk = "[]", full = false;
+    const noSpace = () => Object.assign(new Error("no space"),{code:"ENOSPC"});
+    const store = {update<T>(change: (records: OperationRecord[]) => T): T {
+        const records = JSON.parse(disk) as OperationRecord[], result = change(records), text = JSON.stringify(records);
+        if (text !== disk && full) throw noSpace();
+        disk = text;
+        return result;
+    }};
+    const operations = createOperations(store,() => 1,operationErrors,{pid:1},() => true);
+    const write = vi.fn(async () => { full = true; return "done"; });
+    expect(await operations.run("a","push",write,nobodyCanTell)).toBe("done");
+    expect(await operations.run("a","push",write,nobodyCanTell)).toBe("done");
+    full = false;
+    expect(await operations.run("a","push",write,nobodyCanTell)).toBe("done");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(disk)).toMatchObject([{id:"a",state:"done",result:"done"}]);
+
+    // A full disk in the middle of the write, and a look that is refused, say nothing about the write.
+    const broken = async () => { throw noSpace(); }, refusedLook = async () => { throw new ServerError("git-slow","x"); };
+    await expect(operations.run("b","push",broken,refusedLook)).rejects.toMatchObject({kind:"unsure"});
+    await expect(operations.run("b","push",broken,refusedLook)).rejects.toMatchObject({kind:"unsure"});
+    full = true;
+    await expect(createOperations(store,() => 1,operationErrors,{pid:2},() => false).run("b","push",broken,refusedLook)).rejects.toMatchObject({kind:"unsure"});
+    full = false;
+
+    // A code that only an extension knows keeps its kind.
+    const own = async () => { throw new ExtensionError("code-of-an-extension","x"); };
+    for (let i = 0; i < 2; i++) await expect(operations.run("c","push",own,nobodyCanTell)).rejects.toMatchObject({code:"code-of-an-extension",kind:"outside"});
+});
+
+it("lets only one of two servers go on if the third ends while they look at it", async () => {
+    const records: OperationRecord[] = [];
+    let looks = 0;
+    // Alive when a server reads the record, gone a moment later.
+    const make = (pid: number, lives: () => boolean) => createOperations({update:change => change(records)},() => 1,operationErrors,{pid},lives);
+    void make(1,() => true).run("a","push",() => new Promise(() => {}),nobodyCanTell);
+    const write = vi.fn(async () => "done"), notDone = async () => "not-done" as const;
+    const late = make(2,() => looks++ === 0).run("a","push",write,notDone).catch((error: {code?: string}) => error.code);
+    const next = make(3,() => false).run("a","push",write,notDone);
+    expect([await late,await next]).toEqual(["unconfirmed","done"]);
+    expect(write).toHaveBeenCalledTimes(1);
 });
 
 it("stores and repeats no text of an unexpected failure", async () => {

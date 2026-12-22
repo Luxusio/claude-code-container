@@ -288,9 +288,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!working(s) || !text.trim() || text.length > 1000) throw new AgentError("invalid","Ask one short question while the session is open.");
             const pending = notices.filter(n => n.session === caller && n.status === "new");
             const previous = pending.find(n => n.kind === kind && n.text === text);
-            if (previous) return previous.id;
-            if (pending.length >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
+            // Typing in the session answered it, see `activityOf`. After that the same words are a new question.
+            const again = previous !== undefined && previous.at <= (s.prompted ?? 0);
+            if (previous && !again) return previous.id;
+            const open = pending.length - (again ? 1 : 0);
+            if (open >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
             const id = record(s, kind, text);
+            if (previous) previous.status = "read";
             tell(s);
             return id;
         },

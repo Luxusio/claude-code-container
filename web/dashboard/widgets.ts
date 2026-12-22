@@ -3,7 +3,7 @@ import { settingValues } from "../../src/extension/domain/index.js";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { runtimes } from "../app/labels";
-import { states, type Status } from "../automation/model";
+import { runRow } from "../automation/parts/run";
 import { drawGraph, stateOf } from "../graph/draw";
 import { noticeKinds, noticeTone, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { button, empty, h, loading, notice, row, setButton, timeText, type Tone } from "../ui";
@@ -29,8 +29,6 @@ const joined = (...parts: unknown[]) => parts.filter(Boolean).map(String).join("
 /** States of an account, no codes of failures. */
 const quota = new Map([["login","로그인을 확인하세요"],["failed","조회 실패"],["unsupported","사용량을 제공하지 않음"],["limited","조회가 잠시 제한됨"]]);
 const operations: Record<string,string> = {merge:"병합 중",rebase:"리베이스 중","cherry-pick":"체리픽 중",revert:"되돌리는 중"};
-const runTones: Record<Status,Tone> = {running:"good",resumed:"good",done:"good",failed:"bad",queued:"off",stopped:"off",cancelled:"off",time:"off",event:"off",
-    paused:"wait",answer:"wait",approval:"wait",limit:"wait",unconfirmed:"wait"};
 const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [empty(none)];
 
 function usageOf({provider,profile,state,windows}: Quota, warning: number) {
@@ -77,8 +75,8 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
         const unknown = failed ? [h("p",{class:"ui-quiet dash-foot"},"작업 사본 " + failed + "개는 확인하지 못했습니다.")] : [];
         return [...list(found,checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),...unknown];
     },
-    automationRuns:({rows = []},app) => list(rows.map(r => row({title:text(r.title),detail:joined(states[r.state as Status] ?? r.state,when(Number(r.at))),
-        tone:runTones[r.state as Status] ?? "off",open:() => app.open("automation")})),"실행한 기록이 없습니다."),
+    automationRuns:({rows = []},app) => list(rows.map(r => runRow({title:text(r.title),status:text(r.state),at:Number(r.at),open:() => app.open("automation")})),
+        "실행한 기록이 없습니다."),
     issues:({rows = []}) => list(rows.map(r => row({title:text(r.key) + " " + text(r.title),detail:text(r.status),href:text(r.url)})),"표시할 이슈가 없습니다."),
 };
 interface Trackers { connections: {id: string; name: string; token: boolean}[]; watches: {connection: string; query: string; enabled: boolean}[] }

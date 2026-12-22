@@ -15,7 +15,7 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 | `gitRun` | The change itself, with `requestId` and the `ids` that the user saw |
 | `gitLost` | Ends of history that nothing leads to: deleted branches, commits of removed working copies, deleted stashes. Reads the whole repository, so only on request |
 | `gitCancel` | Stops a running fetch by its `requestId` |
-| `gitTrust` | Allows the commands in the configuration of this repository, by the `id` that `gitStatus` gave |
+| `gitTrust` | Allows the commands and connections in the configuration of this repository, by the `id` that `gitStatus` gave |
 | `gitPointAdd`, `gitPointList`, `gitPointRemove` | Git state recorded at a moment of a conversation |
 
 `src/git/domain/model.ts` has all types, also for the page.
@@ -97,18 +97,24 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   the name. When the real branch is deleted, its other names do not count as places that keep its commits.
 - Hooks, signing and credential helpers of the user run. Their output goes to the page only, without logins in addresses.
 
-## Commands of a repository
+## Commands and connections of a repository
 
 Anything that can write in a repository, for example a session in a container, can name programs in its settings. Such a
 command runs on this computer only after the user allowed exactly this command (`gitTrust`, kept per repository). A preview
-is no exception. The same command in the user's own global settings needs no question.
+is no exception. The same command in the user's own global settings needs no question. Settings that change where or how Git
+connects follow the same rule, because Git on this computer would send the user's login there.
 
 - What counts: content filters, merge drivers, `core.hooksPath`, `core.sshCommand`, `core.askPass`, `core.gitProxy`,
   credential helpers, signature programs, `uploadpack` and `receivepack` of a remote, external diffs, hooks in the settings,
   extensions of LFS and some more (`src/git/adapters/settings.ts`). Also those in included files, in the settings of one
   working copy and in every submodule that is present, because Git looks into them during a commit. The name of the
   submodule stands before its command.
-- Until then the panel only reads, without these commands, and nothing is written, fetched or pushed.
+- What counts as a connection: every setting of `http` except those for speed, size and protocol version (so also ones of a
+  later Git), `url.*.insteadOf` and `pushInsteadOf`, `credential.*`, proxies and LFS addresses of a remote, `lfs.url`,
+  `protocol.*.allow`, `ssh.variant`, bundle addresses and `transfer.credentialsInUrl`.
+- The question shows no login. Logins in addresses, values of headers and secrets are replaced by `•••`. A change of a hidden
+  part is asked about again.
+- Until then the panel only reads, without these settings, and nothing is written, fetched or pushed.
 - Never used, allowed or not: a program in `core.fsmonitor` and an address of the form `ext::<command>`.
 - Settings can count for one folder or branch only (`includeIf`). So a new working copy is made without files first, and
   its own settings are checked. If they name a command that is not allowed, the files are written without it and without
@@ -129,6 +135,9 @@ Docker projects:
   a repository.
 - Filters, helpers, signing and SSH commands of the user's own settings. Files such as `.gitattributes` choose which of these
   filters a file uses, and some of them, for example a linter in a hook, read files of the repository.
+- **The address of a remote** (`remote.*.url` and `pushurl`). The push sheet shows it, Fetch does not. Git asks the credential
+  helper only for the login of that host. A helper that answers for every host gives its login to any address, so limit it to
+  one host (`credential.https://<host>.helper`). A `.lfsconfig` in the files can name an LFS server in the same way.
 - If a remote is a folder on this computer, the hooks and settings of that folder, as with any push there.
 - A command that is written into the settings in the moment between the last check and the start of a change. It could as
   well be a hook. Previews and the display have no such gap.

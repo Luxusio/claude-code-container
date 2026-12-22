@@ -1,5 +1,6 @@
 import type { PanelEntry } from "./contract";
-import { h, icon, setText } from "./dom";
+import { button, h, setButton } from "../ui";
+import { setText } from "./dom";
 import { moveFocus } from "./keys";
 
 /** Always in view, in this order. The other tools are one step away. */
@@ -7,25 +8,30 @@ const always = ["git","files","terminal"];
 
 /** The tools of the session screen. Panels of extensions stand with the rarely used ones, so installing some does not crowd the bar. */
 export function createToolbar(tools: PanelEntry[], actions: {open(id: string): void; reset(): void}) {
-    const make = (tool: PanelEntry, run: () => void) => h("button",{type:"button",class:"tool",title:tool.title,data:{tool:tool.id},onclick:run},
-        icon(tool.id),h("span",{class:"label"},tool.title));
+    function make(name: string, label: string, run?: () => void, data: Record<string,string> = {}) {
+        const made = button(label,run,{icon:name,kind:"quiet",data});
+        made.classList.add("tool");
+        made.title = label;
+        return made;
+    }
+    const toolOf = (tool: PanelEntry, run: () => void) => make(tool.id,tool.title,run,{tool:tool.id});
     const buttons = new Map<string,HTMLButtonElement>();
     const menu = h("div",{id:"more",popover:"auto",ariaLabel:"다른 도구"}), external = h("div",{});
     const pick = (run: () => void) => () => { menu.hidePopover(); run(); };
     for (const id of always) {
         const tool = tools.find(t => t.id === id);
-        if (tool) buttons.set(id,make(tool,() => actions.open(id)));
+        if (tool) buttons.set(id,toolOf(tool,() => actions.open(id)));
     }
     const shown = [...buttons.values()];
     const rare = tools.filter(t => !always.includes(t.id)).map(tool => {
-        const button = make(tool,pick(() => actions.open(tool.id)));
-        buttons.set(tool.id,button);
-        return button;
+        const made = toolOf(tool,pick(() => actions.open(tool.id)));
+        buttons.set(tool.id,made);
+        return made;
     });
-    menu.append(...rare,external,h("hr",{}),h("button",{type:"button",data:{action:"layout"},onclick:pick(actions.reset)},icon("layout"),"배치 초기화"));
+    menu.append(...rare,external,h("hr",{}),make("layout","배치 초기화",pick(actions.reset),{action:"layout"}));
     menu.addEventListener("keydown",event => { moveFocus(event,[...menu.querySelectorAll("button")]); });
     menu.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "open") menu.querySelector("button")?.focus(); });
-    const more = h("button",{type:"button",class:"tool",title:"더보기"},icon("more"),h("span",{class:"label"},"더보기"));
+    const more = make("more","더보기");
     more.popoverTargetElement = menu;
     const changes = h("span",{class:"count",ariaHidden:"true",hidden:true}), git = buttons.get("git"), messages = buttons.get("messages");
     git?.append(changes);
@@ -33,8 +39,8 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
 
     let front = "";
     function press() {
-        for (const [id,button] of buttons) button.setAttribute("aria-pressed",String(id === front));
-        for (const button of external.querySelectorAll("button")) button.setAttribute("aria-pressed",String(button.dataset.extension === front));
+        for (const [id,own] of buttons) own.setAttribute("aria-pressed",String(id === front));
+        for (const other of external.querySelectorAll("button")) other.setAttribute("aria-pressed",String(other.dataset.extension === front));
         more.setAttribute("aria-pressed",String(!!front && menu.querySelector("[aria-pressed=true]") !== null));
     }
     return {
@@ -45,14 +51,12 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         session(chosen: boolean) {
             const terminal = buttons.get("terminal");
             if (!terminal) return;
-            terminal.disabled = !chosen;
-            terminal.title = chosen ? "터미널" : "터미널: 세션을 먼저 선택하세요";
+            setButton(terminal,{blocked:chosen ? "" : "세션을 먼저 선택하세요."});
         },
         /** Whether the tool can be opened now. The command list offers the same. */
-        offers: (id: string) => !buttons.get(id)?.disabled,
+        offers: (id: string) => buttons.get(id)?.ariaDisabled !== "true",
         extensions(entries: PanelEntry[]) {
-            external.replaceChildren(...entries.map(p => h("button",{type:"button",data:{extension:p.id},onclick:pick(() => actions.open(p.id))},
-                icon("extension"),p.title)));
+            external.replaceChildren(...entries.map(p => make("extension",p.title,pick(() => actions.open(p.id)),{extension:p.id})));
             press();
         },
         /** "failed": the number could not be read. It must not look like no changes. */
@@ -67,9 +71,10 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         },
         /** A mark on the message panel, and on the button that hides it. */
         news(some: boolean) {
-            for (const button of [more,messages]) button?.classList.toggle("news",some);
+            for (const own of [more,messages]) own?.classList.toggle("news",some);
             more.title = some ? "더보기: 새 메시지가 있습니다" : "더보기";
             more.ariaLabel = more.title;
         },
     };
 }
+export type Toolbar = ReturnType<typeof createToolbar>;
