@@ -91,6 +91,18 @@ it("notices a server that was replaced between two requests, and never says that
     expect(await outcome(connection.request("x"))).toBe("unconfirmed");
 });
 
+it("finds the next server from a page that nobody sees, when that page asks for something", async () => {
+    const first = await serve();
+    const {connection,changes} = await visit(first);
+    (document as {hidden: boolean}).hidden = true;
+    await first.end();
+    expect(await outcome(connection.request("x"))).not.toBe("ok");
+    expect(await outcome(connection.request("x"))).toBe("offline");
+    await serve(first.address);
+    expect(await outcome(connection.request("x"))).toBe("ok");
+    expect(changes.at(-1)).toMatchObject({online:true,replaced:true});
+});
+
 it("says when a limit ends, if the server knows it", () => {
     const retryAt = new Date(2026,0,2,15,30).getTime();
     expect(explain("account-limit","reached",{retryAt})).toMatch(/1월 2일.*3:30|1월 2일.*03:30|1월 2일.*15:30/);

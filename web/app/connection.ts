@@ -94,6 +94,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
         if (checking) await checking;
         // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
         else if (online && !open && performance.now() - answered > 1000) await reachable();
+        // A hidden page does not look for the server by itself. The one that listens for all others has to find it again.
+        else if (!online && document.hidden) await reachable();
         if (!online) throw refused("offline",action);
         let response: Response, value: unknown;
         open++;

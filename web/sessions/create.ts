@@ -78,7 +78,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const {store} = page();
     const project = store.project(projectId);
     if (!project) return;
-    const waiting = h("p",{class:"waiting",tabIndex:-1,autofocus:true},"선택할 항목을 불러오는 중입니다."), body = h("div",{},waiting);
+    const waiting = h("p",{class:"choices-loading",tabIndex:-1,autofocus:true},"선택할 항목을 불러오는 중입니다."), body = h("div",{},waiting);
     waiting.setAttribute("role","status");
     let update = () => { /* until the dialog is there */ }, closed = false;
     let choice: ReturnType<typeof sessionChoice> | undefined;

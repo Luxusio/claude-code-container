@@ -51,6 +51,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 - Panels build from these and bring no own button, dialog, notice or form style. CSS of a panel is only for its layout and for what exists once (graph, diff, terminal, grid).
 - A blocked button stays focusable and says why. A busy one keeps its width and cannot be pressed twice.
 - Parts use the tokens of `web/app/tokens.css`.
+- A class name is either a part or a state, never both. A part has rules of its own (`.choices-loading`). A state is a common word that is added to a part or to `body` and is styled only there (`.dot.waiting`, `body.waiting`), with the class of the part first. A test refuses a name that is both.
 - A test refuses outside `web/ui`: `document.createElement` (except SVG drawing, frames and the editor libraries), own functions named like a part, color values, and code-to-text tables. Areas that are not migrated yet are on a list in that test, which may only become shorter. The same test checks the direction of imports and that domain parts have no cycles.
 - `web/ui` imports nothing from features. The SDK for extensions stays as it is; extension frames are not styled by these parts.
 - `node scripts/ui-gallery.mjs` shows every part in every state, by layer. It is for development and is not part of the shipped page.

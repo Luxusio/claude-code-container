@@ -82,12 +82,16 @@ export function createStore(connection: Connection, events: Events, failed: (err
         const answer = await connection.request<{sessions: Session[]}>("sessionList",{project});
         sessions.set(project,answer.sessions);
     });
+    /** Whether its sessions are read with every poll. */
+    const polled = (id: string) => projects.some(p => p.id === id && (!p.archived || "project" in view && view.project === id));
     const load = () => once("",async () => {
         projects = (await connection.request<{projects: Project[]}>("projectList",{archived:true})).projects;
         for (const id of sessions.keys()) if (!projects.some(p => p.id === id)) sessions.delete(id);
+        // Nobody reads these again, so nothing would take the failure back.
+        for (const [id,came] of reads) if (id && came === "failed" && !polled(id)) reads.delete(id);
         // The sessions can take longer, for example while the terminal owner does not answer.
         changed();
-        await Promise.all(projects.filter(p => !p.archived || ("project" in view && view.project === p.id)).map(p => loadSessions(p.id)));
+        await Promise.all(projects.filter(p => polled(p.id)).map(p => loadSessions(p.id)));
         loaded = true;
         changed();
     });
@@ -118,6 +122,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         session: (project?: string, id?: string) => project && id ? sessions.get(project)?.find(s => s.id === id) : undefined,
         /** Whether an empty place in the lists means anything. Without a project it is about the projects. */
         listed: (project = ""): "loading" | "read" | "failed" => reads.get(project) ?? (reads.get("") === "failed" ? "failed" : "loading"),
+        /** Whether anything could not be read at the last attempt. */
+        failing: () => [...reads.values()].includes("failed"),
         rows: (project: string) => treeRows(sessions.get(project) ?? []),
         /** What a panel of the current view works on. */
         scope(): Scope {
@@ -134,6 +140,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
             changed();
         },
         add(session: Session) {
+            // It may have been listed before its terminal was there.
+            sessions.set(session.project,(sessions.get(session.project) ?? []).filter(s => s.id !== session.id || s.source === "ccc"));
             const list = sessions.get(session.project) ?? [];
             if (!list.some(s => s.id === session.id)) sessions.set(session.project,[...list,{...session,source:"ccc",parent:session.refs.parent}]);
             changed();

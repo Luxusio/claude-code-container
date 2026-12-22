@@ -65,7 +65,7 @@ meter::-webkit-meter-bar{background:var(--meter);border:none;height:7px}meter::-
 .dialog{color:inherit;background:var(--bg-raised);border:1px solid var(--border-strong);border-radius:var(--radius-dialog);padding:20px;width:min(480px,100vw - 24px);box-shadow:var(--shadow)}
 .dialog p{white-space:pre-wrap;overflow-wrap:anywhere}
 .dialog::backdrop{background:var(--backdrop)}.dialog h2{margin-bottom:12px}.dialog .actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:18px}.dialog .actions .blocked{margin-right:auto}.actions button{flex:none}.actions .blocked{font-size:var(--size-small);color:var(--yellow)}
-.waiting{min-height:170px;color:var(--muted)}.waiting:focus{outline:none}
+.choices-loading{min-height:170px;color:var(--muted)}.choices-loading:focus{outline:none}
 .container-state{display:grid;gap:8px;margin:-4px 0 10px;font-size:var(--size-small);color:var(--muted)}.container-state .line:empty{display:none}.container-state [tabindex="-1"]:focus{outline:none}
 .further{margin-top:14px}.further summary{cursor:pointer;color:var(--text-soft);min-height:var(--target);line-height:var(--target);border-radius:var(--radius)}.further summary small{margin-left:8px}
 .field{display:grid;gap:4px;margin:10px 0}.field>span{font-weight:500}.field select,.field input{width:100%}
