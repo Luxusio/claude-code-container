@@ -31,6 +31,8 @@ export interface Context { repo: Repository; now: Snapshot; around: Surroundings
 export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, {blocked,...more}: Partial<Preview> = {}): Plan =>
     blocked ? {preview:{ids,facts,warnings:[],...more,blocked}} : {preview:{ids,facts,warnings:[],...more},run};
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
+/** The same refusal for a plan that is being carried out already. */
+export const stopped = ({blocked:{code,message}}: ReturnType<typeof blocked>) => new ServerError(code,message);
 export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;
 export const listed = (rows: FileChange[]) => ({files:rows.slice(0,listLimit).map(({id,seen,path,from,code}) => ({id,seen,path,code,...(from ? {from} : {})})),fileCount:rows.length});

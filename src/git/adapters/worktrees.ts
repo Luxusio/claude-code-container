@@ -9,7 +9,7 @@ import type { LookOptions, WorkingCopies } from "../../repository/application/wo
 import { objections } from "../../repository/domain/index.js";
 import { readLink } from "./files.js";
 import { surviving } from "./lock.js";
-import { blocked, branchName, must, names, plan, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
+import { blocked, branchName, must, names, plan, refused, sessionIds, stopped, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write, type Written } from "./run.js";
 
@@ -148,10 +148,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     // The plan took a moment. Sessions, folders and files that came meanwhile count too.
     const run = () => around.copies.vacate(path,async () => {
         const now = await around.copies.look(path,options), [objection] = objections(now.facts);
-        if (objection) {
-            const why = refusal(objection,now,0).blocked;
-            throw new ServerError(why.code,why.message);
-        }
+        if (objection) throw stopped(refusal(objection,now,0));
         if (now.facts.missing !== found.missing || now.contents !== ids.ignored)
             throw new ServerError("changed","확인한 뒤 작업 사본이 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.");
         await around.copies.remove(repo.commonDir,path,now.submodules);
