@@ -141,6 +141,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         external.delete(id);
         save();
     }
+    /** The key of a new session. Refused if the next server would not know the session. */
+    function admit(id: string) {
+        const key = grant(id);
+        if (save()) return {id, key};
+        close(id, "never");
+        throw new AgentError("unavailable","CCC could not store this session, so it was not started.");
+    }
     const server = createServer(async (req, res) => {
         const authorization = req.headers.authorization ?? "";
         const key = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
@@ -221,8 +228,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                         // The user chose where it runs. Its children use the defaults of the project.
                         const id = registry.open(data.provider, undefined, "docker", undefined, {});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
+                        const admitted = admit(id);
                         naming?.expect(id);
-                        return reply({id, key: grant(id)});
+                        return reply(admitted);
                     }
                     case "/close": {
                         const id = keys.get(digest(String(data.key)));
@@ -261,10 +269,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         silent: () => Array.from(external).filter(([id]) => !signals.has(id)),
         /** Identity for a terminal that this server starts itself. */
         open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place) {
-            const id = registry.open(provider, parent, environment, request, place);
-            const key = grant(id);
-            save();
-            return {id, key};
+            return admit(registry.open(provider, parent, environment, request, place));
         },
         /** Ends the delegated work together with the coordinator. */
         shutdown() {

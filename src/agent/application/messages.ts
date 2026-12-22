@@ -13,24 +13,33 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
     const waiting = (to?: string) => records.filter(m => m.state === "queued" && (!to || m.to === to));
     /** Whether it arrived is not known yet. */
     const open = (m: Message) => m.state === "queued" || m.state === "unconfirmed";
-    const keep = () => host.keep?.(waiting().map(m => ({id:m.id,text:m.text!})));
+    /** Texts of messages that no longer wait, but that the stored records may still count as waiting. They go once the new records are stored. */
+    let leaving: {id: string; text: string}[] = [];
+    const keep = () => host.keep?.([...waiting().map(m => ({id:m.id,text:m.text!})),...leaving]);
 
+    /** The new state is stored first. A text without a waiting message is dropped by the next server. */
+    function clear() {
+        if (host.changed?.() === false) return;
+        const old = leaving;
+        leaving = [];
+        try { keep(); } catch { leaving = old; }
+    }
     function stored() {
         try { keep(); } catch { return false; }
-        return host.changed?.() !== false;
+        if (host.changed?.() === false) return false;
+        if (leaving.length) clear();
+        return true;
     }
     function settle(list: Message[], state: MessageState, reason?: Undeliverable) {
         if (!list.length) return;
-        const queued = list.some(m => m.state === "queued");
         for (const m of list) {
+            if (m.state === "queued") leaving.push({id:m.id,text:m.text!});
             m.state = state;
             m.changed = host.now();
             if (reason) m.reason = reason; else delete m.reason;
             picked.delete(m.id);
         }
-        // The new state is stored first. A text without a waiting message is dropped by the next server.
-        host.changed?.();
-        if (queued) try { keep(); } catch { /* Same as above: the state already says that it does not wait. */ }
+        if (leaving.length) clear(); else host.changed?.();
         for (const {id,from,to} of list) host.fact?.({kind:"message",id,from,to,state});
     }
     /** Stops waiting. What the runtime fetched may have been read, so nobody can say that it did not arrive. */
@@ -38,7 +47,10 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         settle(list.filter(m => m.handed),"unconfirmed",reason);
         settle(list.filter(m => !m.handed),"undeliverable",reason);
     }
-    function expire() { give(waiting().filter(m => host.now() - m.at > lifetime),"expired"); }
+    function expire() {
+        give(waiting().filter(m => host.now() - m.at > lifetime),"expired");
+        if (leaving.length) clear();
+    }
     /** One sender must not take the room of the others, and none of them that of the user. */
     function full(id: string, from: string, to: string, text: string) {
         if (isEnd(id)) return false;
@@ -66,7 +78,9 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
         m.reason = "lost";
         lost(m.to,1);
     }
-    if (saved.texts.some(t => !waiting().some(m => m.id === t.id))) try { keep(); } catch { /* Tried again with the next change. */ }
+    // Those that the earlier server could not remove any more.
+    leaving = saved.texts.filter(t => !waiting().some(m => m.id === t.id));
+    if (leaving.length) clear();
 
     return {
         known,
@@ -109,7 +123,10 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
                 given.push(m);
                 messages.push(next);
             }
-            if (!confirm) { settle(given,"received"); if (given.length) received(to,given.length); }
+            if (!confirm) {
+                if (given.length) received(to,given.length);
+                settle(given,"received");
+            }
             else if (given.length) { for (const m of given) m.handed = true; host.changed?.(); }
             return messages;
         },

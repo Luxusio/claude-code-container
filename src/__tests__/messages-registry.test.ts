@@ -434,14 +434,81 @@ it("claims neither a message nor a child whose record could not be stored", asyn
     expect(registry.send(undefined,a,"x","m1").state).toBe("queued");
 });
 
+it("keeps the text of a message until its new state is stored, and not longer", () => {
+    let stored = true, kept = true;
+    const made = setup({changed:() => stored,keep:texts => {
+        if (!kept) throw new Error("disk full");
+        made.disk.texts = texts;
+    }});
+    const {registry,disk} = made, a = registry.open("claude"), before = registry.saved();
+    registry.send(undefined,a,"안녕","m1");
+    const records = registry.savedMessages();
+    stored = false;
+    expect(registry.inbox(a).messages).toHaveLength(1);
+    // A crash now: the next server knows only the earlier state, in which the message waits.
+    const next = setup({},before,{records,texts:disk.texts}).registry;
+    expect(next.inbox(a).messages).toMatchObject([{id:"m1",text:"안녕"}]);
+    stored = true;
+    kept = false;
+    registry.expire();
+    expect(disk.texts).toHaveLength(1);
+    kept = true;
+    registry.expire();
+    expect(disk.texts).toEqual([]);
+});
+
+it("leaves no text of an earlier message behind when a new one is stored", () => {
+    let stored = true;
+    const {registry,disk} = setup({changed:() => stored}), a = registry.open("claude");
+    registry.send(undefined,a,"x","m1");
+    stored = false;
+    registry.inbox(a);
+    stored = true;
+    registry.send(undefined,a,"y","m2");
+    expect(disk.texts).toEqual([{id:"m2",text:"y"}]);
+});
+
+it("removes a text that the earlier server left behind, also when that fails at first", () => {
+    let kept = false;
+    const made = setup({keep:texts => {
+        if (!kept) throw new Error("disk full");
+        made.disk.texts = texts;
+    }},[],{records:[],texts:[{id:"m1",text:"x"}]});
+    made.disk.texts = [{id:"m1",text:"x"}];
+    kept = true;
+    made.registry.expire();
+    expect(made.disk.texts).toEqual([]);
+});
+
+it("opens no session that the next server would not know", async () => {
+    let broken = true;
+    const store = {save() { if (broken) throw new Error("disk full"); },report:vi.fn(),resume:() => vi.fn()};
+    const host = coordinator(() => vi.fn(),20000,store);
+    try {
+        host.server.listen(0,"127.0.0.1");
+        await once(host.server,"listening");
+        const {port} = host.server.address() as {port: number};
+        const request = {method:"POST",headers:{Authorization:"Bearer " + host.admin},body:JSON.stringify({provider:"claude"})};
+        const ask = () => fetch("http://127.0.0.1:" + port + "/open",request);
+        expect(() => host.open("claude")).toThrow(code("unavailable"));
+        const refused = await ask();
+        expect([refused.status,await refused.text()]).toEqual([400,expect.stringContaining("was not started")]);
+        expect([host.registry.list(),host.external()]).toEqual([[],[]]);
+        broken = false;
+        const {id} = await (await ask()).json() as {id: string};
+        expect(host.registry.list()).toMatchObject([{id,phase:"open"}]);
+    } finally { host.shutdown(); }
+});
+
 it("tries to save again until it works", async () => {
     vi.useFakeTimers();
-    let broken = true, saved: SavedCoordinator | undefined;
+    let broken = false, saved: SavedCoordinator | undefined;
     const report = vi.fn();
     const host = coordinator(() => vi.fn(),20000,{save(value) { if (broken) throw new Error("disk full"); saved = value; },report,resume:() => vi.fn()});
     try {
         vi.spyOn(host.server,"address").mockReturnValue({address:"127.0.0.1",family:"IPv4",port:1});
         const {id} = host.open("claude");
+        broken = true;
         expect(() => host.registry.send(undefined,id,"x","m1")).toThrow(code("unavailable"));
         await vi.advanceTimersByTimeAsync(5000);
         expect(report).toHaveBeenCalledOnce();

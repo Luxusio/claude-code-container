@@ -192,6 +192,14 @@ container, not isolation between processes of one UID. CCC pins the Codex
 session-flags hook to the hash of its static command and supplies no global hook
 bypass. The host leaves persistent Codex hook trust unchanged.
 
+A session that cannot be stored is not opened. Changed links and permissions
+apply at once and are stored again every 2 seconds, so a crash before that
+brings the earlier ones back.
+
+The answer to a question has an ID of its own since December 2026. Going back to
+a development version from before that change (up to `72b943da`) while the agent
+has not read an answer delivers the answer twice. Going forward does not.
+
 ## What an agent is doing
 
 CCC passes one more constant hook to Claude Code and Codex. It posts the name of
@@ -223,6 +231,12 @@ that do not know an event skip it; very old ones ignored all settings then.
 `scripts/real-tests/web-attention.cjs` runs them from stand-in CLIs in a browser.
 
 ## Tests
+
+`agent-walk.test.ts` and `terminal-walk.test.ts` let random steps, failed saves
+and crashes happen in any order and check after each one that every promise
+still holds. A failure names the few steps that lead to it. The normal run
+always uses the same steps. `SEED=7 WALKS=5000 npx vitest run src/__tests__/agent-walk.test.ts`
+looks for something new.
 
 `src/__tests__/messages-registry.test.ts` and `agent-coordinator.test.ts` cover
 rules, HTTP, MCP and the hook. `scripts/real-tests/messages-delegation.mjs` uses
