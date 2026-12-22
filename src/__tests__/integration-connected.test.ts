@@ -152,7 +152,7 @@ const record = async (w: World, n: number) => (await w.call("integrationState"))
 it("connects a service of an extension like a built-in one, with its own settings", {timeout:60000}, async () => {
     const w = await serve([]);
     expect((await w.call("integrationState")).kinds).toEqual([]);
-    await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}})).rejects.toMatchObject({code:"not-configured",message:expect.stringContaining("Extension")});
+    await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}})).rejects.toMatchObject({code:"not-configured",message:expect.stringContaining("확장")});
     await install(w);
     expect((await w.call("integrationState")).kinds).toMatchObject([{kind,title:"Forge",settings:[{key:"address"},{key:"token",type:"secret"},{key:"board"},{key:"size"}]}]);
     await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{board:"C"}})).rejects.toMatchObject({code:"invalid",message:expect.stringContaining("보드")});
