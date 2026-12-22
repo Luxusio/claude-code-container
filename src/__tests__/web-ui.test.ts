@@ -42,6 +42,16 @@ it("names an icon button and changes only what is asked for", () => {
     expect(element.getAttribute("aria-disabled")).toBe("true");
 });
 
+it("tells whether a button that switches a filter is on, and leaves other buttons without that state", () => {
+    const made = button("통신",undefined,{pressed:true});
+    expect(made.getAttribute("aria-pressed")).toBe("true");
+    setButton(made,{pressed:false});
+    expect(made.getAttribute("aria-pressed")).toBe("false");
+    setButton(made,{busy:true});
+    expect(made.getAttribute("aria-pressed")).toBe("false");
+    expect(button("저장").getAttribute("aria-pressed")).toBeNull();
+});
+
 it("connects a field with its name, its hint and its error", () => {
     const control = input(), {root,error} = field("이름",control,{hint:"짧게"}), element = inPage(control);
     const label = inPage(root).all.find(e => e.tag === "label")!;

@@ -11,17 +11,19 @@ const wait = (ms = 1500) => new Promise<void>(done => setTimeout(done,ms));
 const line = (...children: Child[]) => h("div",{class:"gallery-line"},...children);
 const wide = (...children: Child[]) => h("div",{class:"gallery-wide"},...children);
 const part = (name: string, ...children: Child[]) => h("section",{class:"gallery-part",data:{part:name}},h("h3",{},name),...children);
-const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],["bad","실패"],["off","종료됨"]];
+const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],["new","확인하세요"],["bad","실패"],["off","종료됨"]];
 const long = "아주 긴 이름 ".repeat(12) + "끝";
 
 const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","inbox","graph","dashboard","automation","account","folder","git",
-    "repositories","editor","terminal","layout","sidebar","plus","close","usage","messages","extension","up","more","refresh","menu"];
+    "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","extension","up","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
 const atoms = [
     part("button",line(...kinds.map(kind => button({main:"세션 시작",plain:"다시 읽기",danger:"삭제",quiet:"닫기"}[kind],() => wait(),{kind}))),
         line(...kinds.map(kind => button("막힘",() => { throw new Error("A blocked button ran."); },{kind,blocked:"Docker가 꺼져 있습니다. Docker를 실행하면 누를 수 있습니다."}))),
         line(...kinds.map(kind => button("진행 중인 버튼",() => { throw new Error("A busy button ran."); },{kind,busy:true}))),
         line(button("아이콘과 함께",undefined,{icon:"plus"}),changing,toggle("프로젝트 고르기",{onchange:on => setButton(changing,{blocked:on ? "" : "먼저 프로젝트를 고르세요."})}))),
+    part("button (pressed)",line(...[true,false].map(on => { const made: HTMLButtonElement = button(on ? "켜진 필터" : "꺼진 필터",
+        () => setButton(made,{pressed:made.ariaPressed !== "true"}),{pressed:on}); return made; }))),
     part("iconButton",line(iconButton("refresh","다시 읽기",() => wait()),iconButton("close","닫기",undefined,{blocked:"저장하지 않은 내용이 있습니다."}),
         iconButton("plus","추가",undefined,{busy:true}))),
     part("input",wide(input({label:"빈 입력",placeholder:"예: 결제 오류 수정"}),input({label:"입력",value:"내용"}),
