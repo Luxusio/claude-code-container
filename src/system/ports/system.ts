@@ -8,7 +8,8 @@ export interface UpdatePorts {
     /** Runs the installed version just far enough to ask it. Undefined if it does not start. */
     ready(): Promise<Readiness | undefined>;
     owner(): Promise<OwnerFacts | "absent" | "silent" | "incompatible">;
-    sessions(): Promise<HeldSessions>;
+    /** Undefined: the owner did not answer for every project. */
+    sessions(): Promise<HeldSessions | undefined>;
     /** Ends the terminal owner. False if a session started meanwhile or this owner cannot do it. */
     retireOwner(): Promise<boolean>;
     /** Ends this server and starts the installed one. */

@@ -5,7 +5,8 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-const { chromium } = createRequire(import.meta.url)(process.env.PW || "playwright-core");
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW || "playwright-core"), { faint } = require("./theme-look.cjs");
 const server = spawn(process.execPath,["scripts/ui-gallery.mjs"],{stdio:["ignore","pipe","inherit"]});
 const url = await new Promise(done => server.stdout.once("data",data => done(String(data).trim())));
 const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
@@ -55,6 +56,7 @@ try {
     await opener.focus(); await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog"), name = dialog.getByRole("textbox",{name:"새 브랜치"});
     await dialog.waitFor();
+    assert.deepEqual(await faint(page),[],"a dialog in both themes");
     assert.ok(await name.evaluate(e => e === document.activeElement));
     await name.fill("");
     await page.keyboard.press("Enter");
@@ -113,31 +115,25 @@ try {
     assert.deepEqual([await offers("input"),await offers("state"),await offers("outside"),await offers("unsure"),await offers("defect")],
         ["","","다시 시도","상태 확인","상태 확인,오류 정보 복사"]);
     await shot(page,"toasts-open");
+    assert.deepEqual(await faint(page),[],"notices of every kind in both themes");
     while (await toasts.count()) await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
     pass("each kind offers only what is safe");
 
-    // Text on its real background, at least 4.5:1 and 12 px. Targets at least 28 px.
+    // Text at least 12 px, targets at least 28 px.
     const look = await page.evaluate(() => {
-        const canvas = document.createElement("canvas").getContext("2d",{willReadFrequently:true}), found = [];
-        const over = colors => { canvas.clearRect(0,0,1,1); for (const c of colors) { canvas.fillStyle = c; canvas.fillRect(0,0,1,
-            1); } return [...canvas.getImageData(0,0,1,1).data].slice(0,3); };
-        const light = rgb => { const [r,g,b] = rgb.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r
-            + .7152 * g + .0722 * b; };
+        const found = [];
         for (const e of document.querySelectorAll(".gallery-part *")) {
             const style = getComputedStyle(e), own = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
             if (e.closest("svg") || !e.checkVisibility({visibilityProperty:true,opacityProperty:true})) continue;
             if (e.matches("button,input:not([type=checkbox]),select,summary,.ui-toggle")
                 && e.getBoundingClientRect().height < 28) found.push("small target: " + e.className);
-            if (!own) continue;
-            if (parseFloat(style.fontSize) < 12) found.push("small text: " + e.textContent.slice(0,30));
-            const back = []; for (let p = e; p; p = p.parentElement) back.unshift(getComputedStyle(p).backgroundColor);
-            const a = light(over(["#181819",...back])), b = light(over(["#181819",...back,style.color])), ratio = (Math.max(a,b) + .05) / (Math.min(a,b) + .05);
-            if (ratio < 4.5) found.push(ratio.toFixed(2) + ": " + e.className + " " + e.textContent.slice(0,30));
+            if (own && parseFloat(style.fontSize) < 12) found.push("small text: " + e.textContent.slice(0,30));
         }
         return found;
     });
     assert.deepEqual(look,[]);
-    pass("text is readable and targets are large enough");
+    assert.deepEqual(await faint(page),[],"every part in both themes");
+    pass("text, marks and edges are readable in both themes and targets are large enough");
 
     await page.setViewportSize({width:390,height:844});
     await shot(page,"gallery-390");

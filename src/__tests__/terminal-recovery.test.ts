@@ -15,10 +15,10 @@ import { coordinator } from "../agent/adapters/server.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../terminal/adapters/shell.js";
-import { gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
 
 const local = it.skipIf(process.platform === "win32");
-let home: string, owner: OwnerClient, projects: Projects, project: string, checkouts: string[];
+let home: string, owner: OwnerConnection, projects: Projects, project: string, checkouts: string[];
 const journal = () => join(home,".ccc/server/pty/sessions.json");
 const client = randomUUID();
 
@@ -141,7 +141,7 @@ local("refuses to repeat a start whose session was stopped, also after the owner
 local("keeps a folder connected while a session is being started in it", async () => {
     let go!: () => void;
     const waiting = new Promise<void>(done => { go = done; });
-    const extended = async ({path}: {path: string}) => { await waiting; return {command:localShell(path),failed:vi.fn()}; };
+    const extended = async ({path}: {path: string}) => { await waiting; return {command:localShell(path)}; };
     const sessions = sessionsWith({extended}), call = apiOf(sessions), [,second] = checkouts;
     const opening = sessions.start(shell({runtime:"sample/tool",checkout:second}));
     await vi.waitFor(() => expect(sessions.isStarting(project,second)).toBe(true));

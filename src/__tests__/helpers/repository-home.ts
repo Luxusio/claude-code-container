@@ -4,11 +4,14 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, vi } from "vitest";
+import { commandLimit, startsManyProcesses, waitLimit } from "./limits.js";
 import { temporaryHome } from "./terminal-owner.js";
+
+startsManyProcesses();
 
 export let home: string;
 export const real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
-export const git = (cwd: string, ...args: string[]) => execFileSync(real,["-c","protocol.file.allow=always",...args],{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
+export const git = (cwd: string, ...args: string[]) => execFileSync(real,["-c","protocol.file.allow=always",...args],{cwd,timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
 export const at = (...parts: string[]) => join(home,...parts);
 export const id = () => randomUUID();
 export const calls = () => existsSync(at("calls")) ? readFileSync(at("calls"),"utf8").split("\n") : [];
@@ -65,7 +68,7 @@ export function other(request: [string,object]) {
     return {child,answer:new Promise<{value?: any; code?: string; message?: string}>(done => child.once("close",() => done(text ? JSON.parse(text) : {})))};
 }
 export async function until(check: () => boolean) {
-    for (const end = Date.now() + 20000; !check();) {
+    for (const end = Date.now() + waitLimit; !check();) {
         if (Date.now() > end) throw new Error("Timed out");
         await new Promise(next => setTimeout(next,20));
     }

@@ -76,7 +76,7 @@ it("an extension that ended asks for the restart instead of starting again and a
         guarded.refused = [];
         expect((await ask()).value).toMatchObject({pid:expect.any(Number)});
     } finally { await s.feature.stop?.(); }
-},30000);
+});
 
 const versioned = (version: string) => `export function activate(context) { context.register("queries",{id:"version",run:async () => ${JSON.stringify(version)}}); }`;
 it("a version confirmed before the restart runs after it",async () => {
@@ -131,7 +131,7 @@ it("a version confirmed before the restart runs after it",async () => {
         s = await restart(s);
         await answers(s,"2.0.0");
     } finally { await s.feature.stop?.(); }
-},60000);
+});
 
 it("a return to an earlier version that waits for the restart is not undone by the folder",async () => {
     const folder = writeExtension(join(home,"one"),versioned("1.0.0"));
@@ -157,7 +157,7 @@ it("a return to an earlier version that waits for the restart is not undone by t
         await s.call("extensionReload",{extension:"test.one"});
         expect(await answers(s)).toBe("2.0.0");
     } finally { await s.feature.stop?.(); }
-},30000);
+});
 
 it("the container process is not asked and nothing is recorded",async () => {
     mkdirSync(join(home,"app"));
@@ -196,7 +196,7 @@ it("an agent whose terminal was refused leaves no session, however often it is t
     vi.stubEnv("PATH",join(home,"bin") + ":/usr/bin:/bin");
     const projects = nativeProjects(), {id} = projects.open(join(home,"app")).project, agents = coordinator(() => () => {});
     let code: "restart-needed" | "unconfirmed" = "restart-needed";
-    const owner = {call:async (method: string) => { throw new TerminalError(method === "start" ? code : "owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
+    const owner = {call:async (method: string) => { throw new TerminalError(method === "start" ? code : method === "opened" ? "owner-unresponsive" : "owner-absent",""); },leftovers:() => []} as unknown as SessionPorts["owner"];
     const hosted = {coordinator:agents,port:1,watch:vi.fn()}, sessions = createSessions({projects,owner,entry:"/ccc/index.js",hosted:() => hosted,host:async () => hosted});
     const start = () => sessions.start({project:id,environment:"local",runtime:"claude",origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
     try {
@@ -205,7 +205,7 @@ it("an agent whose terminal was refused leaves no session, however often it is t
         // Without an answer the terminal may exist.
         code = "unconfirmed";
         await expect(start()).rejects.toMatchObject({code});
-        expect((await sessions.list(id)).sessions).toMatchObject([{state:"running"}]);
+        expect((await sessions.list(id)).sessions).toMatchObject([{state:"unknown"}]);
     } finally { agents.shutdown(); }
 });
 

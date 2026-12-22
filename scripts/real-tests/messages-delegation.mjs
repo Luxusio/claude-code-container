@@ -262,7 +262,7 @@ const retried = scenario("a refused child can be asked for again; an uncertain o
     await until(() => stored(requestId).length,"registered child");
     await replace("SIGKILL");
     await asked;
-    const dead = await until(async () => (await view(shell.id)).others.find(s => s.relation === "child" && s.mode === "terminal"),"lost child");
+    const dead = await until(async () => (await view(shell.id)).others.find(s => s.relation === "child" && !s.job),"lost child");
     await until(async () => (await view(dead.id)).session.phase === "unknown","honest phase");
     assert.equal(await code("delegateStart",lost),"uncertain");
     assert(!runs().some(r => r.last.endsWith("도중에 끊김")));
@@ -313,8 +313,23 @@ const honest = scenario("a fetched message is not called undelivered; a job of a
     assert.equal(runs().filter(r => r.last.endsWith("grandchild")).length,1);
 });
 
+const archived = scenario("an archived project refuses every kind of child alike and keeps nothing of it",async ({open,api,code,runs}) => {
+    const parent = await open("claude"), shell = await open("shell");
+    const ask = (session,mode,requestId = randomUUID()) => ({session,requestId,runtime:"codex",mode,environment:"local",task:"late"});
+    const before = ask(shell.id,"job"), {id} = await api("delegateStart",before);
+    await until(async () => (await api("delegateResult",{session:id})).phase === "completed","job before the archive");
+    const known = (await api("sessionList")).sessions.length, count = runs().length;
+    await api("projectArchive",{archived:true});
+    for (const session of [parent.id,shell.id]) for (const mode of ["job","terminal"]) assert.equal(await code("delegateStart",ask(session,mode)),"archived",mode);
+    for (const mode of ["job","terminal"]) await refused(() => parent.tool("spawn_agent",{provider:"codex",task:"late",mode}),/^Restore the project before starting a session\.$/);
+    assert.deepEqual([(await api("sessionList")).sessions.length,runs().length],[known,count]);
+    assert.equal((await api("delegateStart",before)).id,id,"a repeated request still finds its child");
+    await api("projectArchive",{archived:false});
+    for (const mode of ["job","terminal"]) assert((await api("delegateStart",ask(parent.id,mode))).id);
+});
+
 const chosen = process.argv[2];
-const all = {pairs,once,composing,orphans,permissions,bounded,retried,honest};
+const all = {pairs,once,composing,orphans,permissions,bounded,retried,honest,archived};
 const results = await Promise.allSettled(Object.entries(all).filter(([name]) => !chosen || name === chosen).map(([,run]) => run()));
 for (const result of results) if (result.status === "rejected") {
     console.error("FAIL",String(result.reason.stack).replace(/\/[a-f0-9]{48}/g,"/[key]"));

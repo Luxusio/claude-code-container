@@ -1,4 +1,6 @@
+import { startTheme } from "../app/theme";
 import "../app/tokens.css";
+import "../app/work-tokens.css";
 import "../app/app.css";
 import "./gallery.css";
 import { profilePicker } from "../accounts/parts/profile";
@@ -14,6 +16,7 @@ import { badge, button, checkbox, confirm, details, dialog, dot, effects, empty,
     type Child, type NoticeContent, type Tone } from "../ui";
 
 // Every part in every state, by layer. Only for development: `node scripts/ui-gallery.mjs`.
+startTheme();
 const wait = (ms = 1500) => new Promise<void>(done => setTimeout(done,ms));
 const line = (...children: Child[]) => h("div",{class:"gallery-line"},...children);
 const wide = (...children: Child[]) => h("div",{class:"gallery-wide"},...children);

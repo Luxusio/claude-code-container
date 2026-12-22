@@ -16,6 +16,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { extensionLauncher, until, writeExtension } from "./helpers/extensions.js";
+import { waitLimit } from "./helpers/limits.js";
 import { standinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -78,6 +79,17 @@ const stored = () => JSON.parse(readFileSync(service,"utf8")) as {calls: [string
 const faults = (value: {away?: boolean; refused?: boolean; /** An error without a code. */ broken?: boolean; /** The answer to a creation is lost, and it is not carried out yet. In every repository or in one. */ lost?: boolean | string; denied?: boolean | string; slowly?: number; /** Nothing answers. */ down?: boolean; /** Created without an answer, visible from now on. */ late?: object[]; slow?: number; /** Only an answer about the issue itself, or also a search, names the new key. */ moved?: Record<string,string>; listed?: Record<string,string>}) => { writeFileSync(service + ".next",JSON.stringify(value)); renameSync(service + ".next",service + ".faults"); };
 const change = (apply: (state: ReturnType<typeof stored>) => void) => { const state = stored(); apply(state); writeFileSync(service,JSON.stringify(state)); };
 
+const settingsFile = () => join(home,".ccc/server/integration/settings.json");
+type Stored = {service?: string; place?: string; past?: object[]; settings: Record<string,unknown>};
+/** As CCC stored them. The page gets less. */
+const connections = () => JSON.parse(readFileSync(settingsFile(),"utf8")).content.connections as Stored[];
+/** While CCC is stopped, for example as an earlier version wrote them. */
+function changeConnections(apply: (all: Stored[]) => void) {
+    const file = JSON.parse(readFileSync(settingsFile(),"utf8"));
+    apply(file.content.connections);
+    writeFileSync(settingsFile(),JSON.stringify(file),{mode:0o600});
+}
+
 type Session = {id: string; requestId: string; state: string; refs: {checkouts: string[]; runtime: string}};
 async function serve(sessions: Session[], starts: StartSession[] = []) {
     const report = vi.fn(), events = createEvents(Date.now,report), projects = nativeProjects(), project = projects.open(join(home,"app")).project.id;
@@ -90,8 +102,8 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
             sessions.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
-        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2})].map(make => make(context));
+    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500,activate:waitLimit,event:waitLimit}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
+        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2,answerMs:2 * waitLimit})].map(make => make(context));
     const actions = Object.assign({},...features.map(f => f.actions)) as NonNullable<Feature["actions"]>;
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
     for (const f of features) await f.start?.();
@@ -134,7 +146,7 @@ async function busy() {
 }
 /** The engine looks at the clock every five seconds. */
 async function passing(check: () => Promise<boolean>, what: string) {
-    for (let i = 0; i < 150 && !await check(); i++) { ahead += 10000; await new Promise(next => setTimeout(next,100)); }
+    for (const end = performance.now() + waitLimit; performance.now() < end && !await check();) { ahead += 10000; await new Promise(next => setTimeout(next,100)); }
     expect(await check(),what).toBe(true);
 }
 async function connect(w: World, token = secret, name = "Forge") {
@@ -149,10 +161,10 @@ async function map(w: World, more: object = {}, revision = 0, base = "develop") 
 }
 const record = async (w: World, n: number) => (await w.call("integrationState")).records.find((r: any) => r.key === "team/app#" + n);
 
-it("connects a service of an extension like a built-in one, with its own settings", {timeout:60000}, async () => {
+it("connects a service of an extension like a built-in one, with its own settings", async () => {
     const w = await serve([]);
     expect((await w.call("integrationState")).kinds).toEqual([]);
-    await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}})).rejects.toMatchObject({code:"not-configured",message:expect.stringContaining("Extension")});
+    await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{}})).rejects.toMatchObject({code:"not-configured",message:expect.stringContaining("확장")});
     await install(w);
     expect((await w.call("integrationState")).kinds).toMatchObject([{kind,title:"Forge",settings:[{key:"address"},{key:"token",type:"secret"},{key:"board"},{key:"size"}]}]);
     await expect(w.call("integrationConnectionSave",{kind,name:"Forge",settings:{board:"C"}})).rejects.toMatchObject({code:"invalid",message:expect.stringContaining("보드")});
@@ -208,14 +220,168 @@ it("connects a service of an extension like a built-in one, with its own setting
     await until(async () => (await status())?.count === 1,"watch after the extension came back");
     expect(w.report.mock.calls).toEqual([]);
 });
+it("keeps the issues of two tenants at one address apart, also of connections that an update of the extension marks later", {timeout:60000}, async () => {
+    const w = await serve([]), folder = join(home,"tenants"), id = {id:"test.tenants",name:"Tenants",capabilities:["issueTrackers"]};
+    const tenants = (mark: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}},{key:"user",title:"사용자",type:"text"}];
+        const issue = s => ({key:"P-1",title:"tenant " + s.tenant,url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"],assignee:["me"]}});
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Tenants",settings,get:async s => issue(s),search:async s => [issue(s)]});`;
+    const approve = async (mark: string, version: string) => {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,tenants(mark),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => ((await w.call("integrationState")).kinds[0]?.settings[1].address === true) === (mark !== ""),"version " + version);
+    };
+    const save = (name: string, tenant: number, user = "kim.lee") =>
+        w.call("integrationConnectionSave",{kind:"test.tenants/work",name,settings:{address:"https://api.example",tenant,user}}).then(c => c.id as string);
+    const start = (connection: string, more: object = {}) => w.call("integrationIssueStart",{connection,key:"P-1",...more});
+    await approve("","1.0.0");
+    const one = await save("One",1), two = await save("Two",2);
+    await map(w);
+    const first = await start(one);
+    expect((await start(two)).session,"without a mark nobody can know").toBe(first.session);
+    await approve(",address:true","1.1.0");
+    const issues = async () => (await w.call("integrationState")).records.map((r: any) => [r.connection,r.title,r.session]);
+    await until(async () => (await start(two)).title === "tenant 2","own issue of the second tenant");
+    // Both would work on the same branch, so CCC asks.
+    expect(await start(two)).toMatchObject({state:"waiting",reason:"copy"});
+    const second = await start(two,{copy:"new"});
+    expect(second).toMatchObject({state:"started",checkouts:[{branch:"feature/P-1-2"}]});
+    expect(await start(one)).toMatchObject({session:first.session,title:"tenant 1"});
+    expect(await issues()).toEqual([[one,"tenant 1",first.session],[two,"tenant 2",second.session]]);
+    // The same tenant through another connection and as another user is the same issue.
+    expect((await start(await save("Three",2,"kim.park"))).session).toBe(second.session);
+    expect(w.sessions).toHaveLength(2);
+    // The list of the page names its issues like the records.
+    const {issues:[found]} = await w.call("integrationIssues",{connection:two,query:""});
+    expect(found.id).toBe(second.id);
+    expect(w.report.mock.calls).toEqual([]);
+});
+/** An extension whose tenant carries a mark or not. Its issues are in a file. */
+function marks() {
+    const folder = join(home,"marks"), id = {id:"test.marks",name:"Marks",capabilities:["issueTrackers"]}, listed = join(home,"listed.json");
+    const source = (mark: string) => `import { readFileSync } from "node:fs";
+        const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}},{key:"owner",title:"담당",type:"text"}];
+        const issue = key => ({key,title:key,url:"",status:"open",fields:{assignee:["me"]}});
+        const all = () => JSON.parse(readFileSync(${JSON.stringify(listed)},"utf8")).map(issue);
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Marks",settings,
+            search:async () => all(),get:async (s,key) => issue(key)});`;
+    const list = (...keys: string[]) => writeFileSync(listed,JSON.stringify(keys));
+    const approve = async (w: World, mark: string, version: string) => {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,source(mark),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => ((await w.call("integrationState")).kinds[0]?.settings[1].address === true) === (mark !== ""),"version " + version);
+    };
+    const draft = (connection: string) => ({trigger:{type:"issue.assigned",settings:{connection,query:"",everySeconds:30}},limit:3,
+        steps:[{id:"note",type:"transform",input:{key:"{{issue.key}}"}}]});
+    const events = async (w: World, rule: string) => (await w.call("automationRuns",{rule})).runs.filter((r: any) => r.status === "done").length;
+    /** Long enough for several looks at the service. */
+    const rounds = () => new Promise(next => setTimeout(next,500));
+    return {list,approve,draft,events,rounds};
+}
+it("runs a rule for no assignment again when an update marks a setting, but for those of another tenant", {timeout:60000}, async () => {
+    const {list,approve,draft,events,rounds} = marks();
+    list("P-1","P-2");
+    let w = await serve([]);
+    const services = async () => connections().map(c => c.service);
+    const marked = () => until(async () => (await services()).every((s: unknown) => s !== undefined),"the connections follow the mark");
+    await approve(w,"","1.0.0");
+    const rules: string[] = [];
+    for (const [name,tenant] of [["One",1],["Two",2]] as const) {
+        await w.call("integrationConnectionSave",{kind:"test.marks/work",name,settings:{address:"https://api.example",tenant}});
+        const made = await w.call("automationCreate",{requestId:randomUUID(),name,project:w.project,draft:draft(name)});
+        await w.call("automationActivate",{rule:made.id,revision:made.revision});
+        rules.push(made.id);
+    }
+    const counts = () => Promise.all(rules.map(r => events(w,r)));
+    await until(async () => (await counts()).join() === "2,2","first runs");
+
+    await approve(w,",address:true","1.1.0");
+    await marked();
+    await rounds();
+    expect(await counts(),"after the update").toEqual([2,2]);
+    // A later assignment is a new one, once.
+    list("P-1","P-2","P-3");
+    await until(async () => (await counts()).join() === "3,3","a new issue");
+    // The mark goes away again. Its runs count as well.
+    await approve(w,"","1.2.0");
+    await until(async () => (await services()).every((s: unknown) => s === undefined),"the connections follow without the mark");
+    await rounds();
+    expect(await counts(),"without the mark").toEqual([3,3]);
+    await approve(w,",address:true","1.3.0");
+    await marked();
+
+    // The first start after an update of CCC: the stored connections say nothing about their service yet.
+    await w.stop();
+    changeConnections(all => { for (const c of all) { delete c.service; delete c.past; } });
+    list("P-1","P-2");
+    w = await serve([]);
+    await marked();
+    await rounds();
+    expect(await counts(),"after the restart").toEqual([3,3]);
+
+    // The rule of the first tenant now watches the second one, whose issues only had the same name.
+    const {revision} = (await w.call("automationList")).rules.find((r: any) => r.id === rules[0]);
+    const saved = await w.call("automationSave",{rule:rules[0],revision,name:"One",project:w.project,draft:draft("Two")});
+    await w.call("automationActivate",{rule:rules[0],revision:saved.revision});
+    await until(async () => await events(w,rules[0]) === 5,"own events of the second tenant");
+    // Another tenant at the same connection is a change of the user.
+    const [,two] = (await w.call("integrationState")).connections;
+    await w.call("integrationConnectionSave",{id:two.id,kind:two.kind,name:"Two",settings:{address:"https://api.example",tenant:3}});
+    await until(async () => (await counts()).join() === "7,5","events of the third tenant");
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("runs a rule for no assignment again after an update, however the user changes the connection", {timeout:60000}, async () => {
+    const {list,approve,draft,events,rounds} = marks();
+    list("P-1","P-2");
+    let w = await serve([]);
+    await approve(w,"","1.0.0");
+    const base = {kind:"test.marks/work",name:"One"}, address = "https://api.example";
+    const {id} = await w.call("integrationConnectionSave",{...base,settings:{address,tenant:1,owner:"team.one"}});
+    const save = (settings: object) => w.call("integrationConnectionSave",{...base,id,settings:{address,tenant:1,owner:"team.one",...settings}});
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"One",project:w.project,draft:draft("One")});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const count = () => events(w,made.id);
+    const restart = async () => {
+        await w.stop();
+        w = await serve([]);
+        await rounds();
+    };
+    await until(async () => await count() === 2,"first runs");
+    // While the rule is off nothing looks at the assignments under their new names.
+    await w.call("automationEnable",{rule:made.id,enabled:false});
+    await approve(w,",address:true","1.1.0");
+    await until(async () => connections()[0].service !== undefined,"the connection follows the mark");
+
+    // Looks like a host name, but does not name the service.
+    await save({owner:"team.two"});
+    await w.call("automationEnable",{rule:made.id,enabled:true});
+    await rounds();
+    expect(await count(),"another owner").toBe(2);
+    await restart();
+    expect(await count(),"another owner, after a restart").toBe(2);
+
+    await save({tenant:9});
+    await until(async () => await count() === 4,"events of another tenant");
+    await save({});
+    await rounds();
+    expect(await count(),"the first tenant again").toBe(4);
+    await restart();
+    expect(await count(),"the first tenant again, after a restart").toBe(4);
+    list("P-1","P-2","P-3");
+    await until(async () => await count() === 5,"a new issue");
+    expect(w.report.mock.calls).toEqual([]);
+});
 /** Settings that are no web addresses. `site` carries a mark or not. */
 const sites = (mark: string) => `const settings = [
     {key:"site",title:"사이트",type:"text"${mark}},
     {key:"hostname",title:"호스트",type:"text"},{key:"tenant",title:"테넌트",type:"number",address:true},
+    {key:"server",title:"서버",type:"choice",choices:["https://eu.example","https://us.example"]},
+    {key:"region",title:"지역",type:"choice",choices:["eu.example","us.example"]},{key:"color",title:"색",type:"choice",choices:["red","blue"]},
     {key:"board",title:"보드",type:"text"},{key:"token",title:"토큰",type:"secret"}];
 export const activate = context => context.register("issueTrackers",{id:"work",title:"Sites",settings,get:async () => undefined,
     search:async s => { throw Object.assign(new Error(JSON.stringify({...s,token:s.token ? "sent" : "none"})),{code:"refused"}); }});`;
-it("deletes the own secret of a connection when a marked site, a host name or a marked number changes", {timeout:60000}, async () => {
+it("deletes the own secret of a connection when a marked site, a host name or a marked number changes", async () => {
     const w = await serve([]), folder = join(home,"sites"), id = {id:"test.sites",name:"Sites",capabilities:["issueTrackers"]};
     const approve = async (mark: string, version: string) => {
         const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,sites(mark),{...id,version})});
@@ -226,7 +392,7 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
         await until(async () => await marked() === (mark !== ""),"version " + version);
     };
     await approve("","1.0.0");
-    let settings: Record<string,string | number> = {site:"mine",hostname:"one",tenant:1}, connection: string | undefined;
+    let settings: Record<string,string | number> = {site:"mine",hostname:"one",tenant:1,server:"https://eu.example",region:"eu.example",color:"red"}, connection: string | undefined;
     const save = async (more: object) => {
         settings = {...settings,...more};
         const saved = await w.call("integrationConnectionSave",{...(connection ? {id:connection} : {}),kind:"test.sites/work",name:"Sites",settings});
@@ -240,9 +406,9 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     };
     const before = await save({});
     await enter(before);
-    await save({board:"B"});
+    await save({board:"B",color:"blue"});
     expect(await kept()).toEqual([1,"sent"]);
-    for (const change of [{hostname:"two"},{tenant:2},{hostname:"gone.example"},{hostname:""}]) {
+    for (const change of [{server:"https://us.example"},{region:"us.example"},{hostname:"two"},{tenant:2},{hostname:"gone.example"},{hostname:""}]) {
         await save(change);
         expect(await kept(),JSON.stringify(change)).toEqual([0,"none"]);
         await enter(await save({}));
@@ -259,6 +425,11 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     await approve("","1.2.0");
     await enter(await save({tenant:3}));
     await approve(",address:true","1.3.0");
+    // A refused save changes nothing, so the secret stays as well.
+    await w.call("integrationConnectionSave",{kind:"test.sites/work",name:"Taken",settings:{site:"mine"}});
+    for (const site of ["third",""])
+        await expect(w.call("integrationConnectionSave",{id:connection,kind:"test.sites/work",name:"Taken",settings:{...settings,site}})).rejects.toMatchObject({code:"invalid",message:expect.stringContaining("같은 이름")});
+    expect(await kept()).toEqual([1,"sent"]);
     await save({site:"third"});
     expect(await kept()).toEqual([0,"none"]);
     expect(w.report.mock.calls).toEqual([]);
@@ -275,16 +446,92 @@ it("finds the token of an extension again after an earlier CCC wrote the setting
         await w.call("integrationTokenSet",{id:c.id,secrets:{token:"OWN"},baseUrl:c.baseUrl,place:c.place});
     }
     await w.stop();
-    const file = join(home,".ccc/server/integration/settings.json"), stored = JSON.parse(readFileSync(file,"utf8"));
-    for (const c of stored.content.connections) delete c.place;
-    stored.content.connections[1].settings.hostname = "two";
-    writeFileSync(file,JSON.stringify(stored),{mode:0o600});
+    changeConnections(all => {
+        for (const c of all) delete c.place;
+        all[1].settings.hostname = "two";
+    });
     w = await serve([]);
     const saved = async () => (await w.call("integrationState")).connections.map((c: any) => c.saved.length);
     // The token of the other one was entered for another host.
     await until(async () => JSON.stringify(await saved()) === "[1,0]","token of the same place");
 });
-it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", {timeout:60000}, async () => {
+it("goes on with a connection that an earlier CCC wrote: asks for no token and starts no issue and no run again", async () => {
+    const sessions: Session[] = [], starts: StartSession[] = [];
+    let w = await serve(sessions,starts);
+    const main = (version: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number",address:true},{key:"token",title:"토큰",type:"secret"}];
+        const issue = s => { if (s.token !== "OWN") throw Object.assign(new Error("no token"),{code:"login"}); return {key:"P-1",title:"${version}",url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"],assignee:["me"]}}; };
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Old",settings,get:async s => issue(s),search:async s => [issue(s)]});`;
+    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:writeExtension(join(home,"old"),main("1"),{id:"test.old",name:"Old",capabilities:["issueTrackers"]})});
+    await w.call("extensionApprove",{extension:"test.old",revision:waiting.revision,permissions:waiting.permissions});
+    const c = await w.call("integrationConnectionSave",{kind:"test.old/work",name:"Old",settings:{address:"https://api.example",tenant:1}});
+    await w.call("integrationTokenSet",{id:c.id,secrets:{token:"OWN"},baseUrl:c.baseUrl,place:c.place});
+    await map(w);
+    const draft = {trigger:{type:"issue.assigned",settings:{connection:"Old",query:"",everySeconds:30}},limit:3,
+        steps:[{id:"start",type:"issue.start",input:{issue:"{{issue.key}}",connection:"{{connection}}"}}]};
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"Old",project:w.project,draft});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    await w.call("integrationWatchSave",watching(c.id));
+    const runs = async () => (await w.call("automationRuns",{rule:made.id})).runs.map((r: any) => r.status);
+    await until(async () => (await runs()).join() === "done","first run");
+    await w.stop();
+    // An earlier CCC knew neither field, and its issues had the name without the service.
+    const [{service,place}] = connections();
+    expect([service,place]).toEqual(['[["tenant","1"]]','[["tenant","1"]]']);
+    changeConnections(([only]) => { delete only.place; delete only.service; delete only.past; });
+    const issues = join(home,".ccc/server/integration/issues.json"), text = readFileSync(issues,"utf8");
+    const old = text.replaceAll(" " + JSON.stringify(service).slice(1,-1),"");
+    expect(old).not.toBe(text);
+    writeFileSync(issues,old,{mode:0o600});
+    w = await serve(sessions,starts);
+    const raised: string[] = [];
+    w.events.subscribe(e => { if (e.type.startsWith("inbox.")) raised.push(e.type); });
+    // Nothing has waited for anything yet, and the token is there.
+    expect((await w.call("integrationState")).connections).toMatchObject([{saved:["token"]}]);
+    await until(() => connections()[0].service !== undefined,"the connection follows its settings");
+    await until(async () => (await w.call("integrationState")).watches[0].status?.count === 1,"watch");
+    await rest(500);
+    expect((await w.call("integrationState")).watches[0].status.error).toBeUndefined();
+    expect(await notices(w)).toEqual([]);
+    expect(raised).toEqual([]);
+    expect(await runs()).toEqual(["done"]);
+    expect((await w.call("integrationIssueStart",{connection:c.id,key:"P-1"})).session).toBe(sessions[0].id);
+    expect(starts).toHaveLength(1);
+    expect((await w.call("integrationState")).records).toHaveLength(1);
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("keeps values that were corrected or became secret out of the answers and out of what a connection was", async () => {
+    const w = await serve([]), folder = join(home,"typed"), id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]};
+    const main = (type: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"host",title:"호스트",type:"text",address:true},{key:"token",title:"토큰",type:"${type}"}];
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,get:async () => undefined,search:async () => []});`;
+    const approve = async (type: string, version: string) => {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,main(type),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => (await w.call("integrationState")).kinds[0]?.settings[2].type === type,"version " + version);
+    };
+    await approve("text","1.0.0");
+    const base = {kind:"test.typed/work",name:"Typed"}, address = "https://one.example";
+    for (const [key,value] of [["address","https://bob:pa55word@one.example"],["address","https://bob@one.example"],["host","bob:pa55word@one.example"]])
+        await expect(w.call("integrationConnectionSave",{...base,settings:{address,[key]:value}}),value)
+            .rejects.toMatchObject({code:"invalid",kind:"input",details:{field:"settings." + key},message:expect.not.stringContaining("pa55word")});
+    await expect(w.call("integrationConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:"https://bob:pa55word@one.example"}))
+        .rejects.toMatchObject({kind:"input",details:{field:"baseUrl"}});
+    const first = await w.call("integrationConnectionSave",{...base,settings:{address,token:"OLD-token"}});
+    await approve("secret","1.1.0");
+    const shown = ["address","baseUrl","id","kind","name","place","saved","settings","token","tracks"];
+    const answers = [await w.call("integrationState")];
+    for (const settings of [{address},{address:"https://two.example"},{address}])
+        answers.push(await w.call("integrationConnectionSave",{...base,id:first.id,settings}));
+    expect(connections()[0].past).toBeDefined();
+    expect(readFileSync(settingsFile(),"utf8")).not.toContain("OLD-token");
+    answers.push(await w.call("integrationState"));
+    answers.push(await w.call("integrationConnectionSave",{kind:"gitlab",name:"Typed",id:first.id,baseUrl:address}));
+    answers.push(await w.call("integrationState"));
+    expect(JSON.stringify(answers)).not.toMatch(/OLD-token|"past"|"service"/);
+    for (const c of answers.flatMap(a => a.connections ?? [a])) expect(shown).toEqual(expect.arrayContaining(Object.keys(c)));
+    expect(w.report.mock.calls).toEqual([]);
+});
+it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
     let w = await serve([]);
     await install(w);
     const connection = await connect(w);
@@ -313,7 +560,7 @@ it("runs an issue from its assignment to its merge request with the real engine,
     await new Promise(next => setTimeout(next,300));
     expect(w.starts).toHaveLength(2);
 });
-it("tells the inbox once, and waits for a profile whose login ended", {timeout:60000}, async () => {
+it("tells the inbox once, and waits for a profile whose login ended", async () => {
     const w = await serve([]);
     await install(w);
     const connection = await connect(w);
@@ -349,7 +596,7 @@ it("tells the inbox once, and waits for a profile whose login ended", {timeout:6
     expect(room.available).toBe(false);
     expect(asked).toMatchObject({state:"waiting",reason:"account",text:expect.stringContaining("로그인")});
 });
-it("keeps the run of a rule while the issue service is away, and finishes it with a merge request", {timeout:60000}, async () => {
+it("keeps the run of a rule while the issue service is away, and finishes it with a merge request", async () => {
     const {w,states,second} = await busy(), asked = () => stored().calls.filter(([call]) => call === "get").length;
     faults({away:true});
     const before = asked();
@@ -363,7 +610,7 @@ it("keeps the run of a rule while the issue service is away, and finishes it wit
     expect((await second()).state).toBe("started");
     expect([w.starts.length,stored().merges.length]).toEqual([2,2]);
 });
-it("does not start an issue later when the run that queued it was cancelled", {timeout:60000}, async () => {
+it("does not start an issue later when the run that queued it was cancelled", async () => {
     const {w,states,second,waiting} = await busy();
     await w.call("automationCancel",{run:waiting});
     await until(async () => (await second()).state === "dismissed","issue out of the queue");
@@ -372,7 +619,7 @@ it("does not start an issue later when the run that queued it was cancelled", {t
     expect(await states()).toEqual(["cancelled","done"]);
     expect(w.starts).toHaveLength(1);
 });
-it("finishes the run of an issue that was moved to another project while it waited", {timeout:60000}, async () => {
+it("finishes the run of an issue that was moved to another project while it waited", async () => {
     const {w,states,second} = await busy(), {key} = await second();
     // Only the old name is still known to the query. The service answers with the new one.
     faults({moved:{[key]:"team/other#9"}});
@@ -382,7 +629,7 @@ it("finishes the run of an issue that was moved to another project while it wait
     expect((await states()).filter(s => s !== "done")).toEqual([]);
     expect(stored().merges).toHaveLength(2);
 });
-it("tells the inbox once when automatic issues wait for an account, or for a program that is missing", {timeout:60000}, async () => {
+it("tells the inbox once when automatic issues wait for an account, or for a program that is missing", async () => {
     change(s => { s.issues = [1,2,3,4,5,6].map(issue).map(i => ({...i,fields:{...i.fields,cycle:["정기"]}})); });
     const w = await serve([]);
     await install(w);
@@ -410,7 +657,7 @@ it("tells the inbox once when automatic issues wait for an account, or for a pro
     for (const [i,{id}] of records.entries()) { expect(await notices(),"before " + i).toHaveLength(1); await w.call("integrationIssueCancel",{id}); }
     expect(await notices()).toEqual([]);
 });
-it("knows a running issue again after its connection was removed and added", {timeout:60000}, async () => {
+it("knows a running issue again after its connection was removed and added", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -429,7 +676,7 @@ const watching = (connection: string, query = "") => ({connection,query,everySec
 const notices = async (w: World, feature = "integration") => (await w.call("inboxList")).notices.filter((n: any) => n.feature === feature && n.state === "open");
 const rest = (milliseconds: number) => new Promise(next => setTimeout(next,milliseconds));
 
-it("lets issues wait while the session history of the project is full, and starts them when there is room", {timeout:60000}, async () => {
+it("lets issues wait while the session history of the project is full, and starts them when there is room", async () => {
     change(s => { s.issues.splice(2); });
     shiftable();
     const w = await serve([]);
@@ -445,7 +692,7 @@ it("lets issues wait while the session history of the project is full, and start
     await until(() => w.starts.length === 2,"start after there is room");
     await until(async () => !(await notices(w)).length,"closed notice");
 });
-it("opens no second session or merge request for an issue that is moved while it is worked on", {timeout:60000}, async () => {
+it("opens no second session or merge request for an issue that is moved while it is worked on", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -463,7 +710,7 @@ it("opens no second session or merge request for an issue that is moved while it
     expect((await w.call("integrationState")).records).toMatchObject([{key:"team/other#9",earlier:["team/app#1"],state:"started"}]);
     expect([w.starts.length,stored().merges.length]).toEqual([1,1]);
 });
-it.each(["service","copy"])("starts nothing after a run was cancelled while its issue.start still worked: slow %s", {timeout:60000}, async what => {
+it.each(["service","copy"])("starts nothing after a run was cancelled while its issue.start still worked: slow %s", async what => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -486,7 +733,7 @@ it.each(["service","copy"])("starts nothing after a run was cancelled while its 
     expect(await states()).toEqual(what === "copy" ? ["dismissed"] : []);
     expect(w.report.mock.calls).toEqual([]);
 });
-it("tells the user once when the queue needs a new login at the issue service, for a rule and for a watch", {timeout:60000}, async () => {
+it("tells the user once when the queue needs a new login at the issue service, for a rule and for a watch", async () => {
     const {w,connection,runs} = await busy();
     faults({refused:true});
     w.end(w.sessions[0].id);
@@ -520,7 +767,7 @@ it("tells the user once when the queue needs a new login at the issue service, f
     await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:address()});
     await until(async () => !(await notices(w)).length,"closed notice of the watch");
 });
-it("waits with the merge requests while the extension of the connection is turned off", {timeout:60000}, async () => {
+it("waits with the merge requests while the extension of the connection is turned off", async () => {
     const {w,states} = await busy();
     const list = w.context.sessions.list;
     // As soon as the second session has started.
@@ -529,13 +776,13 @@ it("waits with the merge requests while the extension of the connection is turne
     const start = w.context.sessions.start;
     w.context.sessions.start = async (...args) => { const made = await start(...args); await (off ??= w.call("extensionEnable",{extension:"test.forge",enabled:false})); return made; };
     w.end(w.sessions[0].id);
-    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Extension이 꺼져")),"notice of the waiting run");
+    await passing(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("확장이 꺼져")),"notice of the waiting run");
     expect((await states()).filter(s => s === "failed" || s === "done")).toEqual(["done"]);
     await w.call("extensionEnable",{extension:"test.forge",enabled:true});
     await passing(async () => (await states()).join() === "done,done","run after the extension came back");
     expect(stored().merges).toHaveLength(2);
 });
-it("starts an issue again from its record after the connection was replaced, and takes back a run without one", {timeout:60000}, async () => {
+it("starts an issue again from its record after the connection was replaced, and takes back a run without one", async () => {
     const {w,connection,waiting,states} = await busy();
     const kept = (await w.call("integrationState")).records.find((r: any) => r.state === "started");
     await w.call("integrationConnectionRemove",{id:connection});
@@ -577,7 +824,7 @@ async function activated(w: World, draft: object = rule) {
     await w.call("automationActivate",{rule:made.id,revision:made.revision});
     return async () => (await w.call("automationRuns",{rule:made.id})).runs as any[];
 }
-it.each(["issueTrackers","repositoryProviders"] as const)("makes the merge requests that it can, although an unrelated extension is turned off: %s", {timeout:60000}, async provides => {
+it.each(["issueTrackers","repositoryProviders"] as const)("makes the merge requests that it can, although an unrelated extension is turned off: %s", async provides => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -590,7 +837,7 @@ it.each(["issueTrackers","repositoryProviders"] as const)("makes the merge reque
     expect([requests.length,skipped.length,stored().merges.length]).toEqual([1,1,1]);
     expect(w.report.mock.calls).toEqual([]);
 });
-it("makes the merge requests that it can, and waits for the extension that has the address of the other repository", {timeout:60000}, async () => {
+it("makes the merge requests that it can, and waits for the extension that has the address of the other repository", async () => {
     change(s => { s.issues.splice(1); });
     shiftable();
     const w = await serve([]);
@@ -598,13 +845,13 @@ it("makes the merge requests that it can, and waits for the extension that has t
     await connect(w);
     await library(w);
     const old = await turnedOff(w,"repositoryProviders",{address:"https://bitbucket.example"}), runs = await activated(w);
-    await until(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Old 연결의 Extension이 꺼져")),"notice of the waiting run");
+    await until(async () => (await notices(w,"automation")).some((n: any) => n.text.includes("Old 연결의 확장이 꺼져")),"notice of the waiting run");
     expect(stored().merges).toHaveLength(1);
     await w.call("integrationConnectionRemove",{id:old});
     await passing(async () => (await runs())[0].status === "done","run without the connection");
     expect(stored().merges).toHaveLength(1);
 });
-it("starts no second session while the extension fails without a code, and lets the rule look again", {timeout:60000}, async () => {
+it("starts no second session while the extension fails without a code, and lets the rule look again", async () => {
     change(s => { s.issues.splice(1); });
     shiftable();
     const w = await serve([]);
@@ -625,7 +872,7 @@ it("starts no second session while the extension fails without a code, and lets 
     expect((await w.call("integrationState")).records).toMatchObject([{key:"team/other#9",earlier:["team/app#1"],state:"started"}]);
     expect([w.starts.length,stored().merges.length]).toEqual([1,1]);
 });
-it("takes the issue of a cancelled run back after its connection was replaced by another service", {timeout:60000}, async () => {
+it("takes the issue of a cancelled run back after its connection was replaced by another service", async () => {
     const {w,connection,waiting,states} = await busy();
     await w.call("integrationConnectionRemove",{id:connection});
     await w.call("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:"http://127.0.0.1:1"});
@@ -635,7 +882,7 @@ it("takes the issue of a cancelled run back after its connection was replaced by
     expect((await states())).toContain("cancelled");
     expect(w.report.mock.calls).toEqual([]);
 });
-it("follows an issue to its new key at once in a run that waits for a place", {timeout:60000}, async () => {
+it("follows an issue to its new key at once in a run that waits for a place", async () => {
     const {w,second,runs,waiting} = await busy(), {key} = await second();
     faults({moved:{[key]:"team/other#9"}});
     w.end(w.sessions[0].id);
@@ -643,7 +890,7 @@ it("follows an issue to its new key at once in a run that waits for a place", {t
     await until(async () => (await runs()).find(r => r.id === waiting)?.status === "done","run of the moved issue");
     expect(w.starts).toHaveLength(2);
 });
-it("offers a connected extension only with its connection, names its issues in the sessions and has a Korean title for every field", {timeout:60000}, async () => {
+it("offers a connected extension only with its connection, names its issues in the sessions and has a Korean title for every field", async () => {
     const w = await serve([]);
     await install(w);
     const offered = async () => (await w.call("repositoryProviders")).providers.map((p: any) => p.id);
@@ -660,7 +907,7 @@ it("offers a connected extension only with its connection, names its issues in t
     walk(triggers.find((t: any) => t.id === "issue.assigned").output,"issue.assigned");
     expect(without).toEqual([]);
 });
-it.each([["https://elsewhere.example","done"],["https://bitbucket.example","limit"]])("waits for a failing extension only when it has the address of the repository: %s", {timeout:60000}, async (at,outcome) => {
+it.each([["https://elsewhere.example","done"],["https://bitbucket.example","limit"]])("waits for a failing extension only when it has the address of the repository: %s", async (at,outcome) => {
     change(s => { s.issues.splice(1); });
     shiftable();
     const w = await serve([]);
@@ -679,7 +926,7 @@ const sent = () => stored().calls.filter(([call]) => call === "create").length;
 /** The merge request that the service had not answered for appears. A watch works with the other file at the same time. */
 const appears = (more: Parameters<typeof faults>[0] = {}, state = "open") => faults({...more,late:[{id:"77",url:"https://forge.example/m/77",state,repository:"team/app",source:"feature/team/app-1",target:"develop"}]});
 const merging = {id:"merge",type:"merge-request.create",input:{repository:"team/app",source:"feature/team/app-1",target:"develop",title:"t",connection:"Forge"}};
-it.each([["issue.merge-requests",rule],["merge-request.create",{...rule,steps:[rule.steps[0],merging]}]])("sends a creation without an answer once, asks the user and finds the late result: %s", {timeout:60000}, async (_step,draft) => {
+it.each([["issue.merge-requests",rule],["merge-request.create",{...rule,steps:[rule.steps[0],merging]}]])("sends a creation without an answer once, asks the user and finds the late result: %s", async (_step,draft) => {
     change(s => { s.issues.splice(1); });
     shiftable();
     const w = await serve([]);
@@ -702,7 +949,7 @@ it.each([["issue.merge-requests",rule],["merge-request.create",{...rule,steps:[r
     await until(async () => (await runs())[0].status === "done","finished run");
     expect([sent(),stored().merges.length]).toEqual([1,0]);
 });
-it("looks again under the same request ID after a lost answer, and repeats a refusal in the words of the service", {timeout:60000}, async () => {
+it("looks again under the same request ID after a lost answer, and repeats a refusal in the words of the service", async () => {
     const w = await serve([]);
     await install(w);
     const connection = await connect(w);
@@ -720,13 +967,16 @@ it("looks again under the same request ID after a lost answer, and repeats a ref
     expect(await create(first)).toMatchObject({id:"1"});
     expect([sent(),stored().merges.length]).toEqual([2,1]);
 });
+/** Answers the only run that `runs` gives. With several, the newest one could be another than the one that asked. */
 const answering = (w: World, runs: () => Promise<any[]>) => async (choice: string) => {
-    const {id} = (await runs())[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity;
+    const all = await runs();
+    expect(all).toHaveLength(1);
+    const {id} = all[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity;
     await w.call("automationAnswer",{run:id,wait:wait.id,choice});
     await until(async () => (await w.call("automationRun",{run:id})).steps[1].activity.wait?.id !== wait.id && !["running","queued","resumed"].includes((await runs())[0].status),"outcome of " + choice);
     return (await runs())[0].status as string;
 };
-it.each(["off","login","refused"])("ends the question about a merge request as soon as it is found, whatever holds another folder: %s", {timeout:60000}, async other => {
+it.each(["off","login","refused"])("ends the question about a merge request as soon as it is found, whatever holds another folder: %s", async other => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -747,7 +997,7 @@ it.each(["off","login","refused"])("ends the question about a merge request as s
     expect([sent(),stored().merges.length]).toEqual([other === "refused" ? before + 1 : before,0]);
     expect(w.report.mock.calls).toEqual([]);
 });
-it("keeps the page's creation open while the service is away, and sends it again only for a new attempt", {timeout:60000}, async () => {
+it("keeps the page's creation open while the service is away, and sends it again only for a new attempt", async () => {
     const w = await serve([]);
     await install(w);
     const connection = await connect(w);
@@ -767,7 +1017,7 @@ it("keeps the page's creation open while the service is away, and sends it again
     expect(await create(randomUUID())).toMatchObject({state:"open"});
     expect([sent(),stored().merges.length]).toEqual([2,1]);
 });
-it("sends an uncertain merge request again for no other run, only when the user says so", {timeout:60000}, async () => {
+it("sends an uncertain merge request again for no other run, only when the user says so", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -783,7 +1033,7 @@ it("sends an uncertain merge request again for no other run, only when the user 
     expect([await answering(w,two)("retry"),sent()]).toEqual(["done",2]);
     expect([await answering(w,one)("retry"),sent(),stored().merges.length]).toEqual(["done",2,1]);
 });
-it("tells a run that sends its merge request again about a later uncertain one of another run", {timeout:60000}, async () => {
+it("tells a run that sends its merge request again about a later uncertain one of another run", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -803,7 +1053,7 @@ it("tells a run that sends its merge request again about a later uncertain one o
     appears();
     expect([await answering(w,two)("recheck"),await answering(w,one)("recheck"),sent(),stored().merges.length]).toEqual(["done","done",2,0]);
 });
-it.each(["during the creation","after the question"])("takes an older merge request for no result when the address was corrected in the settings of the extension %s", {timeout:60000}, async when => {
+it.each(["during the creation","after the question"])("takes an older merge request for no result when the address was corrected in the settings of the extension %s", async when => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]), corrected = service + ".corrected", old = {id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"};
     writeFileSync(corrected,JSON.stringify({...stored(),merges:[old]}));
@@ -824,7 +1074,7 @@ it.each(["during the creation","after the question"])("takes an older merge requ
     expect((await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output.requests).toMatchObject([{id:"2",state:"open"}]);
     expect([sent(),JSON.parse(readFileSync(corrected,"utf8")).merges.length]).toEqual([1,2]);
 });
-it("finds the merged request of a run although a setting that names no place was changed meanwhile", {timeout:60000}, async () => {
+it("finds the merged request of a run although a setting that names no place was changed meanwhile", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -838,26 +1088,28 @@ it("finds the merged request of a run although a setting that names no place was
     appears({},"merged");
     expect([await answering(w,runs)("recheck"),sent()]).toEqual(["done",1]);
 });
-it("ends the question about a merge request after the address of its connection was corrected", {timeout:60000}, async () => {
+it("ends the question about a merge request after the address of its connection was corrected", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
     const connection = await connect(w);
     await map(w);
     faults({lost:true});
-    const runs = await activated(w), answer = answering(w,runs);
+    const runs = await activated(w);
     await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
-    const moved = "https://forge.example/new?x=" + service;
+    const [{id:first}] = await runs(), moved = "https://forge.example/new?x=" + service;
     await w.call("integrationConnectionSave",{id:connection,kind,name:"Forge",settings:{address:moved}});
     await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:moved});
     faults({});
     // The same uncertain creation, also for others: nothing is sent to the new address without asking.
     const two = await activated(w);
     await until(async () => (await two())[0]?.status === "unconfirmed","question of the second run");
+    // The issues of another address are new ones for the watch, so the first rule begins a second run too.
+    await until(async () => (await runs()).map(r => r.status).join() === "unconfirmed,unconfirmed","question of the new run of the first rule");
     appears();
-    expect([await answer("recheck"),sent()]).toEqual(["done",1]);
+    expect([await answering(w,async () => (await runs()).filter(r => r.id === first))("recheck"),sent()]).toEqual(["done",1]);
 });
-it.each(["merged","closed"] as const)("takes a merge request that is %s by now as the end of the question, and creates another one for later work", {timeout:60000}, async now => {
+it.each(["merged","closed"] as const)("takes a merge request that is %s by now as the end of the question, and creates another one for later work", async now => {
     change(s => { s.issues.splice(1); s.merges.push({id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"}); });
     const w = await serve([]);
     await install(w);
@@ -876,7 +1128,7 @@ it.each(["merged","closed"] as const)("takes a merge request that is %s by now a
     expect(sent()).toBe(2);
     expect((await w.call("automationRun",{run:(await later())[0].id})).steps[1].activity.output.requests).toMatchObject([{state:"open"}]);
 });
-it("ends the question of a run whose merge request was merged before the user looked again", {timeout:60000}, async () => {
+it("ends the question of a run whose merge request was merged before the user looked again", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);
@@ -889,7 +1141,7 @@ it("ends the question of a run whose merge request was merged before the user lo
     expect([await answering(w,runs)("recheck"),sent()]).toEqual(["done",1]);
     expect((await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output.requests).toMatchObject([{id:"77",state:"merged"}]);
 });
-it("creates one merge request when two rules reach the same issue at once", {timeout:60000}, async () => {
+it("creates one merge request when two rules reach the same issue at once", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);
     await install(w);

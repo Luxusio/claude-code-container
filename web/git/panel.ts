@@ -1,5 +1,7 @@
 import type { Branch, CommitDetail, Conflict, DiffResult, FileChange, GraphRow, LostCommit, Outcome, Point, Preview, References, ReflogEntry, RepositorySummary, Request, Row, Stash, Status, Worktree } from "../../src/git/domain/model";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
+import { explain } from "../app/errors";
+import { failure } from "../app/failure";
 import { ConflictView, type Resolution } from "./conflict";
 import { DiffView } from "./diff";
 import { button, el, move, openMenu, time, VirtualList, type MenuItem } from "./dom";
@@ -14,6 +16,8 @@ const short = (sha?: string) => sha?.slice(0,8) ?? "";
 type Item = {group: string; key: string; count: number; act?: [string, () => void]} | {row: Row};
 type Reference = {group: string; key: string; count: number} | {branch: Branch; remote: boolean} | {tag: References["tags"][number]} | {tree: Worktree} | {stash: Stash};
 interface Action { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; extension: {id: string} }
+/** What the panel reads by itself, again and again. */
+type Reading = "repositories" | "status" | "references" | "history";
 type Shown = {kind: "row"; row: Row} | {kind: "commit"; from?: string; to: string; file: FileChange};
 
 class GitPanel implements Panel {
@@ -65,6 +69,9 @@ class GitPanel implements Panel {
     private readonly pointButton = button("시점 기록",() => this.recordPoint(),{title:"이 대화의 현재 Git 상태를 기록합니다"});
     private readonly operation = el("div",{class:"git-op git-line",hidden:true});
     private readonly notice = el("div",{class:"git-notice",hidden:true,role:"status"});
+    /** Why the panel could not read something by itself. Nothing was changed then, so it is no result to decide about. */
+    private readonly unread = new Map<Reading,unknown>();
+    private readonly unreadBox = el("div",{class:"git-unread",hidden:true});
     private readonly main = el("div",{class:"git-main nofile","data-tab":"work"});
     private readonly tabs = el("div",{class:"git-tabs",role:"tablist"});
     private readonly filter = el("input",{type:"search",placeholder:"브랜치 찾기","aria-label":"브랜치 찾기",oninput:() => this.drawReferences()});
@@ -107,7 +114,7 @@ class GitPanel implements Panel {
         root.classList.add("git-panel2");
         this.graph = new GraphView({
             load:input => this.read("gitGraph",input), select:(sha,other,keys) => this.chooseCommit(sha,other,keys),
-            menu:(row,at) => this.commitMenu(row,at), failed:error => this.fail(error)});
+            menu:(row,at) => this.commitMenu(row,at), failed:error => this.told("history",error)});
         for (const [id,text] of [["work","변경"],["graph","기록"],["refs","브랜치"]]) this.tabs.append(button(text,() => this.tab(id),{role:"tab","data-tab":id}));
         for (const [id,text] of [["graph","그래프"],["recovery","복구"],["points","대화 시점"]] as const) this.historyModes.append(button(text,() => this.setMode(id),{"data-mode":id}));
         const scopeButton = button("현재 브랜치만",() => { this.graph.scope = this.graph.scope === "all" ? "head" : "all"; scopeButton.setAttribute("aria-pressed",String(this.graph.scope === "head")); this.graph.clear(); void this.reloadGraph(); },{"aria-pressed":"false"});
@@ -125,7 +132,7 @@ class GitPanel implements Panel {
             el("section",{class:"git-chosen","aria-label":"커밋 상세"},this.detailHead,this.detailBox,this.fileBody),
             el("section",{class:"git-diff","aria-label":"파일 비교"},this.diffHead,this.diffBody));
         root.append(el("style",{},css),el("div",{class:"git-bar git-line"},this.select,this.branch,this.remoteState,el("span",{class:"git-space"}),this.fetchButton,this.cancelButton,this.pullButton,this.pushButton,this.pointButton),
-            this.operation,this.notice,this.tabs,this.main);
+            this.operation,this.unreadBox,this.notice,this.tabs,this.main);
         this.workBody.addEventListener("keydown",e => this.workKey(e));
         for (const part of [this.workBody,this.commitBox]) part.addEventListener("focusin",() => this.leaveCommit());
         this.fileBody.addEventListener("keydown",e => this.fileKey(e));
@@ -185,6 +192,25 @@ class GitPanel implements Panel {
         this.say(failureText(error),"error",outputOf(error));
         this.failure = (error as {code?: string})?.code ?? "";
     }
+    /** A failed reading stays in view until the same thing can be read. */
+    private told(what: Reading, error?: unknown) {
+        if (error === undefined) this.unread.delete(what);
+        else if (explain(error)) this.unread.set(what,error);
+        const [first] = this.unread.values(), shown = first === undefined ? undefined : failure(this.app,first,{
+            again:() => this.loadRepositories(),
+            check:() => this.loadRepositories(),
+        });
+        this.unreadBox.hidden = !shown;
+        // It is read again all the time. The same notice stays, with the focus.
+        if (shown?.textContent !== this.unreadBox.textContent) this.unreadBox.replaceChildren(shown ?? "");
+    }
+    /** What could not be read before. The state of the folder may be the same as then, and would not ask for it. */
+    private missing(): Promise<unknown>[] {
+        return [
+            ...(this.unread.has("references") ? [this.loadReferences()] : []),
+            ...(this.unread.has("history") ? [this.reloadGraph()] : []),
+        ];
+    }
     private report(outcome: Outcome, text?: string) {
         if (outcome.altered) this.say("커밋했지만 확인한 내용과 다릅니다. 훅이 바꾼 파일: " + outcome.altered.map(f => f.path).slice(0,20).join(", ") + (outcome.indexKept ? " · 그 사이 스테이징이 바뀌어 훅의 결과를 스테이징에는 반영하지 않았습니다." : ""));
         else if (outcome.state === "conflict") { this.say("충돌이 있습니다. 파일을 하나씩 해결하세요." + (outcome.note ? " " + outcome.note : ""),"error"); this.graphSelectChanges(); }
@@ -219,6 +245,9 @@ class GitPanel implements Panel {
         this.closeDetail();
         this.checkout = checkout; this.status = undefined; this.refs = undefined; this.shown = undefined;
         this.picked.clear(); this.workAt = this.refAt = 0; this.amend.checked = false; this.notice.hidden = true;
+        this.unread.clear();
+        this.unreadBox.hidden = true;
+        this.unreadBox.replaceChildren();
         this.message.value = checkout ? this.drafts.get(checkout) ?? "" : "";
         this.lostBox.replaceChildren(this.lostButton());
         this.graph.clear(); this.draw(); this.drawReferences();
@@ -237,6 +266,7 @@ class GitPanel implements Panel {
         try {
             const {repositories} = await this.read<{repositories: RepositorySummary[]}>("gitRepositories",{},true);
             if (mine !== this.generation) return;
+            this.told("repositories");
             this.repositories = repositories;
             const wanted = this.checkout ?? this.scope.checkout;
             const found = repositories.find(r => r.checkout === wanted) ?? repositories.find(r => !r.problem) ?? repositories[0];
@@ -244,7 +274,7 @@ class GitPanel implements Panel {
             this.drawBar();
             if (this.checkout) await this.poll();
             else this.say("연결된 폴더가 없습니다.");
-        } catch (error) { if (mine === this.generation) this.fail(error); }
+        } catch (error) { if (mine === this.generation) this.told("repositories",error); }
     }
     /** Reads the real state. While the panel is visible it asks again, slower for repositories that need long to answer. */
     private async poll() {
@@ -257,8 +287,10 @@ class GitPanel implements Panel {
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
             const late = turn < this.seen;
             if (!late) this.seen = turn;
+            this.told("status");
             if (!late && !("unchanged" in next)) await this.apply(next);
-        } catch (error) { if (mine === this.generation) this.fail(error); }
+            else await Promise.all(this.missing());
+        } catch (error) { if (mine === this.generation) this.told("status",error); }
         if (own && !this.busy) this.own = false;
         if (mine !== this.generation || !this.visible) return;
         clearTimeout(this.timer);
@@ -277,6 +309,7 @@ class GitPanel implements Panel {
         this.graph.setChanges(new Set(next.changes.map(r => r.path)).size);
         const tasks: Promise<unknown>[] = [];
         if (before?.refs !== next.refs) tasks.push(this.loadReferences(),this.reloadGraph(),...(this.mode === "recovery" ? [this.showRecovery()] : []));
+        else tasks.push(...this.missing());
         const shown = this.shown;
         if (shown?.kind === "row") {
             const now = next.changes.find(r => r.id === shown.row.id);
@@ -296,12 +329,12 @@ class GitPanel implements Panel {
             const refs = await this.read<References>("gitReferences");
             // Without the extension area there are simply no extra commands.
             const {contributions} = await this.app.request<{contributions: {gitActions?: Action[]}}>("extensionContributed",{kinds:["gitActions"]},this.reads.signal).catch(() => ({contributions:{gitActions:[]}}));
-            if (mine === this.generation) { this.actions = contributions.gitActions ?? []; this.refs = refs; this.drawReferences(); this.drawBar(); }
-        } catch (error) { if (mine === this.generation) this.fail(error); }
+            if (mine === this.generation) { this.actions = contributions.gitActions ?? []; this.refs = refs; this.told("references"); this.drawReferences(); this.drawBar(); }
+        } catch (error) { if (mine === this.generation) this.told("references",error); }
     }
     private async reloadGraph(locate?: string) {
-        try { const page = await this.graph.reload(locate,!!locate); if (page?.capped) this.search.title = "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요."; return page; }
-        catch (error) { this.fail(error); }
+        try { const page = await this.graph.reload(locate,!!locate); this.told("history"); if (page?.capped) this.search.title = "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요."; return page; }
+        catch (error) { this.told("history",error); }
     }
 
     // Header ------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { encodeSessionClaim, sessionClaimName, sessionClaimPrefix, sessionLockClaimsForContainer,
+import { CleanupResponsibilityIncomplete, encodeSessionClaim, sessionClaimName, sessionClaimPrefix, sessionLockClaimsForContainer,
     sessionLockClaimsForProjectFamily } from "../domain/session-claims.js";
 import { canTransferSessionClaimObligation, currentSessionClaimAuthority, sessionClaimPeerVetoes } from "../domain/session-claim-observation.js";
 import type { SessionClaimRuntimeEquality } from "../domain/session-claim-observation.js";
@@ -9,8 +9,7 @@ import type { SessionClaimsPorts, SessionClaimResponsibilityPorts, SessionClaimR
 import type { SessionCleanupPeerVetoes, SessionCleanupSettlement } from "../ports/session-cleanup.js";
 import type { SessionOwnershipBinding, SessionOwnershipReceipt } from "../ports/session-ownership.js";
 
-const incomplete = (detail: string, cause?: unknown): Error => new Error(
-    `session-cleanup-responsibility-incomplete: ${detail}`, { cause });
+const incomplete = (detail: string, cause?: unknown) => new CleanupResponsibilityIncomplete(detail, cause);
 
 function sameRuntime(left: NativeRuntimeInvocation, right: NativeRuntimeInvocation): boolean {
     // Both values have passed the native decoder. The absolute executable and
@@ -87,9 +86,9 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         return claims;
     }
 
-    function pruneStaleClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): Error[] {
+    function pruneStaleClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): CleanupResponsibilityIncomplete[] {
         const native = responsibility();
-        const failures: Error[] = [];
+        const failures: CleanupResponsibilityIncomplete[] = [];
         for (const item of observeClaims(prefix, undefined, false)) {
             if (item.receipt?.path === ownPath || item.parent !== "stale" || !item.owner || !item.receipt) continue;
             try {
@@ -270,15 +269,15 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
 
     function reconcileSessionClaimsInHeldLifecycleLock(prefix: string, ownPath?: string,
         _scope?: SessionClaimRecoveryScope): { claims: string[]; error?: Error } {
-        let failures: Error[];
+        let failures: CleanupResponsibilityIncomplete[];
         try { failures = pruneStaleClaimsInHeldLifecycleLock(prefix, ownPath); }
         catch (error) { failures = [incomplete("Session process state could not be observed; existing records were preserved.", error)]; }
         // Always rescan after mutations. Existing live or unknown records retain
         // their ordinary peer protection; stale cleanup history is not admission.
         const claims = getSessionLockClaimsForContainer(prefix);
         return failures.length ? { claims, error: incomplete(
-            `Stale session reset remains incomplete: ${failures.slice(0, 8).map(error => error.message.slice(
-                "session-cleanup-responsibility-incomplete: ".length)).join("; ")}${failures.length > 8 ? "; additional records omitted" : ""}.`,
+            `Stale session reset remains incomplete: ${failures.slice(0, 8).map(error => error.detail).join("; ")}`
+            + `${failures.length > 8 ? "; additional records omitted" : ""}.`,
             new AggregateError(failures, "Stale session reset failed.")) } : { claims };
     }
 

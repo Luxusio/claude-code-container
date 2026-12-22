@@ -91,10 +91,10 @@ it("finds a session by its name, by tool and number, and by its id", () => {
 it("shows what an agent reported, and claims nothing for a session that reported nothing", () => {
     const session = {id:"a",project:"p",source:"ccc" as const,title:"Claude 2",label:"Claude 2",
         state:"running" as const,mode:"pty" as const,refs:{runtime:"claude"}};
-    expect(sessionState(session)).toEqual({tone:"running",mark:"running",label:"실행 중"});
+    expect(sessionState(session)).toMatchObject({life:"running",mark:"running",label:"실행 중"});
     const labels = {working:"작업 중",waiting:"답변 필요",ready:"확인하세요",idle:"대기"} as const;
     for (const [state,label] of Object.entries(labels))
-         expect(sessionState({...session,activity:{state:state as keyof typeof labels,since:1}})).toEqual({tone:"running",mark:state,label});
+         expect(sessionState({...session,activity:{state:state as keyof typeof labels,since:1}})).toMatchObject({life:"running",mark:state,label});
     expect(sessionState({...session,state:"unknown",activity:{state:"waiting",since:1}})).toMatchObject({mark:"unknown",label:"상태 미확인"});
     expect(nameOf(session)).toEqual({name:"Claude 2"});
     expect(nameOf({...session,title:"로그인 오류 고치기"})).toEqual({name:"로그인 오류 고치기",tool:"Claude 2"});

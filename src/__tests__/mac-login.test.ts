@@ -412,8 +412,11 @@ it("delivers a renewed login to the running session and never switches its accou
     expect(logins.refreshes).toHaveLength(1);
     const kept = token();
     logins.claude("B",Date.now() + hour);
-    vi.advanceTimersByTime(60_000);
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("No account switch")),{timeout:15000});
+    // The look of a minute is left out while the one before it still ends. The next minute looks again.
+    await vi.waitFor(() => {
+        vi.advanceTimersByTime(60_000);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("No account switch"));
+    });
     expect(token()).toBe(kept);
     staged.dispose();
 });

@@ -88,9 +88,11 @@ export default defineConfig({
             ],
         } : { include }),
         globals: true,
-        setupFiles: ['./scripts/real-tests/hidden-child-processes.cjs', './scripts/test-temp-root.cjs', './scripts/test-home-guard.cjs'],
+        setupFiles: ['./scripts/real-tests/hidden-child-processes.cjs', './scripts/test-temp-root.cjs', './scripts/test-home-guard.cjs', './scripts/test-waits.mjs'],
         maxWorkers,
         testTimeout: 30000,
         hookTimeout: 60000,
+        // The same limit as for vi.waitFor, see scripts/test-waits.mjs.
+        expect: { poll: { timeout: 20000 } },
     },
 })

@@ -16,12 +16,15 @@ import type { InboxService, NewNotice } from "../server/presentation/services.js
 import { installation, nodeProgram } from "../system/adapters/installation.js";
 import type { Readiness } from "../system/domain/update.js";
 import { systemFeature } from "../system/presentation/feature.js";
-import { ownerClient, ownerWorks, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { ownerClient, ownerWorks } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
-import { gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
+import { gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 const local = it.skipIf(process.platform === "win32");
-let home: string, owner: OwnerClient;
+let home: string, owner: OwnerConnection;
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
@@ -99,7 +102,7 @@ local("shows the server, announces an update and holds it for the session that b
         expect(login.set).toHaveBeenCalledWith(true);
         expect((await owner.call("list",{project:project.id})).sessions[0].state).toBe("running");
     } finally { await feature.stop?.(); }
-},20000);
+});
 
 local("reads a changed installation and finds Node.js by a path that outlives its update",() => {
     const entry = install("1.0.0"), before = installation(entry);
@@ -133,7 +136,7 @@ setInterval(() => {},1000);
     first.kill("SIGTERM");
     expect((await once(first,"exit"))[0]).toBe(0);
     expect(readFileSync(log,"utf8")).toContain("stopped");
-},20000);
+});
 
 local("withdraws the notice when the running version is put back",async () => {
     const entry = install("1.0.0"), folder = join(home,"app"), {stamp} = installation(entry)!;
@@ -185,7 +188,7 @@ await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
         // Another server only knows that it cannot use this owner.
         await expect(owner.call("hello",{})).rejects.toMatchObject({code:"owner-incompatible"});
     } finally { updated.close(); }
-},20000);
+});
 
 local("checks that an owner can really open a terminal",async () => {
     expect(await ownerWorks(launcher)).toBe(true);
@@ -196,10 +199,10 @@ local("checks that an owner can really open a terminal",async () => {
     expect(await ownerWorks({command:launcher.command,args:[...launcher.args.slice(0,-1),"--import",lost,launcher.args.at(-1)!]})).toBe(true);
     expect(readdirSync(join(home,".ccc/server"))).toEqual([]);
     expect(await ownerWorks({command:launcher.command,args:[join(home,"missing.js")]})).toBe(false);
-},20000);
+});
 
 const alone = (command: string, args: string[]) => ownerClient({launcher:{command,args}});
-const begin = (client: OwnerClient) => client.call("start",{project:"p",client:randomUUID(),size:{cols:80,rows:24},label:"Shell",command:localShell(home),
+const begin = (client: OwnerConnection) => client.call("start",{project:"p",client:randomUUID(),size:{cols:80,rows:24},label:"Shell",command:localShell(home),
     refs:{checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"}},true);
 local("an owner that took long to load still waits for its first request",async () => {
     // macOS examines a newly installed library when it is loaded first. Here only the clock moves on.
@@ -212,7 +215,7 @@ process.dlopen = function(...given) { Date.now = () => now() + 7000; return dlop
         await new Promise(next => setTimeout(next,2500));
         expect(child.exitCode).toBeNull();
     } finally { child.kill("SIGTERM"); }
-},25000);
+});
 
 local("starts the owner again if its process ended without one, but not forever",async () => {
     const once = join(home,"once.mjs"), tries = join(home,"tries"), {command,args} = launcher;
@@ -243,7 +246,7 @@ await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
     // Node.js was updated and its old folder removed.
     const removed = alone(join(home,"removed/node"),[once]);
     try { await expect(begin(removed)).rejects.toMatchObject({code:"restart-needed"}); } finally { removed.close(); }
-},40000);
+});
 
 it.runIf(process.platform === "darwin")("a running owner opens terminals although an update replaced or moved the program of node-pty",async () => {
     // Only this owner gets the copy of node-pty that the test damages.
@@ -274,7 +277,7 @@ Module._resolveFilename = function(name,...rest) { return _resolveFilename.call(
     } finally { client.close(); }
     await stopOwner(home);
     expect(existsSync(kept)).toBe(false);
-},40000);
+});
 
 /** A server process that is replaced at once. It prints what replaceServer decided. */
 function replacement(parent: string, stopped: boolean) {
@@ -289,4 +292,4 @@ local.each([["its parent lives","process.ppid",false,"75"],["its parent is gone"
     ["the user stopped it meanwhile","process.ppid",true,"0"],["the user stopped the first server meanwhile","undefined",true,"0"]])("hands over correctly if %s",(_name,parent,stopped,expected) => {
     const out = execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",replacement(parent,stopped)],{encoding:"utf8",timeout:15000});
     expect(out.trim()).toBe(expected);
-},20000);
+});

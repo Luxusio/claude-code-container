@@ -443,7 +443,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             const wrong = [], tree = await l(".tree").innerText();
             if (tree.includes("외부 터미널")) wrong.push("the parent, a session of this page that the user ended with 종료, is now listed as \"Codex · 외부 터미널\"");
             await l('[data-key="v:inbox"]').click(); await l("select[aria-label='표시할 알림']").selectOption("all");
-            const alarms = await l(".dash-card h3").allTextContents(), errors = alarms.filter(a => a.includes("오류로 끝났습니다"));
+            const alarms = await l(".dash-card h3").allTextContents(), errors = alarms.filter(a => a.includes("오류로 종료됨"));
             await picture("inbox-all");
             if (errors.length) wrong.push("the sessions that the user agreed to end with the container are reported as failures: " + errors.join(", "));
             assert(!wrong.length,wrong.join("; "));

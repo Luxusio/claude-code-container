@@ -428,7 +428,7 @@ it("does not start again for waiting events after it gave up", async () => {
     for (const line of starts) expect(alive(Number(line.split(" ")[1]))).toBe(false);
     expect(await s.call("extensionEnable",{extension:"test.one",enabled:true})).toMatchObject({status:200});
     expect(await who(s)).toMatchObject({version:"a"});
-},30000);
+});
 
 it("a source that does not answer never blocks turning off, and its late answer changes nothing", async () => {
     const root = join(home,"repos"), work = join(home,"work");
@@ -469,7 +469,7 @@ it("a source that does not answer never blocks turning off, and its late answer 
     silent = false;
     await s.call("extensionEnable",{extension:"test.one",enabled:true});
     expect(await s.call("extensionReload",{extension:"test.one"})).toMatchObject({status:200});
-},30000);
+});
 
 it("stops a download that is larger than any extension may be", async () => {
     const root = join(home,"repos"), work = join(home,"work");
@@ -493,7 +493,7 @@ it("stops a download that is larger than any extension may be", async () => {
     expect(answer).toMatchObject({status:400,code:"package-too-large"});
     expect(most).toBeLessThan(120 * 1024 * 1024);
     expect(readdirSync(own)).toEqual([]);
-},60000);
+});
 
 it("refuses one input that is too large and nothing else", async () => {
     const s = server(), folder = writeExtension(join(home,"one"),code(step("long","write",`() => new Promise(ok => setTimeout(() => ok({output:"finished"}),800))`) + step("size","write","async input => ({output:input.text.length})")
@@ -582,7 +582,7 @@ it("names a session after the runtime of the extension", async () => {
     const s = server(), projects = nativeProjects(), {project} = projects.open(home);
     await s.connect(writeExtension(join(home,"one"),code(`context.register("runtimes",{id:"psql",title:"DB 콘솔",command:async () => ({argv:["/bin/sh"]})});`),{capabilities:["queries","runtimes"],permissions:["session.provide"]}));
     const call = vi.fn(async (_name: string, input: unknown) => _name === "list" ? {sessions:[]} : requests.start.parse(input));
-    const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,host:async () => { throw new Error("no agents here"); },extended:request => extendedCommand(s.service,request)});
+    const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,host:async () => { throw new Error("no agents here"); },extended:(request,hold) => extendedCommand(s.service,request,hold)});
     expect(await sessions.start({project:project.id,environment:"local",runtime:"test.one/psql",origin:"user",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()})).toMatchObject({label:"DB 콘솔"});
 });
 

@@ -96,7 +96,9 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
             used[i.kind].push(doc.id);
             return {kind:i.kind,doc,revision:copy ? 0 : i.revision};
         });
-        await app.request("settingsApply",{documents,...(useGeneral ? {general:{change:incoming,expected:current}} : {})});
+        const params = {documents,...(useGeneral ? {general:{change:incoming,expected:current}} : {})};
+        // The end is told below wherever the user is.
+        await app.change({about:"설정 파일 가져오기",done:() => undefined,run:send => send("settingsApply",params)});
     }
     const shown = (i: typeof items[number]) => section((i.kind === "dashboard" ? "대시보드 " : "화면 배치 ") + i.name,[
         i.same && h("p",{class:"ui-quiet"},"저장된 것과 같습니다."),i.changes.length > 0 && changeList(i.changes),problemList(i.problems),

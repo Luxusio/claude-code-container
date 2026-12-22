@@ -10,11 +10,11 @@ const readOnly = {pipe:"위임 작업의 출력입니다. 입력할 수 없습�
     pty:"읽기 전용입니다. 이 창에는 아직 입력권이 없습니다. 다른 창에서 입력하고 있을 수 있습니다."};
 /** Why nothing can be typed, besides a failure. Nothing while the terminal works. */
 function standing(s: TerminalStatus, session: Session): NoticeContent | undefined {
-    if (s.state === "exited") return {kind:"info",text:"종료됨. 출력은 그대로 볼 수 있습니다."};
     if (s.state === "gone") return {kind:"info",text:"목록에서 제거된 세션입니다."};
-    if (s.state === "lost" || s.state === "unknown") {
-        const {label,detail} = sessionState({...session,state:s.state});
-        return {kind:"state",title:label,text:detail ?? ""};
+    if (s.state === "exited" || s.state === "lost" || s.state === "unknown") {
+        const {label,text} = sessionState({...session,state:s.state});
+        if (s.state === "exited") return {kind:"info",text:label + ". 출력은 그대로 볼 수 있습니다."};
+        return {kind:"state",title:label,text};
     }
     if (s.state === "running" && s.connected && !s.owner) return {kind:"info",text:readOnly[session.mode === "pipe" ? "pipe" : "pty"]};
 }
@@ -23,7 +23,13 @@ function standing(s: TerminalStatus, session: Session): NoticeContent | undefine
 export function createSurface(app: App) {
     const stage = h("div",{class:"stage"});
     const note = h("div",{class:"note",hidden:true,attrs:{"aria-live":"polite"}});
-    const claim: NoticeStep = {label:"입력권 가져오기",data:{action:"claim"},run:() => view?.claim().catch(error => app.failed(error))};
+    const claim: NoticeStep = {label:"입력권 가져오기",data:{action:"claim"},run:take};
+    /** The user may look at another session when the answer arrives, so a failure names the one it is about. */
+    async function take() {
+        const about = session?.title;
+        try { await view?.claim(); }
+        catch (error) { app.failed(error,{about:about && "‘" + about + "’ 세션의 입력권:"}); }
+    }
     const again: NoticeStep = {label:"다시 연결",data:{action:"reconnect"},run() { void page().connection.start(); view?.wake(); }};
     let told = "";
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;

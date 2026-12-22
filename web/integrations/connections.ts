@@ -1,92 +1,176 @@
-import { button, check, field, h, input, select } from "./dom";
-import { isAdded, kindName, kindNames, type AddedKind, type BuiltinKind, type Connection, type Kind, type State } from "./model";
+import { RequestError } from "../app/contract";
+import { explain } from "../app/errors";
+import { badge, button, field, h, input, select, toggle, type Field, type Tone } from "../ui";
+import { isAdded, kindName, kindNames, withValue, type AddedKind, type BuiltinKind, type Connection, type Kind, type Setting, type State } from "./model";
 import type { Host, View } from "./panel";
 
-type Values = Record<string,string | number | boolean>;
-interface Draft { id?: string; kind: Kind; name: string; baseUrl: string; email: string; settings: Values; saved: string[]; secret: string; secrets: Record<string,string> }
-const examples: Record<BuiltinKind,string> = {"jira-cloud":"https://회사.atlassian.net","jira-server":"https://jira.example.com",github:"https://github.com",gitlab:"https://gitlab.example.com"};
-const tokens: Record<BuiltinKind,string> = {"jira-cloud":"Atlassian 계정의 API 토큰","jira-server":"개인용 액세스 토큰","github":"이슈·저장소를 읽고 PR을 만들 수 있는 토큰","gitlab":"api 권한이 있는 액세스 토큰"};
+type Value = string | number | boolean;
+interface Draft {
+    id?: string;
+    kind: Kind;
+    name: string;
+    baseUrl: string;
+    email: string;
+    settings: Record<string,Value>;
+    /** Names of the secrets that are stored already. */
+    saved: string[];
+    secret: string;
+    secrets: Record<string,string>;
+}
+const examples: Record<BuiltinKind,string> = {"jira-cloud":"https://회사.atlassian.net",
+    "jira-server":"https://jira.example.com",github:"https://github.com",gitlab:"https://gitlab.example.com"};
+const tokens: Record<BuiltinKind,string> = {"jira-cloud":"Atlassian 계정의 API 토큰","jira-server":"개인용 액세스 토큰",
+    "github":"이슈·저장소를 읽고 PR을 만들 수 있는 토큰","gitlab":"api 권한이 있는 액세스 토큰"};
+const turnedOff = "이 연결의 확장이 꺼져 있습니다. 설정의 확장에서 켜세요.", change = "바꿀 때만 입력";
 const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",settings:{},saved:[],secret:"",secrets:{}});
 
 export function connectionsView(host: Host): View {
-    const list = h("div"), form = h("div");
+    const list = h("div"), form = h("div"), problem = h("div",{class:"ig-problem"});
     let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [];
+    /** By the names that the server uses for what it refuses. */
+    const fields = new Map<string,Field>();
+    function named(name: string, made: Field) {
+        fields.set(name,made);
+        made.root.addEventListener("input",() => made.error());
+        return made.root;
+    }
     const suggested = (kind: Kind) => kind.startsWith("jira-") ? "Jira" : kindName(kind,kinds);
-    function edit(next: Draft | undefined) { draft = next; touched = false; drawForm(); }
+    function edit(next: Draft | undefined) {
+        draft = next;
+        touched = false;
+        problem.replaceChildren();
+        drawForm();
+    }
     /** What the extension asks for. An empty field means its default. */
-    function asked({settings,secrets,saved}: Draft, kind: AddedKind) {
-        const put = (key: string, value: string | number | boolean | undefined) => { if (value === undefined || value === "") delete settings[key]; else settings[key] = value; touched = true; };
-        return kind.settings.map(({key,title,type,choices = [],default:initial,description}) => {
-            const value = settings[key], hint = initial === undefined ? "" : "기본값: " + initial;
-            if (type === "boolean") return h("div",{className:"ig-field"},check(title,(value ?? initial) === true,v => put(key,v)),description ? h("small",{},description) : undefined);
-            if (type === "choice") return field(title,select(String(value ?? ""),[["",hint || "선택"],...choices.map((c): [string,string] => [c,c])],v => put(key,v)),description);
-            if (type === "secret") return field(title,input(secrets[key] ?? "",v => { if (v) secrets[key] = v; else delete secrets[key]; touched = true; },{type:"password",autocomplete:"off",placeholder:saved.includes(key) ? "바꿀 때만 입력" : ""}),
-                [description,"이 컴퓨터에만 저장합니다. 비워 두면 Extension 설정에 저장한 값을 씁니다."].filter(Boolean).join(" "));
-            return field(title,input(String(value ?? ""),v => put(key,type === "number" ? v.trim() ? Number(v) : undefined : v),{placeholder:hint,...(type === "number" ? {type:"number",step:"any"} : {})}),description);
-        });
+    function asked({settings,secrets,saved}: Draft, {key,title,type,choices = [],default:initial,description}: Setting) {
+        const value = settings[key], usual = initial === undefined ? "" : "기본값: " + initial, hint = description;
+        function put(entered: Value | undefined) {
+            if (entered === undefined || entered === "") delete settings[key]; else settings[key] = entered;
+            touched = true;
+        }
+        if (type === "boolean")
+            return h("div",{class:"ui-field"},toggle(title,{checked:(value ?? initial) === true,onchange:put}),hint && h("small",{class:"ui-quiet"},hint));
+        if (type === "choice") {
+            const options = [{value:"",label:usual || "선택"},...choices.map(c => ({value:c,label:c}))], chosen = String(value ?? "");
+            return named("settings." + key,field(title,select(withValue(options,chosen),{value:chosen,onchange:put}),{hint}));
+        }
+        if (type === "secret") {
+            const entry = input({type:"password",value:secrets[key],max:8000,placeholder:saved.includes(key) ? change : "",oninput(entered) {
+                if (entered) secrets[key] = entered; else delete secrets[key];
+                touched = true;
+            }});
+            return field(title,entry,{hint:[hint,"이 컴퓨터에만 저장합니다. 비워 두면 확장 설정에 저장한 값을 씁니다."].filter(Boolean).join(" ")}).root;
+        }
+        const number = type === "number", entry = input({type:number ? "number" : "text",value:String(value ?? ""),max:8000,placeholder:usual,
+            oninput:entered => put(!number ? entered : entered.trim() ? Number(entered) : undefined)});
+        if (number) entry.step = "any";
+        return named("settings." + key,field(title,entry,{hint}));
+    }
+    /** Shows a mistake at its field. Anything else is shown below the form. */
+    function refused(error: unknown) {
+        const about = error instanceof RequestError && error.kind === "input" ? (error.details as {field?: string} | undefined)?.field : undefined;
+        const wrong = about === undefined ? undefined : fields.get(about);
+        if (!wrong) throw error;
+        wrong.error(explain(error)?.text);
+        wrong.root.querySelector<HTMLElement>("input,select")?.focus();
+    }
+    async function save(d: Draft) {
+        const builtin = !isAdded(d.kind), {kind,name} = d;
+        const place = builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings};
+        for (const f of fields.values()) f.error();
+        const saved = await host.request<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place}).catch(refused);
+        if (!saved) return;
+        // Trying again changes this connection and adds no second one.
+        d.id = saved.id;
+        const {id,baseUrl,place:lead} = saved, entered = builtin ? {token:d.secret} : {secrets:d.secrets};
+        if (builtin ? d.secret : Object.keys(d.secrets).length) await host.request("integrationTokenSet",{id,baseUrl,place:lead,...entered});
+        edit(undefined);
+        await host.reload();
+        host.say("연결을 저장했습니다.");
+    }
+    function builtinFields(d: Draft, kind: BuiltinKind) {
+        const set = (key: "baseUrl" | "email" | "secret") => (value: string) => { d[key] = value; touched = true; };
+        const address = input({type:"url",code:true,value:d.baseUrl,max:500,placeholder:examples[kind],oninput:set("baseUrl")});
+        const email = input({value:d.email,max:200,oninput:set("email")});
+        email.inputMode = "email";
+        return [
+            named("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."})),
+            kind === "jira-cloud" && field("계정 이메일",email).root,
+            field("토큰",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")}),
+                {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
+        ];
     }
     function drawForm() {
-        if (!draft) return form.replaceChildren(button("연결 추가",() => edit(fresh()),"ig-main"));
-        const d = draft, set = (key: "name" | "baseUrl" | "email" | "secret") => (value: string) => { d[key] = value; touched = true; };
-        const added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
-        const save = button("저장",() => void host.act(async () => {
-            const {kind,name} = d;
-            const saved = await host.request<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...(builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings})});
-            d.id = saved.id;
-            const entered = builtin ? {token:d.secret} : {secrets:d.secrets};
-            if (builtin ? d.secret : Object.keys(d.secrets).length)
-                await host.request("integrationTokenSet",{id:saved.id,baseUrl:saved.baseUrl,place:saved.place,...entered});
-            edit(undefined);
-            await host.reload();
-            host.say("연결을 저장했습니다.");
-        },save),"ig-main");
-        save.disabled = !builtin && !added;
-        form.replaceChildren(h("div",{className:"ig-card"},h("div",{className:"ig-grid"},
-            field("서비스",select<Kind>(d.kind,[...Object.entries(kindNames) as [Kind,string][],...kinds.map((k): [Kind,string] => [k.kind,k.title + " (Extension)"])],value => {
-                if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
-                d.kind = value as Kind; d.settings = {}; d.secrets = {}; touched = true; drawForm();
-            })),
-            field("이름",input(d.name,set("name"))),
-            ...(builtin ? [
-                field("주소",input(d.baseUrl,set("baseUrl"),{placeholder:examples[builtin],inputMode:"url"}),"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."),
-                builtin === "jira-cloud" ? field("계정 이메일",input(d.email,set("email"),{inputMode:"email"})) : undefined,
-                field("토큰",input(d.secret,set("secret"),{type:"password",autocomplete:"off",placeholder:d.id ? "바꿀 때만 입력" : ""}),tokens[builtin] + ". 이 컴퓨터에만 저장합니다."),
-            ] : added ? asked(d,added) : []),
-        ),!builtin && h("p",{},added ? "이 연결은 Extension이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : "이 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 켜세요."),
-        h("div",{className:"ig-row"},save,button("취소",() => edit(undefined)))));
+        fields.clear();
+        if (!draft) return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main"})));
+        const d = draft, added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
+        const services = [...Object.entries(kindNames).map(([value,label]) => ({value,label})),
+            ...kinds.map(k => ({value:k.kind as string,label:k.title + " (확장)"}))];
+        const service = select(withValue(services,d.kind),{value:d.kind,onchange(value) {
+            if (!d.name || d.name === suggested(d.kind)) d.name = suggested(value as Kind);
+            Object.assign(d,{kind:value as Kind,settings:{},secrets:{}});
+            touched = true;
+            drawForm();
+        }});
+        const name = input({value:d.name,max:200,oninput(value) { d.name = value; touched = true; }});
+        form.replaceChildren(h("div",{class:"ig-card"},
+            h("div",{class:"ig-grid"},field("서비스",service).root,field("이름",name).root,
+                ...(builtin ? builtinFields(d,builtin) : added?.settings.map(s => asked(d,s)) ?? [])),
+            !builtin && h("p",{class:"ui-quiet"},added ? "이 연결은 확장이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : turnedOff),
+            problem,
+            h("div",{class:"ig-row"},button("저장",() => host.act(() => save(d),{place:problem}),{kind:"main",blocked:builtin || added ? "" : turnedOff}),
+                button("취소",() => edit(undefined),{kind:"quiet"}))));
     }
     drawForm();
-    function status(c: Connection): [string,string] {
-        if (!isAdded(c.kind)) return c.token ? ["ig-good","토큰 저장됨"] : ["ig-wait","토큰 필요"];
-        if (!c.token) return ["ig-bad","Extension 꺼짐"];
+    function status(c: Connection): [tone: Tone, text: string] {
+        if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
+        if (!c.token) return ["wait","확장 꺼짐"];
         const missing = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
-        return missing.length ? ["ig-wait",missing.map(s => s.title).join(", ") + " 없음"] : ["ig-good","준비됨"];
+        return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good","준비됨"];
     }
+    async function test(c: Connection) {
+        const {account} = await host.request<{account?: string}>("integrationConnectionTest",{id:c.id});
+        host.say(c.name + ": " + (account ? account + " 계정으로 연결했습니다." : "연결했습니다."));
+    }
+    async function removeToken(c: Connection, what: string) {
+        if (!await host.confirm({title:what + " 삭제",text:c.name + "에 저장한 값을 지웁니다. 다시 입력할 때까지 이슈를 확인하지 못합니다.",action:"삭제",danger:true})) return;
+        await host.request("integrationTokenSet",{id:c.id});
+        await host.reload();
+    }
+    async function remove(c: Connection) {
+        const text = c.name + "의 토큰, 조건, 대기 중인 이슈를 지웁니다. 실행 중인 세션은 유지합니다.";
+        if (!await host.confirm({title:"연결 삭제",text,action:"삭제",danger:true})) return;
+        await host.request("integrationConnectionRemove",{id:c.id});
+        if (draft?.id === c.id) edit(undefined);
+        await host.reload();
+    }
+    function item(c: Connection) {
+        const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
+        const [tone,text] = status(c), stored = added ? c.saved!.length > 0 : c.token;
+        const check = () => host.act(() => test(c),{place,again:check});
+        const {id,kind,name,baseUrl} = c;
+        return h("div",{class:"ig-item"},
+            h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),badge(text,tone)),
+            h("div",{class:"ui-actions"},button("연결 확인",check,{blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),
+                button("수정",() => edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []})),
+                stored && button(what + " 삭제",() => host.act(() => removeToken(c,what),{place}),{kind:"quiet"}),
+                button("연결 삭제",() => host.act(() => remove(c),{place}),{kind:"quiet"})),
+            place);
+    }
+    let drawn = "";
     return {
-        element:h("section",{},h("p",{},"이슈 서비스와 원격 저장소는 선택 사항입니다. 연결하지 않아도 프로젝트와 세션을 그대로 쓸 수 있습니다."),list,form),
+        element:h("section",{},h("p",{class:"ui-quiet"},"이슈 서비스와 원격 저장소는 선택 사항입니다. 연결하지 않아도 프로젝트와 세션을 그대로 쓸 수 있습니다."),list,form),
         dirty:() => touched,
         update({connections,kinds:next}: State) {
             const changed = JSON.stringify(next) !== JSON.stringify(kinds);
             kinds = next;
             // What the user typed is in the draft and stays.
             if (changed && draft && !form.contains(document.activeElement)) drawForm();
-            list.replaceChildren(...connections.map(c => {
-                const test = button("연결 확인",() => void host.act(async () => {
-                    const {account} = await host.request<{account?: string}>("integrationConnectionTest",{id:c.id});
-                    host.say(c.name + ": " + (account ? account + " 계정으로 연결했습니다." : "연결했습니다."));
-                },test));
-                test.disabled = !c.token;
-                const [tone,text] = status(c), stored = isAdded(c.kind) ? c.saved!.length > 0 : c.token;
-                return h("div",{className:"ig-item"},h("div",{className:"ig-title"},h("b",{},c.name),h("small",{},[kindName(c.kind,kinds),c.baseUrl].filter(Boolean).join(" · ")),h("small",{className:tone},text)),
-                h("div",{className:"ig-actions"},test,button("수정",() => edit({...fresh(),id:c.id,kind:c.kind,name:c.name,baseUrl:c.baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []})),
-                    stored && button(isAdded(c.kind) ? "비밀값 삭제" : "토큰 삭제",() => void host.act(async () => { await host.request("integrationTokenSet",{id:c.id}); await host.reload(); })),
-                    button("연결 삭제",() => void host.act(async () => {
-                        if (!await host.confirm({title:"연결 삭제",text:c.name + "의 토큰, 조건, 대기 중인 이슈를 지웁니다. 실행 중인 세션은 유지합니다.",action:"삭제",danger:true})) return;
-                        await host.request("integrationConnectionRemove",{id:c.id});
-                        if (draft?.id === c.id) edit(undefined);
-                        await host.reload();
-                    }),"ig-quiet")));
-            }));
+            const now = JSON.stringify([connections,kinds]);
+            // An unchanged list keeps the focus and what it says about a failure.
+            if (now === drawn) return;
+            drawn = now;
+            list.replaceChildren(...connections.map(item));
         },
     };
 }

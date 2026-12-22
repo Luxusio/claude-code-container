@@ -199,7 +199,8 @@ it("names the time limit only if it ended the job, also in a later server", asyn
 it("waits with the reason while there is no container, login, limit or room, for a job and for a terminal", async () => {
     let ready: object = {ready:false,reason:"none"}, room: object = {available:false,reason:"login"}, used = 0;
     const usageOf = vi.fn(async () => ({state:"ready",windows:[{label:"5h",remaining:used,reset:clock + 5000000}]}));
-    context.services.environments = {standard:() => ({environment:"docker",profile:"work"}),ready:vi.fn(async () => ({environment:"docker",profile:"work",...ready}))} as never;
+    // New sessions start on this computer. A step in Docker still uses the profile that the user picked for Docker.
+    context.services.environments = {standard:() => ({environment:"local",profile:"work"}),ready:vi.fn(async () => ({environment:"docker",profile:"work",...ready}))} as never;
     context.services.accounts = {capacity:vi.fn(async () => room),usageOf} as never;
     const s = await serve(), account = randomUUID(), run = await start(s,manual([job({environment:"docker",account})]));
     expect(state(s,run)).toMatchObject({status:"limit",wait:{cause:"container",key:"environment.changed:" + project,question:expect.stringContaining("준비되지 않았습니다")}});

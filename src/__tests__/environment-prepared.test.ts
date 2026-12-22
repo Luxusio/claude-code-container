@@ -83,13 +83,24 @@ it.skipIf(process.platform === "win32")("tells a missing container and an untrus
     const running = (value: boolean) => `echo '${JSON.stringify([{Id:id,State:{Running:value},Config:{Labels:{}},Mounts:[]}])}'`;
     expect(answer(running(true),() => containerRunning(id))).toBe(true);
     expect(answer(running(false),() => containerRunning(id))).toBe(false);
-    expect(answer("echo 'Error response from daemon: No such container: x' >&2; exit 1",() => containerRunning(id))).toBe(false);
+    // Only the complete list proves that a container is gone. The wording of the failure proves nothing.
+    const gone = (list: string) => `case "$*" in *"container inspect"*) echo "$words" >&2; exit 1;; *"container ls"*) ${list};; *) exit 9;; esac`;
+    for (const words of ["Error response from daemon: No such container: x","Fehler: Container nicht gefunden"]) {
+        const said = "words='" + words + "'\n";
+        expect(answer(said + gone(`echo '${"b".repeat(64)} other'`),() => containerRunning(id))).toBe(false);
+        expect(answer(said + gone(`echo '${id} ccc-app'`),() => containerRunning(id))).toBeUndefined();
+        expect(answer(said + gone("exit 1"),() => containerRunning(id))).toBeUndefined();
+    }
     expect(answer("echo 'Cannot connect to the Docker daemon' >&2; exit 1",() => containerRunning(id))).toBeUndefined();
     const trusted = () => projectToolsTrusted(id,"/project/app");
     expect(answer("echo '/project/app: trusted'",trusted)).toBe(true);
     expect(answer("echo '/project/app: trusted'; echo '/project: untrusted'",trusted)).toBe(false);
     expect(answer("echo 'No trusted config files found.' >&2",trusted)).toBe(true);
     expect(answer("exit 1",trusted)).toBe(false);
+    // Another version of mise may say it in other words. That is no trust.
+    expect(answer("echo '/project/app: not trusted yet'",trusted)).toBe(false);
+    expect(answer("echo '/project/app: ignored'; echo '/project: trusted'",trusted)).toBe(false);
+    expect(answer("",trusted)).toBe(false);
 });
 
 it("tells why Docker cannot be used, in the start as in the state", () => {

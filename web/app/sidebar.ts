@@ -32,7 +32,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         const {name} = nameOf(s), input = h("input",{type:"text",maxLength:200,value:name});
         await form({title:"세션 이름",action:"저장",body:[field("이름",input,"비우면 자동으로 붙은 이름으로 돌아갑니다.")],async submit() {
             if (input.value.trim() === name) return;
-            await app.request("sessionRename",{project:s.project,session:s.id,title:input.value});
+            const params = {project:s.project,session:s.id,title:input.value};
+            await app.change({about:"‘" + name + "’ 세션 이름",done:() => "바꿨습니다.",run:send => send("sessionRename",params)});
             await store.loadSessions(s.project);
         }});
         // The list was drawn anew meanwhile, so the row that opened the dialog is another element now.

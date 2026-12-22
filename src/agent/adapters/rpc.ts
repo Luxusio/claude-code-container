@@ -36,7 +36,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
             environment: z.enum(["local","docker"]).optional().describe("Default: where this session runs."),
             request_id: id.optional().describe("Use the same UUID when repeating a request whose answer was lost.")},
     }, async ({provider, task, mode, environment, request_id}) => text({id: await registry.delegate(caller, {provider, task, mode, environment, request: request_id})}));
-    server.registerTool("list_child_agents", {description: "Show this session, linked sessions, parent and children. `create` is what this session may start, `receives` and `messages` whether a session can be sent a message."},
+    server.registerTool("list_child_agents", {description: "Show this session, linked sessions, parent and children. `create` is what this session may start, `receives` and `messages` whether a session can be sent a message. `unconfirmed`: CCC cannot tell yet whether that session opened."},
         () => text({self: caller, sessions: registry.list(caller)}));
     server.registerTool("get_agent_result", {inputSchema: {id}}, ({id}) => text(registry.result(caller, id)));
     server.registerTool("cancel_agent", {inputSchema: {id}}, ({id}) => {
