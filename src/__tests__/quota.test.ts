@@ -103,4 +103,20 @@ it("says that the saved settings could not be read, instead of passing the defau
         writeFileSync(join(home,".ccc/config.json"),text);
         expect(await call("pageSettings",{})).toMatchObject({defaultTool:"claude",problem:expect.stringContaining("~/.ccc/config.json")});
     }
+    // Readable, but with a value that is not allowed. The other parts stay as they were saved.
+    const cases: [object,string,object][] = [
+        [{defaultTool:"codex",inbox:{refreshSeconds:1}},"inbox.refreshSeconds",{defaultTool:"codex",inbox:{refreshSeconds:10}}],
+        [{defaultTool:"foo",usage:{warningPercent:5}},"defaultTool",{defaultTool:"claude",usage:{warningPercent:5}}],
+        [{defaultTool:"codex",usage:5},"usage",{defaultTool:"codex",usage:{warningPercent:20}}],
+        [{inbox:{refreshSecond:5}},"inbox.refreshSecond",{inbox:{refreshSeconds:10}}],
+    ];
+    for (const [config,field,expected] of cases) {
+        writeFileSync(join(home,".ccc/config.json"),JSON.stringify(config));
+        const {problem,...shown} = await call("pageSettings",{});
+        expect(shown).toMatchObject(expected);
+        expect(problem).toContain(": " + field + ". ~/.ccc/config.json");
+        expect(await call("pageOptions",{})).toMatchObject({defaultTool:shown.defaultTool,refreshSeconds:10});
+        await expect(call("pageSettingsApply",{candidate:{...shown,defaultTool:"agy"},expected:shown})).rejects.toThrow();
+        expect(JSON.parse(readFileSync(join(home,".ccc/config.json"),"utf8"))).toEqual(config);
+    }
 });

@@ -78,5 +78,18 @@ void sandbox(async t => {
     await t.until(async () => !await general.locator("select").first().isDisabled(),"settings can be changed again");
     assert.equal(await general.locator("select").first().inputValue(),"codex");
     assert.equal(await general.getByText("저장된 설정을 읽을 수 없어").count(),0);
+
+    // Readable, but one value is not allowed. The page names it, keeps the saved tool and exports no defaults.
+    writeFileSync(config,'{"defaultTool":"codex","inbox":{"refreshSeconds":1}}');
+    await page.locator('[data-key="v:inbox"]').click();
+    await page.locator("#settings").click();
+    await general.getByText("기본값을 보여 줍니다: inbox.refreshSeconds. ~/.ccc/config.json").waitFor();
+    assert.equal(await general.locator("select").first().inputValue(),"codex");
+    if (shots) await page.screenshot({path:join(shots,"wrong-value.png")});
+    await general.getByRole("button",{name:"설정 파일",exact:true}).click();
+    await page.getByRole("button",{name:"파일로 내보내기"}).click();
+    await page.getByText("저장된 설정을 읽을 수 없어 내보내지 않았습니다. ~/.ccc/config.json").first().waitFor();
+    if (shots) await page.screenshot({path:join(shots,"export.png")});
+    assert.equal((await server.api("pageOptions")).defaultTool,"codex");
     console.log("PASS the page names a webhook that was too large and settings that cannot be read");
 });
