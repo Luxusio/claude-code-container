@@ -193,6 +193,26 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.equal(await l(center + " .stage").getAttribute("data-owner"),"true");
     console.log("PASS input right over a reload, not in a copy of the tab");
 
+    // Nobody knows who may type before the server has said it. A slow one must not make the page blame another window.
+    const late = async route => {
+        if (/"action":"session(Read|Claim)"/.test(route.request().postData() ?? "")) await t.delay(800);
+        await route.continue().catch(() => undefined);
+    };
+    await page.route(/\/api/,late);
+    await page.addInitScript(() => {
+        window.notes = [];
+        new MutationObserver(() => window.notes.push(document.querySelector(".note:not([hidden])")?.textContent ?? "")).observe(document,{subtree:true,childList:true,attributes:true});
+    });
+    await page.reload();
+    await l(center + " .term-screen:not([hidden]) textarea").focus();
+    await page.keyboard.press("x");
+    await l(center + " .note").getByText(/아직 연결하는 중/).waitFor();
+    await l(center + " .stage[data-owner=true]").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.notes.filter(text => text.includes("다른 창"))),[]);
+    assert.equal(await l(center + " .note").isHidden(),true);
+    await page.unroute(/\/api/,late);
+    console.log("PASS a slow answer about the input is not shown as another window");
+
     // Settings, profiles and default tool reach the dialog without a reload.
     const open = async name => { await page.getByLabel(name + "에 새 세션").click(); await l("dialog").waitFor(); };
     const settings = await server.api("pageSettings");

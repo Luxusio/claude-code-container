@@ -14,6 +14,8 @@ export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
 interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number}; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
 export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean;
+    /** The server has said whether this window may type. Before, `owner` says nothing about other windows. */
+    answered: boolean;
     /** Why nothing is known now. */ trouble?: NoticeContent;
     /** What happened to the last input or to the output. */ note?: NoticeContent }
 export interface TerminalPorts {
@@ -44,7 +46,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const fit = new FitAddon();
     term.loadAddon(fit);
     const listeners = new Set<() => void>();
-    let status: TerminalStatus = {state:"connecting",owner:false,connected:true};
+    let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
@@ -61,6 +63,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
         root.classList.toggle("fixed",locked);
         for (const listener of [...listeners]) listener();
+    }
+    /** Stands only until the server has answered. */
+    const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
+    function answered() {
+        tell({answered:true,...(status.note === early ? {note:undefined} : {})});
     }
     const input = createInput({
         send:(data,lease,sequence) => ports.request("sessionInput",{...holder,data,lease,sequence}),
@@ -95,7 +102,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
-        if (types && status.state === "connecting") tell({note:notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.")});
+        if (types && !status.answered && ["connecting","running"].includes(status.state)) tell({note:early});
     },true);
 
     // xterm reads a completed syllable a moment later from its input field.
@@ -158,7 +165,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
             if (disposed) return;
             input.claimed(lease);
-            tell({owner:true,note:undefined});
+            tell({owner:true,answered:true,note:undefined});
             void resize();
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
@@ -202,7 +209,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 return;
             }
             void resize();
-            void inherit();
+            if (status.owner) answered();
+            else void inherit().then(() => { if (!disposed && !asking) answered(); });
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
         } catch (error) {
@@ -251,7 +259,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const from = document.activeElement;
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
             input.claimed(lease);
-            tell({owner:true,note:undefined});
+            tell({owner:true,answered:true,note:undefined});
             void resize();
             // The button they pressed is gone by now, and then nothing has the focus.
             const now = document.activeElement, stayed = now === from || now === document.body || !now;
