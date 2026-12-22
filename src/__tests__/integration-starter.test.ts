@@ -704,3 +704,45 @@ it("keeps the issues of a removed connection for the next one to its service, al
     expect(await w.starter.start("c3","AB-1")).toMatchObject({session:w.state.records[0].session});
     expect(w.open).toHaveBeenCalledTimes(1);
 });
+it.each(["c1","c2"])("keeps the running session of a moved issue whose new key has a record with an ended one, asked through %s", async connection => {
+    const w = twice({session:"runs"},{session:"over",key:"XY-9",at:20});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    expect(await w.starter.start(connection,"AB-1")).toMatchObject({id:"one",key:"XY-9",session:"runs"});
+    expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",earlier:["AB-1"],session:"runs"}]);
+    expect(w.state.changes).toContainEqual({before:expect.objectContaining({id:"two"}),moved:true});
+    expect(await w.starter.start(connection,"XY-9")).toMatchObject({id:"one",session:"runs"});
+    expect(w.open).not.toHaveBeenCalled();
+});
+it("keeps the record with the new key of a moved issue when both sessions have ended", async () => {
+    const w = twice({session:"over"},{session:"over",key:"XY-9"});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    // A watch only follows the key. It opens nothing for an issue that was started before.
+    await w.offer([w.state.issues.get("AB-1")!]);
+    expect(await w.starter.start("c1","AB-1","auto")).toMatchObject({id:"two"});
+    expect(w.state.records).toMatchObject([{id:"two",key:"XY-9",earlier:["AB-1"]}]);
+    expect(w.open).not.toHaveBeenCalled();
+});
+it("finds a start under way by the new key of its issue, although that key has a record with an ended session", async () => {
+    const w = twice({state:"dismissed"},{session:"over",key:"XY-9"}), prepare = w.prepare.getMockImplementation()!;
+    let go = () => { /* set below */ };
+    w.prepare.mockImplementationOnce(async (...args) => { await new Promise<void>(done => { go = done; }); return prepare(...args); });
+    const first = w.starter.start("c1","AB-1");
+    await w.settled();
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-9"});
+    w.state.connections[1].baseUrl = "https://old";
+    const second = w.starter.start("c1","AB-1"), third = second.then(() => w.starter.start("c1","XY-9"));
+    await w.settled();
+    go();
+    for (const task of [first,second,third]) expect(await task).toMatchObject({id:"one",state:"started"});
+    expect(w.state.records).toMatchObject([{id:"one",key:"XY-9",earlier:["AB-1"]}]);
+    expect(w.open).toHaveBeenCalledTimes(1);
+});
+it("starts an issue whose record still names a removed connection", async () => {
+    const w = twice({session:"runs",connection:"gone",service:"https://old"},{key:"AB-2"});
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",session:"runs"});
+    w.state.issues.set("AB-1",{...w.issue(1),key:"XY-1"});
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({id:"one",key:"XY-1",session:"runs"});
+    expect(w.open).not.toHaveBeenCalled();
+});

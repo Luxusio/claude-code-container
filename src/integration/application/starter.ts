@@ -82,11 +82,12 @@ export function createStarter(ports: StartPorts) {
         }
         return {has,idOf,of};
     }
-    /** The one that counts: work that goes on, then a wish that still waits. Among equals that of the connection itself, then the latest. */
+    /** Which of several records of one issue counts: work that goes on, then a wish that still waits. */
+    const rank = (r: IssueRecord, sessions: Sessions) => sessions.works(r) ? 0 : r.state === "waiting" ? 1 : 2;
+    /** Among equals that of the connection itself, then the latest. */
     function leading(all: IssueRecord[], connection: string, sessions: Sessions): IssueRecord | undefined {
-        const rank = (r: IssueRecord) => sessions.works(r) ? 0 : r.state === "waiting" ? 1 : 2;
         const foreign = (r: IssueRecord) => Number(r.connection !== connection);
-        return [...all].sort((a,b) => rank(a) - rank(b) || foreign(a) - foreign(b) || b.at - a.at)[0];
+        return [...all].sort((a,b) => rank(a,sessions) - rank(b,sessions) || foreign(a) - foreign(b) || b.at - a.at)[0];
     }
     async function known(connection: string, keys: string[]) {
         const {of} = recordsAt(connection), all = records.read(), found = keys.map(key => of(key,all));
@@ -101,18 +102,23 @@ export function createStarter(ports: StartPorts) {
         const earlier = [...new Set([...into.earlier ?? [],...record.earlier ?? [],record.key])].filter(k => k !== into.key);
         write([{...into,origin,...(earlier.length ? {earlier} : {})}],[record.id],{moved:true});
     }
-    /** A service answers with the present key of an issue that was moved to another project. The record goes along and stays reachable by both. */
-    async function follow(id: string, issue: Issue) {
-        const asked = one(id);
-        if (!asked) return;
-        const {idOf} = recordsAt(asked.connection), found = await find(asked.connection,issue.key), record = one(id);
-        const other = found && found.id !== id ? one(found.id) : undefined;
+    /** A service answers with the present key of an issue that was moved to another project. The record goes along and stays reachable by both.
+     *  `connection` is the one that answered. That of the record may be gone. */
+    async function follow(connection: string, id: string, issue: Issue) {
+        const {idOf} = recordsAt(connection), found = await find(connection,issue.key);
+        const sessions = found && found.id !== id ? await mainSessions() : undefined;
+        const record = one(id), other = sessions && one(found!.id);
         if (!record || idOf(record.key) === idOf(issue.key)) return;
+        const isStarting = record.state === "starting", keys = new Set([...record.earlier ?? [],record.key,issue.key]);
         // A start on its way keeps its key until it ends.
-        if (record.state === "starting") return write([{...record,earlier:[...new Set([...record.earlier ?? [],issue.key])]}]);
-        if (other && (record.state !== "started" || other.state === "started")) return merge(record,other);
-        const next = {...record,key:issue.key,earlier:[...new Set([...record.earlier ?? [],record.key])].filter(k => k !== issue.key)};
-        if (other) merge(other,next); else write([next]);
+        const key = isStarting ? record.key : issue.key;
+        const next = {...record,key,earlier:[...keys].filter(k => k !== key)};
+        if (!sessions || !other) return write([next]);
+        // Among equals the one that has the present key already.
+        if (rank(record,sessions) < rank(other,sessions)) return merge(other,next);
+        // Both work, and a start that is under way would store its record again.
+        if (isStarting) return write([next]);
+        merge(record,other);
     }
     /** A moved issue whose new key the service does not tell. Nobody knows whether that one is worked on already. */
     function present(issue: Issue) {
@@ -344,7 +350,7 @@ export function createStarter(ports: StartPorts) {
                 const waiting = one(record.id);
                 if (waiting?.state !== "waiting") return undefined;
                 if (issue) {
-                    await follow(record.id,issue);
+                    await follow(record.connection,record.id,issue);
                     const now = one(record.id) ?? await find(record.connection,record.key);
                     if (now && held(now) && decide(ports.config().mapping,issue,record.connection).state !== "waiting") return release(now);
                     const [next] = await settle([{connection:record.connection,issue,called:record.key}],force), rest = one(record.id);
@@ -410,9 +416,9 @@ export function createStarter(ports: StartPorts) {
             }
             const [record] = await serial(async () => {
                 signal?.throwIfAborted();
-                for (const m of moved) await follow(m.from,m.issue);
+                for (const m of moved) await follow(connection,m.from,m.issue);
                 const own = await find(connection,key);
-                if (own) await follow(own.id,issue);
+                if (own) await follow(connection,own.id,issue);
                 const old = await find(connection,key);
                 // It is wanted again, also if its automation gave it up. From now on the user wants it too, whatever happens to the automation.
                 if (old?.state === "starting") return [save({...old,withdrawn:undefined,...(asked === "manual" ? {origin:asked} : {})})];
@@ -430,7 +436,7 @@ export function createStarter(ports: StartPorts) {
             const moved = await moves(connection,issues);
             const claimed = await serial(async () => {
                 if (!active(watch)) return [];
-                for (const m of moved) await follow(m.from,m.issue);
+                for (const m of moved) await follow(connection,m.from,m.issue);
                 const {has,idOf,of} = recordsAt(connection), ids = new Set(issues.map(i => idOf(i.key))), all = records.read();
                 const isGone = (r: IssueRecord) => !has(r) || !ids.has(idOf(r.key));
                 // Somebody else took it before its turn came.

@@ -248,6 +248,14 @@ it("keeps the issues of two tenants at one address apart, also of connections th
     // The list of the page names its issues like the records.
     const {issues:[found]} = await w.call("integrationIssues",{connection:two,query:""});
     expect(found.record).toBe(second.id);
+    // Removed, and added again while the mark is missing. The next update leads the new connection to the remembered service.
+    await w.call("integrationConnectionRemove",{id:one});
+    await approve("","1.2.0");
+    const again = await save("Again",1);
+    await approve(",address:true","1.3.0");
+    await until(async () => (await issues())[0][0] === again,"adopted issue");
+    expect(await start(again)).toMatchObject({id:first.id,session:first.session});
+    expect(w.sessions).toHaveLength(2);
     expect(w.report.mock.calls).toEqual([]);
 });
 /** An extension whose tenant carries a mark or not. Its issues are in a file. */

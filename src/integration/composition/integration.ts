@@ -310,7 +310,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     function redeclare(kinds: Map<Connection["kind"],AddedKind>) {
         const {connections} = settings.read(), next = (c: Connection) => declared(kinds.get(c.kind)!,c);
         const isOutdated = (c: Connection) => kinds.has(c.kind) && JSON.stringify(next(c).connection) !== JSON.stringify(c);
-        if (!connections.some(isOutdated)) return;
+        const changed = connections.filter(isOutdated).map(c => next(c).connection);
+        if (!changed.length) return;
         settings.update(s => {
             s.connections = s.connections.map(before => {
                 if (!isOutdated(before)) return before;
@@ -321,6 +322,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 return now;
             });
         });
+        // One may lead to the service of a removed connection now.
+        for (const c of changed) starter.adopt(c);
     }
 
     /** The configured service that hosts this folder, with the branch that is checked out. A connection that cannot be used now is not a missing one.
