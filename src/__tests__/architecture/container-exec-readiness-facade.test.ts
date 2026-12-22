@@ -287,7 +287,7 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true], guarded =
     native.rename.mockClear();
     const guard = vi.fn(() => false);
     const ready = vi.fn();
-    const start = () => docker.startProjectContainer(project, () => {}, undefined, undefined, undefined, undefined, guarded ? guard : undefined, ready);
+    const start = () => docker.startProjectContainer(project, () => {}, { replacementGuard: guarded ? guard : undefined, onReady: ready });
     return { state, trace, waits, guard, ready, start };
 }
 

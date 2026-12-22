@@ -17,7 +17,7 @@ export function preparedContainerPorts<Prepared>(native: ContainerExecPorts<Prep
         prepareContainer(restriction) {
             // An image that is missing or older than this CCC does not matter to a container that runs. Only the user updates it.
             const startup = native.prepareContainer(joined === undefined || (restriction && "existingContainerId" in restriction) ? restriction : {...restriction,joinedContainerId:joined});
-            return {...startup,start(...args) { args[6] = () => false; return startup.start(...args); }};
+            return {...startup,start:(path,ensureDirectories,options) => startup.start(path,ensureDirectories,{...options,replacementGuard:() => false})};
         },
         prepareCommand(intent) {
             const environment = intent.environment.filter(([key]) => key !== "MISE_TRUSTED_CONFIG_PATHS");

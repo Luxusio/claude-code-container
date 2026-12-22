@@ -1,3 +1,4 @@
+import type { ContainerStartOptions } from "../container/ports/container-exec.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -213,11 +214,11 @@ beforeEach(() => {
         expect(f.events.at(-1)).toBe("confirm");
         f.events.push("command"); return 0;
     });
-    f.start.mockImplementation((...args: unknown[]) => { f.events.push("start");
-        expect(args[10]).toMatchObject({ root: join(f.home, ".ccc") });
+    f.start.mockImplementation((_path: string, _ensureDirectories: () => void, options: ContainerStartOptions) => { f.events.push("start");
+        expect(options.bindGuard).toMatchObject({ root: join(f.home, ".ccc") });
         const started = f.handoffStarted ?? !f.running;
-        if (started) (args[9] as (id: string) => void)(f.finalId);
-        (args[7] as (id: string, handoff: { startedByInvocation: boolean }) => void)(f.finalId, { startedByInvocation: started }); return "ccc-fixture"; });
+        if (started) options.onStarted!(f.finalId);
+        options.onReady!(f.finalId, { startedByInvocation: started }); return "ccc-fixture"; });
     f.restore.mockImplementation((id, profile) => { expect(id).toBe(f.finalId); expect(profile).toBe(f.profile); expect(f.locked).toBe(true); f.events.push("restore"); });
     f.prepare.mockImplementation((id, profile) => { expect(id).toBe(f.finalId); expect(profile).toBe(f.profile); expect(f.locked).toBe(true); f.events.push("prepare"); });
     f.state.mockImplementation((id, profile) => { expect(id).toBe(f.finalId); expect(profile).toBe(f.profile); f.events.push("state"); if (f.failState) throw new Error("state inaccessible"); });
@@ -263,10 +264,10 @@ it("public dispatch uses the replacement ID for clipboard, socket access and the
     let first = true;
     f.probeRunning.mockReturnValueOnce(false).mockReturnValue(true);
     f.restore.mockImplementation(() => { f.events.push("restore"); });
-    f.start.mockImplementation((...args: unknown[]) => {
+    f.start.mockImplementation((_path: string, _ensureDirectories: () => void, options: ContainerStartOptions) => {
         const id = first ? f.setupId : f.finalId; first = false;
-        (args[9] as (id: string) => void)(id);
-        (args[7] as (id: string, handoff: { startedByInvocation: boolean }) => void)(id, { startedByInvocation: true });
+        options.onStarted!(id);
+        options.onReady!(id, { startedByInvocation: true });
         return "ccc-fixture";
     });
     await expect(main()).rejects.toMatchObject({ status: 0 });
@@ -341,8 +342,8 @@ it.each([false, true])("preserves another caller's running container after initi
 it("retains this invocation's start authority across a later same-ID readiness handoff", async () => {
     f.realCleanup = true; f.failState = true;
     f.probeRunning.mockReturnValueOnce(false).mockReturnValue(true);
-    f.start.mockImplementation((...args: unknown[]) => {
-        (args[7] as (id: string, handoff: { startedByInvocation: boolean }) => void)(f.finalId, {
+    f.start.mockImplementation((_path: string, _ensureDirectories: () => void, options: ContainerStartOptions) => {
+        options.onReady!(f.finalId, {
             startedByInvocation: f.start.mock.calls.length === 1,
         });
         return "ccc-fixture";
@@ -361,8 +362,8 @@ it("awaits the captured start acknowledgement before CLI cleanup after a helper 
     let reached!: () => void;
     const confirming = new Promise<void>(resolve => { reached = resolve; });
     f.confirm.mockImplementation(() => { f.events.push("confirm"); reached(); return acknowledgement; });
-    f.start.mockImplementation((...args: unknown[]) => {
-        (args[9] as (id: string) => void)(f.finalId);
+    f.start.mockImplementation((_path: string, _ensureDirectories: () => void, options: ContainerStartOptions) => {
+        options.onStarted!(f.finalId);
         throw cause;
     });
     const launch = main();
@@ -483,7 +484,7 @@ it("an agent of the page joins the prepared container without replacing it or pa
     await expect(main()).rejects.toMatchObject({status: 0});
     expect(f.command).toHaveBeenCalledOnce();
     const recreate = vi.fn();
-    expect(f.start.mock.calls[0][6](recreate)).toBe(false);
+    expect(f.start.mock.calls[0][2].replacementGuard(recreate)).toBe(false);
     expect(recreate).not.toHaveBeenCalled();
     expect(f.envEntries).toContainEqual(["MISE_TRUSTED_CONFIG_PATHS", ""]);
     expect(f.envEntries.filter(([key]) => key === "MISE_TRUSTED_CONFIG_PATHS")).toHaveLength(1);

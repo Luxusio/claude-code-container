@@ -810,7 +810,7 @@ describe("public Docker creation cutover", () => {
         const state = publicFixture(); state.createResult = result(0, id);
         // Seed an actual valid native contract, then observe the existing branch.
         const seed = docker.prepareProjectContainerStartup();
-        seed.start(project, () => {}, undefined, undefined, undefined, undefined, undefined, () => {});
+        seed.start(project, () => {}, { onReady: () => {} });
         state.existing = true; state.stopped = branch === "restart"; state.outdatedImage = branch === "defer";
         native.exists.mockImplementation(path => String(path).endsWith(".gitconfig"));
         const originalStat = native.lstat.getMockImplementation()!;
@@ -820,7 +820,7 @@ describe("public Docker creation cutover", () => {
         const startup = docker.prepareProjectContainerStartup();
         native.spawn.mockClear();
         const ready = vi.fn();
-        startup.start(project, () => {}, undefined, undefined, undefined, undefined, () => false, ready, branch === "defer" ? id : undefined);
+        startup.start(project, () => {}, { replacementGuard: () => false, onReady: ready, expectedRunningId: branch === "defer" ? id : undefined });
         const helperCalls = () => native.spawn.mock.calls.filter(call => call[1].includes("ccc-ssh-copy")
             || call[1].includes("ccc-signing-key-rewrite") || call[1][0] === "cp" && String(call[1][1]).endsWith("server.mjs"));
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, {startedByInvocation: branch === "restart"});
@@ -847,7 +847,7 @@ describe("public Docker creation cutover", () => {
             expect(native.spawn.mock.calls.some(call => call[1].includes("{{json .}}"))).toBe(true);
             expect(native.spawn.mock.calls.some(call => call[1].includes("ccc-ssh-copy"))).toBe(false);
         });
-        expect(thrown(() => docker.startProjectContainer(project, () => {}, undefined, undefined, undefined, undefined, undefined, ready, undefined, started))).toBe(failure);
+        expect(thrown(() => docker.startProjectContainer(project, () => {}, { onReady: ready, onStarted: started }))).toBe(failure);
         expect(started).toHaveBeenCalledExactlyOnceWith(id);
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, {startedByInvocation: true});
         expect(native.spawn.mock.calls.filter(call => call[1][0] === "rm")).toEqual([]);
@@ -856,7 +856,7 @@ describe("public Docker creation cutover", () => {
         const state = publicFixture(); state.createResult = result(0, id);
         const startup = docker.prepareProjectContainerStartup();
         const ready = vi.fn(), started = vi.fn();
-        startup.start(project, () => {}, undefined, undefined, undefined, undefined, undefined, ready, undefined, started);
+        startup.start(project, () => {}, { onReady: ready, onStarted: started });
         expect(started).toHaveBeenCalledExactlyOnceWith(id);
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, {startedByInvocation: true});
         expect(native.spawn.mock.calls.some(call => call[1].includes("ccc-ssh-copy"))).toBe(false);
@@ -869,7 +869,9 @@ describe("public Docker creation cutover", () => {
     it("compensates rejected mounts before publishing start authority or ready", () => {
         const state = publicFixture(); state.createResult = result(0, id); state.invalidMount = true;
         const ready = vi.fn(); const started = vi.fn();
-        expect(() => docker.startProjectContainer(project, () => {}, undefined, undefined, undefined, undefined, undefined, ready, undefined, started)).toThrow("created container bind mount identity verification failed");
+        expect(() => docker.startProjectContainer(project, () => {}, {
+            onReady: ready, onStarted: started,
+        })).toThrow("created container bind mount identity verification failed");
         expect(started).not.toHaveBeenCalled(); expect(ready).not.toHaveBeenCalled();
         expect(native.spawn.mock.calls.filter(call => call[1][0] === "rm")).toEqual([["captured-runtime", ["rm", "-f", id], cleanupOptions]]);
         expect(native.spawn.mock.calls.some(call => call[1].includes("ccc-ssh-copy"))).toBe(false);
@@ -879,7 +881,7 @@ describe("public Docker creation cutover", () => {
         const state = publicFixture(); state.createResult = result(0, id);
         const failure = { kind: "start authorization" }; const started = vi.fn(() => { throw failure; });
         const ready = vi.fn();
-        expect(thrown(() => docker.startProjectContainer(project, () => {}, undefined, undefined, undefined, undefined, undefined, ready, undefined, started))).toBe(failure);
+        expect(thrown(() => docker.startProjectContainer(project, () => {}, { onReady: ready, onStarted: started }))).toBe(failure);
         expect(started).toHaveBeenCalledExactlyOnceWith(id); expect(ready).not.toHaveBeenCalled();
         expect(native.spawn.mock.calls.filter(call => call[1][0] === "rm")).toEqual([["captured-runtime", ["rm", "-f", id], cleanupOptions]]);
         expect(native.spawn.mock.calls.some(call => call[1].includes("ccc-ssh-copy"))).toBe(false);
@@ -887,7 +889,7 @@ describe("public Docker creation cutover", () => {
     it("creates, verifies, synchronizes with captured runtime and returns the unchanged public name", () => {
         const state = publicFixture(); state.createResult = result(0, id);
         const ready = vi.fn();
-        expect(docker.startProjectContainer(project, () => {}, undefined, undefined, undefined, undefined, undefined, ready)).toBe(docker.getContainerName(project));
+        expect(docker.startProjectContainer(project, () => {}, { onReady: ready })).toBe(docker.getContainerName(project));
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: true });
         expect(native.authorityEvents).toEqual(["record", "begin", "run", "settle"]);
         expect(state.familyCalls).toBe(1);
@@ -920,7 +922,7 @@ describe("public Docker creation cutover", () => {
         publicFixture(); const order: string[] = [];
         vi.mocked(console.log).mockImplementation(message => { order.push(`log:${message}`); });
         vi.mocked(console.warn).mockImplementation(message => { order.push(`warn:${message}`); });
-        expect(() => docker.startProjectContainer(project, () => {}, undefined, undefined, profile)).toThrow("exact 64-hex container ID");
+        expect(() => docker.startProjectContainer(project, () => {}, { profile })).toThrow("exact 64-hex container ID");
         expect(order).toEqual([
             "log:Creating container...",
             ...(profile === "lab-runner" ? [

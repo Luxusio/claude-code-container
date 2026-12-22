@@ -90,7 +90,7 @@ const ensureDirs=()=>{ mkdirSync(u.getClaudeDir(profile),{recursive:true,mode:0o
 const exec=(args)=>{const r=spawnSync('docker',args,{encoding:'utf8',timeout:180000}); assert.equal(r.error,undefined); assert.equal(r.status,0,r.stderr); return r.stdout.trim();};
 let ready;
 console.log('START: real lifecycle create');
-const name=d.startProjectContainer(project,ensureDirs,undefined,undefined,profile,undefined,undefined,id=>ready=id);
+const name=d.startProjectContainer(project,ensureDirs,{profile,onReady:id=>ready=id});
 assert.match(ready,/^[a-f0-9]{64}$/); assert.equal(exec(['inspect','--format','{{.Id}}',name]),ready);
 console.log('PASS: pinned startup ID');
 const first=ready;
@@ -105,7 +105,7 @@ const refuseRunningReplacement=()=>{
  }));
  return false;
 };
-d.startProjectContainer(project,ensureDirs,undefined,undefined,profile,undefined,refuseRunningReplacement,id=>ready=id,first);
+d.startProjectContainer(project,ensureDirs,{profile,replacementGuard:refuseRunningReplacement,onReady:id=>ready=id,expectedRunningId:first});
 assert.equal(ready,first);
 assert.equal(exec(['inspect','--format','{{.Id}}|{{.State.Running}}',name]),first+'|true');
 console.log('PASS: running reuse preserves ID and running state');
@@ -138,7 +138,7 @@ const approveStoppedReplacement=(replace)=>{
  return true;
 };
 let stoppedHandoff;
-d.startProjectContainer(project,ensureDirs,undefined,undefined,profile,undefined,approveStoppedReplacement,(id,handoff)=>{ready=id;stoppedHandoff=handoff;});
+d.startProjectContainer(project,ensureDirs,{profile,replacementGuard:approveStoppedReplacement,onReady:(id,handoff)=>{ready=id;stoppedHandoff=handoff;}});
 assert.match(ready,/^[a-f0-9]{64}$/);
 assert.equal(exec(['inspect','--format','{{.Id}}|{{.State.Running}}',name]),ready+'|true');
 assert.equal(stoppedHandoff.startedByInvocation,true);
