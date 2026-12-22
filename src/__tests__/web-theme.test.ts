@@ -157,18 +157,28 @@ const paintsOf = (file: string, text: string): Paint[] => {
     if (file.endsWith(".css")) { sheet(text); return found; }
     const visit = (node: ts.Node): void => {
         const literal = (at: ts.Node | undefined) => at && ts.isStringLiteralLike(at) ? at.text : undefined;
+        /** Every text that the expression can become. */
+        const literals = (at: ts.Expression): string[] => {
+            if (ts.isStringLiteralLike(at)) return [at.text];
+            if (ts.isParenthesizedExpression(at)) return literals(at.expression);
+            if (ts.isConditionalExpression(at)) return [...literals(at.whenTrue),...literals(at.whenFalse)];
+            if (!ts.isBinaryExpression(at)) return [];
+            const {kind} = at.operatorToken;
+            if (kind === ts.SyntaxKind.AmpersandAmpersandToken) return literals(at.right);
+            const either = kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken;
+            return either ? [...literals(at.left),...literals(at.right)] : [];
+        };
         if (ts.isPropertyAssignment(node) && !ts.isComputedPropertyName(node.name)) {
-            const value = literal(node.initializer);
-            if (value !== undefined) add(node.name.text,value);
+            for (const value of literals(node.initializer)) add(node.name.text,value);
         }
         // element.style.color = "…", element.setAttribute("fill","…") and element.style.setProperty("color","…")
         if (ts.isBinaryExpression(node) && ts.isPropertyAccessExpression(node.left) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-            const value = literal(node.right);
-            if (value !== undefined && /\.style$|^(?:context|ctx)$/.test(node.left.expression.getText())) add(node.left.name.text,value);
+            const {expression,name} = node.left;
+            if (/\.style$|^(?:context|ctx)$/.test(expression.getText())) for (const value of literals(node.right)) add(name.text,value);
         }
         if (ts.isCallExpression(node) && /\.(?:setAttribute|setProperty)$/.test(node.expression.getText())) {
-            const [name,value] = node.arguments.map(literal);
-            if (name !== undefined && value !== undefined) add(name,value);
+            const [first,second] = node.arguments, name = literal(first);
+            if (name !== undefined && second) for (const value of literals(second)) add(name,value);
         }
         const css = ts.isStringLiteralLike(node) ? node.text
             : ts.isTemplateExpression(node) ? node.head.text + node.templateSpans.map(s => "0" + s.literal.text).join("") : "";
@@ -195,6 +205,9 @@ it("finds a color that is no token, wherever it is written", () => {
     expect(own("a.css",sheet)).toEqual(["#abc","pink","rgb","tomato"]);
     const code = "h({color:\"red\"}); e.style.background = \"#fff\"; e.setAttribute(\"fill\",\"white\"); const css = `.a{${x};color:navy}`;";
     expect(own("a.ts",code)).toEqual(["red","#fff","white","navy"]);
+    const chosen = "e.style.color = on ? \"red\" : \"green\"; h({color:on ? \"tomato\" : (off && \"navy\")}); "
+        + "e.setAttribute(\"fill\",own || \"white\"); e.style.setProperty(\"color\",own ?? \"pink\"); e.style.fill = on === \"no\" ? \"var(--text)\" : \"none\";";
+    expect(own("a.ts",chosen)).toEqual(["red","green","tomato","navy","white","pink"]);
     const none = ".a{color:inherit;border:0;box-shadow:inset 0 -2px var(--focus);background:none!important;border-radius:var(--radius)}";
     expect(own("a.css",none)).toEqual([]);
 });
@@ -270,10 +283,18 @@ it.each(themes)("the edge of every button and field has a contrast of 3 in the %
     expect(low).toEqual([]);
 });
 
+/** Something is still seen, but less than its color says. */
+const fades = (rule: string) => [...rule.matchAll(/(?:^|[;\s])opacity:\s*([\d.]+)(%?)/g)]
+    .map(([,value,percent]) => Number(value) / (percent ? 100 : 1)).some(value => value > 0 && value < 1);
+it("finds what is faded, however it is written", () => {
+    expect(["opacity:.5","color:red;opacity:0.5","opacity: .5","opacity:50%","color:red; opacity: 7.5%"].filter(rule => !fades(rule))).toEqual([]);
+    expect(["opacity:0","opacity:1","opacity:100%","opacity:0%","fill-opacity:1"].filter(fades)).toEqual([]);
+});
+
 it("nothing that is to be read or that says something is faded", () => {
     // Opacity takes contrast away that no pair of tokens shows. Allowed for what cannot be used now, what moves, and what is put out of sight.
     const allowed = /disabled|aria-busy|dash-moving|data-drop|\.picked \.edge:not\(\.near\)|^50%/;
-    const faded = rules.filter(r => /(?:^|;)opacity:0?\.\d/.test(r.rule) && !allowed.test(r.selector)).map(r => r.file + " " + r.selector);
+    const faded = rules.filter(r => fades(r.rule) && !allowed.test(r.selector)).map(r => r.file + " " + r.selector);
     expect(faded).toEqual([]);
 });
 
@@ -384,9 +405,23 @@ it("works in a browser that keeps nothing", async () => {
     Object.assign(made.globals.localStorage,{getItem:refuse,setItem:refuse,removeItem:refuse});
     runInNewContext(themeScript,made.globals);
     expect(made.dataset.theme).toBe("light");
-    const {chooseTheme} = await start(made);
+    const {chooseTheme,themeKept} = await start(made);
+    expect(themeKept()).toBe(true);
     chooseTheme("dark");
-    expect(made.dataset.theme).toBe("dark");
+    expect([made.dataset.theme,themeKept()]).toEqual(["dark",false]);
+});
+
+it("knows at any time whether the browser keeps the choice", async () => {
+    const made = browser("light",true), {chooseTheme,themeKept} = await start(made);
+    made.globals.localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+    chooseTheme("dark");
+    expect([themeKept(),themeKept()]).toEqual([false,false]);
+    chooseTheme("light");
+    expect(themeKept(),"the next page opens with it").toBe(true);
+    chooseTheme("dark");
+    made.store.set("ccc-theme","dark");
+    made.page.dispatchEvent(Object.assign(new Event("storage"),{key:"ccc-theme"}));
+    expect(themeKept()).toBe(true);
 });
 
 it("follows the choice, the system and another tab, and tells who draws by itself", async () => {
