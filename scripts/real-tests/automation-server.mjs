@@ -245,14 +245,16 @@ const behaviour = () => sandbox("webhook, limit, answers after a restart, prompt
     // An endless loop must end although its server is gone.
     const {id} = await manual("export default async () => { for (;;); }");
     await server.api("automationStart",{rule:id,requestId:randomUUID()});
-    const loop = await until(() => execFileSync("/bin/ps",["-A","-o","pid=,ppid=,command="],{encoding:"utf8"}).split("\n").map(l => l.trim().split(/\s+/)).find(p => p[1] === String(server.child.pid) && p.includes("--permission"))?.[0],"code process");
+    // Only the command lines of its own children: this computer has many processes, and the others are none of this check's business.
+    const ps = (...args) => { try { return execFileSync("/bin/ps",args,{encoding:"utf8",maxBuffer:1 << 26}); } catch { return ""; } };
+    const loop = await until(() => {
+        const children = ps("-A","-o","pid=,ppid=").split("\n").map(l => l.trim().split(/\s+/)).filter(([,parent]) => parent === String(server.child.pid)).map(([pid]) => pid);
+        return children.find(pid => ps("-p",pid,"-o","command=").includes("--permission"));
+    },"code process");
     await server.kill();
     const since = Date.now();
     // The system ends it after 15 s of its own work (sandbox.ts). How long that takes depends on the other programs.
-    const worked = () => {
-        try { return execFileSync("/bin/ps",["-p",loop,"-o","time="],{encoding:"utf8"}).trim().split(/[-:]/).reduce((sum,n) => sum * 60 + Number(n),0); }
-        catch { return 0; }
-    };
+    const worked = () => ps("-p",loop,"-o","time=").trim().split(/[-:]/).reduce((sum,n) => sum * 60 + Number(n),0);
     await until(() => {
         const seconds = worked();
         assert(seconds < 25,"the orphaned loop has worked for " + seconds + " s");
