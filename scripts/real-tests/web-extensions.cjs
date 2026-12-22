@@ -2,7 +2,7 @@
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-extensions.cjs
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { writeFileSync } = require("node:fs");
+const { writeFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
 
@@ -72,11 +72,14 @@ sandbox(async t => {
     await l(".tree .session").last().click();
     await l(center + " .badge").getByText("test.kit/wrap").waitFor();
     assert.equal(await l("#usage").isVisible(),false);
+    // The program is there while the dialog opens, and gone when it is started.
+    t.program("claude","");
     await open();
     await select("runtime").selectOption("claude");
     await select("environment").selectOption("local");
     assert.equal(await offered("test.kit/wrap"),true);
     // Refusals of the core are shown in Korean.
+    rmSync(join(t.home,"bin/claude"));
     await dialog.getByRole("button",{name:"시작"}).click();
     await dialog.getByText(/이 컴퓨터에 설치되어 있지 않습니다/).waitFor();
     await page.keyboard.press("Escape");
