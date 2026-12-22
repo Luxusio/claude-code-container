@@ -123,9 +123,8 @@ export const copies: Copies & {directory: typeof folder; verify(extension: strin
 const packageFormat = z.strictObject({format:z.literal("ccc-extension"),version:z.literal(1),revision:z.string().regex(/^[a-f0-9]{64}$/),
     files:z.array(z.strictObject({path:z.string(),sha256:z.string().regex(/^[a-f0-9]{64}$/),content:z.base64()})).min(1).max(limits.files)});
 export const packageLimit = 12 * 1024 * 1024;
-export function encodePackage(all: readonly SourceFile[]): string {
-    // A copy that an earlier CCC made may still hold private files.
-    const {files} = withoutPrivate(all);
+/** `files`: those of a copy, which holds no private ones. */
+export function encodePackage(files: readonly SourceFile[]): string {
     const text = JSON.stringify({format:"ccc-extension",version:1,revision:revisionOf(files),
         files:[...files].map(({path,bytes}) => ({path,sha256:sha256(bytes),content:Buffer.from(bytes).toString("base64")}))});
     if (text.length > packageLimit) throw new ExtensionError("package-too-large","패키지 파일은 12MB까지 만들 수 있습니다.");
@@ -143,7 +142,7 @@ export function decodePackage(text: string): Content {
         return {path,bytes};
     });
     if (revisionOf(files) !== value.revision) throw new ExtensionError("integrity","패키지의 파일 목록이 기록된 해시와 다릅니다. 파일을 다시 받으세요.");
-    // Made by an earlier CCC or by hand. Checked as a whole first.
+    // Somebody may have made it by hand. Checked as a whole first.
     return withoutPrivate(files);
 }
 

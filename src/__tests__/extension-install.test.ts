@@ -152,9 +152,9 @@ it("keeps private files out of copies and packages, and says which ones", async 
     const {content} = await s.call("extensionExport",{extension:"test.one",revision:active}) as unknown as {content: string};
     expect(listed.files.map(f => f.path).sort()).toEqual(kept);
     expect(decodePackage(content).files.map(f => f.path).sort()).toEqual(kept);
-    // A copy or package that an earlier CCC made may hold them.
-    const old = Object.entries({...secrets,...harmless}).map(([path,text]) => ({path,bytes:Buffer.from(text)}));
-    expect(JSON.parse(encodePackage(old)).files.map((f: {path: string}) => f.path).sort()).toEqual(Object.keys(harmless).sort());
+    // A package that somebody made by hand may hold them.
+    const foreign = Object.entries({...secrets,...harmless}).map(([path,text]) => ({path,bytes:Buffer.from(text)}));
+    expect(decodePackage(encodePackage(foreign)).files.map(f => f.path).sort()).toEqual(Object.keys(harmless).sort());
 });
 
 it("marks copied files whose names may stand for secrets, before the first start, in later copies and before saving", async () => {
