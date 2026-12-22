@@ -83,8 +83,8 @@ await sandbox(async t => {
     }
     await go("git"); await l(".git-panel2").getByText("기록",{exact:true}).click().catch(() => {}); await t.delay(500); await shot("git-history");
     // The lines between commits join only if each drawing fills its row.
-    await l(".git-graph svg:visible").first().waitFor();
-    const lanes = await page.evaluate(() => [...document.querySelectorAll(".git-graph svg")].filter(e => e.checkVisibility()).map(e => { const b = e.getBoundingClientRect(); return [b.width,b.height,Number(e.getAttribute("width")),e.closest(".git-row").getBoundingClientRect().height]; }));
+    await l(".git-graph .lanes svg:visible").first().waitFor();
+    const lanes = await page.evaluate(() => [...document.querySelectorAll(".git-graph .lanes svg")].filter(e => e.checkVisibility()).map(e => { const b = e.getBoundingClientRect(); return [b.width,b.height,Number(e.getAttribute("width")),e.closest(".git-row").getBoundingClientRect().height]; }));
     assert(lanes.length >= 3 && lanes.every(([w,h,wide,row]) => w === wide && h === row),"every lane drawing fills its row: " + JSON.stringify(lanes));
     console.log("PASS editing fits at 1440 and 700 px");
 

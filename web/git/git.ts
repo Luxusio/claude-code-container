@@ -1,0 +1,44 @@
+import type { Request } from "../../src/git/domain/model";
+import type { App } from "../app/contract";
+import type { MenuItem } from "../ui";
+import type { BranchActions } from "./branch-actions";
+import type { Branches } from "./branches";
+import type { Changes } from "./changes";
+import type { CommitBox } from "./commit";
+import type { Compare } from "./compare";
+import type { Detail } from "./detail";
+import type { ExtensionActions } from "./extension-actions";
+import type { Folder } from "./folder";
+import type { History } from "./history";
+import type { Message } from "./message";
+import type { SheetOptions } from "./sheet";
+import type { Stashes } from "./stash";
+
+/** On a narrow panel only one of them is in view. */
+export type Tab = "work" | "graph" | "refs";
+/** What the parts of the panel share. Each part does one thing the user does; what it needs from another part it asks here.
+ *  `panel.ts` creates them all, so a part must not use another one before that. */
+export interface Git {
+    readonly app: App;
+    readonly folder: Folder;
+    readonly message: Message;
+    readonly branches: Branches;
+    readonly branchActions: BranchActions;
+    readonly changes: Changes;
+    readonly commit: CommitBox;
+    readonly compare: Compare;
+    readonly detail: Detail;
+    readonly extensions: ExtensionActions;
+    readonly history: History;
+    readonly stashes: Stashes;
+    /** Holds the parts. Its classes and data say which of them are in view. */
+    readonly main: HTMLElement;
+    showTab(tab: Tab): void;
+    menu(at: HTMLElement, items: MenuItem[]): void;
+    /** Shows what a request will do and runs it after the user agreed. */
+    ask(options: SheetOptions): void;
+    /** Runs at once. True if it went well. */
+    run(request: Request, seen: Record<string,string>, done?: string): Promise<boolean>;
+    openFolder(checkout: string): void;
+    failed(error: unknown): void;
+}

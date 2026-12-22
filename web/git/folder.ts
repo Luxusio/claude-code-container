@@ -1,0 +1,168 @@
+import type { Outcome, References, RepositorySummary, Request, Status } from "../../src/git/domain/model";
+import { RequestError, type App, type Scope } from "../app/contract";
+
+/** A command that an extension adds. */
+export interface ExtensionAction { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; extension: {id: string} }
+interface Host {
+    /** Something that the buttons depend on is different. */
+    draw(): void;
+    /** A new state was read. `own`: it comes from a change made here. */
+    status(before: Status | undefined, own: boolean): Promise<unknown>;
+    references(): void;
+    /** The folder can be read, after an earlier failure or as always. */
+    readable(): void;
+    failed(error: unknown): void;
+    /** There is no folder to show. */
+    none(why: string): void;
+}
+/** The folder that the panel shows: its state as last read, and every request about it. */
+export class Folder {
+    checkout: string | undefined;
+    repositories: RepositorySummary[] = [];
+    status: Status | undefined;
+    refs: References | undefined;
+    actions: ExtensionAction[] = [];
+    visible = false;
+    /** Running fetches: request ID and remote. */
+    readonly fetches = new Map<string,string>();
+    private stale = true;
+    private generation = 0;
+    private reads = new AbortController();
+    private timer = 0;
+    private writing = 0;
+    /** The next state comes from a change made here, so nobody has to be told that something else changed a file. */
+    private own = false;
+    /** Numbers of the last look and of the newest one that was answered. */
+    private looks = 0;
+    private seen = 0;
+    constructor(private readonly app: App, public scope: Scope, private readonly host: Host) {}
+
+    /** Tells later whether the panel still shows the same folder. */
+    here() {
+        const mine = this.generation;
+        return () => mine === this.generation;
+    }
+    get busy() { return this.writing > 0; }
+    /** Git still works in this folder, or may not run here yet. The server refuses every change then. */
+    locked(status = this.status) { return !!status && (!!status.running || !!status.untrusted); }
+    /** Why nothing can be changed now. Empty if something can. */
+    get blocked() {
+        if (!this.status) return "저장소의 상태를 아직 읽지 못했습니다.";
+        if (this.status.untrusted) return "저장소 설정의 명령을 먼저 확인하세요.";
+        return this.status.running ? "Git이 이 폴더에서 아직 작업 중입니다." : "";
+    }
+
+    read<T>(action: string, params: object = {}): Promise<T> {
+        return this.app.request<T>(action,{project:this.scope.project,checkout:this.checkout,...params},this.reads.signal);
+    }
+    /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
+    async write(request: Request, seen: Record<string,string>): Promise<Outcome> {
+        const requestId = crypto.randomUUID();
+        // Nothing in this folder waits for a remote that may never answer.
+        if (request.kind === "fetch") this.fetches.set(requestId,request.remote);
+        else {
+            this.writing++;
+            this.own = true;
+        }
+        this.host.draw();
+        try { return await this.app.request<Outcome>("gitRun",{project:this.scope.project,checkout:this.checkout,requestId,request,seen}); }
+        finally {
+            if (!this.fetches.delete(requestId)) this.writing--;
+            this.host.draw();
+        }
+    }
+
+    show(visible: boolean) {
+        this.visible = visible;
+        clearTimeout(this.timer);
+        if (!visible) {
+            this.reads.abort();
+            this.stale = true;
+            return;
+        }
+        this.reads = new AbortController();
+        void (this.stale || !this.status ? this.loadRepositories() : this.poll());
+    }
+    /** From here on every answer for the earlier folder is dropped. */
+    leave(checkout?: string) {
+        this.generation++;
+        this.reads.abort();
+        this.reads = new AbortController();
+        clearTimeout(this.timer);
+        this.checkout = checkout;
+        this.status = undefined;
+        this.refs = undefined;
+    }
+    /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. */
+    news(listed: boolean, touched: boolean) {
+        this.stale ||= listed || touched;
+        if (!this.visible) return;
+        if (listed) {
+            void this.loadRepositories();
+            void this.loadReferences();
+        }
+        if (touched) void this.poll();
+    }
+    forgetRepositories() {
+        this.repositories = [];
+        if (this.visible) void this.loadRepositories(); else this.stale = true;
+    }
+    async loadRepositories() {
+        if (!this.scope.project) return this.host.none("프로젝트를 선택하세요.");
+        const here = this.here();
+        this.stale = false;
+        try {
+            const {repositories} = await this.read<{repositories: RepositorySummary[]}>("gitRepositories",{checkout:undefined});
+            if (!here()) return;
+            this.repositories = repositories;
+            const wanted = this.checkout ?? this.scope.checkout;
+            this.checkout = (repositories.find(r => r.checkout === wanted) ?? repositories.find(r => !r.problem) ?? repositories[0])?.checkout ?? this.checkout;
+            this.host.draw();
+            if (this.checkout) await this.poll(); else this.host.none("연결된 폴더가 없습니다.");
+        } catch (error) { if (here()) this.host.failed(error); }
+    }
+    /** Reads the real state. While the panel is visible it asks again, slower for repositories that need long to answer. */
+    async poll() {
+        clearTimeout(this.timer);
+        if (!this.visible || !this.checkout) return;
+        const here = this.here(), started = performance.now(), own = this.own, turn = ++this.looks;
+        try {
+            const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
+            if (!here()) return;
+            this.host.readable();
+            // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
+            const late = turn < this.seen;
+            if (!late) this.seen = turn;
+            if (!late && !("unchanged" in next)) await this.apply(next);
+        } catch (error) { if (here()) this.host.failed(error); }
+        if (own && !this.writing) this.own = false;
+        if (!here() || !this.visible) return;
+        clearTimeout(this.timer);
+        this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 15)));
+    }
+    private apply(next: Status) {
+        const before = this.status, listed = this.repositories.find(r => r.checkout === this.checkout);
+        this.status = next;
+        if (listed) Object.assign(listed,{problem:undefined,branch:next.branch,detached:next.detached,head:next.head,changes:this.changes,
+            truncated:next.truncated,operation:next.operation?.kind});
+        return this.host.status(before,this.own);
+    }
+    /** Number of changed files. A file can be staged and changed again. */
+    get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }
+    async loadReferences() {
+        const here = this.here();
+        if (!this.checkout) return;
+        try {
+            const refs = await this.read<References>("gitReferences");
+            // Without the extension area there are simply no extra commands.
+            const {contributions} = await this.app.request<{contributions: {gitActions?: ExtensionAction[]}}>("extensionContributed",{kinds:["gitActions"]},
+                this.reads.signal).catch(() => ({contributions:{gitActions:[]}}));
+            if (!here()) return;
+            this.actions = contributions.gitActions ?? [];
+            this.refs = refs;
+            this.host.references();
+        } catch (error) { if (here()) this.host.failed(error); }
+    }
+}
+/** The request may have been carried out although nobody can say so. */
+export const maybeDone = (error: unknown) => !(error instanceof RequestError) || error.uncertain || error.kind === "unsure" || error.code === "timeout";

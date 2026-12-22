@@ -343,7 +343,7 @@ await sandbox(async t => {
         });
 
         // 7. The user commits the work of AB-1. The answers get lost -------------------------------------------------
-        const panel = l('[data-panel="git"]'), sheet = panel.locator(".git-sheet"), copy = join(home,"app--feature-AB-1");
+        const panel = l('[data-panel="git"]'), sheet = l(".git-sheet"), copy = join(home,"app--feature-AB-1");
         const count = () => Number(git(copy,"rev-list","--count","develop..HEAD"));
         async function openWork(key) {
             const {session} = (await records())[key];

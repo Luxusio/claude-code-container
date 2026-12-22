@@ -1,0 +1,117 @@
+import type { GraphPage, GraphRow } from "../../src/git/domain/model";
+import { button, h, input, setButton, tabs } from "../ui";
+import type { Git } from "./git";
+import { GraphView } from "./graph";
+import { Points } from "./points";
+import { Recovery } from "./recovery";
+import { short } from "./words";
+
+type Mode = "graph" | "recovery" | "points";
+interface Found { sha: string; subject: string; author: string; at: number }
+
+/** The commits: the graph and the search in it, and beside it what can be brought back. */
+export class History {
+    private mode: Mode = "graph";
+    readonly graph: GraphView;
+    readonly points: Points;
+    private readonly recovery: Recovery;
+    private readonly modes = tabs("기록 보기",[{id:"graph",label:"그래프"},{id:"recovery",label:"복구"},{id:"points",label:"대화 시점"}],
+        {onselect:id => this.show(id as Mode)});
+    private readonly search = input({type:"search",label:"커밋 찾기",placeholder:"커밋 찾기: 메시지, 작성자, ID",max:200});
+    private readonly scopeButton = button("현재 브랜치만",() => {
+        this.setScope(this.graph.scope === "all" ? "head" : "all");
+        this.graph.clear();
+        return this.reload();
+    },{pressed:false});
+    readonly root: HTMLElement;
+    constructor(private readonly git: Git) {
+        this.graph = new GraphView({
+            load:wanted => git.folder.read<GraphPage>("gitGraph",wanted),
+            select:(sha,other,keys) => git.detail.choose(sha,other,keys),
+            menu:(row,at) => this.commitMenu(row,at),
+            failed:error => git.failed(error),
+        });
+        this.points = new Points(git);
+        this.recovery = new Recovery(git);
+        this.search.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) void this.find(); });
+        this.modes.root.classList.add("git-modes");
+        this.root = h("section",{class:"git-history",ariaLabel:"기록"},h("div",{class:"git-head git-line"},this.modes.root,this.scopeButton,this.search),
+            h("div",{class:"git-body"},this.graph.body,this.recovery.root,this.points.root));
+        this.show("graph");
+    }
+    private setScope(scope: "all" | "head") {
+        this.graph.scope = scope;
+        setButton(this.scopeButton,{pressed:scope === "head"});
+    }
+    show(mode: Mode) {
+        this.mode = mode;
+        this.modes.select(mode);
+        this.graph.body.hidden = this.search.hidden = this.scopeButton.hidden = mode !== "graph";
+        this.recovery.root.hidden = mode !== "recovery";
+        this.points.root.hidden = mode !== "points";
+        if (mode === "recovery") void this.recovery.load();
+        else if (mode === "points") void this.points.load();
+        else this.graph.redraw();
+    }
+    /** Branches, tags or stashes are different. */
+    follow() { return Promise.all([this.reload(),this.mode === "recovery" && this.recovery.load()]); }
+    async reload(locate?: string) {
+        try {
+            const page = await this.graph.reload(locate,!!locate);
+            this.search.title = page?.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
+            return page;
+        } catch (error) {
+            this.git.failed(error);
+            return undefined;
+        }
+    }
+    private async find() {
+        const words = this.search.value.trim();
+        if (words.length < 2) return this.show("graph");
+        this.git.showTab("graph");
+        try {
+            const {commits} = await this.git.folder.read<{commits: Found[]}>("gitSearch",{words});
+            // The user went on to something else.
+            if (this.git.main.dataset.tab !== "graph") return;
+            if (commits.length === 1) return void await this.locate(commits[0].sha);
+            if (!commits.length) return this.git.message.say(`"${words}"에 맞는 커밋이 없습니다.`);
+            this.git.menu(this.search,commits.slice(0,20).map(({sha,subject,author}) =>
+                ({label:`${short(sha)}  ${subject.slice(0,70)}  · ${author}`,run:() => void this.locate(sha)})));
+        } catch (error) { this.git.failed(error); }
+    }
+    async locate(sha: string) {
+        this.show("graph");
+        this.git.showTab("graph");
+        if (this.graph.scope === "head") this.setScope("all");
+        const page = await this.reload(sha);
+        this.graph.selected = sha;
+        if (page && page.at === undefined)
+            this.git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요.");
+        await this.git.detail.load(sha);
+    }
+    /** From the commits to the present changes. */
+    toChanges() {
+        this.git.detail.close();
+        this.git.showTab("work");
+        this.git.commit.draw();
+    }
+    private commitMenu(row: GraphRow, at: HTMLElement) {
+        const {folder,branchActions,extensions,message} = this.git;
+        if (!folder.status) return;
+        // The menu of one of two compared commits is about both, in the order they were selected.
+        const {chosen} = this.graph, commits = chosen.includes(row.sha) ? chosen : [row.sha];
+        this.git.menu(at,[
+            {label:"여기서 새 브랜치",run:() => branchActions.create(row.sha)},
+            {label:"새 작업 사본에서 열기",run:() => branchActions.addWorktree(row.sha)},
+            ...(row.sha === folder.status.head ? [] : branchActions.integrate(row.sha,short(row.sha))),
+            {label:"커밋 ID 복사",run:() => navigator.clipboard.writeText(row.sha).catch(() => message.say(row.sha))},
+            ...extensions.items("commit",commits),
+        ]);
+    }
+    /** Another folder is shown. */
+    reset() {
+        this.graph.clear();
+        this.recovery.reset();
+    }
+    dispose() { this.graph.dispose(); }
+}

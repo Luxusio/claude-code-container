@@ -1,0 +1,68 @@
+import type { Point, PointState } from "../../src/git/domain/model";
+import { explain } from "../app/errors";
+import { button, empty, field, form, h, input, loading, notice } from "../ui";
+import { tinted } from "./facts";
+import type { Git } from "./git";
+import { short, when } from "./words";
+
+const submodules = {same:"",different:"부모 기록과 다름",missing:"초기화 안 됨",unreadable:"읽을 수 없음",skipped:"확인하지 않음"};
+
+/** The state of Git at a moment of a conversation, recorded by the user. */
+export class Points {
+    private readonly list = h("div",{class:"git-pad"});
+    readonly root = h("div",{class:"git-scroll",hidden:true},this.list);
+    constructor(private readonly git: Git) {}
+    private get place() { return this.git.folder.scope; }
+
+    async record() {
+        const {project,session} = this.place, {app,history,message} = this.git;
+        if (!session) return;
+        // The same ID for every attempt, so a lost answer does not record twice.
+        const note = input({max:500}), requestId = crypto.randomUUID();
+        const recorded = await form({
+            title:"이 대화의 Git 상태 기록",
+            action:"기록",
+            body:[h("p",{},"이 세션이 쓰는 폴더의 현재 커밋, 브랜치, 변경 여부와 서브모듈 커밋을 적어 둡니다."),
+                tinted("warn","파일 내용은 저장하지 않습니다. 커밋하지 않은 변경은 이 기록으로 되돌릴 수 없습니다."),
+                field("메모 (선택)",note).root],
+            submit:() => app.request("gitPointAdd",{project,session,requestId,note:note.value.trim()}),
+            failed(error) {
+                const shown = explain(error);
+                return shown && notice(shown);
+            },
+        });
+        if (!recorded) return;
+        this.git.showTab("graph");
+        history.show("points");
+        message.say("Git 상태를 기록했습니다.");
+    }
+    async load() {
+        const here = this.git.folder.here(), {project,session} = this.place;
+        if (!this.list.childElementCount) this.list.append(loading());
+        try {
+            const {points} = await this.git.folder.read<{points: Point[]}>("gitPointList",{project,checkout:undefined,...(session ? {session} : {})});
+            if (!here()) return;
+            this.list.replaceChildren(
+                h("p",{class:"ui-quiet"},"기록한 시점의 커밋만 다시 볼 수 있습니다. 당시 커밋하지 않은 파일은 되돌릴 수 없습니다."),
+                ...(points.length ? points.map(p => this.card(p)) : [empty("기록한 시점이 없습니다.",
+                    session ? {action:{label:"지금 상태 기록",run:() => this.record()}} : {})]));
+        } catch (error) { if (here()) this.git.failed(error); }
+    }
+    private card(point: Point) {
+        const remove = async () => {
+            try { await this.git.app.request("gitPointRemove",{project:this.place.project,id:point.id}); }
+            catch (error) { this.git.failed(error); }
+            await this.load();
+        };
+        return h("div",{class:"git-card"},h("div",{class:"git-line"},h("strong",{},when(point.at / 1000)),h("span",{},point.note),h("span",{class:"git-space"}),
+            button("기록 삭제",remove,{kind:"quiet"})),...point.states.map(state => this.folder(state)));
+    }
+    private folder(state: PointState) {
+        if (state.problem) return h("div",{class:"git-line"},h("b",{},state.name),h("span",{class:"bad"},"읽지 못함"));
+        const {head} = state, changes = state.changes ? `커밋하지 않은 파일 ${state.changes}${state.more ? "+" : ""}개 (복원 불가)` : "변경 없음";
+        return h("div",{class:"git-line"},h("b",{},state.name),h("code",{},`${state.branch || "분리된 HEAD"}: ${short(head) || "커밋 없음"}`),
+            h("span",{class:"ui-quiet"},changes),
+            head && state.checkout === this.git.folder.checkout && button("이 커밋을 새 작업 사본에서 보기",() => this.git.branchActions.addWorktree(head)),
+            ...state.submodules.slice(0,20).map(m => h("span",{class:"ui-quiet"},`${m.path} ${short(m.actual ?? m.recorded)} ${submodules[m.state]}`)));
+    }
+}

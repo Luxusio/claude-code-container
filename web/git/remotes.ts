@@ -1,0 +1,82 @@
+import { button, checkbox, field, input, select, setButton } from "../ui";
+import type { Git } from "./git";
+
+/** Fetch, pull and push. */
+export class Remotes {
+    private readonly fetchButton = button("Fetch",() => this.chooseFetch());
+    /** Has a place of its own, because any other result replaces the message. */
+    private readonly cancelButton = button("",() => this.cancel(),{kind:"quiet"});
+    private readonly pullButton = button("Pull",() => this.pull());
+    private readonly pushButton = button("Push",() => this.push());
+    readonly buttons = [this.cancelButton,this.fetchButton,this.pullButton,this.pushButton];
+    constructor(private readonly git: Git) {}
+
+    draw() {
+        const {folder} = this.git, {status,refs,fetches} = folder, fetching = fetches.size > 0;
+        const stopped = folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : "");
+        const none = refs && !refs.remoteNames.length ? "연결된 원격 저장소가 없습니다." : refs ? "" : "브랜치를 아직 읽지 못했습니다.";
+        const waits = fetching ? "가져오는 중입니다." : "";
+        const pull = status?.operation ? "진행 중인 작업을 먼저 끝내세요." : status?.upstream ? "" : "현재 브랜치가 따라가는 원격 브랜치가 없습니다.";
+        const push = !status?.head ? "커밋이 아직 없습니다." : status.detached ? "브랜치에 있을 때만 보낼 수 있습니다." : "";
+        setButton(this.fetchButton,{blocked:stopped || none || waits});
+        setButton(this.pullButton,{blocked:stopped || none || waits || pull});
+        setButton(this.pushButton,{blocked:stopped || none || push});
+        this.cancelButton.hidden = !fetching;
+        setButton(this.cancelButton,{label:[...fetches.values()].join(", ") + " 가져오기 취소"});
+    }
+    /** The remote and the branch there that belong to the present branch. */
+    private get target() {
+        const names = this.git.folder.refs?.remoteNames ?? [], up = this.git.folder.status?.upstream ?? "";
+        const remote = [...names].sort((a,b) => b.length - a.length).find(n => up.startsWith(n + "/"));
+        return {remote:remote ?? (names.includes("origin") ? "origin" : names[0]),
+            branch:remote ? up.slice(remote.length + 1) : this.git.folder.status?.branch ?? ""};
+    }
+    private async cancel() {
+        const {folder} = this.git;
+        try { await Promise.all([...folder.fetches.keys()].map(requestId => folder.read("gitCancel",{requestId}))); }
+        catch (error) { this.git.failed(error); }
+    }
+    private chooseFetch() {
+        const names = this.git.folder.refs?.remoteNames ?? [];
+        if (names.length < 2) {
+            void this.fetch();
+            return;
+        }
+        this.git.menu(this.fetchButton,[...names.map(name => ({label:name,run:() => void this.fetch(name)})),
+            {label:"모든 원격",run:() => void this.fetchAll(names)}]);
+    }
+    private async fetchAll(names: string[]) {
+        for (const name of names) if (!await this.fetch(name)) return;
+        this.git.message.say("모든 원격의 브랜치를 새로 읽었습니다: " + names.join(", "));
+    }
+    private async fetch(remote = this.target.remote) {
+        if (!remote) return false;
+        this.git.message.say(remote + "에서 가져오는 중…");
+        return this.git.run({kind:"fetch",remote},{},`${remote}의 브랜치를 새로 읽었습니다.`);
+    }
+    /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
+    private async pull() {
+        const {folder,branchActions,message} = this.git, upstream = folder.status!.upstream!, here = folder.here();
+        if (!await this.fetch() || !here()) return;
+        if (folder.status?.behind === 0) message.say("이미 최신입니다.");
+        else branchActions.merge("refs/remotes/" + upstream,upstream,true);
+    }
+    private push() {
+        const {status,refs} = this.git.folder, {remote,branch} = this.target;
+        const where = select(refs!.remoteNames.map(value => ({value,label:value})),{value:remote}), target = input({value:branch,code:true,max:250});
+        let follow = !status!.upstream;
+        this.git.ask({
+            title:"Push",
+            action:"Push",
+            request:() => target.value.trim() ? {kind:"push",remote:where.value,target:target.value.trim(),...(follow ? {upstream:true} : {})} : undefined,
+            fields:refresh => {
+                target.addEventListener("input",refresh);
+                where.addEventListener("change",refresh);
+                return [field("원격",where).root,field("원격 브랜치",target).root,checkbox("이 원격 브랜치를 계속 사용",{checked:follow,onchange(checked) {
+                    follow = checked;
+                    refresh();
+                }})];
+            },
+        });
+    }
+}

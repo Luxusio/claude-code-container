@@ -1,7 +1,7 @@
 # Git panel
 
 The panel shows the real state of one connected folder and changes it only after a confirmation that still fits.
-Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../architecture/DESIGN__dashboard-git.md).
+Server: `src/git`. Page: `web/git`. Design: [dashboard and Git](../architecture/DESIGN__dashboard-git.md).
 
 ## Requests
 
@@ -18,7 +18,28 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 | `gitTrust` | Allows the commands in the configuration of this repository, by the `id` that `gitStatus` gave |
 | `gitPointAdd`, `gitPointList`, `gitPointRemove` | Git state recorded at a moment of a conversation |
 
-`src/git/domain/model.ts` has all types, also for the page.
+`src/git/domain/model.ts` has all types, also for the page. Requests that only read are marked with `reading`, so a failure
+of theirs is never shown as something that may have happened.
+
+## Parts of the page
+
+`panel.ts` creates the parts, puts them in their places and tells them what is new. A part asks the others only through the
+interface in `git.ts`. Controls, dialogs and notices come from `web/ui`, the text and kind of a failure from `web/app/errors.ts`
+([rules](../ui/DESIGN__errors-and-parts.md)).
+
+| What the user does | Files |
+| --- | --- |
+| Look at changes, stage, commit, put aside | `changes.ts`, `commit.ts`, `stash.ts` |
+| Read the history and bring something back | `history.ts`, `graph.ts`, `detail.ts`, `recovery.ts`, `points.ts` |
+| Compare lines | `compare.ts`, `diff.ts` |
+| Solve conflicts, continue or end an operation | `conflicts.ts`, `conflict.ts`, `operation.ts` |
+| Work with branches and working copies | `branches.ts`, `branch-actions.ts`, `extension-actions.ts` |
+| Fetch, pull, push | `remotes.ts` |
+| Confirm a change | `sheet.ts`, `facts.ts` |
+
+`folder.ts` holds the state of the shown folder and sends every request about it. It drops late answers and says why nothing
+can be changed (`blocked`). `list.ts` is the list of all of them: the list has the focus, the arrow keys, page keys, Home and
+End move the line, Enter opens it, Shift+F10 opens its menu.
 
 ## Rules for changes
 
@@ -139,7 +160,7 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folder for pictures]
@@ -148,5 +169,5 @@ PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folde
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
 page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
 The fourth checks in the real page that commands are asked about and that work in and around a copy is kept.
-All styles are inside of `.git-panel2`, and the names starting with `git-` belong to this panel. (`g-` is
-taken by the dashboard, whose styles apply to the whole page.)
+Styles are in `web/git/panel.css`. The names starting with `git-` belong to this panel, and the colors of the graph and the
+diff are values of their own in `web/app/tokens.css`. (`g-` is taken by the dashboard, whose styles apply to the whole page.)

@@ -275,10 +275,10 @@ await sandbox(async t => {
         await tool("git"); await tab("변경");
         await row("cart.js").click();
         await shows(["@@","+" + discount],"only the last part is left");
-        const stage = async () => { await row("cart.js").hover(); await row("cart.js").getByRole("button",{name:"스테이징"}).click(); await group("스테이징됨 1").or(panel.locator(".git-notice.error")).first().waitFor(); };
+        const stage = async () => { await row("cart.js").hover(); await row("cart.js").getByRole("button",{name:"스테이징"}).click(); await group("스테이징됨 1").or(panel.locator(".git-notice .ui-notice:not(.info)")).first().waitFor(); };
         await stage();
         // The panel looks for changes every few seconds. Until then it may refuse the file that was just saved, and says so.
-        const refused = await panel.locator(".git-notice.error").isVisible();
+        const refused = await panel.locator(".git-notice .ui-notice:not(.info)").isVisible();
         if (refused) {
             await panel.locator(".git-notice").getByText("확인한 뒤 저장소가 바뀌었습니다.").waitFor();
             assert.equal(git("diff","--cached","--name-only"),"");

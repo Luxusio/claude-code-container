@@ -1,5 +1,5 @@
 import type { Conflict, ConflictSide } from "../../src/git/domain/model";
-import { button, el } from "./dom";
+import { button, h, textarea } from "../ui";
 
 export interface Block { from: number; to: number; ours: string[]; base?: string[]; theirs: string[] }
 /** Conflict blocks that Git wrote into the file. */
@@ -22,63 +22,93 @@ export function choose(text: string, block: Block, take: "ours" | "theirs" | "bo
 }
 export type Resolution = {choice: "ours" | "theirs" | "file" | "delete"; markers?: boolean} | {choice: "content"; content: string; markers?: boolean};
 
+const lineHeight = 18;
+/** One file with a conflict: its three sides, and the result that the user puts together. */
 export class ConflictView {
     private original = "";
     private data: Conflict | undefined;
-    private readonly text = el("textarea",{"aria-label":"해결한 결과",oninput:() => this.count()});
-    private readonly note = el("span",{class:"note"});
-    private readonly choices = el("div",{class:"git-blocks"});
-    private readonly saveButton = button("이 내용으로 해결",() => this.save(),{class:"primary"});
-    constructor(readonly root: HTMLElement, private readonly resolve: (conflict: Conflict, how: Resolution) => void) {}
+    private readonly text = textarea({label:"해결한 결과",code:true,oninput:() => this.count()});
+    private readonly note = h("span",{class:"ui-quiet",attrs:{role:"status"}});
+    private readonly choices = h("div",{class:"git-blocks"});
+    private readonly saveButton = button("이 내용으로 해결",() => this.save());
+    constructor(readonly root: HTMLElement, private readonly resolve: (conflict: Conflict, how: Resolution) => Promise<void>) {}
     get dirty() { return this.data !== undefined && this.data.result.editable && this.text.value !== this.original; }
     get edit() { return {seen:this.data!.seen,text:this.text.value}; }
-    set edit({text}) { this.text.value = text; this.count(); }
+    set edit({text}) {
+        this.text.value = text;
+        this.count();
+    }
     get id() { return this.data?.id; }
+
     show(data: Conflict | undefined) {
         this.data = data;
         this.root.replaceChildren();
         if (!data) return;
         // A text field only knows LF. A file that uses CRLF throughout gets it back when it is saved.
-        this.original = this.text.value = (data.result.text ?? "").replaceAll("\r\n","\n");
+        this.text.value = (data.result.text ?? "").replaceAll("\r\n","\n");
         this.original = this.text.value;
-        const side = (title: string, value: ConflictSide, how?: "ours" | "theirs") => el("section",{class:"side"},el("h4",{title:value.label},title + " · " + value.label),
-            value.text !== undefined ? this.lines(value.text,how ? data.base.text : undefined) : el("pre",{tabIndex:0},(value.binary ? "바이너리 파일" : value.tooLarge ? "너무 큰 파일" : "이쪽에는 파일이 없습니다.")),
-            ...(how ? [button(value.exists ? "이쪽 전체 사용" : "파일 삭제로 해결",() => this.resolve(data,{choice:how}))] : []));
-        const rebase = data.ours.label.startsWith("새 기준");
-        this.root.append(el("div",{class:"git-sides"},side("공통",data.base),side(rebase ? "기준 쪽" : "현재 쪽",data.ours,"ours"),side(rebase ? "내 커밋" : "가져온 쪽",data.theirs,"theirs")));
-        const actions = el("div",{class:"git-line"},el("strong",{},"결과"),this.note);
-        if (data.result.editable) { actions.append(this.saveButton); this.root.append(actions,this.choices,this.text); }
-        else this.root.append(actions,el("p",{},"이 파일은 여기서 편집할 수 없습니다. 위에서 한쪽을 고르거나, 편집기에서 고친 뒤 아래 버튼을 누르세요."));
-        actions.append(button("편집기에서 고친 파일 그대로 사용",() => this.resolve(data,{choice:"file"})));
+        const rebase = data.ours.label.startsWith("새 기준"), {editable} = data.result;
+        this.root.append(h("div",{class:"git-sides"},this.side("공통",data.base),
+            this.side(rebase ? "기준 쪽" : "현재 쪽",data.ours,"ours"),this.side(rebase ? "내 커밋" : "가져온 쪽",data.theirs,"theirs")));
+        const asIs = button("편집기에서 고친 파일 그대로 사용",() => this.resolve(data,{choice:"file"}));
+        this.root.append(h("div",{class:"git-line"},h("strong",{},"결과"),this.note,editable && this.saveButton,asIs));
+        if (editable) this.root.append(this.choices,this.text);
+        else this.root.append(h("p",{},"이 파일은 여기서 편집할 수 없습니다. 위에서 한쪽을 고르거나, 편집기에서 고친 뒤 위 버튼을 누르세요."));
         this.count();
+    }
+    private side(title: string, value: ConflictSide, how?: "ours" | "theirs") {
+        const data = this.data!, nothing = value.binary ? "바이너리 파일" : value.tooLarge ? "너무 큰 파일" : "이쪽에는 파일이 없습니다.";
+        return h("section",{class:"side"},h("h4",{title:value.label},title + " · " + value.label),
+            value.text === undefined ? h("pre",{tabIndex:0},nothing) : this.lines(value.text,how ? data.base.text : undefined),
+            how && button(value.exists ? "이쪽 전체 사용" : "파일 삭제로 해결",() => this.resolve(data,{choice:how})));
     }
     /** Lines that the common version does not have are marked, and the first of them is in view. */
     private lines(text: string, base?: string) {
-        const node = el("pre",{tabIndex:0}), rows = text.split("\n");
+        const node = h("pre",{tabIndex:0}), rows = text.split("\n"), known = base === undefined ? undefined : new Set(base.split("\n"));
         if (rows.at(-1) === "") rows.pop();
-        const known = base === undefined ? undefined : new Set(base.split("\n"));
         let first = -1, plain: string[] = [];
-        const flush = () => { if (plain.length) node.append(el("span",{},plain.join("\n") + "\n")); plain = []; };
-        rows.forEach((row,i) => {
-            if (!known || known.has(row)) { plain.push(row); return; }
+        const flush = () => {
+            if (plain.length) node.append(h("span",{},plain.join("\n") + "\n"));
+            plain = [];
+        };
+        rows.forEach((line,i) => {
+            if (!known || known.has(line)) {
+                plain.push(line);
+                return;
+            }
             if (first < 0) first = i;
-            flush(); node.append(el("mark",{},row + "\n"));
+            flush();
+            node.append(h("mark",{},line + "\n"));
         });
         flush();
-        if (first > 2) requestAnimationFrame(() => { node.scrollTop = (first - 2) * 18; });
+        if (first > 2) requestAnimationFrame(() => { node.scrollTop = (first - 2) * lineHeight; });
         return node;
     }
     private save() {
         const {data} = this;
-        if (data) this.resolve(data,{choice:"content",content:data.result.crlf ? this.text.value.replaceAll("\n","\r\n") : this.text.value});
+        if (!data) return undefined;
+        const text = this.text.value;
+        return this.resolve(data,{choice:"content",content:data.result.crlf ? text.replaceAll("\n","\r\n") : text});
     }
     private count() {
         const list = blocks(this.text.value);
-        this.note.textContent = this.data?.result.editable ? list.length ? `남은 충돌 ${list.length}곳` : "남은 충돌 표시 없음" : "";
-        this.choices.replaceChildren(...list.slice(0,100).map((block,i) => {
-            const take = (how: "ours" | "theirs" | "both") => { this.text.value = choose(this.text.value,block,how); this.count(); };
-            return el("div",{class:"git-line"},el("span",{},`${i + 1}. ${block.from + 1}번째 줄`),button("위쪽 사용",() => take("ours")),button("아래쪽 사용",() => take("theirs")),button("둘 다",() => take("both")),
-                button("보기",() => { const at = this.text.value.split("\n").slice(0,block.from).join("\n").length; this.text.focus(); this.text.setSelectionRange(at,at); this.text.scrollTop = Math.max(0,block.from - 2) * 18; }));
-        }));
+        this.note.textContent = !this.data?.result.editable ? "" : list.length ? `남은 충돌 ${list.length}곳` : "남은 충돌 표시 없음";
+        this.choices.replaceChildren(...list.slice(0,100).map((block,i) => this.choice(block,i)));
+    }
+    private choice(block: Block, i: number) {
+        const take = (how: "ours" | "theirs" | "both") => {
+            this.text.value = choose(this.text.value,block,how);
+            this.count();
+            // Its button is gone. The next conflict is where the work goes on.
+            (this.choices.querySelector<HTMLElement>("button") ?? this.saveButton).focus();
+        };
+        const look = () => {
+            const at = this.text.value.split("\n").slice(0,block.from).join("\n").length;
+            this.text.focus();
+            this.text.setSelectionRange(at,at);
+            this.text.scrollTop = Math.max(0,block.from - 2) * lineHeight;
+        };
+        return h("div",{class:"git-line"},h("span",{},`${i + 1}. ${block.from + 1}번째 줄`),button("위쪽 사용",() => take("ours")),
+            button("아래쪽 사용",() => take("theirs")),button("둘 다",() => take("both")),button("보기",look,{kind:"quiet"}));
     }
 }
