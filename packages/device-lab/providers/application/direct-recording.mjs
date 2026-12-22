@@ -219,7 +219,7 @@ export function createDirectRecordingApplication(ports) {
             try { child.signal('SIGINT'); } catch { /* allocated recorder already exited */ }
             return afterStartup;
         }
-        const identity = ports.readIdentity(child.pid);
+        const identity = child.readIdentity();
         if (!identity) {
             try { child.signal('SIGINT'); } catch { /* allocated recorder already exited */ }
             const primary = failure(`${label} recorder process identity could not be established for ${args.deviceId}.`);

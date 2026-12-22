@@ -197,6 +197,27 @@ export async function withOwnFactsAsync(identity, remainingMs = () => 5000) {
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
 
+const ownChildren = new Map();
+
+/** Keeps what was recorded about a child of this process until it exits. A launcher such as
+ *  `env` or `xcrun` runs the final program in its own place: same process, other command line. */
+export function rememberOwnChild(child, identity) {
+    if (child.pid !== identity.pid) return;
+    const entry = { child, identity };
+    ownChildren.set(identity.pid, entry);
+    child.once("exit", () => {
+        if (ownChildren.get(identity.pid) === entry) ownChildren.delete(identity.pid);
+    });
+}
+
+/** The system gives the PID of a child to no other process before its parent has seen the exit. */
+function isOwnChildAfterLauncher(expected, current) {
+    const entry = ownChildren.get(current.pid);
+    if (!entry || entry.child.exitCode !== null || entry.child.signalCode !== null) return false;
+    return entry.identity.startToken === current.startToken
+        && processIdentityMatches(entry.identity, expected);
+}
+
 /** Second look before a recorded process is taken for a different one. */
 function secondLook(expected, pid, facts) {
     if (expected?.pid !== pid || typeof expected.stable !== "string") return "different";
@@ -306,7 +327,7 @@ export function inspectProcessIdentity(expected, pid, options = {}) {
     if (!validPid(pid) || !(remainingMs() >= 1)) return unavailable;
     const current = (options.readIdentity || ((pid) => readNativeProcessIdentity(pid, remainingMs)))(pid);
     if (current) {
-        let matches = processIdentityMatches(expected, current);
+        let matches = processIdentityMatches(expected, current) || isOwnChildAfterLauncher(expected, current);
         if (!matches && typeof expected?.stable === "string") {
             const look = secondLook(expected, current.pid, stableProcessFacts(current.pid, remainingMs));
             // Not having looked is not proof of a different process.

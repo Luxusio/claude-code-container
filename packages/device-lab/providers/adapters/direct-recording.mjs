@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { randomUUID } from 'crypto';
-import { readProcessIdentity, inspectProcessIdentity, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
+import { readProcessIdentity, rememberOwnChild, inspectProcessIdentity, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
 import { createLocalOutputStage, restoreLocalOutputStage, populateLocalOutputStage, commitLocalOutputStage } from '../transfer-file.mjs';
 import { createDirectRecordingApplication } from '../application/direct-recording.mjs';
 import { recordingIdentityAvailable } from '../domain/direct-recording.mjs';
@@ -74,6 +74,11 @@ function processBindings(native) {
             child.once('exit', exited);
             return {
                 pid: child.pid,
+                readIdentity: () => {
+                    const identity = readProcessIdentity(child.pid);
+                    if (identity) rememberOwnChild(child, identity);
+                    return identity;
+                },
                 /** @param {number} timeoutMs @returns {ReturnType<import('../ports/direct-recording.mjs').RecorderHandle['startup']>} */
                 startup(timeoutMs) {
                     return new Promise(resolve => {
@@ -89,7 +94,6 @@ function processBindings(native) {
                 unref: () => { child.unref(); return undefined; },
             };
         },
-        readIdentity: pid => readProcessIdentity(pid),
         observe: (identity, pid, remainingMs) => ({ status: inspectProcessIdentity(identity, pid, { remainingMs }).status }),
         alive,
         signal: (recording, remainingMs) => { const result = signalOwnedRuntimeProcess(recording, 'SIGINT', { remainingMs }); return { signaled: result.signaled, ...(result.exited !== undefined ? { exited: result.exited } : {}), ...(result.reason ? { reason: result.reason } : {}) }; },

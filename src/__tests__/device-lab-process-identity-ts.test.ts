@@ -2,6 +2,9 @@ import * as childProcess from "child_process";
 import * as fileSystem from "fs";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as windowsSystem from "@ccc/device-lab/windows-system-powershell.js";
 import { readProcessIdentity, readProcessIdentityAsync } from "@ccc/device-lab/providers/state/process-identity.mjs";
@@ -12,10 +15,12 @@ import {
     readDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentityAsync,
     readDeviceRuntimeProcessStartToken,
+    rememberOwnChild,
     signalDeviceRuntimeProcess,
     signalDeviceRuntimeProcessAsync,
     windowsProcessIdentityScriptForTest,
 } from "@ccc/device-lab/device-lab-process-identity.js";
+import { heldLauncher } from "./helpers/held-launcher.js";
 
 vi.mock("child_process", async (importOriginal) => ({
     ...await importOriginal<typeof import("child_process")>(),
@@ -70,6 +75,31 @@ function mockDeferredIdentityCommands() {
 }
 
 describe("broker device runtime process identity", () => {
+    it.skipIf(process.platform === "win32")("recognises its own child after a launcher ran the final program in its place", async () => {
+        const directory = mkdtempSync(join(tmpdir(), "ccc-launcher-"));
+        const launcher = heldLauncher(directory, "launcher", "setInterval(() => {}, 1000);");
+        const child = childProcess.spawn(launcher.executable, [], { stdio: "ignore" });
+        const exited = once(child, "exit");
+        try {
+            const recorded = readDeviceRuntimeProcessIdentity(child.pid)!;
+            rememberOwnChild(child, recorded);
+            await launcher.release();
+            const current = readDeviceRuntimeProcessIdentity(child.pid)!;
+            expect(current.commandHash).not.toBe(recorded.commandHash);
+            expect(inspectDeviceRuntimeProcessIdentity(recorded, child.pid)).toMatchObject({ status: "match", current });
+            expect(inspectDeviceRuntimeProcessIdentity({ ...recorded, startToken: "another start" }, child.pid).status).toBe("mismatch");
+            expect(inspectDeviceRuntimeProcessIdentity({ ...recorded, commandHash: "0".repeat(64) }, child.pid).status).toBe("mismatch");
+            child.kill("SIGKILL");
+            await exited;
+            // The PID may now belong to any process. Only a complete match counts again.
+            expect(inspectDeviceRuntimeProcessIdentity(recorded, child.pid, { readIdentity: () => current }).status).toBe("mismatch");
+        } finally {
+            child.kill("SIGKILL");
+            await exited;
+            rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
     it("reads a stable hashed identity without exposing the command line", () => {
         const first = readDeviceRuntimeProcessIdentity(process.pid);
         const second = readDeviceRuntimeProcessIdentity(process.pid);

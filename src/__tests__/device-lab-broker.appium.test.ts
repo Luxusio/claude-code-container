@@ -4,6 +4,7 @@ import * as childProcesses from "child_process";
 import * as processIdentityAdapters from "@ccc/device-lab/device-lab-process-identity.js";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
+import { heldLauncher } from "./helpers/held-launcher.js";
 import { isolatedDeviceLabPackage } from "./helpers/isolated-device-lab-package.js";
 import { createHash } from "crypto";
 import { EventEmitter } from "events";
@@ -1715,6 +1716,44 @@ describe("device-lab host broker Appium session authority", () => {
                 method: "POST",
                 headers: ownerRpcHeaders(ownerId),
                 body: JSON.stringify({ method: "broker.appium.stop", params: { backend: "android-emulator", deviceId: "pixel-real-child" } }),
+            });
+            expect(stop.status).toBe(200);
+            expect(await stop.json()).toEqual(expect.objectContaining({
+                ok: true,
+                result: expect.objectContaining({ signal: expect.objectContaining({ attempted: true, ok: true, exited: true }) }),
+            }));
+        } finally {
+            await close(server);
+            cleanupOwner(ownerId);
+        }
+    });
+
+    it.runIf(process.platform !== "win32")("stops a real Appium child whose launcher ran it only after its identity was recorded", async () => {
+        const ownerId = deviceLabOwnerId("/project/broker-appium-late-launcher-identity-test");
+        const launcher = heldLauncher(process.env.HOME!, "late-appium-server", "process.on('SIGTERM', () => process.exit(0));\nsetInterval(() => {}, 1000);");
+        const server = createDeviceBrokerServer({
+            cwd: "/project/broker-appium-late-launcher-identity-test",
+            host: "127.0.0.1",
+            port: 0,
+            providerPaths: { appium: launcher.executable },
+        });
+        const baseUrl = await listen(server);
+        const endpoint = ownerRpcEndpoint(baseUrl, ownerId);
+        writeBrokerDevices(ownerId, "android", [{ id: "pixel-late-launcher", status: "running", backend: "android-emulator", appium: null }]);
+
+        try {
+            const start = await fetch(endpoint, {
+                method: "POST",
+                headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.appium.start", params: { backend: "android-emulator", deviceId: "pixel-late-launcher" } }),
+            });
+            expect(start.status, JSON.stringify(await start.json())).toBe(200);
+            await launcher.release();
+
+            const stop = await fetch(endpoint, {
+                method: "POST",
+                headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.appium.stop", params: { backend: "android-emulator", deviceId: "pixel-late-launcher" } }),
             });
             expect(stop.status).toBe(200);
             expect(await stop.json()).toEqual(expect.objectContaining({

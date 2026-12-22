@@ -1,7 +1,7 @@
 export type BrokerAppiumExecution = {ok: boolean; pid?: number; processIdentity?: unknown; receipt: unknown};
 /** Semantic effect facts; native protocol evidence remains opaque to policy. */
 export type AppiumEffectObservation = {ok: boolean; receipt: unknown};
-export type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; receipt: unknown} | {ok: false; error: string; receipt: unknown};
+export type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; processIdentity?: unknown; receipt: unknown} | {ok: false; error: string; receipt: unknown};
 export type BrokerAppiumTermination = {ok: boolean; error?: string; stale?: boolean; attempted?: boolean; receipt: unknown};
 export type BrokerAppiumInstrumentationRecovery = {attempted: boolean; ok: boolean; error?: string; results: BrokerAppiumExecution[]; receipt?: unknown};
 export type BrokerAppiumRuntimeFailure = {ok: false; error: string; detail?: string; receipt: unknown; execution?: BrokerAppiumExecution};

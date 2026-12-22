@@ -834,6 +834,17 @@ describe("broker Appium application policies", () => {
         expect([probes, sleeps]).toEqual([2, 1]);
     });
 
+    it("records the program that owns the port with the session, not its launcher", async () => {
+        const { ports, device } = fixture();
+        device.appium = serverMetadata;
+        const processIdentity = { token: "the program that listens" };
+        ports.verifyListener = () => ({ ok: true, serverUrl: serverMetadata.serverUrl, port: 4723, processIdentity, receipt: {} });
+        ports.status = async () => ({ ok: true, ready: true, receipt: {} });
+        ports.createSession = async () => ({ ok: true, sessionId: "session", instrumentationInitializationFailed: false, receipt: {} });
+        expect(await createBrokerAppiumApplication(ports).ensureSession(owner, target)).toMatchObject({ kind: "session-created" });
+        expect(device.appium).toEqual(expect.objectContaining({ sessionId: "session", processIdentity }));
+    });
+
     it("retains successful creation evidence when the semantic session ID is missing", async () => {
         const { ports, device } = fixture();
         device.appium = serverMetadata;
