@@ -21,6 +21,9 @@ function lookOf(root: HTMLElement) {
 }
 
 // Runs first inside the frame, right behind the style with the look. The page only ever sees this port.
+// While CCC moves the frame, the browser does not draw it for a moment. If the frame notices that, it takes the focus from
+// the field in it, and nobody outside can see or undo that. A field that is left in any other way is left while the page is
+// drawn. A new observer reports as soon as the page has a size again.
 const bridge = `(()=>{const look=document.currentScript.previousElementSibling;
 let port,next=0;const waiting=new Map(),queued=[],listeners=new Set();let context={scope:{},settings:{}};
 const send=m=>port?port.postMessage(m):queued.push(m);
@@ -32,6 +35,10 @@ if(w)data.error?w.no(Object.assign(new Error(data.error.message),{code:data.erro
 else if(data.look)look.textContent=data.look;else{context=data.context;fire()}};
 for(const m of queued.splice(0))port.postMessage(m);fire()});
 addEventListener("input",()=>send({typed:true}),{once:true,capture:true});
+const root=document.documentElement;
+addEventListener("focusout",({target})=>{if(root.checkVisibility())return;
+new ResizeObserver((_,shown)=>{shown.disconnect();
+if(document.hasFocus()&&document.activeElement===document.body)target.focus({preventScroll:true})}).observe(root)},true);
 window.ccc=Object.freeze({query:(name,parameters)=>new Promise((ok,no)=>{const n=++next;waiting.set(n,{ok,no});send({n,name,parameters})}),
 onRefresh:l=>{listeners.add(l);return()=>listeners.delete(l)},get scope(){return context.scope},get settings(){return context.settings}})})()`;
 
