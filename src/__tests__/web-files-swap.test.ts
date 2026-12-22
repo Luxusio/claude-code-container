@@ -65,6 +65,30 @@ it("calls the file missing if the folder of a new one is deleted before it is cr
     between.create = () => rmSync(join(root,"conf/deep"),{recursive:true});
     expect(() => writeText(root,"conf/deep/new","mine",null)).toThrow(expect.objectContaining({code:"file-missing"}));
 });
+// macOS answers so if the deletion happens during the call itself. Seen with a second process that deletes the folder.
+const overtaken = () => {
+    rmSync(join(root,"conf/deep"),{recursive:true});
+    throw Object.assign(new Error("EINVAL"),{code:"EINVAL"});
+};
+it.runIf(process.platform === "darwin").each([
+    ["create",null],["create","read"],["rename","read"],
+] as const)("calls the file missing if the deletion of its folder overtakes a step: %s, %s", (step,known) => {
+    const expected = known && readText(root,"conf/deep/rc").revision;
+    between[step] = overtaken;
+    expect(() => writeText(root,expected ? "conf/deep/rc" : "conf/deep/new","mine",expected)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+it.runIf(process.platform === "darwin")("calls the file missing if another folder took the place of the deleted one", () => {
+    between.create = () => {
+        rmSync(join(root,"conf/deep"),{recursive:true});
+        mkdirSync(join(root,"conf/deep"));
+        throw Object.assign(new Error("EINVAL"),{code:"EINVAL"});
+    };
+    expect(() => writeText(root,"conf/deep/new","mine",null)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+it("hides no unexpected error while the folder is there", () => {
+    between.create = () => { throw Object.assign(new Error("EINVAL"),{code:"EINVAL"}); };
+    expect(() => writeText(root,"conf/deep/new","mine",null)).toThrow("EINVAL");
+});
 it("calls a volume that can only be read write-protected, also for a new file", () => {
     between.create = () => { throw Object.assign(new Error("EROFS"),{code:"EROFS"}); };
     expect(() => writeText(root,"conf/new","mine",null)).toThrow(expect.objectContaining({code:"file-readonly"}));

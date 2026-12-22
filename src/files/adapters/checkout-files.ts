@@ -40,6 +40,12 @@ function locate(root: string, path: string) {
     return target;
 }
 const identity = (path: string) => { const {dev,ino} = statSync(path,{bigint:true}); return dev + ":" + ino; };
+/** Whether the path still leads to the folder that was opened there. */
+function leads(target: string, fd: number) {
+    const {dev,ino} = fstatSync(fd,{bigint:true});
+    try { return identity(target) === dev + ":" + ino; }
+    catch (error) { return !vanished(error); }
+}
 /** Calls `use` with a name of the folder that does not depend on the way to it. A program that swaps a folder for a
  *  link after the check, such as an agent in a container that shares this folder, then redirects nothing.
  *  Systems without such names get the checked path, and `verify` compares it once more. */
@@ -60,6 +66,10 @@ function within<T>(root: string, folder: string, use: (at: string, verify: () =>
         } catch { return checked(); } // for example a network volume
         if (above !== identity(realpathSync.native(root))) throw linked();
         return use(at,() => { /* cannot change */ });
+    } catch (error) {
+        // macOS answers a call with EINVAL too if the folder is deleted meanwhile. That code says nothing, so look for the folder.
+        if (error instanceof ServerError || leads(target,fd)) throw error;
+        throw missing();
     } finally { closeSync(fd); }
 }
 function parted(path: string) {
