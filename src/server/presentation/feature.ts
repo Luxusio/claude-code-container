@@ -74,15 +74,16 @@ export interface Feature {
     hooks?: Record<string,(request: HookRequest) => Promise<{status: number; body: unknown}>>;
     /** A body over the limit of the server was refused. Nobody knows who sent it, so this may only tell the user. */
     hookTooLarge?: Record<string,(path: string) => void>;
-    /** The user disconnects a folder from its project. Throw to refuse while something of this feature still runs there. */
-    beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** The user disconnects a folder from its project. Throw to refuse while something of this feature still runs there.
+     *  If this cannot be found out, refuse too, unless the folder stays: what is only taken off a list must not depend on that. */
+    beforeDisconnect?(project: string, checkout: string, folderStays: boolean): Promise<void>;
     /** Called once all features exist. Recover saved work here. */
     start?(): Promise<void> | void;
     /** This server ends. Sessions and external work continue. */
     stop?(): Promise<void> | void;
 }
 /** One rule for every way to take a folder from a project: the page, a removed working copy, a removed worktree. */
-export async function askBeforeDisconnect(features: Feature[], project: string, checkout: string) {
-    for (const feature of features) await feature.beforeDisconnect?.(project,checkout);
+export async function askBeforeDisconnect(features: Feature[], project: string, checkout: string, folderStays = false) {
+    for (const feature of features) await feature.beforeDisconnect?.(project,checkout,folderStays);
 }
 export type FeatureFactory = (context: FeatureContext) => Feature;

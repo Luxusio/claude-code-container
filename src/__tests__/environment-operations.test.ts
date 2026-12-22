@@ -10,7 +10,7 @@ import { environmentFeature } from "../environment/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
-import type { Feature, FeatureContext } from "../server/presentation/feature.js";
+import { askBeforeDisconnect, type Feature, type FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 import { startsManyProcesses } from "./helpers/limits.js";
@@ -236,6 +236,22 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+});
+
+it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {
+    const {ask} = server(), projects = nativeProjects(), path = join(home,"api");
+    mkdirSync(path);
+    const api = projects.connect(project,path).checkouts[1].id;
+    await ask("environmentPrepare",{project,checkout:api,requestId:randomUUID()});
+    await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
+    operationStore().update(all => { all[0].state = "done"; });
+    rmSync(join(home,"container.json"));
+    // Whoever deletes the folder needs the answer.
+    await expect(askBeforeDisconnect(features,project,api)).rejects.toThrow();
+    expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+    expect(projects.list()[0].checkouts).toHaveLength(1);
+    container({state:"running",id,kept:true,claims:[]});
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path,container:{state:"running",id}}]);
 });
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {

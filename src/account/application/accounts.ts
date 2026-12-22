@@ -209,6 +209,14 @@ export function createAccounts(ports: AccountPorts) {
         const {stamp,effects} = await examine(connected(),change);
         return {stamp,effects};
     }
+    /** A renewal ends soon, so the user tries again. Anything else that is wrong with the folder of the profile must not keep the
+     *  account connected: CCC goes on holding the login, and `settle` puts it back once that is possible. */
+    function returnLogin(source: string) {
+        try { logins.giveBack("codex",source); }
+        catch (error) {
+            if ((error as {code?: string}).code === "account-renewal") throw error;
+        }
+    }
     async function apply(change: Change, stamp: string) {
         const state = connected(), now = await examine(state,change);
         const stale = () => refuse("changed","Something changed since the preview. Check it again.",{effects:now.effects});
@@ -226,7 +234,7 @@ export function createAccounts(ports: AccountPorts) {
             // removing the profile says that it is gone.
             applyChange(saved,change,now.login && {id,identity:now.login.identity});
             // Without a connection the profile uses its own login again, so its CLI has to find and renew it.
-            for (const source of unusedSources(earlier,existing(saved,names))) if (names.includes(source)) logins.giveBack("codex",source);
+            for (const source of unusedSources(earlier,existing(saved,names))) if (names.includes(source)) returnLogin(source);
         });
         ports.changed();
     }

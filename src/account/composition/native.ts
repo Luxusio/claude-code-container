@@ -98,7 +98,10 @@ export function nativeAccountPorts(changed: () => void, host: LoginHost = native
             giveBack(runtime,source) {
                 if (runtime !== "codex" || source === "mac") return;
                 try { giveLogin(source); }
-                catch { throw new ServerError("account-renewal","CCC is renewing this login now. Try again in a moment."); }
+                catch (error) {
+                    if (isLoginBusy(error)) throw new ServerError("account-renewal","CCC is renewing this login now. Try again in a moment.");
+                    throw error;
+                }
             },
             held:keptProfiles,
             async freshen(profile) { await plainLogin(profile,undefined,[],host).catch(() => undefined); },

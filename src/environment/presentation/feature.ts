@@ -72,9 +72,9 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentLeft:action(z.strictObject({}),() => environments.left()),
             environmentStopLeft:action(z.strictObject({name:z.string().min(1).max(300),...consent}),({name,requestId,container,accepted}) => environments.stopLeft(name,requestId,{container,accepted})),
         },
-        async beforeDisconnect(project,checkout) {
+        async beforeDisconnect(project,checkout,folderStays) {
             const path = projects.list(true).find(p => p.id === project)?.checkouts.find(c => c.id === checkout)?.path;
-            if (path) await environments.beforeDisconnect(path);
+            if (path) await environments.beforeDisconnect(path,folderStays);
         },
         start:() => environments.start(),
         stop:() => environments.end(),

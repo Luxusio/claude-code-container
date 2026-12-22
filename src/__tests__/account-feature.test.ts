@@ -426,6 +426,20 @@ it("a disconnect never loses the held login while the profile has another sign-i
     expect([profileFile("work"),heldFile("work")]).toEqual([held,undefined]);
 });
 
+it("disconnects an account although its login cannot go back now, and puts it back later", async () => {
+    const {personal,company} = await two();
+    await apply({kind:"disconnect",profile:"work",account:personal});
+    const held = heldFile("work")!, file = join(home,".ccc/profiles/work/codex/auth.json");
+    rmSync(file,{force:true});
+    mkdirSync(join(file,"in the way"),{recursive:true});
+    await apply({kind:"disconnect",profile:"work",account:company});
+    expect((await list()).accounts).toEqual([]);
+    expect(heldFile("work")).toEqual(held);
+    rmSync(file,{recursive:true});
+    await vi.waitFor(() => expect(profileFile("work")).toEqual(held));
+    expect(heldFile("work")).toBeUndefined();
+});
+
 it("connects the held login again next to an API key and does not announce its loss", async () => {
     const {personal,company} = await two();
     await apply({kind:"disconnect",profile:"work",account:personal});

@@ -165,10 +165,15 @@ export function createEnvironments(ports: EnvironmentPorts) {
             return run("stop",at,requestId,consent);
         },
         /** Disconnecting the folder would take its running container out of sight. */
-        async beforeDisconnect(root: string) {
+        async beforeDisconnect(root: string, folderStays: boolean) {
             for (const {project,checkout,container,profile} of ports.operations.read().filter(o => o.root === root)) {
-                const now = await ports.observe({project,checkout,profile,root,container,left:true});
-                if (active(latest(container)) || (now.state === "running" && now.kept)) throw ports.refuse("environment-running","Stop the container of this folder first.");
+                const now = await ports.observe({project,checkout,profile,root,container,left:true}).catch(error => {
+                    // Nobody knows whether it runs. If so, `left` still lists it. Only a folder that is deleted needs the answer.
+                    if (!folderStays) throw error;
+                    ports.report(error);
+                });
+                const isRunning = now?.state === "running" && now.kept;
+                if (active(latest(container)) || isRunning) throw ports.refuse("environment-running","Stop the container of this folder first.");
             }
         },
         start() { for (const operation of ports.operations.read()) if (active(operation)) watch(operation.id); },
