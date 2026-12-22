@@ -25,6 +25,8 @@ export function issuesView(host: Host): View {
     const merges = new Map<string,HTMLElement>();
     /** Of one issue each. They outlive the lines, which are drawn again with every change. */
     const problems = new Map<string,HTMLElement>(), busy = new Set<string>();
+    /** How an issue stood when its last action was chosen. */
+    const pressed = new Map<string,string>();
     let state: State | undefined, draft: Draft | undefined, saved = "";
     let found: Found | undefined, searched: {connection: string; query: string} | undefined, turn = 0;
     const trackers = () => state!.connections.filter(c => c.tracks);
@@ -149,11 +151,23 @@ export function issuesView(host: Host): View {
         problems.set(id,known);
         return known;
     }
+    function standing(id: string) {
+        const r = state!.records.find(x => x.id === id);
+        return JSON.stringify([r?.state,r?.reason,r?.session]);
+    }
+    /** The issue went on in another way since its action failed, so that failure tells nothing any more. */
+    function forgetProblems() {
+        for (const [id,before] of pressed) if (!busy.has(id) && standing(id) !== before) {
+            pressed.delete(id);
+            problems.delete(id);
+        }
+    }
     function actions(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const made: HTMLButtonElement[] = [];
         function add(label: string, run: () => Promise<unknown>, quiet = false) {
             made.push(button(label,async () => {
                 busy.add(id);
+                pressed.set(id,standing(id));
                 lock();
                 try { await host.act(run,{place:problemOf(id)}); }
                 finally { busy.delete(id); drawList(); }
@@ -260,7 +274,7 @@ export function issuesView(host: Host): View {
             h("div",{class:"ig-title"},url ? link(key,url) : h("b",{},key),title && h("span",{}," " + title),
                 issue && h("small",{class:"ui-quiet"},issue.status),status && badge(status.text,status.tone)),
             actions(id,connection,key,r,issue),note && h("p",{class:"ig-wide ui-quiet"},note),
-            ...(r?.checkouts ?? []).map(c => place(r!,c)),problems.get(id),r && merges.get(r.id));
+            ...(r?.checkouts ?? []).map(c => place(r!,c)),problemOf(id),r && merges.get(r.id));
     }
     function drawList() {
         if (!state) return;
@@ -277,6 +291,7 @@ export function issuesView(host: Host): View {
         update(next) {
             const before = state;
             state = next;
+            forgetProblems();
             const gone = draft && !next.connections.some(c => c.id === draft!.connection);
             const fresh = !before || !draft || gone;
             if (fresh) choose(next.watches[0]);

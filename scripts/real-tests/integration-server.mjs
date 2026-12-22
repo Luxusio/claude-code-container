@@ -219,8 +219,8 @@ async function page({connection,project,close}) {
         const p = await browser.newPage({viewport:{width:1200,height:900}}), errors = [];
         p.setDefaultTimeout(30000);
         p.on("pageerror",e => errors.push(e.message));
-        // Refusals that this check asks for: a mistake of the user, a state, and an answer that was lost. 500 is a defect.
-        p.on("console",m => { if (m.type() === "error" && !/status of (400|409|504)/.test(m.text())) errors.push(m.text()); });
+        // Refusals that this check asks for: a mistake of the user, a state, an outside service that says no, and an answer that was lost. 500 is a defect.
+        p.on("console",m => { if (m.type() === "error" && !/status of (400|409|502|504)/.test(m.text())) errors.push(m.text()); });
         const shot = name => process.env.SHOTS ? p.screenshot({path:join(process.env.SHOTS,"integration-" + name + ".png")}) : undefined;
         const panel = p.locator(".ccc-integrations"), item = text => panel.locator("section:not([hidden]) .ig-item").filter({hasText:text}).first();
         const tab = name => panel.getByRole("tab",{name,exact:true}).click(), press = name => panel.getByRole("button",{name,exact:true}).click();
@@ -270,8 +270,17 @@ async function page({connection,project,close}) {
         await item("AB-23").getByRole("button",{name:"origin/develop 사용"}).click();
         await item("AB-23").getByText("app--feature-AB-23 · feature/AB-23 → develop").waitFor();
         await item("AB-23").getByText("lib--feature-AB-23 · feature/AB-23 → release/1").waitFor();
+        // Already the first refusal stands at its issue.
+        const notice = item("AB-31").locator(".ui-notice");
+        assert.equal(await notice.count(),0);
+        tracker.faults.push({match:"/issue/AB-31",status:403});
         await item("AB-31").getByRole("button",{name:"시작",exact:true}).click();
+        await notice.waitFor();
+        await shot("refused");
+        // Another page starts the issue. What it waits for replaces the refusal.
+        await server.api("integrationIssueStart",{connection,key:"AB-31"});
         await item("AB-31").getByText(/develop에서 시작했고 지금 매핑은 hotfix/).waitFor();
+        assert.equal(await notice.count(),0);
         await shot("copy");
         await item("AB-31").getByRole("button",{name:"새 사본 만들기"}).click();
         await session();
