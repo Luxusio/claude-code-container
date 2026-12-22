@@ -22,11 +22,11 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `folderBrowse` | `path?` | `path, parent?, entries: [{name, repository, project?}], cut?`. Folders only, from the home folder. Hidden ones and links are left out. At most 500, then `cut`. |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
 
-`sessionStart` also takes `account?` (a connected account, otherwise the profile chooses), `resumeOf?` (continues the conversation of this ended session), `forkOf?` (opens a copy of the conversation of this session) and `signIn?` (opens the CLI with the login of the profile itself, to sign in there). `sessionList` also answers `origin?` (who started it), `forkOf?` and `pinned?`.
-
 `resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. Sessions from before this record are tried as before.
 
 `activity` is `{state, since}` with `working`, `waiting`, `ready` or `idle`. It comes from the hooks of the CLI, see [delegation](../agent/REQ__session-delegation.md). It is missing if the CLI said nothing. The events are `agent.activity` with `state`, `session.renamed` and `session.pinned`.
+
+`sessionStart` also takes `account?` (a connected account, otherwise the profile chooses), `resumeOf?` (continues the conversation of this ended session), `forkOf?` (opens a copy of the conversation of this session) and `signIn?` (opens the CLI with the login of the profile itself, to sign in there). `sessionList` also answers `origin?` (who started it), `forkOf?` and `pinned?`.
 
 An owner of an earlier version refuses `open`. The page then keeps the button.
 
