@@ -65,7 +65,11 @@ async function forgetCopies(repo: Repository) {
 /** Replaces the index only if it still has the expected content. Uses the lock file of Git itself. */
 async function installIndex(repo: Repository, from: string, expected: string) {
     const index = join(repo.gitDir,"index"), lock = index + ".lock";
-    try { await writeFile(lock,await readFile(from),{flag:"wx"}); } catch { return false; }
+    const file = await open(lock,"wx").catch(() => undefined);
+    if (!file) return false;
+    // From here on the lock is ours. If it stayed, no Git could write the index any more.
+    try { await file.writeFile(await readFile(from)).finally(() => file.close()); }
+    catch { await rm(lock,{force:true}); return false; }
     try {
         if (await indexHash(repo) !== expected) { await rm(lock,{force:true}); return false; }
         await rename(lock,index);
