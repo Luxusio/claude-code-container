@@ -103,6 +103,10 @@ This is not a virtual machine:
 
 `POST <server>/hooks/automation/<rule>` on the loopback address, at most 256 KB. Send a delivery ID in `X-CCC-Delivery` and either `Authorization: Bearer <secret>` or `X-CCC-Signature: sha256=<HMAC of "<delivery>.<body>">`. The headers of GitHub and GitLab work too. For GitLab, `Idempotency-Key` counts before `X-Gitlab-Event-UUID`, because events that one event caused share the latter. GitHub signs only the body, not the delivery ID. The secret is shown once and kept in `~/.ccc/server/automation/webhooks.json` (0600), because a signature cannot be checked against a hash. The server keeps its port in `~/.ccc/server/state/page.json`, so the address stays the same after a restart. If another program has the port then, the address changes: the panel shows the old and the new one, and the Inbox says so once, until the user confirms the new address or makes a new secret.
 
+## The panel
+
+`web/automation/panel.ts` decides what is open, `actions.ts` changes rules on the server, and the other files draw one part each. What the user edits is a `Work` (`work.ts`): a draft that belongs to one rule and to the version of the server it began from. An answer moves that version on and never the draft or the form. A rule is read only after a running change of it has ended. A question about a rule ends when the user leaves the rule or the page.
+
 ## Tests
 
 `npx vitest run src/__tests__/automation-*.test.ts`, and from a built checkout `node scripts/real-tests/automation-server.mjs` `scripts/real-tests/automation-panel.cjs` (the panel alone) `scripts/real-tests/automation-page.cjs` (the panel in the page of the server, with a port that somebody took) and `scripts/real-tests/automation-slow.cjs` (the same page with late or missing answers, and with wrong or unfinished documents). The part `delegated` of the first one kills the server while a job for an agent starts, runs and ends, with a stand-in for the CLI. The part `services` uses the real extension host, repositories and integrations.

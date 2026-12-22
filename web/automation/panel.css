@@ -11,7 +11,7 @@
 .auto-body>:is(.auto-bar,p){margin-bottom:8px}.auto-end{margin-left:auto}
 .auto-names>input{flex:1 1 220px;font-weight:600}.auto-names>select{flex:0 1 220px}
 .auto-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto}.auto-actions select{max-width:200px}
-.auto-card h3{overflow-wrap:anywhere}.auto-nested{margin-left:18px}
+.auto-problems{display:contents}.auto-card h3{overflow-wrap:anywhere}.auto-nested{margin-left:18px}
 .auto-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:0 16px;align-items:start;flex:1;min-width:0}.auto-fields>.wide{grid-column:1/-1}
 .auto-value{position:relative;min-width:0}.auto-value .ui-field>label,.auto-value>.auto-group>.auto-name{padding-right:96px;overflow-wrap:anywhere}
 select.auto-connect{position:absolute;top:4px;right:0;width:88px;padding:2px 4px;border-color:transparent;background:none;color:var(--muted);font-size:var(--size-small)}
