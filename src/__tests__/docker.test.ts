@@ -2347,13 +2347,12 @@ describe("docker.ts module exports", () => {
             return startProjectContainer(
                 projectPath,
                 ensureDirs,
-                extraMounts,
-                undefined,
-                undefined,
-                undefined,
-                (replace: () => void) => {
-                    replace();
-                    return true;
+                {
+                    mounts: extraMounts,
+                    replacementGuard: (replace: () => void) => {
+                        replace();
+                        return true;
+                    },
                 },
             );
         }
@@ -2537,8 +2536,8 @@ describe("docker.ts module exports", () => {
                 const replacement = vi.fn((replace: () => void) => { replace(); return true; });
                 const started = vi.fn();
                 const beforeMutation = vi.fn();
-                const start = () => prepared.start(projectPath, ensureDirs, undefined, undefined, undefined,
-                    undefined, replacement, ready, expectedId, started, mockRuntimeBindGuard, beforeMutation);
+                const start = () => prepared.start(projectPath, ensureDirs, { replacementGuard: replacement, onReady: ready,
+                    expectedRunningId: expectedId, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation });
                 return { start, ready, replacement, started, beforeMutation };
             }
 
@@ -2569,8 +2568,8 @@ describe("docker.ts module exports", () => {
                 if (older) contract.Mounts = contract.Mounts.filter((mount: { Destination: string }) => mount.Destination !== "/home/ccc/.codex/packages");
                 const prepared = prepareProjectContainerStartup({ joinedContainerId: TEST_CONTAINER_ID });
                 const { ready } = startRetained(prepared), refuse = () => false;
-                expect(prepared.start(projectPath, ensureDirs, undefined, undefined, undefined, undefined, refuse, ready,
-                    TEST_CONTAINER_ID, undefined, mockRuntimeBindGuard)).toBe(getContainerName(projectPath));
+                expect(prepared.start(projectPath, ensureDirs, { replacementGuard: refuse, onReady: ready,
+                    expectedRunningId: TEST_CONTAINER_ID, bindGuard: mockRuntimeBindGuard })).toBe(getContainerName(projectPath));
                 expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: false });
                 expectNoRetainedReplacementOrMigration();
             });
@@ -2814,8 +2813,9 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
             const ready = vi.fn();
             const started = vi.fn();
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined,
-                guard, ready, undefined, started)).toBe(getContainerName(projectPath));
+            expect(startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: guard, onReady: ready, onStarted: started,
+            })).toBe(getContainerName(projectPath));
             expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID, { startedByInvocation: !running });
             if (running) expect(started).not.toHaveBeenCalled();
             else expect(started).toHaveBeenCalledExactlyOnceWith(TEST_CONTAINER_ID);
@@ -2848,8 +2848,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(JSON.stringify(inspected));
             const guard = vi.fn(() => false);
             const ready = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, guard, ready)).toThrow();
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, onReady: ready })).toThrow();
             expect(guard).toHaveBeenCalledOnce();
             expect(ready).not.toHaveBeenCalled();
             expectNoContainerReplacement();
@@ -2920,13 +2919,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                "initial-running-id",
+                { expectedRunningId: "initial-running-id" },
             )).toThrow("Container observed running at startup became unavailable or changed identity");
             expectNoContainerReplacement();
         });
@@ -2941,7 +2934,7 @@ describe("docker.ts module exports", () => {
                         Destination: "/run/ccc/clipboard.port", Type: "bind", RW: mode === "writable port" },
                 );
                 mockReplacementRuntime(JSON.stringify(inspected));
-                const start = () => startProjectContainer(projectPath, ensureDirs, undefined, port, undefined, undefined, () => false);
+                const start = () => startProjectContainer(projectPath, ensureDirs, { clipboardPortFile: port, replacementGuard: () => false });
                 if (mode === "legacy" || mode === "new") expect(start()).toBe(getContainerName(projectPath));
                 else expect(start).toThrow();
                 expectNoContainerReplacement();
@@ -2973,7 +2966,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(JSON.stringify(inspected));
             const guard = vi.fn(() => false);
             const ready = vi.fn();
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard, ready))
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, onReady: ready }))
                 .toBe(getContainerName(projectPath));
             expect(guard).not.toHaveBeenCalled();
             expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: false });
@@ -3018,7 +3011,7 @@ describe("docker.ts module exports", () => {
             if (fault === "missing groups") delete inspected.HostConfig.GroupAdd;
             mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: running, startTransitionsToRunning: true });
             const ready = vi.fn();
-            const start = () => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false, ready);
+            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready });
             if (runtime === "podman" && fault === "absent") {
                 expect(start()).toBe(getContainerName(projectPath));
                 expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: !running });
@@ -3058,8 +3051,7 @@ describe("docker.ts module exports", () => {
                 if (outcome === "live mismatch") mismatchingMountChallengeContainerIds.add(id);
                 if (outcome === "UID mismatch") effectiveContainerIdentity = "999:999:ccc:/home/ccc";
             });
-            const start = () => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined,
-                () => false, ready, undefined, started);
+            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready, onStarted: started });
             const refusedPreflight = outcome === "unknown inspection" || outcome.startsWith("static ");
             if (outcome === "verified") expect(start()).toBe(getContainerName(projectPath));
             else expect(start).toThrow(outcome === "unknown inspection" ? "temporarily unavailable" : outcome.startsWith("static ") ? "Stopped container requires replacement" : outcome === "live mismatch" ? "live verification failed" : "UID/GID validation failed before setup");
@@ -3099,7 +3091,7 @@ describe("docker.ts module exports", () => {
             if (fault === "unexpected tmpfs") inspected.HostConfig.Tmpfs["/unexpected"] = "rw";
             mockReplacementRuntime(JSON.stringify(inspected));
             const ready = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false, ready)).toThrow();
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready })).toThrow();
             expect(ready).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -3122,7 +3114,7 @@ describe("docker.ts module exports", () => {
             });
             if (outcome === "live challenge mismatch") mismatchingMountChallengePathPrefix = "/home/ccc/.claude/.ccc-mount-identity-";
             const guard = vi.fn(() => false);
-            const start = () => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard);
+            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
             if (outcome === "verified") {
                 expect(start()).toBe(getContainerName(projectPath));
                 expect(guard).not.toHaveBeenCalled();
@@ -3163,11 +3155,7 @@ describe("docker.ts module exports", () => {
             expect(startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                replacementGuard,
+                { replacementGuard },
             )).toBe(getContainerName(projectPath));
 
             expect(replacementGuard).not.toHaveBeenCalled();
@@ -3203,8 +3191,7 @@ describe("docker.ts module exports", () => {
             const replacementGuard = vi.fn(() => true);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, replacementGuard,
-            )).toThrow("temporarily unavailable");
+                projectPath, ensureDirs, { replacementGuard })).toThrow("temporarily unavailable");
             expect(replacementGuard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -3246,11 +3233,7 @@ describe("docker.ts module exports", () => {
             expect(startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                replacementGuard,
+                { replacementGuard },
             )).toBe(getContainerName(projectPath));
             expect(replacementGuard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
@@ -3292,11 +3275,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                replacementGuard,
+                { replacementGuard },
             )).toThrow("bind file content changed for /home/ccc/.claude.json");
             expectNoContainerReplacement();
         });
@@ -3331,11 +3310,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                replacementGuard,
+                { replacementGuard },
             )).toThrow("bind source changed for /home/ccc/.claude.json");
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
                 const args = call[1] as string[];
@@ -3364,11 +3339,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                replacementGuard,
+                { replacementGuard },
             )).toThrow("bind marker is not visible");
 
             expect(replacementGuard).toHaveBeenCalledOnce();
@@ -3393,8 +3364,7 @@ describe("docker.ts module exports", () => {
             const replacementGuard = vi.fn(() => true);
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, replacementGuard,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard })).toBe(getContainerName(projectPath));
             expect(replacementGuard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -3418,8 +3388,7 @@ describe("docker.ts module exports", () => {
             const replacementGuard = vi.fn(() => true);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, replacementGuard,
-            )).toThrow("temporarily unavailable");
+                projectPath, ensureDirs, { replacementGuard })).toThrow("temporarily unavailable");
             expect(replacementGuard).not.toHaveBeenCalled();
             expect(readinessProbeCount).toBe(5);
             expectNoContainerReplacement();
@@ -3454,11 +3423,7 @@ describe("docker.ts module exports", () => {
             expect(startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                replacementGuard,
+                { replacementGuard },
             )).toBe(getContainerName(projectPath));
             expect(replacementGuard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
@@ -3497,7 +3462,7 @@ describe("docker.ts module exports", () => {
             expect(startProjectContainer(
                 projectPath,
                 ensureDirs,
-                [extraMount],
+                { mounts: [extraMount] },
             )).toMatch(/^ccc-/);
             expectNoContainerReplacement();
             expect(mountChallengeContainerIds.has(TEST_CONTAINER_ID)).toBe(true);
@@ -3541,11 +3506,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                [extraMount],
-                undefined,
-                undefined,
-                undefined,
-                () => false,
+                { mounts: [extraMount], replacementGuard: () => false },
             )).toThrow("bind marker content changed for /project/repo/.git");
             expect([...mountChallengePaths].some((path) => (
                 path.startsWith(`${extraMount.containerPath}/.ccc-mount-identity-`)
@@ -3584,11 +3545,7 @@ describe("docker.ts module exports", () => {
             const start = () => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                () => false,
+                { replacementGuard: () => false },
             );
             let failure: unknown;
             try { start(); } catch (error) { failure = error; }
@@ -3617,8 +3574,7 @@ describe("docker.ts module exports", () => {
             });
 
             const name = startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, undefined, ready,
-            );
+                projectPath, ensureDirs, { onReady: ready });
 
             expect(ready).toHaveBeenCalledOnce();
             expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: false });
@@ -3654,7 +3610,7 @@ describe("docker.ts module exports", () => {
                 if (args[0] === "cp") events.push("helper-copy");
                 return makeResult(0);
             });
-            startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, undefined, ready, undefined, started);
+            startProjectContainer(projectPath, ensureDirs, { onReady: ready, onStarted: started });
             expect(ready).toHaveBeenCalledWith(TEST_CONTAINER_ID, { startedByInvocation: initial !== "running" });
             if (initial === "running") {
                 expect(started).not.toHaveBeenCalled();
@@ -3690,8 +3646,7 @@ describe("docker.ts module exports", () => {
                 }
                 return makeResult(0);
             });
-            const launch = () => startProjectContainer(projectPath, ensureDirs,
-                undefined, undefined, undefined, undefined, () => false, ready);
+            const launch = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false, onReady: ready });
             if (exhausted) {
                 expect(launch).toThrow("automatic destructive recovery was refused");
                 expect(ready).not.toHaveBeenCalled();
@@ -3720,8 +3675,7 @@ describe("docker.ts module exports", () => {
             });
 
             startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, undefined, ready,
-            );
+                projectPath, ensureDirs, { onReady: ready });
 
             expect(ready).toHaveBeenCalledWith(fullId, { startedByInvocation: false });
             const listCalls = spawnSyncMock.mock.calls.filter((call: unknown[]) => {
@@ -3744,8 +3698,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("Container identity inspection failed");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Container identity inspection failed");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -3766,8 +3719,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, undefined, ready,
-            )).toThrow("Container identity changed before session handoff");
+                projectPath, ensureDirs, { onReady: ready })).toThrow("Container identity changed before session handoff");
             expect(ready).not.toHaveBeenCalled();
         });
 
@@ -3861,11 +3813,7 @@ describe("docker.ts module exports", () => {
             const name = startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                guard,
+                { replacementGuard: guard },
             );
 
             expect(name).toBe(getContainerName(projectPath));
@@ -3902,8 +3850,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             const name = startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            );
+                projectPath, ensureDirs, { replacementGuard: guard });
 
             expect(name).toBe(getContainerName(projectPath));
             expect(guard).toHaveBeenCalledOnce();
@@ -3934,8 +3881,7 @@ describe("docker.ts module exports", () => {
             try {
                 Object.defineProperty(process, "platform", { value: "win32" });
                 const name = startProjectContainer(
-                    projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-                );
+                    projectPath, ensureDirs, { replacementGuard: guard });
                 expect(name).toBe(getContainerName(projectPath));
                 expect(guard).not.toHaveBeenCalled();
                 expectNoContainerReplacement();
@@ -3976,11 +3922,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                     projectPath,
                     ensureDirs,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    () => false,
+                    { replacementGuard: () => false },
                 ))
                 .toThrow("contract failed safety validation");
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
@@ -4125,8 +4067,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("contract failed safety validation");
             expect(guard).toHaveBeenCalledOnce();
             expectNoContainerReplacement();
         });
@@ -4176,8 +4117,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             const name = startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            );
+                projectPath, ensureDirs, { replacementGuard: guard });
 
             expect(name).toBe(getContainerName(projectPath));
             expect(guard).toHaveBeenCalledOnce();
@@ -4195,7 +4135,7 @@ describe("docker.ts module exports", () => {
         ])("refuses safe defer when effective execution identity is %s", observed => {
             mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.Init = false; }));
             effectiveContainerIdentity = observed;
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false))
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false }))
                 .toThrow(/identity|UID|GID/);
             expectNoContainerReplacement();
         });
@@ -4206,8 +4146,9 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(contract, { identityRunning: false });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
             const beforeMutation = vi.fn();
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-                undefined, undefined, undefined, mockRuntimeBindGuard, beforeMutation))
+            expect(startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: guard, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+            }))
                 .toBe(getContainerName(projectPath));
             expect(guard).toHaveBeenCalledOnce();
             expect(beforeMutation).toHaveBeenCalledOnce();
@@ -4258,7 +4199,7 @@ describe("docker.ts module exports", () => {
             });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard))
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
                 .toBe(getContainerName(projectPath));
 
             expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
@@ -4303,7 +4244,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(contract, { identityRunning: false });
             if (fails) mockPrepareLabStateOwnership.mockImplementationOnce(() => { throw new Error("lab ownership refused"); });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            const start = () => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard);
+            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard });
 
             if (fails) expect(start).toThrow("lab ownership refused");
             else expect(start()).toBe(getContainerName(projectPath));
@@ -4342,7 +4283,7 @@ describe("docker.ts module exports", () => {
             if (fault === "non-array mounts") snapshot.Mounts = {};
             mockReplacementRuntime(fault === "unavailable" ? "{malformed-json" : JSON.stringify(snapshot), { identityRunning: false });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard))
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
                 .toThrow(/Previous container.*provenance|temporarily unavailable/);
             expect(guard).not.toHaveBeenCalled();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -4354,7 +4295,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }, false), { identityRunning: false });
             mockPrepareCodexStateOwnership.mockImplementationOnce(() => { throw new Error("retained state refused"); });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard))
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard }))
                 .toThrow("retained state refused");
             expect(guard).toHaveBeenCalledOnce();
             expect(mockPrepareCodexStateOwnership).toHaveBeenCalledOnce();
@@ -4365,7 +4306,7 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }));
             effectiveContainerIdentity = "1001:1001:ccc:/home/ccc";
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard)).toThrow(/UID|identity/);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(/UID|identity/);
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -4375,8 +4316,9 @@ describe("docker.ts module exports", () => {
             const previousImage = `sha256:${"3".repeat(64)}`;
             mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = previousImage; }, false), { identityRunning: false });
             const beforeMutation = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-                undefined, undefined, undefined, mockRuntimeBindGuard, beforeMutation)).toThrow();
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: () => false, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+            })).toThrow();
             expect(beforeMutation).not.toHaveBeenCalled();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
             expect(mockPrepareLabStateOwnership).not.toHaveBeenCalled();
@@ -4386,7 +4328,7 @@ describe("docker.ts module exports", () => {
         it("preserves an image-changed stopped container when replacement is denied", () => {
             mockReplacementRuntime(makeDriftedRunningContract(value => { value.Image = `sha256:${"3".repeat(64)}`; }, false), { identityRunning: false });
             const guard = vi.fn(() => false);
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard)).toThrow();
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow();
             expect(guard).toHaveBeenCalledOnce();
             expectNoContainerReplacement();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -4416,8 +4358,7 @@ describe("docker.ts module exports", () => {
                 return makeResult(0);
             });
             const start = () => startProjectContainer(
-                projectPath, ensureDirs, [compatibilityMount], undefined, undefined, undefined, () => false,
-            );
+                projectPath, ensureDirs, { mounts: [compatibilityMount], replacementGuard: () => false });
             if (mode === "readonly") expect(start()).toBe(getContainerName(projectPath));
             else expect(start).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
@@ -4440,8 +4381,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(
                 `missing mount ${CODEX_PACKAGES_CONTAINER_DIR}`,
             ));
@@ -4467,11 +4407,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                [commonGitMount],
-                undefined,
-                undefined,
-                undefined,
-                () => false,
+                { mounts: [commonGitMount], replacementGuard: () => false },
             )).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
@@ -4501,8 +4437,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             expectNoContainerReplacement();
         });
 
@@ -4529,8 +4464,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
             expectNoContainerReplacement();
         });
@@ -4561,8 +4495,7 @@ describe("docker.ts module exports", () => {
             const ready = vi.fn();
             const started = vi.fn();
             const guard = vi.fn(() => false);
-            const start = () => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, guard, ready, undefined, started);
+            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, onReady: ready, onStarted: started });
             if (proof === "current") {
                 expect(start()).toBe(getContainerName(projectPath));
                 expect(guard).not.toHaveBeenCalled();
@@ -4624,8 +4557,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             if (defer) {
                 expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
             }
@@ -4654,8 +4586,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             // Joined under the strict contract: nothing deferred, nothing replaced.
             expect(warnSpy.mock.calls.map((call) => String(call[0])).join("\n")).not.toContain("Container update deferred");
             expectNoContainerReplacement();
@@ -4678,8 +4609,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
 
@@ -4750,8 +4680,7 @@ describe("docker.ts module exports", () => {
             existingRuntimeRunning = false;
             const ready = vi.fn();
 
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, undefined, ready)).toBe(getContainerName(projectPath));
+            expect(startProjectContainer(projectPath, ensureDirs, { onReady: ready })).toBe(getContainerName(projectPath));
             expect(spawnSyncMock).toHaveBeenCalledWith("docker", ["start", "abc123"], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL" });
             expect(stoppedExecAttempts).toBe(0);
             if (source === "/run/host-services/docker.proxy.sock") {
@@ -4791,8 +4720,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
             if (runtime.runtime === "podman") expect(daemonIdentityProbe).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -4845,8 +4773,7 @@ describe("docker.ts module exports", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
                 const args = call[1] as string[];
                 return args[0] === "exec"
@@ -4917,8 +4844,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
 
@@ -4941,7 +4867,7 @@ describe("docker.ts module exports", () => {
                 if (args[0] === "exec" && args[4] === "/usr/bin/docker" && args[7] === "info") return makeResult(0, fault === "foreign daemon" ? "daemon-foreign\n" : "daemon-current\n");
                 return makeResult(0);
             });
-            const start = () => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false);
+            const start = () => startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false });
             if (fault === "matching") expect(start()).toBe(getContainerName(projectPath));
             else expect(start).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
@@ -4971,8 +4897,9 @@ describe("docker.ts module exports", () => {
             const ready = vi.fn();
             const started = vi.fn();
 
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined,
-                () => false, ready, undefined, started)).toThrow("live verification failed");
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: () => false, onReady: ready, onStarted: started,
+            })).toThrow("live verification failed");
 
             expect(bindSourcePathsEquivalent(equivalentSource, source)).toBe(true);
             expect(stoppedExecAttempts).toBe(0);
@@ -5017,7 +4944,7 @@ describe("docker.ts module exports", () => {
                     return args[0] === "exec" && args[3] === TEST_CREATED_CONTAINER_ID && args[4] === "/usr/bin/docker" && args[7] === "info";
                 })).toBe(true);
             });
-            startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, undefined, ready);
+            startProjectContainer(projectPath, ensureDirs, { onReady: ready });
             const runArgs = spawnSyncMock.mock.calls.find(call => (call[1] as string[])[0] === "run")![1] as string[];
             expect(runArgs).toContain(`${source}:/var/run/docker.sock`);
             expect(runArgs).not.toContain("/var/run/docker.sock:/var/run/docker.sock");
@@ -5027,7 +4954,7 @@ describe("docker.ts module exports", () => {
             joining = true;
             autoInspectCreatedContainer = false;
             const runsBeforeJoin = spawnSyncMock.mock.calls.filter(call => (call[1] as string[])[0] === "run").length;
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false)).toBe(getContainerName(projectPath));
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             expect(spawnSyncMock.mock.calls.filter(call => (call[1] as string[])[0] === "run")).toHaveLength(runsBeforeJoin);
             expect(spawnSyncMock.mock.calls.some(call => {
                 const args = call[1] as string[];
@@ -5051,7 +4978,7 @@ describe("docker.ts module exports", () => {
                 if (args[0] === "inspect" && args.includes("{{.Id}}")) return makeResult(1, "", `Error: No such object: ${createdId}`);
                 return makeResult(0);
             });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined, undefined, undefined, ready, undefined, started)).toThrow("different daemon");
+            expect(() => startProjectContainer(projectPath, ensureDirs, { onReady: ready, onStarted: started })).toThrow("different daemon");
             expect(ready).not.toHaveBeenCalled(); expect(started).not.toHaveBeenCalled();
             expect(spawnSyncMock.mock.calls.filter(call => (call[1] as string[])[0] === "rm").map(call => call[1])).toEqual([["rm", "-f", createdId]]);
             expect(spawnSyncMock.mock.calls.some(call => ["stop", "cp"].includes((call[1] as string[])[0]))).toBe(false);
@@ -5109,8 +5036,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
 
@@ -5149,8 +5075,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
 
@@ -5171,8 +5096,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
 
@@ -5196,8 +5120,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
 
             expect(inspected.Mounts).toEqual(expect.arrayContaining([
                 expect.objectContaining({ Destination: destination, Type: "bind" }),
@@ -5228,8 +5151,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toThrow("contract failed safety validation");
+                projectPath, ensureDirs, { replacementGuard: () => false })).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
 
@@ -5245,8 +5167,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("Container contract verification is temporarily unavailable");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Container contract verification is temporarily unavailable");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -5281,8 +5202,7 @@ describe("docker.ts module exports", () => {
             });
 
             startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            );
+                projectPath, ensureDirs, { replacementGuard: guard });
 
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "stop")).toBe(false);
@@ -5294,8 +5214,9 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(makeCredentialSourceDriftContract());
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
             const beforeMutation = vi.fn(), ready = vi.fn(), recreated = vi.fn(), started = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                recreated, guard, ready, undefined, started, mockRuntimeBindGuard, beforeMutation))
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                onRecreate: recreated, replacementGuard: guard, onReady: ready, onStarted: started, bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+            }))
                 .toThrow(/contract failed safety validation/);
             expect(guard).toHaveBeenCalled();
             expect(beforeMutation).not.toHaveBeenCalled();
@@ -5333,8 +5254,10 @@ describe("docker.ts module exports", () => {
             });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
 
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                recreated, guard, ready, TEST_CONTAINER_ID, started, mockRuntimeBindGuard, beforeMutation))
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                onRecreate: recreated, replacementGuard: guard, onReady: ready, expectedRunningId: TEST_CONTAINER_ID, onStarted: started,
+                bindGuard: mockRuntimeBindGuard, onBeforeMutation: beforeMutation,
+            }))
                 .toThrow(/contract failed safety validation/);
 
             expect(guard).toHaveBeenCalled();
@@ -5357,8 +5280,9 @@ describe("docker.ts module exports", () => {
             }));
             mockReplacementRuntime(contract);
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, guard, undefined, TEST_CONTAINER_ID)).toThrow(/contract failed safety validation/);
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
+            })).toThrow(/contract failed safety validation/);
             expectNoContainerReplacement();
         });
 
@@ -5370,8 +5294,9 @@ describe("docker.ts module exports", () => {
             mockReplacementRuntime(contract);
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, guard, undefined, TEST_CONTAINER_ID)).toBe(getContainerName(projectPath));
+            expect(startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
+            })).toBe(getContainerName(projectPath));
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("update deferred"));
             expectNoContainerReplacement();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -5382,8 +5307,9 @@ describe("docker.ts module exports", () => {
                 value.HostConfig.Init = false;
             }, false), { identityRunning: false });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, guard, undefined, TEST_CONTAINER_ID)).toThrow(/Stopped container requires replacement/);
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
+            })).toThrow(/Stopped container requires replacement/);
             expectNoContainerReplacement();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
         });
@@ -5402,8 +5328,7 @@ describe("docker.ts module exports", () => {
                 return original(...args);
             });
             const guard = vi.fn((replace: () => void) => { guarded = true; replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, guard)).toThrow(/not confirmed running for safe defer/);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(/not confirmed running for safe defer/);
             expect(guard).toHaveBeenCalledOnce();
             expectNoContainerReplacement();
             expect(mockPrepareCodexStateOwnership).not.toHaveBeenCalled();
@@ -5419,8 +5344,9 @@ describe("docker.ts module exports", () => {
                 return original(...args);
             });
             const guard = vi.fn((replace: () => void) => { replace(); return true; });
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, guard, undefined, TEST_CONTAINER_ID)).toThrow(/unavailable; automatic destructive recovery was refused/);
+            expect(() => startProjectContainer(projectPath, ensureDirs, {
+                replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID,
+            })).toThrow(/unavailable; automatic destructive recovery was refused/);
             expectNoContainerReplacement();
         });
 
@@ -5438,16 +5364,15 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                recreated,
-                guard,
-                ready,
-                TEST_CONTAINER_ID,
-                started,
-                mockRuntimeBindGuard,
-                beforeMutation,
+                {
+                    onRecreate: recreated,
+                    replacementGuard: guard,
+                    onReady: ready,
+                    expectedRunningId: TEST_CONTAINER_ID,
+                    onStarted: started,
+                    bindGuard: mockRuntimeBindGuard,
+                    onBeforeMutation: beforeMutation,
+                },
             )).toThrow("container is not CCC-managed");
             expect(guard).toHaveBeenCalled();
             expect(beforeMutation).not.toHaveBeenCalled();
@@ -5472,13 +5397,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                guard,
-                undefined,
-                TEST_CONTAINER_ID,
+                { replacementGuard: guard, expectedRunningId: TEST_CONTAINER_ID },
             )).toThrow("container is not CCC-managed");
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
@@ -5499,11 +5418,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                guard,
+                { replacementGuard: guard },
             )).toThrow("preserving the existing running container without joining it");
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => {
@@ -5536,8 +5451,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("preserving the existing running container without joining it");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("preserving the existing running container without joining it");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -5567,8 +5481,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("stopped container could not be removed");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("stopped container could not be removed");
             expect(guard).toHaveBeenCalledOnce();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "rm")).toBe(true);
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "stop")).toBe(false);
@@ -5592,11 +5505,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                     projectPath,
                     ensureDirs,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    () => false,
+                    { replacementGuard: () => false },
                 ))
                 .toThrow("automatic destructive recovery was refused");
 
@@ -5644,8 +5553,7 @@ describe("docker.ts module exports", () => {
             });
 
             expect(startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, () => false,
-            )).toBe(getContainerName(projectPath));
+                projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
             expect(readinessAttempts).toBeGreaterThanOrEqual(3);
             expectNoContainerReplacement();
         });
@@ -5677,8 +5585,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("mount source changed during validation");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("mount source changed during validation");
             expect(guard).toHaveBeenCalledOnce();
             expectNoContainerReplacement();
         });
@@ -5706,8 +5613,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow(`bind mount source identity changed: ${resolve(projectPath)}`);
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow(`bind mount source identity changed: ${resolve(projectPath)}`);
             expect(guard).not.toHaveBeenCalled();
             expect(identityChanged).toBe(true);
             expectNoContainerReplacement();
@@ -5744,8 +5650,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("automatic replacement was not authorized");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("automatic replacement was not authorized");
             expect(guard).toHaveBeenCalledOnce();
             expectNoContainerReplacement();
         });
@@ -5771,8 +5676,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("Restarted container is unavailable");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Restarted container is unavailable");
             expect(guard).not.toHaveBeenCalled();
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) => (call[1] as string[])?.[0] === "start")).toBe(true);
             expectNoContainerReplacement();
@@ -5809,8 +5713,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => false);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("bind mount source identity changed");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("bind mount source identity changed");
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
         });
@@ -5828,8 +5731,7 @@ describe("docker.ts module exports", () => {
             const guard = vi.fn(() => true);
 
             expect(() => startProjectContainer(
-                projectPath, ensureDirs, undefined, undefined, undefined, undefined, guard,
-            )).toThrow("Running container is unavailable");
+                projectPath, ensureDirs, { replacementGuard: guard })).toThrow("Running container is unavailable");
 
             expect(guard).toHaveBeenCalledOnce();
             expectNoContainerReplacement();
@@ -6221,8 +6123,7 @@ describe("docker.ts module exports", () => {
             });
             const ready = vi.fn(() => { events.push("ready"); });
             const started = vi.fn(() => { events.push("started"); });
-            expect(startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, undefined, ready, undefined, started)).toBe(getContainerName(projectPath));
+            expect(startProjectContainer(projectPath, ensureDirs, { onReady: ready, onStarted: started })).toBe(getContainerName(projectPath));
             expect(started).toHaveBeenCalledExactlyOnceWith(TEST_CREATED_CONTAINER_ID);
             expect(ready).toHaveBeenCalledExactlyOnceWith(TEST_CREATED_CONTAINER_ID, { startedByInvocation: true });
             expect(events.indexOf("full-mount-inspect")).toBeLessThan(events.indexOf("started"));
@@ -6258,8 +6159,7 @@ describe("docker.ts module exports", () => {
                 });
                 const ready = vi.fn();
                 const started = vi.fn();
-                const start = () => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                    undefined, undefined, ready, undefined, started);
+                const start = () => startProjectContainer(projectPath, ensureDirs, { onReady: ready, onStarted: started });
                 if (proof === "current") {
                     expect(start()).toBe(getContainerName(projectPath));
                     expect(started).toHaveBeenCalledExactlyOnceWith(TEST_CREATED_CONTAINER_ID);
@@ -6336,8 +6236,7 @@ describe("docker.ts module exports", () => {
             });
             const ready = vi.fn();
             const started = vi.fn();
-            expect(() => startProjectContainer(projectPath, ensureDirs, undefined, undefined, undefined,
-                undefined, undefined, ready, undefined, started)).toThrow();
+            expect(() => startProjectContainer(projectPath, ensureDirs, { onReady: ready, onStarted: started })).toThrow();
             expect(ready).not.toHaveBeenCalled();
             expect(started).not.toHaveBeenCalled();
             expect(spawnSyncMock.mock.calls.filter(([, args]) => (args as string[])[0] === "rm")
@@ -6635,12 +6534,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                ready,
+                { onReady: ready },
             )).toThrow(
                 `created container bind mount identity verification failed (bind source changed for /project/${getProjectId(projectPath)})`,
             );
@@ -6811,11 +6705,13 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                [{
-                    hostPath: worktreeGit,
-                    containerPath: "/project/repo/.git",
-                    identity,
-                }],
+                {
+                    mounts: [{
+                        hostPath: worktreeGit,
+                        containerPath: "/project/repo/.git",
+                        identity,
+                    }],
+                },
             )).toThrow(`bind mount source identity changed: ${worktreeGit}`);
             expect(spawnSyncMock.mock.calls.some((call) => (
                 (call[1] as string[])[0] === "run"
@@ -6881,7 +6777,7 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
-            const name = startProjectContainer(projectPath, ensureDirs, undefined, undefined, "lab-runner");
+            const name = startProjectContainer(projectPath, ensureDirs, { profile: "lab-runner" });
             expect(name).toMatch(/--p--lab-runner$/);
 
             const runCall = spawnSyncMock.mock.calls.find(
@@ -6918,7 +6814,7 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
-            const name = startProjectContainer(projectPath, ensureDirs, undefined, undefined, "lab-runner");
+            const name = startProjectContainer(projectPath, ensureDirs, { profile: "lab-runner" });
             expect(name).toMatch(/--p--lab-runner$/);
 
             const runCall = spawnSyncMock.mock.calls.find(
@@ -7584,7 +7480,7 @@ describe("docker.ts module exports", () => {
 
             mockReplacementRuntime(mountsJson);
 
-            const name = startProjectContainer(projectPath, ensureDirs, extraMounts);
+            const name = startProjectContainer(projectPath, ensureDirs, { mounts: extraMounts });
             expect(name).toMatch(/^ccc-/);
 
             // No stop/rm calls since mounts are present
@@ -7615,11 +7511,7 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(
                 projectPath,
                 ensureDirs,
-                extraMounts,
-                undefined,
-                undefined,
-                undefined,
-                () => false,
+                { mounts: extraMounts, replacementGuard: () => false },
             )).toThrow("contract failed safety validation");
             expectNoContainerReplacement();
         });
@@ -7638,7 +7530,7 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra)
 
-            const name = startProjectContainer(projectPath, ensureDirs, extraMounts);
+            const name = startProjectContainer(projectPath, ensureDirs, { mounts: extraMounts });
             expect(name).toMatch(/^ccc-/);
         });
 

@@ -219,8 +219,10 @@ export function createAccounts(ports: AccountPorts) {
             if (request.account !== undefined && request.account !== earlier.account && !resumeRanges[runtime].otherAccount)
                 throw refuse("unsupported","Continuing this conversation with another account was never verified. Start a new session for that account.");
             if (!usable.some(a => a.id === earlier.account)) throw refuse("unknown-account","The account of this conversation is no longer connected to the profile.");
-        } else if (request.resumeOf !== undefined && request.account === undefined && usable.length)
+        } else if (request.resumeOf !== undefined && usable.length) {
+            // Also if the request names an account. Nobody knows whether the conversation belongs to that one.
             throw unidentified();
+        }
         if (!usable.length) {
             if (talk && talk.identity === undefined) throw unidentified();
             if (talk && (logins.own(runtime,profile) !== talk.identity || logins.routedElsewhere(runtime,profile)))
@@ -283,10 +285,20 @@ export function createAccounts(ports: AccountPorts) {
         });
     }
     const conversationsOf = (sessions: string[]) => new Map(conversations.read().filter(c => sessions.includes(c.session)).map(c => [c.session,c.conversation]));
-    /** Puts back logins that CCC still holds although no account uses them, for example after a crash. */
-    function settle() {
-        const {accounts} = connected();
-        for (const source of logins.sources("codex")) if (source !== "mac" && !accounts.some(a => a.runtime === "codex" && a.sources.includes(source))) logins.giveBack("codex",source);
+    /** Puts back logins that CCC still holds although no account uses them, for example after a crash, and drops those of removed profiles.
+     *  One that is busy does not hold up the others. Returns the profiles that are left, so the caller can try again. */
+    function settle(): string[] {
+        const {accounts} = connected(), names = profiles.list(), left: string[] = [];
+        for (const source of logins.held()) {
+            const removed = !names.includes(source);
+            const used = accounts.some(a => a.runtime === "codex" && a.sources.includes(source));
+            if (used && !removed) continue;
+            try {
+                if (removed) logins.drop("codex",source);
+                else logins.giveBack("codex",source);
+            } catch { left.push(source); }
+        }
+        return left;
     }
     /** Counts sessions that a server which ended meanwhile could not count any more. */
     function recount(running: {id: string; pid: number}[]) {

@@ -1,0 +1,70 @@
+import { sessionFolders } from "../domain/session-folder.js";
+import type { Tool } from "./login.js";
+
+// Shell scripts for the private folder of one session inside a container. Their arguments are always:
+// $1 the folder in shared memory with the login, $2 the folder of the session, $3 where the shared folders are.
+
+const gemini = "/home/ccc/.gemini", cli = ".gemini/antigravity-cli";
+/** Name of the login inside $1. */
+export const secret = "credential";
+/** The CLI finds its login here, below the session folder. */
+export const loginFiles: Record<Tool, string> = {agy:cli + "/antigravity-oauth-token",claude:".credentials.json",codex:"auth.json"};
+
+/** Skips names that end with the session. Whatever holds a socket or pipe belongs to a running process, which can use another account. */
+const skipEnded = (tool: Tool) => `case "$n" in ${sessionFolders[tool].ended.join("|")}) continue;; esac; `
+    + `if [ -n "$(/usr/bin/find -H "$f" -maxdepth 2 '(' -type s -o -type p ')' 2>/dev/null)" ]; then continue; fi; `;
+
+/** Links what the profile already has, unless the session folder has its own. Hidden files are never settings here. */
+const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n="\${f##*/}"; `
+    + `if [ ! -e "$f" ] || [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then continue; fi; `
+    + skipEnded(tool)
+    + `/bin/ln -s "$f" "${to}/$n"; done`;
+
+/** The opposite, at the end: moves what the CLI created itself. Nothing in the profile is replaced. Prints the names that could not be kept. */
+const keep = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n="\${f##*/}"; `
+    + `if [ -L "$f" ] || [ ! -e "$f" ]; then continue; fi; `
+    + skipEnded(tool)
+    + `if [ -f "$f" ] && /usr/bin/cmp -s "$f" "${to}/$n"; then continue; fi; `
+    + `if [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then echo "$n"; continue; fi; `
+    // Another file system, so the copy gets its name only when it is complete.
+    + `p="${to}/.ccc-keep-$$"; if /bin/cp -RPp "$f" "$p"; then /bin/mv -nT "$p" "${to}/$n"; fi; `
+    + `if [ -e "$p" ] || [ -L "$p" ]; then /bin/rm -rf -- "$p"; echo "$n"; fi; done`;
+
+const keepAll = (tool: Tool, folder: string, store: string) => tool === "agy"
+    ? keep(`"${folder}/.gemini"`,gemini,tool) + "; " + keep(`"${folder}/${cli}"`,gemini + "/antigravity-cli",tool)
+    : keep(`"${folder}"`,store,tool);
+
+/** Each kind of session folder is recognized by a link that every one of them has. Its target tells where the shared folders are. */
+const recognized: Record<Tool, string> = {agy:cli + "/conversations",claude:"projects",codex:"sessions"};
+/** A container that was stopped keeps the folders of its sessions, but not their logins. */
+const cleanEarlier = 'for d in /home/ccc/.ccc-session-*; do if [ ! -d "$d" ] || [ -d "/dev/shm/ccc-login-${d##*.ccc-session-}" ]; then continue; fi; '
+    + (["claude","codex","agy"] as const).map(tool => `if [ -L "$d/${recognized[tool]}" ]; then `
+        + `s="$(/usr/bin/readlink "$d/${recognized[tool]}")"; s="\${s%/*}"; `
+        + `( set +e; ${keepAll(tool,"$d","$s")} ) >/dev/null; fi; `).join("")
+    + '/bin/rm -rf -- "$d"; done';
+
+/** Creates the folder with links, so a credential write cannot reach the shared profile. */
+export function prepareFolder(tool: Tool, shared: boolean): string {
+    const {folders,files} = sessionFolders[tool];
+    const inside = tool === "agy" ? "$2/" + cli : "$2";
+    return [
+        "umask 077",
+        cleanEarlier,
+        '/bin/mkdir "$1"; /bin/mkdir "$2"; /bin/mkdir -p "$3"',
+        ...(tool === "agy" ? [`/bin/mkdir -p "${inside}"; /bin/ln -s /home/ccc/.local "$2/.local"`] : []),
+        ...(tool === "codex" ? ['/bin/ln -s /home/ccc/.codex/packages "$2/packages"'] : []),
+        `for d in ${folders.join(" ")}; do /bin/mkdir -p "$3/$d"; /bin/ln -s "$3/$d" "${inside}/$d"; done`,
+        ...(files.length ? [`for f in ${files.join(" ")}; do /bin/ln -s "$3/$f" "$2/$f"; done`] : []),
+        ...(tool !== "agy" ? [link('"$3"',"$2",tool)] : []),
+        ...(tool === "agy" && shared ? ['if [ -e /home/ccc/.agents ]; then /bin/ln -s /home/ccc/.agents "$2/.agents"; fi',
+            link(gemini,"$2/.gemini",tool),link(gemini + "/antigravity-cli",inside,tool)] : []),
+        `/bin/ln -s "$1/${secret}" "$2/${loginFiles[tool]}"`,
+    ].join("; ");
+}
+
+/** Removes the login at once, keeps what the CLI created, then removes everything. Until then the folder in shared memory
+ *  tells other sessions that this one is still being cleaned up. Can run twice. */
+export function endFolder(tool: Tool, shared: boolean): string {
+    const kept = tool === "agy" && !shared ? [] : [keepAll(tool,"$2","$3")];
+    return ["set +e",`/bin/rm -f -- "$1/${secret}" "$1"/.pending-*`,...kept,'/bin/rm -rf -- "$1" "$2"'].join("; ");
+}

@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import { forgetProfile } from "../account/adapters/forget.js";
 import { accountFeature } from "../account/presentation/feature.js";
 import { leaseAccount, accountsInUse } from "../credentials/adapters/account-routing.js";
-import { loginIdentity, plainLogin } from "../credentials/adapters/login.js";
+import { loginIdentity, plainLogin, takeLogin } from "../credentials/adapters/login.js";
 import { quota } from "../credentials/adapters/quota.js";
 import type { Quota } from "../credentials/domain/quota.js";
 import { parseSessionAccount } from "../credentials/domain/session-account.js";
@@ -20,14 +20,14 @@ import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { agentCommand } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
-import type { FeatureContext } from "../server/presentation/feature.js";
+import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { AccountService } from "../server/presentation/services.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real state files, locks and requests. Logins, CLIs and usage answers are stand-ins.
 let home: string, logins: StandinLogins, service: AccountService, request: (action: string, input?: object) => Promise<{status: number; body: any}>;
-let start: () => Promise<void>;
+let start: () => Promise<void>, feature: Feature;
 let usage: Record<string, Quota["windows"]>, asked: string[], events: ReturnType<typeof createEvents>;
 const hour = 3600_000;
 function serve(ask: Parameters<typeof nativeAccountPorts>[2] = async (provider,source,identity) => {
@@ -37,7 +37,7 @@ function serve(ask: Parameters<typeof nativeAccountPorts>[2] = async (provider,s
 }) {
     const ports = (changed: () => void) => nativeAccountPorts(changed,logins.host,ask);
     const context = {events,operations:nativeOperations(),services:{},projects:nativeProjects()} as unknown as FeatureContext;
-    const feature = accountFeature(ports)(context);
+    feature = accountFeature(ports,50)(context);
     service = context.services.accounts!;
     start = async () => { await feature.start!(); await feature.stop!(); };
     const api = sessionApi({projects:nativeProjects(),owner:undefined as never,sessions:undefined as never,events,features:[feature],changed:async () => undefined});
@@ -51,7 +51,7 @@ beforeEach(async () => {
     usage = {}; asked = []; events = createEvents(Date.now,error => { throw error; });
     serve();
 });
-afterEach(() => { vi.useRealTimers(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+afterEach(() => { void feature.stop?.(); vi.useRealTimers(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 async function apply(change: object) {
     const preview = await request("accountPreview",{change});
     expect(preview).toMatchObject({status:200});
@@ -367,6 +367,43 @@ it("puts back a login that was still held although nothing uses it", async () =>
 });
 
 const heldFile = (profile: string) => { try { return JSON.parse(readFileSync(join(home,".ccc/server/account/logins",profile,"auth.json"),"utf8")).tokens as Record<string,string>; } catch { return undefined; } };
+it("puts back every unused login it can, and a busy one as soon as its renewal is over", {timeout:20000}, async () => {
+    for (const [profile,account] of [["a1","A"],["b2","B"]]) {
+        createProfile(profile);
+        logins.codex(profile,account,Date.now() + hour);
+        await apply({kind:"connect",profile,runtime:"codex",source:profile,alias:account});
+    }
+    logins.codex("a1","A",Date.now() + 1000);
+    takeLogin("a1",loginIdentity("A","A"));
+    logins.slow(1500);
+    const renewing = service.assign({session:randomUUID(),profile:"a1",runtime:"codex"});
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:5000});
+    rmSync(join(home,".ccc/server/account/connections.json"));
+    await feature.start!();
+    expect([heldFile("a1")?.account_id,heldFile("b2"),profileFile("b2")?.refresh_token]).toEqual(["A",undefined,expect.stringMatching(/^refresh-/)]);
+    await renewing;
+    await vi.waitFor(() => expect(heldFile("a1")).toBeUndefined(),{timeout:5000});
+    // The renewed one, not the one that was used up.
+    expect(profileFile("a1")?.refresh_token).toMatch(/^refresh-/);
+    expect(logins.refreshes).toMatchObject([{accepted:true}]);
+});
+
+it("drops the held login of a profile whose folder was deleted by hand, but not while all profiles are missing", async () => {
+    const {company} = await two();
+    createProfile("other");
+    const folder = join(home,".ccc/profiles");
+    renameSync(folder,folder + "-away");
+    await start();
+    expect(heldFile("work")?.account_id).toBe("B");
+    renameSync(folder + "-away",folder);
+    await start();
+    expect(heldFile("work")?.account_id).toBe("B");
+    expect((await list()).accounts.map((a: {id: string}) => a.id)).toContain(company);
+    removeProfile("work");
+    await start();
+    expect(existsSync(join(home,".ccc/server/account/logins/work"))).toBe(false);
+});
+
 it("a disconnect never loses the held login while the profile has another sign-in, and says what happens to it", async () => {
     const {personal,company} = await two();
     await apply({kind:"disconnect",profile:"work",account:personal});

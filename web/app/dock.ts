@@ -21,7 +21,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     const parts = new Map<string,{root: HTMLElement; host: Host}>();
     /** Dockview throws its elements away when it is arranged anew. The panels lie in these places and wait in `aside`
      *  meanwhile, so that they never leave the document. */
-    const places = new Map<string,HTMLElement>(), aside = h("div",{hidden:true});
+    const places = new Map<string,HTMLElement>(), aside = h("div",{class:"dock-aside",hidden:true});
     document.body.append(aside);
     /** The wide arrangement as the saved document or the user left it. In a narrow window all panels share one tab strip,
      *  and what the user opens or closes there changes this one. The size of the window never does. */
@@ -82,15 +82,23 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     }
     /** For every change that makes Dockview build its elements anew. */
     function rebuild(run: () => void) {
-        for (const {root} of parts.values()) if (root.isConnected) keepPut(aside,root);
-        rearrange(run);
-        settlePlaces();
+        // All of it in `rearrange`, which has to see the focused field while that is still in the dock.
+        rearrange(() => {
+            // Without a layout, what is scrolled in a panel would return to its start.
+            aside.hidden = false;
+            try {
+                for (const {root} of parts.values()) if (root.isConnected) keepPut(aside,root);
+                run();
+                settlePlaces();
+            } finally { aside.hidden = true; }
+        });
     }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
-     *  Leaving the field before that completes the syllable. */
+     *  Leaving the field before that completes the syllable. A frame moves with the focus inside it, and leaving it would
+     *  drop that for good: the page can give the focus back to the frame, but not to the field in it. */
     function rearrange(run: () => void) {
         const field = document.activeElement, own = field instanceof HTMLElement && root.contains(field) ? field : undefined;
-        own?.blur();
+        if (!(own instanceof HTMLIFrameElement)) own?.blur();
         run();
         if (own?.isConnected && document.activeElement === document.body) own.focus({preventScroll:true});
     }
@@ -195,7 +203,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const next = root.clientWidth < 680;
         if (!narrow) noticed();
         if (narrow !== next) {
-            const ids = dock.panels.map(p => p.id), selected = dock.activePanel?.id;
+            const ids = dock.panels.map(p => p.id);
+            // Dockview does not notice a click in a frame. Where the user types stays in front all the same.
+            const typing = [...parts].find(([,{root}]) => root.contains(document.activeElement))?.[0];
+            const selected = typing ?? dock.activePanel?.id;
             if (!next && selected) { const front = frontPanel(desktop,selected); if (shape(front) !== shape(desktop)) edited(front); }
             narrow = next;
             rebuild(() => {
@@ -209,7 +220,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 } finally { changing = false; }
             });
         }
-        dock.layout(root.clientWidth,root.clientHeight);
+        // Also with the size of before: a panel that Dockview measured while the dock was hidden has none until it is told again.
+        dock.layout(root.clientWidth,root.clientHeight,true);
         // A panel at its smallest size takes another share now. That is not a change of the user.
         if (!narrow) look();
         settle();

@@ -84,7 +84,9 @@ export interface GraphRow extends CommitInfo {
 }
 export interface GraphPage { graph: string; total: number; capped: boolean; from: number; rows: GraphRow[]; at?: number; reset?: boolean }
 
-export interface Branch { name: string; ref: string; sha: string; at: number; subject: string; upstream?: string; track?: string; current: boolean; worktree?: string; published?: boolean }
+export interface Branch { name: string; ref: string; sha: string; at: number; subject: string; upstream?: string; track?: string; current: boolean; worktree?: string; published?: boolean;
+    /** The branch that this one is only another name of. */
+    alias?: string }
 export interface Tag { name: string; ref: string; sha: string; annotated: boolean }
 export interface Stash { sha: string; name: string; message: string; at: number }
 export interface Worktree {
@@ -166,7 +168,7 @@ export interface Preview {
         conflicts?: string[];
         path?: string;
         remoteUrl?: string;
-        /** Files that are lost with a working copy: ignored ones, and edits that Git was told to hide. */
+        /** Files that are lost: ignored ones of a working copy, or edits that Git was told to hide. */
         ignored?: string[];
     };
 }

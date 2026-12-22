@@ -320,7 +320,7 @@ class GitPanel implements Panel {
     }
     private async trust() {
         const wanted = this.status?.untrusted;
-        if (!wanted || !await this.app.confirm({title:"저장소 설정의 명령 허용",text:"컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 명령입니다. 허용하면 파일을 읽거나 커밋할 때 이 컴퓨터에서 실행됩니다. 직접 설정한 것이 맞을 때만 허용하세요.\n\n" + wanted.commands.join("\n"),action:"허용",danger:true})) return;
+        if (!wanted || !await this.app.confirm({title:"저장소 설정의 명령 허용",text:"컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 명령입니다. 허용하면 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. 직접 설정한 것이 맞을 때만 허용하세요.\n\n" + wanted.commands.join("\n"),action:"허용",danger:true})) return;
         try { await this.read("gitTrust",{id:wanted.id}); } catch (error) { this.fail(error); }
         await this.poll();
     }
@@ -591,7 +591,7 @@ class GitPanel implements Panel {
             return row;
         }
         const label = (name: string, sub = "", title = name) => { row.title = title; row.append(el("span",{class:"name"},name),...(sub ? [el("span",{class:"sub"},sub)] : [])); };
-        if ("branch" in item) label((item.branch.current ? "● " : "") + item.branch.name,item.branch.track?.replace("ahead ","↑").replace("behind ","↓").replace("gone","원격에 없음").replace(",","") ?? "",`${item.branch.name}\n${short(item.branch.sha)} ${item.branch.subject}${item.branch.worktree ? "\n" + item.branch.worktree : ""}`);
+        if ("branch" in item) label((item.branch.current ? "● " : "") + item.branch.name + (item.branch.alias ? " → " + item.branch.alias : ""),item.branch.track?.replace("ahead ","↑").replace("behind ","↓").replace("gone","원격에 없음").replace(",","") ?? "",`${item.branch.name}\n${short(item.branch.sha)} ${item.branch.subject}${item.branch.alias ? "\n" + item.branch.alias + " 브랜치의 다른 이름" : ""}${item.branch.worktree ? "\n" + item.branch.worktree : ""}`);
         else if ("tag" in item) label(item.tag.name);
         else if ("stash" in item) label(item.stash.message,time(item.stash.at));
         else { const w = item.tree; label((w.here ? "● " : "") + w.name,[w.main ? "원본" : "",w.missing ? "폴더 없음" : "",w.locked === undefined ? "" : "잠김",w.sessions.length ? `세션 ${w.sessions.length}` : ""].filter(Boolean).join(" "),w.path + "\n" + (w.branch?.replace("refs/heads/","") ?? "분리된 HEAD " + short(w.head))); }

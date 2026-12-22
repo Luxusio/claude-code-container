@@ -13,11 +13,12 @@ export interface Status {
 export interface Leftovers {
     unpushed: number;
     commits: {sha: string; subject: string}[];
+    /** All names, folders as a whole. */
     ignored: string[];
     submodules: boolean;
     submoduleWork: string[];
     /** Edited files that Git was told to skip. */
-    hidden: number;
+    hidden: string[];
     /** Repositories in ignored directories that hold work of their own. */
     nested: string[];
 }

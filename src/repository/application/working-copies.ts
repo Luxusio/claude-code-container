@@ -1,0 +1,57 @@
+import type { GitLink } from "../domain/index.js";
+import type { Ports } from "../ports/index.js";
+
+type Needed = Pick<Ports,"git" | "places" | "projects" | "busy" | "outsideUsers">;
+export interface LookOptions {
+    /** Leave out what is behind the links, for example of a folder that is not the expected one. */
+    links?: Extract<GitLink,{kind: "repository" | "worktree"}>;
+    /** Deleted together with the folder if it is checked out there, so it does not count as a place for commits. */
+    branch?: string;
+    /** Connection of the folder, if it may be gone from the project already. */
+    checkout?: {project: string; id: string};
+}
+/** Place, inspection and removal of working copies, for the Git panel and the repositories alike. */
+export function createWorkingCopies({git,places,projects,busy,outsideUsers}: Needed) {
+    const place = (common: string, branch: string) => places.beside(common,branch);
+    return {
+        place,
+        /** The same place, or the next one that nobody uses. */
+        vacant(common: string, branch: string, taken: string[]) {
+            const first = place(common,branch);
+            let path = first;
+            for (let n = 2; places.exists(path) || taken.includes(path); n++) path = first + "-" + n;
+            return path;
+        },
+        /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
+        async look(path: string, {links,branch,checkout}: LookOptions) {
+            const missing = !places.exists(path);
+            const all = projects.list(true).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,alone:p.checkouts.length === 1})));
+            const status = links ? await git.status(path) : undefined;
+            const newBranch = branch !== undefined && (!status || status.branch === branch);
+            const rest = status ? await git.leftovers(path,newBranch ? branch : undefined) : undefined;
+            // Other tasks may work further down, for example in .claude/worktrees.
+            const here = all.filter(c => c.path === path || c.id === checkout?.id);
+            const below = missing ? [] : all.filter(c => c.state !== "missing" && places.below(path,c.path));
+            const registered = links ? (await git.worktrees(links.common)).map(w => w.path).filter(p => places.below(path,p) && places.exists(p)) : [];
+            const folders = [...new Set([...below.map(c => c.path),...registered])], known = new Set(folders.map(folder => folder.slice(path.length + 1)));
+            const used = new Set([...(checkout ? [checkout.id] : []),...here.map(c => c.id),...below.map(c => c.id)]);
+            let sessions = 0;
+            for (const project of new Set([...(checkout ? [checkout.project] : []),...here.map(c => c.project),...below.map(c => c.project)]))
+                sessions += (await busy(project)).filter(id => used.has(id)).length;
+            if (!missing) for (const folder of [path,...below.map(c => c.path)]) sessions += await outsideUsers(folder);
+            const ignored = [...rest?.ignored ?? []].sort();
+            return {status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
+                /** Edited files that Git was told not to look at. */
+                hidden:rest?.hidden ?? [],
+                /** Files that Git ignores. The user has to see the names, and `contents` changes with any of them. */
+                ignored,contents:places.digest(JSON.stringify(ignored)),
+                facts:{missing,unfinished:false,replaced:false,broken:false,
+                    locked:!!links && git.locked(links.directory),operation:links && git.operation(links.directory),changes:(status?.changes ?? 0) + (rest?.hidden.length ?? 0),
+                    unpushed:rest?.unpushed ?? 0,submoduleWork:rest?.submoduleWork ?? [],
+                    nested:[...folders,...(rest?.nested ?? []).filter(name => !known.has(name))],sessions,lastFolder:here.some(c => c.alone)}};
+        },
+        /** Git itself refuses changed and untracked files, unless `force`. It cannot do that for submodules. */
+        remove:(common: string, path: string, force: boolean) => git.removeWorktree(common,path,force),
+    };
+}
+export type WorkingCopies = ReturnType<typeof createWorkingCopies>;

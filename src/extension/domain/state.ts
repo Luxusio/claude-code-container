@@ -67,7 +67,7 @@ export function restartDelay(crashes: readonly number[], now: number, delays: re
     return delays[crashes.filter(at => now - at < 600000).length - 1];
 }
 
-export interface SettingDefinition { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: SettingValue; description?: string }
+export interface SettingDefinition { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: SettingValue; description?: string; address?: boolean }
 /** Values of one version. A value saved for another meaning of the same key is not used, and a secret never becomes a plain value. */
 export function settingValues(definitions: readonly SettingDefinition[], saved: Readonly<Record<string,unknown>>, secrets: Readonly<Record<string,string>>) {
     const fits = (definition: SettingDefinition, value: unknown) => { try { return value !== undefined && checkSetting(definition,value) === value; } catch { return false; } };

@@ -54,12 +54,13 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (operation) ports.changed(operation);
         }).catch(error => { ports.report(error); if (following.has(id)) watch(id); })));
     }
-    async function review(at: Place, files: boolean) {
+    /** `files`: also what a replacement deletes. Reading that takes longer. */
+    async function review(at: Place, action: "stop" | "replace", files = false) {
         const container = await observe(at);
         const [sessions,lost] = await Promise.all([container.state === "running" ? ports.sessions(at) : [],
             files && container.id && (container.state === "running" || container.state === "stopped") ? ports.files(at,container.id) : undefined]);
         const {claims,...rest} = container;
-        return {container:rest,sessions:affected(claims,sessions),...(files ? {files:lost ?? null} : {})};
+        return {container:rest,sessions:affected(claims,sessions,action),...(files ? {files:lost ?? null} : {})};
     }
     /** Folders that were disconnected, moved or deleted. No panel shows them, but their containers may still run. */
     function abandoned(): Place[] {
@@ -72,7 +73,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
         return ports.once(requestId,meaning,async () => {
             let accepted: string[] = [], ending: string[] = [];
             if (consent) {
-                const now = await review(at,false);
+                const now = await review(at,action === "replace" ? "replace" : "stop");
                 if (now.container.state === "unavailable") throw ports.refuse(now.container.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
                 if (now.container.id !== consent.container || unseen(now.sessions,consent.accepted).length)
                     throw ports.refuse("changed","The container or its sessions changed. Check again what is affected.",now);
@@ -135,12 +136,12 @@ export function createEnvironments(ports: EnvironmentPorts) {
         },
         async state(target: Target) {
             const at = place(target);
-            const now = await review(at,false);
+            const now = await review(at,"stop");
             return {checkout:at.checkout,profile:at.profile,...now,operation:shown(latest(at.container))};
         },
         operation: (target: Target) => ({operation:shown(latest(place(target).container))}),
         /** What stopping or replacing would end. Changes nothing. */
-        review: (target: Target, action: "stop" | "replace") => review(place(target),action === "replace"),
+        review: (target: Target, action: "stop" | "replace") => review(place(target),action,action === "replace"),
         prepare: (target: Target, requestId: string) => run("prepare",place(target,true),requestId),
         stop: (target: Target, requestId: string, consent: Consent) => run("stop",place(target),requestId,consent),
         replace: (target: Target, requestId: string, consent: Consent) => run("replace",place(target),requestId,consent),
@@ -148,7 +149,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
         async left() {
             const found = [];
             for (const at of abandoned()) {
-                const now = await review(at,false), {state,kept} = now.container, operation = latest(at.container);
+                const now = await review(at,"stop"), {state,kept} = now.container, operation = latest(at.container);
                 if (state === "running" && (kept || !now.sessions.length)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
                 // Stopped, or it ends with its last session. Not asked about again.
                 else if (!active(operation) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {

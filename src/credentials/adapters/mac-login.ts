@@ -5,6 +5,7 @@ import { profileClaudeJsonFile } from "../../home-layout.js";
 import { sessionClaudeState } from "../domain/session-account.js";
 import { nativeLoginHost, readLogin, type LoginHost, type LoginResult, type Tool } from "./login.js";
 import { readProfileJson } from "./private-file.js";
+import { endFolder, loginFiles, prepareFolder, secret } from "./session-folder.js";
 
 export interface StagedLogin {
     tool: Tool;
@@ -17,9 +18,9 @@ export interface StagedLogin {
 }
 const noRoom = "The container has no space left. Free its /dev/shm or its disk, or restart it.";
 const layouts = {
-    agy: {file:".gemini/antigravity-cli/antigravity-oauth-token",variable:"HOME",home:""},
-    claude: {file:".credentials.json",variable:"CLAUDE_CONFIG_DIR",home:"/home/ccc/.claude"},
-    codex: {file:"auth.json",variable:"CODEX_HOME",home:"/home/ccc/.codex"},
+    agy: {variable:"HOME",home:""},
+    claude: {variable:"CLAUDE_CONFIG_DIR",home:"/home/ccc/.claude"},
+    codex: {variable:"CODEX_HOME",home:"/home/ccc/.codex"},
 };
 
 /** Exit code of a script that could not write. */
@@ -39,11 +40,12 @@ function execute(runner: BoundNativeRuntimeRunner, target: string, script: strin
 
 /** Creates the private folders and keeps them exactly as long as this process holds the pipe.
  *  The kernel closes the pipe even when CCC is killed, so no credential outlives the session. */
-function hold(runner: BoundNativeRuntimeRunner, target: string, script: string, args: string[]): Promise<() => void> {
+function hold(runner: BoundNativeRuntimeRunner, target: string, prepare: string, end: string, args: string[]): Promise<() => void> {
     return new Promise((resolve, reject) => {
         const failed = () => { clearTimeout(timer); child.stdin?.end(); reject(new Error("Session login folder unavailable")); };
         // Own process group: Ctrl+C in the terminal is meant for the CLI, not for this helper.
-        const child = runner.spawn(["exec", "-i", target, "/bin/sh", "-ec", script + "; echo ready; trap '' HUP INT TERM; /bin/cat >/dev/null || :; /bin/rm -rf -- \"$1\" \"$2\"", "ccc-login", ...args],
+        const script = prepare + "; echo ready; trap '' HUP INT TERM; /bin/cat >/dev/null || :; exec >/dev/null; " + end;
+        const child = runner.spawn(["exec", "-i", target, "/bin/sh", "-ec", script, "ccc-login", ...args],
             { stdio: ["pipe", "pipe", "ignore"], detached: true });
         const timer = setTimeout(failed, 10000);
         child.once("error", failed);
@@ -59,17 +61,13 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, script: string, 
     });
 }
 
-// Files in a profile that belong to one account or one process. Everything else is a setting or a conversation.
-const ofProcess = "*daemon*|app-server*|*.sock|*.socket|*.pid|*.lock|*.log";
-const personal = {
-    claude: ofProcess + "|*auth*|*credential*|*token*|*cache*|statsig|telemetry|debug|backups|ide|jobs|sessions|session-env|shell-snapshots|remote-settings.json|policy-limits.json",
-    codex: ofProcess + "|*auth*|*credential*|*token*|*cache*|*.sqlite*|sqlite|log|logs|tmp|shell_snapshots|installation_id|version.json|cloud*",
-    agy: ofProcess + "|*auth*|*cred*|*account*|*token*|*cache*|log|logs|tmp|history|installation_id|user_id|antigravity-cli|conversations|brain|media_cas",
-};
-/** Links what the profile already has, unless the session folder has its own. Hidden files are never settings here.
- *  Whatever holds a socket or pipe belongs to a running process, which can use another account. */
-const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n="\${f##*/}"; if [ ! -e "$f" ] || [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then continue; fi; case "$n" in ${personal[tool]}) continue;; esac; `
-    + `if [ -n "$(/usr/bin/find -H "$f" -maxdepth 2 '(' -type s -o -type p ')' 2>/dev/null)" ]; then continue; fi; /bin/ln -s "$f" "${to}/$n"; done`;
+/** Names come from the container. They are only shown. */
+function reportLeft(output: string) {
+    const names = output.split("\n").filter(Boolean).map(name => name.replace(/[^\w.@+ -]/g, "?").slice(0, 80));
+    if (!names.length) return;
+    const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
+    console.error(`[ccc] The profile already has its own ${shown}. What this session wrote there instead of changing it was not kept.`);
+}
 
 /**
  * Gives one session its own login folder. Only the short-lived access token goes into the container's memory, which is small
@@ -78,7 +76,7 @@ const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n
 export async function stageLogin(request: StagedLogin, target: string, runner: BoundNativeRuntimeRunner, host: LoginHost = nativeLoginHost()) {
     const { tool, identity, sources = ["mac"], shared = false, profile } = request;
     const layout = layouts[tool], id = randomUUID(), memory = "/dev/shm/ccc-login-" + id;
-    const directory = "/home/ccc/.ccc-session-" + id, secret = "credential";
+    const directory = "/home/ccc/.ccc-session-" + id;
     // Antigravity keeps conversations per account. How it would treat those of another account was never checked.
     const store = shared && layout.home ? layout.home : "/home/ccc/.ccc-mac-" + identity;
     const environment: [string, string][] = [[layout.variable, directory]];
@@ -86,32 +84,19 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     // Stage with exclusive creation and an atomic rename. Never forward token
     // values through Docker argv, environment, logs or host temporary files.
     const put = (folder: string, file: string, content: string, after = ":") => execute(runner, target,
-        `umask 077; set -C; test ! -L "$1"; cd "$1"; p=".pending-$3"; /bin/cat > "$p" || { /bin/rm -f "$p"; exit ${full}; }; /bin/mv -fT "$p" "$2"; ${after}`, [folder, file, randomUUID(), directory + "/" + layout.file], content);
+        `umask 077; set -C; test ! -L "$1"; cd "$1"; p=".pending-$3"; ` +
+        `/bin/cat > "$p" || { /bin/rm -f "$p"; exit ${full}; }; /bin/mv -fT "$p" "$2"; ${after}`,
+        [folder, file, randomUUID(), directory + "/" + loginFiles[tool]], content);
     // A CLI may replace the link when it saves its login. Then it would never see a renewed one.
     const putLogin = (payload: string) => put(memory, secret, payload, 'if [ ! -L "$4" ]; then /bin/ln -sfn "$1/$2" "$4"; fi');
-    const setup = [
-        // A container that was stopped keeps the folders of its sessions, but not their logins.
-        'umask 077; for d in /home/ccc/.ccc-session-*; do if [ -d "$d" ] && [ ! -d "/dev/shm/ccc-login-${d##*.ccc-session-}" ]; then /bin/rm -rf -- "$d"; fi; done',
-        '/bin/mkdir "$1"; /bin/mkdir "$2"; /bin/mkdir -p "$3"',
-        ...(tool === "agy" ? [
-            '/bin/mkdir -p "$2/.gemini/antigravity-cli"; dirs=""; files=""; /bin/ln -s /home/ccc/.local "$2/.local"; for d in conversations brain media_cas; do /bin/mkdir -p "$3/$d"; /bin/ln -s "$3/$d" "$2/.gemini/antigravity-cli/$d"; done',
-            ...(shared ? ['if [ -e /home/ccc/.agents ]; then /bin/ln -s /home/ccc/.agents "$2/.agents"; fi',
-                link("/home/ccc/.gemini", "$2/.gemini", tool), link("/home/ccc/.gemini/antigravity-cli", "$2/.gemini/antigravity-cli", tool)] : []),
-        ] : [tool === "claude"
-            ? 'dirs="projects plugins skills agents commands rules output-styles"; files="settings.json CLAUDE.md"'
-            : '/bin/ln -s /home/ccc/.codex/packages "$2/packages"; dirs="sessions archived_sessions skills plugins prompts rules agents memories"; files="config.toml AGENTS.md hooks.json history.jsonl session_index.jsonl"']),
-        'for d in $dirs; do /bin/mkdir -p "$3/$d"; /bin/ln -s "$3/$d" "$2/$d"; done',
-        'for f in $files; do /bin/ln -s "$3/$f" "$2/$f"; done',
-        ...(tool === "agy" ? [] : [link("$3", "$2", tool)]),
-        `/bin/ln -s "$1/${secret}" "$2/${layout.file}"`,
-    ].join("; ");
     const opened = await read();
     if (opened.state !== "ready") throw new Error(opened.state === "changed" ? "The selected account is no longer signed in there. Choose the account again."
         : "Could not stage the login. Sign in to the selected account again and restart CCC.");
     const first = opened.login;
     // Contains MCP servers, never the account.
     const state = tool === "claude" ? sessionClaudeState(shared ? readProfileJson(profileClaudeJsonFile(profile), 2 ** 24) : undefined) : undefined;
-    const release = await hold(runner, target, setup, [memory, directory, store]).catch(() => { throw new Error("Could not stage the login. Check the container and restart CCC."); });
+    const release = await hold(runner, target, prepareFolder(tool, shared), endFolder(tool, shared), [memory, directory, store])
+        .catch(() => { throw new Error("Could not stage the login. Check the container and restart CCC."); });
     const written = (state ? await put(directory, ".claude.json", JSON.stringify(state)) : 0) || await putLogin(first.payload);
     if (written !== 0) {
         release();
@@ -146,8 +131,12 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
         dispose() {
             clearInterval(timer);
             let removed = false;
-            try { removed = runner.spawnSync(["exec", target, "/bin/rm", "-rf", "--", memory, directory], { timeout: 10000, stdio: "ignore" }).status === 0; }
-            catch { /* Reported below. */ }
+            try {
+                const ended = runner.spawnSync(["exec", target, "/bin/sh", "-c", endFolder(tool, shared), "ccc-login", memory, directory, store],
+                    { timeout: 30000, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
+                removed = ended.status === 0;
+                reportLeft(ended.stdout);
+            } catch { /* Reported below. */ }
             release();
             if (!removed) console.error("[ccc] Login cleanup could not be verified. Stop the container to clear its shared memory.");
         },

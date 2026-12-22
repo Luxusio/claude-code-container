@@ -2,10 +2,10 @@ import { CccError } from "../../failure/domain/index.js";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { ensureDirs, runWorktreeLifecycleOperation } from "../../index.js";
 import { createContainerExec } from "../../container/application/container-exec.js";
 import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
 import { createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
+import { ensureDirs } from "../../container/composition/host-directories.js";
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
@@ -13,6 +13,7 @@ import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership
 import { normalizeProfile } from "../../home-layout.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
+import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
 import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
 import { untilEnded } from "../application/keeper.js";
@@ -20,6 +21,7 @@ import type { Job, Phase } from "../domain/environment.js";
 
 export class JobError extends CccError {}
 type Progress = (phase: Phase) => void;
+/** Only its path is used here: the installed command, beside which the assets lie. */
 const entry = fileURLToPath(new URL("../../index.js",import.meta.url));
 
 /** The claim of this process keeps the container while no session is open. */
@@ -53,11 +55,14 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
         prepareContainer(restriction) {
             progress("image");
             const startup = native.prepareContainer(restriction);
-            return {...startup,start(...args) {
+            return {...startup,start(path,ensureDirectories,options) {
                 progress("starting");
                 // Replacing loses files. That is a request of its own.
-                args[6] = () => { refused = true; return false; };
-                const name = startup.start(...args);
+                const replacementGuard = () => {
+                    refused = true;
+                    return false;
+                };
+                const name = startup.start(path,ensureDirectories,{...options,replacementGuard});
                 refused = false; // A running container that is still compatible is used as it is.
                 return name;
             }};

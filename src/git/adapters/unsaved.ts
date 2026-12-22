@@ -21,18 +21,18 @@ const format = ["--raw","-z","--no-renames","--no-ext-diff"];
 
 /** Files that Git writes when it goes from one commit to another. */
 export async function written(repo: Repository, from: string, to: string, env?: NodeJS.ProcessEnv) {
-    const base = from || (await maybe(repo.cwd,["hash-object","-t","tree","--stdin"],{input:""}))!;
-    return targets(await text(repo.cwd,["diff-tree","-r",...format,"--diff-filter=d","--end-of-options",base,to],{...large,env}),"after");
+    const base = from || (await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""}))!;
+    return targets(await text(repo,["diff-tree","-r",...format,"--diff-filter=d","--end-of-options",base,to],{...large,env}),"after");
 }
 /** Files that single commits write, although a later one may delete them again. Also a changed file counts: where it is gone, Git writes it for the conflict. */
 export const applied = async (repo: Repository, range: string[]) =>
-    targets(await text(repo.cwd,["log","--format=",...format,"--diff-filter=d",...range,"--"],large),"after");
+    targets(await text(repo,["log","--format=",...format,"--diff-filter=d",...range,"--"],large),"after");
 /** Files of a commit that are not in the index. Going back to that commit writes them again. */
 export const absent = async (repo: Repository, commit: string) =>
-    targets(await text(repo.cwd,["diff-index","--cached",...format,"--diff-filter=D",commit,"--"],large),"before");
+    targets(await text(repo,["diff-index","--cached",...format,"--diff-filter=D",commit,"--"],large),"before");
 /** Untracked files that a stash brings back. Those that its tracked part has as well are not needed twice. */
 export async function brought(repo: Repository, stash: string, fresh: string): Promise<Target[]> {
-    const [own,all] = (await Promise.all([stash,fresh].map(commit => text(repo.cwd,["ls-tree","-r","-z","--name-only",commit],large)))).map(split), known = new Set(own);
+    const [own,all] = (await Promise.all([stash,fresh].map(commit => text(repo,["ls-tree","-r","-z","--name-only",commit],large)))).map(split), known = new Set(own);
     return all.filter(path => !known.has(path)).map(path => ({path,rule:"fresh"}));
 }
 /** Tracked files that a folder or another file may have replaced on disk. A reset writes them all again. */
@@ -45,7 +45,7 @@ export const displaced = (now: Snapshot): Target[] => now.all.filter(row => row.
  */
 async function replaced(repo: Repository, all: Target[]) {
     if (!all.length) return [];
-    const [index,loose] = await Promise.all([text(repo.cwd,["ls-files","-s","-z"],large),maybe(repo.cwd,["config","--type=bool","core.ignorecase"])]);
+    const [index,loose] = await Promise.all([text(repo,["ls-files","-s","-z"],large),maybe(repo,["config","--type=bool","core.ignorecase"])]);
     // On such a disk another spelling of a name is the same file.
     const key = (name: string) => loose === "true" ? name.normalize("NFC").toLowerCase() : name;
     const tracked = new Map(split(index).map(line => [key(line.slice(line.indexOf("\t") + 1)),line.startsWith(gitlink)]));
@@ -78,7 +78,7 @@ async function replaced(repo: Repository, all: Target[]) {
             if (await kind(path + "/.git")) found.add(path + "/"); else folders.add(path);
         }
     }
-    for (const folder of folders) for (const path of split(await text(repo.cwd,["ls-files","--others","-z","--",folder],large))) found.add(path);
+    for (const folder of folders) for (const path of split(await text(repo,["ls-files","--others","-z","--",folder],large))) found.add(path);
     return [...found].sort();
 }
 /** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. */
@@ -87,16 +87,16 @@ export async function protect(repo: Repository, all: Target[], kept?: (path: str
     return files.length ? blocked("overwrites","Git에 저장되지 않은 파일을 덮어쓰게 됩니다. 먼저 다른 곳으로 옮기거나 이름을 바꾸세요: " + names(files)) : undefined;
 }
 
-/** Edits of files that Git was told not to look at. `git status` keeps quiet about them, and so does `git worktree remove`.
+/** Edits of files that Git was told not to look at. `git status` keeps quiet about them.
  *  A reset spares files with skip-worktree, but not those that only have assume-unchanged. */
-export async function hidden(cwd: string, by: "reset" | "removal" = "removal") {
-    const raw = await text(cwd,["ls-files","-v","-z"],{limit:256 * 1024 * 1024,timeout:60000}), found: string[] = [], regular: string[] = [];
+export async function hidden(repo: Repository, by: "all" | "reset" = "all") {
+    const {cwd} = repo, raw = await text(repo,["ls-files","-v","-z"],{limit:256 * 1024 * 1024,timeout:60000}), found: string[] = [], regular: string[] = [];
     for (const path of raw.split("\0").filter(line => (by === "reset" ? /^h / : /^[a-zS] /).test(line)).map(line => line.slice(2))) {
         const stat = await lstat(join(cwd,path)).catch(() => undefined);
         if (stat?.isFile() && !path.includes("\n")) regular.push(path); else if (stat && !stat.isDirectory()) found.push(path);
     }
     if (!regular.length) return found;
-    const [now,index] = await Promise.all([text(cwd,["hash-object","--stdin-paths"],{input:regular.join("\n") + "\n",limit:64 * 1024 * 1024,timeout:60000}),text(cwd,["ls-files","-s","-z"],{limit:256 * 1024 * 1024,timeout:60000})]);
+    const [now,index] = await Promise.all([text(repo,["hash-object","--stdin-paths"],{input:regular.join("\n") + "\n",limit:64 * 1024 * 1024,timeout:60000}),text(repo,["ls-files","-s","-z"],{limit:256 * 1024 * 1024,timeout:60000})]);
     const kept = new Map(index.split("\0").map(line => [line.slice(line.indexOf("\t") + 1),line.split(" ")[1]])), hashes = now.split("\n");
     return [...found,...regular.filter((path,i) => kept.get(path) !== hashes[i])].sort();
 }

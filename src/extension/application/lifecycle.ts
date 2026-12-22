@@ -121,9 +121,15 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         store.update(state => { const e = state.extensions.find(e => e.id === id); if (e) e.versions = e.versions.filter(v => !old.includes(v.revision)); });
         for (const revision of old) await copies.remove(id,revision);
     }
-    function attach(id: string, host: Host, items: {kind: string; id: string}[]) {
+    function detach(id: string) {
         for (const watch of watches.get(id) ?? []) {
             watch.detach?.();
+            watch.detach = undefined;
+        }
+    }
+    /** Begins the triggers that do not run. */
+    function attach(id: string, host: Host, items: {kind: string; id: string}[]) {
+        for (const watch of watches.get(id) ?? []) if (!watch.detach) {
             watch.detach = items.some(i => i.kind === "triggers" && i.id === watch.trigger) ? host.watch(watch.trigger,watch.settings,watch.emit) : undefined;
         }
     }
@@ -155,6 +161,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 if (replaced) register(id,earlier.items,earlier.host); else registry.remove(id);
                 throw error;
             }
+            detach(id);
             attach(id,host,items);
             host.resident(true);
         } catch (error) {
@@ -360,8 +367,14 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 const own = state.settings[id] = {...state.settings[id],...checked};
                 for (const key of dropped) delete own[key];
             });
+            // A trigger began with the values of before. It must not get a new secret for an old address.
+            detach(id);
             for (const host of hosts.get(id)?.values() ?? []) host.configure(stored(id));
+            // Whoever started a trigger ends it now, or begins again with the new values. Any other one goes on.
             ports.changed(id);
+            const host = serving.get(id);
+            // Registered as `<extension>/<trigger>`.
+            if (host) attach(id,host,registry.of(id).map(r => ({kind:r.kind,id:r.id.slice(id.length + 1)})));
         },
         /** Registers from the last known descriptions first, so nothing is missing while processes start. */
         async start(running: (session: string) => boolean) {

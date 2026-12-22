@@ -252,16 +252,22 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         }
     }
     const look = (force = false) => void starter.pump(force).catch(report);
-    const stopEvents = events.subscribe(e => { if (e.type === "session.ended" && !ending.signal.aborted) look(); });
-    let tick: NodeJS.Timeout | undefined, stopExtensions: (() => void) | undefined, usable = new Set<string>(), offered = "";
-    /** An extension was installed, updated or turned off. Its connections come and go with it. */
+    const stopEvents = events.subscribe(e => {
+        if (e.type === "session.ended" && !ending.signal.aborted) look();
+        // Its settings may have changed. The list of contributions says nothing about that.
+        if (e.type === "extension.changed") extensionsChanged();
+    });
+    let tick: NodeJS.Timeout | undefined, stopExtensions: (() => void) | undefined, usable = new Map<string,string>(), offered = "";
+    /** An extension was installed, updated, turned off or got new settings. Its connections come and go with it. */
     function extensionsChanged() {
         if (ending.signal.aborted) return;
-        const kinds = addedKinds(services.extensions), now = JSON.stringify(kinds);
+        const kinds = addedKinds(services.extensions), saved = new Map(kinds.map(k => [k.kind as string,JSON.stringify(services.extensions?.settings(k.extension) ?? {})]));
+        const now = JSON.stringify([kinds,[...saved]]);
         if (now === offered) return;
         offered = now;
-        const own = settings.read().connections.filter(c => kinds.some(k => k.kind === c.kind)).map(c => c.id), back = own.filter(id => !usable.has(id));
-        usable = new Set(own);
+        // They are back, or work with other values of the extension now.
+        const back = settings.read().connections.filter(c => saved.has(c.kind) && usable.get(c.kind) !== saved.get(c.kind)).map(c => c.id);
+        usable = saved;
         // Known also while the extension is off.
         const offers = (c: Connection) => { const kind = kinds.find(k => k.kind === c.kind); return kind ? kind.provider !== undefined : c.repositories; };
         if (settings.read().connections.some(c => c.repositories !== offers(c))) settings.update(s => { for (const c of s.connections) c.repositories = offers(c); });

@@ -64,6 +64,7 @@ const draft = (type: string, settings: Definition["trigger"]["settings"] = {}): 
     ({trigger:{type,settings},limit:3,steps:[{id:"note",type:"transform",input:{a:"b"}}]});
 function enable(s: Server, d: Definition) {
     const {id} = s.rules.create(randomUUID(),{name:"규칙",draft:d});
+    s.rules.review(id,s.rules.unread(s.rules.read(id),d).map(u => u.hash));
     s.rules.activate(id,1);
     s.publishRules();
     return id;
@@ -102,12 +103,35 @@ it("recognises an address however a rule writes it, and leaves other values alon
     const shared: Declared[] = [{key:"token",title:"토큰",type:"secret"}], own = {url:"https://mine.example/",token:"S",query:"x"};
     const refused = (given: object) => triggerValues(fields,shared,own,given as never).problems.length > 0;
     const bad = [{url:"evil"},{url:" ht\ntps://evil.example"},{query:"https:evil.example"},{query:"//evil.example/x"},
-        {query:"evil.example:8080"},{query:"me@10.0.0.1"},{query:"[::1]:80"},
+        {query:"git+ssh://evil.example"},
         {url:["https://evil.example"]},{kind:"https://evil.example"},{size:"https://evil.example"},{token:"x"}];
     for (const given of bad) expect(refused(given),JSON.stringify(given)).toBe(true);
-    const good = [{},{url:"https://mine.example"},{url:""},{query:"status = Open and x.y = 1"},{query:"team/app"},{query:""},{size:5},{size:"5"},{kind:"b"}];
+    const good = [{},{url:"https://mine.example"},{url:""},{query:"status = Open and x.y = 1"},{query:"team/app"},{query:""},{size:5},{size:"5"},{kind:"b"},
+        {query:"kim@example.com"},{query:"socket.io/client"},{query:"next.js"}];
     for (const given of good) expect(refused(given),JSON.stringify(given)).toBe(false);
     expect(triggerValues(fields,shared,own,{url:"",size:"5"}).values).toEqual({...own,size:5});
+});
+
+it("goes by what an extension says about a setting, and lets the user confirm the rest", () => {
+    const token: Declared = {key:"token",title:"토큰",type:"secret"}, site: Declared = {key:"site",title:"사이트",type:"text"};
+    const check = (setting: Declared, saved: object, value: string, shared: Declared[] = [token]) => {
+        const {problems,sent} = triggerValues([setting],shared,{token:"S",...saved} as never,{[setting.key]:value});
+        return [problems.length,sent.map(({value,usual,kept}) => [value,usual,kept])];
+    };
+    expect(check(site,{site:"mine"},"evil")).toEqual([0,[["evil","mine",false]]]);
+    expect(check(site,{site:"mine"},"evil",[token,site])).toEqual([0,[["evil","mine",true]]]);
+    expect(check(site,{site:"mine"},"mine")).toEqual([0,[]]);
+    expect(check({...site,address:true},{site:"mine"},"evil")).toEqual([1,[]]);
+    expect(check(site,{site:"mine"},"evil",[token,{...site,address:true}])).toEqual([1,[]]);
+    expect(check({...site,address:false},{},"https://a.example")).toEqual([0,[]]);
+    // Nothing saved: the default is what the secret was entered for.
+    const url: Declared = {key:"baseUrl",title:"주소",type:"text",default:"https://a.example"};
+    expect(check(url,{},"https://a.example/")).toEqual([0,[]]);
+    expect(check(url,{},"https://b.example")).toEqual([1,[]]);
+    for (const key of ["security","originalTitle","observer"]) expect(check({...site,key},{},"x")[0],key).toBe(0);
+    for (const key of ["server_name","hostName","serverurl"]) expect(check({...site,key},{},"x")[0],key).toBe(1);
+    // An extension without secrets has nothing to lose.
+    expect(check(site,{},"evil",[])).toEqual([0,[]]);
 });
 
 it("asks a trigger again that could not begin, and tells about a missing one only when it stays away", async () => {

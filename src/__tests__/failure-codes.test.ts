@@ -11,6 +11,8 @@ const areas = ["account","agent","automation","credentials","dashboard","environ
 const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Extension|Answered|Automation|Job|Request)Error$/;
 /** Functions that make such an error of the code they get, and where they take it. */
 const makers: Record<string,number> = {refuse:0,refused:0,stop:0,blocked:0,kill:0,gaveUp:0,problem:0,must:2};
+/** Its `stop` ends a Git process and takes the reason, not a code. */
+const unrelated = new Set(["src/git/adapters/process.ts"]);
 /** Here a code that was thrown elsewhere, or chosen by an extension, is passed on. Everybody else has to write it down. */
 const passing = new Set(["src/account/composition/native.ts","src/agent/presentation/feature.ts","src/automation/adapters/sandbox.ts",
     "src/automation/presentation/feature.ts",
@@ -45,7 +47,7 @@ function found(file: string, text: string) {
         if (ts.isCallExpression(node)) {
             const {expression} = node, name = ts.isPropertyAccessExpression(expression) ? expression.name.text : ts.isIdentifier(expression)
                 ? expression.text : "";
-            if (Object.hasOwn(makers,name)) add(literals(node.arguments[makers[name]]));
+            if (Object.hasOwn(makers,name) && !unrelated.has(file)) add(literals(node.arguments[makers[name]]));
         }
         if (ts.isPropertyAssignment(node) && node.name.getText() === "code" && !isIssue(node.initializer)) add(literals(node.initializer));
         if (ts.isTypeAliasDeclaration(node) && /ErrorCode$|^IntegrationCode$|^EngineProblem$/.test(node.name.text) && ts.isUnionTypeNode(node.type))

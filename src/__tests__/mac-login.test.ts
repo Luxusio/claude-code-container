@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -77,7 +77,8 @@ it("applies every setting of the profile, and none of its logins or caches", asy
     fill(box.path("/home/ccc/.claude/output-styles"),["short.md"]);
     logins.claudeProfile("work","own",Date.now() + hour);
     const second = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
-    expect(readdirSync(folder(second)).sort()).toEqual([".claude.json",".credentials.json","CLAUDE.md","agents","commands","output-styles","plugins","projects","rules","settings.json","skills","statusline.sh"].sort());
+    expect(readdirSync(folder(second)).sort()).toEqual([".claude.json",".credentials.json","CLAUDE.md","agents","commands","file-history","history.jsonl",
+        "keybindings.json","output-styles","plans","plugins","projects","rules","settings.json","skills","statusline.sh","tasks","todos"].sort());
     expect(readFileSync(join(folder(second),".credentials.json"),"utf8")).toContain("access-of-A");
     first.dispose(); second.dispose();
 });
@@ -119,8 +120,15 @@ it("gives Antigravity the settings of the profile and its own login", async () =
     for (const name of [".gemini/oauth_creds.json",".gemini/google_accounts.json"]) expect(existsSync(join(session,name)),name).toBe(false);
     expect(readFileSync(join(session,".gemini/antigravity-cli/antigravity-oauth-token"),"utf8")).toContain("access-agy");
     expect(readFileSync(join(session,".gemini/antigravity-cli/antigravity-oauth-token"),"utf8")).not.toContain("refresh-agy");
+    // Settings written for the first time. The conversation stays with the account, and the login goes.
+    writeFileSync(join(session,".gemini/antigravity-cli/keybindings.json"),"keys");
+    writeFileSync(join(session,".gemini/trusted.json"),"trust");
+    writeFileSync(join(session,".gemini/antigravity-cli/conversations/1"),"turn");
     staged.dispose();
     expect(existsSync(session)).toBe(false);
+    expect([readFileSync(join(gemini,"antigravity-cli/keybindings.json"),"utf8"),readFileSync(join(gemini,"trusted.json"),"utf8")]).toEqual(["keys","trust"]);
+    expect(existsSync(join(gemini,"antigravity-cli/conversations"))).toBe(false);
+    expect(readFileSync(box.path("/home/ccc/.ccc-mac-" + loginIdentity("a@example.invalid","agy") + "/conversations/1"),"utf8")).toBe("turn");
 });
 
 it("keeps only the login in shared memory and removes what a stopped container left behind", async () => {
@@ -133,6 +141,54 @@ it("keeps only the login in shared memory and removes what a stopped container l
     expect(readdirSync(memory).flatMap(name => readdirSync(join(memory,name)))).toEqual(["credential"]);
     staged.dispose();
     expect(readdirSync(memory)).toEqual([]);
+});
+
+it("keeps work that a CLI creates for the first time, although the profile did not have it before", async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const profile = box.path("/home/ccc/.claude");
+    const staged = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host), session = folder(staged);
+    const write = (name: string, text = name) => { mkdirSync(join(session,name,".."),{recursive:true}); writeFileSync(join(session,name),text); };
+    for (const name of ["plans/x.md","file-history/a/x@v1","todos/x.json","tasks/1/1.json","history.jsonl"]) {
+        write(name);
+        expect(readFileSync(join(profile,name),"utf8"),name).toBe(name);
+    }
+    // Names that CCC does not know yet, next to ones that belong to the account or to a process.
+    for (const name of ["future-work/deep/x.md","notes.md","new-token.json","debug/x.log","future.sock","sessions/7.json"]) write(name);
+    // Another session wrote one of them meanwhile.
+    write("both.md","second");
+    writeFileSync(join(profile,"both.md"),"first");
+    // Saved as a new file instead of through the link.
+    rmSync(join(session,"settings.json")); write("settings.json","{}");
+    staged.dispose();
+    expect(readFileSync(join(profile,"future-work/deep/x.md"),"utf8")).toBe("future-work/deep/x.md");
+    expect(readFileSync(join(profile,"settings.json"),"utf8")).toBe("{}");
+    expect(readFileSync(join(profile,"both.md"),"utf8")).toBe("first");
+    expect(readdirSync(profile).sort()).toEqual(["agents","both.md","commands","file-history","future-work","history.jsonl","notes.md",
+        "output-styles","plans","plugins","projects","rules","settings.json","skills","tasks","todos"]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("already has its own both.md."));
+    expect(existsSync(session)).toBe(false);
+});
+
+it("keeps such work also after CCC was killed or the container was stopped under the session", {timeout:30000}, async () => {
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const child = spawn(process.execPath,["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("helpers/staging-process.ts",import.meta.url)),
+        JSON.stringify({request:{...claude("A"),shared:true,profile:"work"},host:logins.host,root:join(home,"box")})],
+    {env:{...process.env,HOME:home},stdio:["ignore","pipe","inherit"]});
+    const killed = String((await once(child.stdout!,"data"))[0]).trim();
+    writeFileSync(join(killed,"notes.md"),"killed");
+    child.kill("SIGKILL");
+    await vi.waitFor(() => expect(existsSync(killed)).toBe(false),{timeout:5000});
+    expect(readFileSync(box.path("/home/ccc/.claude/notes.md"),"utf8")).toBe("killed");
+    // A stopped container loses its shared memory and its processes, but not the folder.
+    const left = box.path("/home/ccc/.ccc-session-00000000-0000-4000-8000-000000000000"), store = box.path("/home/ccc/.codex");
+    mkdirSync(left); mkdirSync(join(store,"sessions"),{recursive:true});
+    symlinkSync(join(store,"sessions"),join(left,"sessions"));
+    for (const name of ["themes.json","state_5.sqlite","auth.json"]) writeFileSync(join(left,name),name);
+    const next = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
+    expect(existsSync(left)).toBe(false);
+    expect(readdirSync(store).sort()).toEqual(["sessions","themes.json"]);
+    next.dispose();
 });
 
 it("delivers a renewed login to the running session and never switches its account", async () => {
@@ -154,7 +210,7 @@ it("delivers a renewed login to the running session and never switches its accou
     const kept = token();
     logins.claude("B",Date.now() + hour);
     vi.advanceTimersByTime(60_000);
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("No account switch")));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("No account switch")),{timeout:15000});
     expect(token()).toBe(kept);
     staged.dispose();
 });

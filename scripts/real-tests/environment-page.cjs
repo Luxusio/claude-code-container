@@ -16,13 +16,15 @@ sandbox(async t => {
     const context = await browser.newContext({viewport:{width:1280,height:1000}});
     const page = await t.page(context,server.url);
     const id = "a".repeat(64), kept = {state:"running",id,kept:true,socket:false,outdated:false};
-    const sessions = [{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
+    const sessions = [{key:"3",title:"Antigravity",tool:"antigravity",from:"page",conversation:"lost"},
+        {key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
+    const files = {total:7,groups:[{path:"/home/ccc/.ccc-mac-" + "d".repeat(64),count:4},{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]};
     let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready;
     await page.route(server.url + "/api",async route => {
         const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
         if (action === "environmentState") return answer(state);
         if (action === "environmentOperation") return answer({operation:state.operation});
-        if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files:{total:3,groups:[{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]}});
+        if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files});
         if (action === "environmentLeft") return answer({containers:left});
         if (action === "environmentReady" && ready) return answer(ready);
         return route.continue();
@@ -104,6 +106,9 @@ sandbox(async t => {
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true});
     await button("교체").click();
     await panel.getByText("컨테이너를 교체할까요?").waitFor();
+    await panel.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
+    await panel.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
+    assert.equal(await panel.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
     await look("replace");
     const confirm = button("세션을 끝내고 교체");
     await confirm.hover();

@@ -1,25 +1,53 @@
 /** A setting as an extension declares it. */
-export interface Declared { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[] }
+export interface Declared {
+    key: string;
+    title: string;
+    type: "text" | "number" | "boolean" | "choice" | "secret";
+    choices?: string[];
+    default?: string | number | boolean;
+    address?: boolean;
+}
 type Values = Readonly<Record<string,unknown>>;
 type Kept = string | number | boolean;
+/** A value of a rule that goes to an extension with secrets, and of which nobody knows whether it names another service. */
+export interface Sent {
+    title: string;
+    value: string;
+    /** What the settings of the extension say instead. */
+    usual: string;
+    /** The extension has the same setting itself, so its secrets were saved next to another value. */
+    kept: boolean;
+}
 
-const label = "[\\p{L}\\p{N}_-]+";
-const host = "(?:localhost|\\[[0-9a-f:.]+\\]|\\d{1,3}(?:\\.\\d{1,3}){3}|" + label + "(?:\\." + label + ")*\\.\\p{L}[\\p{L}\\p{N}-]+|" + label + "(?=:\\d))";
-/** With a scheme, or a host name with an optional login, port and path. A search text or `group/name` is none. */
-const addressLike = new RegExp("^(?:(?:https?|wss?|ftp|ssh|git|tcp):|[/\\\\]{2}|(?:[^\\s/@]+@)?" + host + "\\.?(?::\\d+)?(?:[/?#]|$))","iu");
-const addressName = /ur[li]|host|address|server|endpoint|domain|proxy|origin/i;
+/** The last part of a word: `baseUrl`, `server_name`, but not `security` or `original`. */
+const addressName = /(?:ur[li]|host|address|(?<!ob)server|endpoint|domain|proxy|origin)s?$/i;
+const namesAddress = (key: string) => key.split(/[^A-Za-z]+|(?<=[a-z])(?=[A-Z])/).some(word => addressName.test(word));
+/** Parsers of addresses accept the first group also without slashes. */
+const scheme = /^(?:(?:https?|wss?|ftp):|[a-z][a-z0-9+.-]*:[/\\]{2}|[/\\]{2})/i;
 /** Parsers of addresses ignore tabs, line breaks and space around the text. */
 const written = (value: unknown) => typeof value === "string" ? value.replace(/[\t\n\r]/g,"").replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g,"") : "";
 const place = (value: unknown) => written(value).replace(/\/+$/,"");
+type Placed = Pick<Declared,"key" | "type" | "default" | "address">;
 
-/** Whether `given` leads to another service than the one that the saved secrets were entered for. */
-export function leadsElsewhere(declared: Pick<Declared,"key" | "type">[], saved: Values, given: Values): boolean {
-    return declared.some(({key,type}) => {
-        if (type !== "text" || !written(given[key])) return false;
-        const names = addressName.test(key) || addressLike.test(written(given[key])) || addressLike.test(written(saved[key]));
-        return names && place(given[key]) !== place(saved[key]);
-    });
+/** The settings in which `given` differs from what the saved secrets were entered for.
+ *  `elsewhere`: they lead to another service. `unsure`: only the extension knows what they mean. */
+function differences<T extends Placed>(declared: T[], saved: Values, given: Values) {
+    const elsewhere: T[] = [], unsure: T[] = [];
+    for (const setting of declared) {
+        const {key,type,address} = setting;
+        const matters = type === "text" ? address !== false : address === true;
+        const value = given[key], usual = saved[key] ?? setting.default;
+        if (!matters || !written(value) || place(value) === place(usual)) continue;
+        const known = address === true || namesAddress(key) || scheme.test(written(value)) || scheme.test(written(usual));
+        (known ? elsewhere : unsure).push(setting);
+    }
+    return {elsewhere,unsure};
 }
+/** Whether `given` leads to another service than the one that the saved secrets were entered for. */
+export const leadsElsewhere = (declared: Placed[], saved: Values, given: Values) => differences(declared,saved,given).elsewhere.length > 0;
+/** What the user confirms: exactly these values next to exactly these settings of the extension. */
+export const sentText = (trigger: string, sent: Sent[]) => JSON.stringify(["trigger",trigger,sent.map(s => [s.title,s.value,s.usual])]);
+
 function usable({type,choices}: Declared, value: unknown): Kept | undefined {
     if (type === "number") {
         const number = typeof value === "string" && /^\s*\d+(\.\d+)?\s*$/.test(value) ? Number(value) : value;
@@ -31,7 +59,7 @@ function usable({type,choices}: Declared, value: unknown): Kept | undefined {
 }
 /** What a trigger gets. A rule may come from somebody else, so it only fills in what the trigger asks for,
  *  and it does not run at all if it would take a saved secret to an address of its own. */
-export function triggerValues(declared: Declared[], shared: Declared[], saved: Values, given: Values): {values: Values; problems: string[]} {
+export function triggerValues(declared: Declared[], shared: Declared[], saved: Values, given: Values): {values: Values; problems: string[]; sent: Sent[]; secret: boolean} {
     const problems: string[] = [], own: Record<string,Kept> = {};
     for (const [key,value] of Object.entries(given)) {
         const setting = declared.find(s => s.key === key);
@@ -49,8 +77,14 @@ export function triggerValues(declared: Declared[], shared: Declared[], saved: V
         if (kept === undefined) problems.push(setting.title + ": 이 시작 조건이 받지 않는 값입니다.");
         else own[key] = kept;
     }
-    const secret = [...declared,...shared].some(s => s.type === "secret" && !!saved[s.key]);
-    if (secret && leadsElsewhere(declared,saved,own))
+    const secrets = [...declared,...shared].filter(s => s.type === "secret"), secret = secrets.some(s => !!saved[s.key]);
+    // The extension may say only once what its setting means.
+    const known = declared.map(s => ({...s,address:s.address ?? shared.find(o => o.key === s.key)?.address}));
+    const {elsewhere,unsure} = differences(known,saved,own);
+    if (secret && elsewhere.length)
         problems.push("규칙의 주소가 Extension 설정의 주소와 다릅니다. 저장한 비밀 값은 다른 주소로 보내지 않습니다. 규칙에서 주소를 지우고 Extension 설정에서 정하세요.");
-    return {values:{...saved,...own},problems};
+    // Also without a saved secret, because the user may save one later.
+    const sent = !secrets.length ? [] : unsure.map(({key,title}): Sent =>
+        ({title,value:written(own[key]),usual:written(saved[key]),kept:shared.some(s => s.key === key)}));
+    return {values:{...saved,...own},problems,sent,secret};
 }

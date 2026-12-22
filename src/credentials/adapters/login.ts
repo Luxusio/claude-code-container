@@ -6,7 +6,8 @@ import { withSharedMutationLock, withSharedMutationLockAsync } from "@ccc/device
 import { CccError } from "../../failure/domain/index.js";
 import { runDir } from "../../home-layout.js";
 import { needsLogin } from "../domain/session-account.js";
-import { codexLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, outdatedAccess, required, returnLogin, returnOf, shareAccess, type Login } from "./kept-login.js";
+import { codexLogin, forgetLogin, keepLogin, keptCodexFile, keptDirectory, keptLogin, loginIdentity, mountedCodexFile, outdatedAccess,
+    required, returnLogin, returnOf, shareAccess, type Login } from "./kept-login.js";
 import { isRunning, readRenewal, renewalEnd, startRenewal, type Renewal } from "./renewal.js";
 
 export { loginIdentity, type Login } from "./kept-login.js";
@@ -156,6 +157,13 @@ export function takeLogin(source: string, identity: string) {
 export function giveLogin(source: string) {
     const kept = keptLogin(source);
     if (kept && returnOf(source) !== "stays") whileNotRenewed(kept.identity, () => returnLogin(source));
+}
+
+/** For a profile that no longer exists. A renewal that still runs would write the login again. */
+export function dropLogin(source: string) {
+    const kept = keptLogin(source);
+    if (kept) whileNotRenewed(kept.identity, () => forgetLogin(source));
+    else forgetLogin(source);
 }
 
 async function updateCopy(profile: string) {

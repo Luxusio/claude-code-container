@@ -100,6 +100,27 @@ export interface ContainerClipboardPorts {
     clipboardPortFile(): string;
     clipboardConnection(selection: ClipboardSelection | null): ContainerExecClipboardConnection;
 }
+/** What one start of a project container needs. Every value has a name, so nobody can replace the wrong one. */
+export interface ContainerStartOptions {
+    mounts?: ContainerExecMount[];
+    clipboardPortFile?: string;
+    profile?: string;
+    /** The container was recreated because of missing mounts. It is as new, so every setup step must run again. */
+    onRecreate?(): void;
+    /** Asked immediately before an existing container is replaced, which loses the files in it. Answers whether that happened.
+     *  The caller holds the lifecycle lock and refuses while another live or indeterminate CCC session owns the container. */
+    replacementGuard: (recreate: () => void) => boolean;
+    /** Receives the pinned ID and whether this start began it, under its lock. */
+    onReady(id: string, handoff: { startedByInvocation: boolean }): void;
+    /** ID of a container that was observed running before this start. */
+    expectedRunningId?: string;
+    /** Publishes the exact started ID before helper setup can fail. */
+    onStarted(id: string): void;
+    /** Qualified global bind-publication guard, explicitly handed across the application ports. */
+    bindGuard?: RuntimeBindGuard;
+    /** Publishes intent immediately before this start first changes retained state or containers. */
+    onBeforeMutation?(): void;
+}
 export interface ContainerLifecyclePorts {
     worktreeMounts(path: string, required: boolean, mountPath: string): ContainerExecMount[];
     containerName(path: string, profile?: string): string;
@@ -111,10 +132,7 @@ export interface ContainerLifecyclePorts {
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
     setupLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
-    startContainer(path: string, ensureDirectories: () => void, mounts: ContainerExecMount[] | undefined, clipboardPortFile: string | undefined, profile: string | undefined,
-        onRecreate: (() => void) | undefined, replacement: (recreate: () => void) => boolean,
-        onReady: (id: string, handoff: { startedByInvocation: boolean }) => void,
-        expectedRunningId: string | undefined, onStarted: (id: string) => void, bindGuard?: RuntimeBindGuard, onBeforeMutation?: () => void): string;
+    startContainer(path: string, ensureDirectories: () => void, options: ContainerStartOptions): string;
 }
 export interface ContainerPublicationPorts {
     beginSessionStartupInHeldLifecycleLock(): void;

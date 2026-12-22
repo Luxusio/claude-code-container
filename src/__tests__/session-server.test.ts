@@ -132,6 +132,23 @@ it("carries out an operation once, and never while another living process may be
     expect(await retry).toBe("again");
 });
 
+it("tries a refused request again only if its cause can pass and somebody can look what happened", async () => {
+    const operations = nativeOperations(), notDone = async () => "not-done" as const;
+    async function twice(code: string, reconcile?: () => Promise<"not-done" | {result: string} | undefined>) {
+        const id = randomUUID(), write = vi.fn(async () => "done").mockRejectedValueOnce(new ServerError(code,"refused"));
+        const run = () => operations.run(id,"copy",write,reconcile).catch((error: {code?: string}) => error.code);
+        return [await run(),await run(),await run(),write.mock.calls.length];
+    }
+    expect(await twice("busy",notDone)).toEqual(["busy","done","done",2]);
+    expect(await twice("folder-missing",notDone)).toEqual(["folder-missing","done","done",2]);
+    expect(await twice("busy",async () => ({result:"found"}))).toEqual(["busy","found","found",1]);
+    // Nobody can tell, or the same request can never work: the refusal stays the answer.
+    expect(await twice("busy")).toEqual(["busy","busy","busy",1]);
+    expect(await twice("busy",async () => undefined)).toEqual(["busy","busy","busy",1]);
+    expect(await twice("branch-exists",notDone)).toEqual(["branch-exists","branch-exists","branch-exists",1]);
+    expect(await twice("failed",notDone)).toEqual(["failed","failed","failed",1]);
+});
+
 it("stores and repeats no text of an unexpected failure", async () => {
     const operations = nativeOperations();
     const id = randomUUID();

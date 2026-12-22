@@ -1,8 +1,9 @@
 // The page moves panels in the document: tabs change and are dragged, the window becomes narrow, widgets change their order.
 // A page of an extension stays what it is and keeps what the user typed there, and follows new versions.
+// Someone who types in the editor meanwhile keeps the focus, the cursor and the place in the file.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-moves.cjs
 const assert = require("node:assert/strict");
-const { writeFileSync } = require("node:fs");
+const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
 
@@ -84,6 +85,37 @@ sandbox(async t => {
     await server.api("dashboardSave",{kind:"layout",doc:{...doc,root:{split:"row",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[.5,.5]}},id:doc.id,base:revision});
     await t.until(async () => await l(".dv-groupview").count() === 2,"the arrangement of the other window");
     await kept("arranged elsewhere");
+    // The user types in the page while that happens again, also in the middle of a syllable, and while the window changes.
+    const note = frame.locator("#note");
+    const goesOn = async (key, wanted, what) => {
+        await t.delay(500);
+        await page.keyboard.press(key);
+        await t.delay(100);
+        assert.equal(await note.inputValue(),wanted,what);
+    };
+    const share = async first => {
+        const now = await saved();
+        const root = {split:"row",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[first,1 - first]};
+        const width = (await panel.boundingBox()).width;
+        await server.api("dashboardSave",{kind:"layout",id:doc.id,base:now.revision,doc:{...now.doc,root}});
+        await t.until(async () => Math.abs((await panel.boundingBox()).width - width) > 50,"the other sizes");
+    };
+    await note.fill("");
+    await note.click();
+    await goesOn("A","A","before");
+    await share(.3);
+    await goesOn("B","AB","typing goes on in the page");
+    await t.compose(page,["ㅎ","하","한"]);
+    await share(.6);
+    // Nothing completes it here, so the input method goes on with it.
+    await t.commit(page,"한");
+    await goesOn("C","AB한C","a syllable in the page");
+    for (const width of [600,1360]) {
+        await page.setViewportSize({width,height:860});
+        await t.until(async () => (await l(".dv-groupview").count() === 1) === (width < 680),"the arrangement for " + width);
+        await goesOn("D","AB한C" + (width === 600 ? "D" : "DD"),"typing in the page in a window of " + width);
+    }
+    await note.fill("typed");
     console.log("PASS a page of an extension stays while the page moves its panel");
 
     // A browser that cannot move elements loads the page anew. It works again, and the user hears about the lost text.
@@ -144,4 +176,72 @@ sandbox(async t => {
         assert.equal(await widget.locator("#note").inputValue(),"typed");
     }
     console.log("PASS widgets keep their pages in another order");
+
+    // Another window changes the arrangement while this one shows a page. Every panel has its size when the user returns.
+    const layout = await saved();
+    const below = {split:"column",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[.5,.5]};
+    await server.api("dashboardSave",{kind:"layout",id:layout.doc.id,base:layout.revision,doc:{...layout.doc,root:below}});
+    await t.delay(1000);
+    await l(".tree .session").first().click();
+    for (const part of [center + " .stage",'[data-panel="test.kit/board"] iframe'])
+        await t.until(async () => ((await l(part).boundingBox())?.width ?? 0) > 100,part + " in view");
+    console.log("PASS panels are in view after their arrangement changed behind a page");
+
+    // The user types in the middle of a long file while the window and the arrangement change.
+    const lines = Array.from({length:300},(_,n) => "line " + n);
+    writeFileSync(join(one,"long.txt"),lines.join("\n"));
+    for (let n = 100; n < 180; n++) writeFileSync(join(one,"a-" + n),"");
+    const arrange = async sizes => {
+        const now = await saved();
+        const root = {split:"row",children:[{tabs:["session"]},{tabs:["files"]},{tabs:["editor"]}],sizes};
+        await server.api("dashboardSave",{kind:"layout",id:now.doc.id,base:now.revision,doc:{...now.doc,root}});
+        await t.until(async () => await l(".dv-groupview").count() === 3,"three groups");
+        await t.delay(1000);
+    };
+    await arrange([.3,.3,.4]);
+    const files = l('[data-panel="files"] .file-list'), scroller = l('[data-panel="editor"] .document:not([hidden]) .cm-scroller');
+    const top = part => part.evaluate(element => element.scrollTop);
+    await files.locator('[data-path="long.txt"]').click();
+    await scroller.waitFor();
+    await scroller.hover();
+    await page.mouse.wheel(0,1200);
+    const target = scroller.locator(".cm-line").getByText("line 80",{exact:true});
+    await target.waitFor();
+    await target.click();
+    await page.keyboard.press("End");
+    await files.evaluate(element => { element.scrollTop = 300; });
+    await t.delay(300);
+    const place = await top(scroller), listed = await top(files);
+    assert(place > 500 && listed > 100,"both are scrolled: " + place + " " + listed);
+    let typed = "";
+    const types = async what => {
+        assert.equal(await page.evaluate(() => document.activeElement.className.includes("cm-content")),true,what + ": the focus");
+        await page.keyboard.insertText("Q");
+        typed += "Q";
+        await t.delay(100);
+        assert.equal(await scroller.locator(".cm-line").getByText("line 80",{exact:false}).textContent(),"line 80" + typed,what);
+    };
+    await types("before");
+    await arrange([.4,.2,.4]);
+    await types("arranged by another window");
+    assert(Math.abs(await top(scroller) - place) < 60,"the place in the file: " + place + " " + await top(scroller));
+    assert(Math.abs(await top(files) - listed) < 60,"the place in the file list: " + listed + " " + await top(files));
+    for (const width of [600,1360]) {
+        await page.setViewportSize({width,height:860});
+        await t.until(async () => (await l(".dv-groupview").count() === 1) === (width < 680),"the arrangement for " + width);
+        await t.delay(500);
+        await types("window of " + width);
+        assert(Math.abs(await top(scroller) - place) < 60,"the place in the file at " + width);
+    }
+    // A syllable that is being composed is completed, and the next one follows it.
+    await t.compose(page,["ㅎ","하","한"]);
+    await arrange([.3,.3,.4]);
+    await t.commit(page,"글");
+    typed += "한글";
+    await types("composed");
+    await page.keyboard.press("ControlOrMeta+s");
+    await l('[data-panel="editor"] .file-status').getByText(/디스크 내용을 확인/).waitFor();
+    lines[80] += typed;
+    assert.equal(readFileSync(join(one,"long.txt"),"utf8"),lines.join("\n"));
+    console.log("PASS typing in the editor goes on at its place while the arrangement changes");
 });

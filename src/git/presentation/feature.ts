@@ -3,6 +3,8 @@ import { basename } from "node:path";
 import type { z } from "zod";
 import { ProjectError } from "../../project/domain/registry.js";
 import { outsideUsers } from "../../repository/adapters/users.js";
+import { nativeWorkingCopies } from "../../repository/composition/working-copies.js";
+import { RepositoryError } from "../../repository/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
@@ -19,13 +21,21 @@ import { createQueue } from "../application/queue.js";
 import type { Point, RepositorySummary, Request, Worktree } from "../domain/model.js";
 import { schemas } from "./schemas.js";
 
+/** The shared part for working copies speaks to several pages, so it only gives a code and the words of Git. */
+async function inKorean<T>(work: () => Promise<T>): Promise<T> {
+    try { return await work(); }
+    catch (error) {
+        if (!(error instanceof RepositoryError)) throw error;
+        throw new ServerError(error.code,"작업 사본을 확인하거나 바꾸지 못했습니다. (" + error.message + ")",error.details);
+    }
+}
 type In<K extends keyof typeof schemas> = z.infer<typeof schemas[K]>;
 interface Place { project: string; checkout?: string }
 const pointLimit = 1000;
 
 export const gitFeature = (outside = outsideUsers): FeatureFactory => context => {
     const {projects,sessions,events,operations} = context;
-    const serial = createQueue();
+    const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
     const reading = new Map<string,Promise<Snapshot>>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
@@ -67,6 +77,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             },
             sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
             outside,
+            copies,
             connect(path) {
                 try {
                     projects.connect(project,path);
@@ -137,7 +148,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         if (repo.untrusted) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
-        return planFor({...now,signal},request);
+        const {preview,run} = await inKorean(() => planFor({...now,signal},request));
+        return {preview,run:() => inKorean(run)};
     }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);
@@ -185,7 +197,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {head:now.head,...(now.branch ? {branch:now.branch} : {}),dirty:now.changes.length > 0 || now.truncated,...(kind && kind !== "am" ? {operation:kind} : {})};
     },async unfinished(project,checkout) {
         const {repo} = await locate({project,checkout}), now = await operation(repo,""), kind = now?.kind;
-        return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo.cwd,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
+        return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
     const at = async (place: Place) => (await locate(place)).repo;
     return {

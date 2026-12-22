@@ -28,7 +28,7 @@
 | [도구 목록](../../src/tooling/domain/tool-registry.ts), [실행 인자](../../src/agent/adapters/native.ts) | 실행 파일 확인, 설치, 공식 CLI 인자 | CLI Runtime 구현. Shell부터 시작 |
 | [세션 소유권](../../src/session/application/session-ownership.ts), [위임 레지스트리](../../src/agent/application/registry.ts), [로컬 조정자](../../src/agent/adapters/server.ts) | 호출별 소유권, 부모·자식 관계, 명시적 통신 권한 | 서버의 Session·Communication 기능. OS 프로세스, PTY, 대화 ID, UI 연결 ID를 구별 |
 | [다중 저장소 생성](../../src/workspace/application/multi-creation.ts), [worktree 추가](../../src/workspace/application/worktree-addition.ts) | 경로 검사, 소유권 증명, 기존 사본 재사용 | Project가 생성 정책을, Git 구현이 실제 checkout을 담당 |
-| [계정 선택](../../src/credentials/domain/account-routing.ts), [맥 인증](../../src/credentials/adapters/mac-login.ts), [사용량](../../src/credentials/presentation/quota-list.ts) | 실제 로그인 기준 부하 계산, 갱신 제어, 제한된 조회 결과 | Profile·Account 정책과 공급자별 인증 어댑터 분리 |
+| [계정 선택](../../src/credentials/domain/account-routing.ts), [맥 인증](../../src/credentials/adapters/mac-login.ts), [사용량](../../src/credentials/adapters/quota.ts) | 실제 로그인 기준 부하 계산, 갱신 제어, 제한된 조회 결과 | Profile·Account 정책과 공급자별 인증 어댑터 분리 |
 | [기존 실행 계약](GUIDE__container-exec.md), [클립보드](../clipboard/GUIDE__clipboard-bridge.md) | 입력·출력, 한글 조합, 이미지 붙여넣기, 정리 | 터미널 연결과 환경별 지원 기능으로 제공 |
 
 ## 기존 실험에서 얻은 제약
