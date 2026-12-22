@@ -148,8 +148,9 @@ it("never repeats input whose answer was lost, and finds out whether it arrived"
     problem.mockClear();
     input.accept(input.mark(),1,1); // it may still arrive after this read
     expect(input.lease()).toBeUndefined();
-    expect(input.settle(input.doubt()!,{lease:2,arrived:true})).toBe(true);
-    expect(problem).not.toHaveBeenCalled();
+    // The first one arrived, but the second one never will.
+    expect(input.settle(input.doubt()!,{lease:2,arrived:true})).toBe(false);
+    expect(problem.mock.calls).toEqual([["undelivered"]]);
     input.push("a");
     await idle();
     expect(send).toHaveBeenLastCalledWith("a",2,1);
