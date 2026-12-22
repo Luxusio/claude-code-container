@@ -1,5 +1,6 @@
 import { active, affected, mayRun, record, unseen, usualChoice } from "../domain/environment.js";
 import type { Action, Observation, Operation, Place, Saved, Wish } from "../domain/environment.js";
+import type { FolderIdentity } from "../../project/domain/index.js";
 import type { EnvironmentPorts } from "../ports/environments.js";
 
 export interface Target { project: string; checkout?: string; profile?: string }
@@ -68,8 +69,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
     /** Folders that were disconnected, moved or deleted. No panel shows them, but their containers may still run. */
     function abandoned(): Place[] {
         const roots = ports.roots();
-        return ports.operations.read().flatMap(({project,checkout,profile,root,container}) =>
-            root === undefined || roots.includes(root) ? [] : [{project,checkout,profile,root,container,left:true}]);
+        return ports.operations.read().flatMap(({project,checkout,profile,root,identity,container}) =>
+            root === undefined || roots.includes(root) ? [] : [{project,checkout,profile,root,identity,container,left:true}]);
     }
     function run(action: Action, at: Place, requestId: string, consent?: Consent) {
         const meaning = JSON.stringify(["environment",action,at.container,at.project,consent?.container ?? null,[...consent?.accepted ?? []].sort()]);
@@ -87,7 +88,9 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (known && active(known)) await settle(known.id);
             ports.operations.update(all => {
                 if (active(all.find(o => o.container === at.container))) throw ports.refuse("busy","Another operation of this container is still running.");
-                record(all,{id:requestId,container:at.container,project:at.project,checkout:at.checkout,profile:at.profile,root:at.root,action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
+                const {container,project,checkout,profile,root,identity} = at;
+                record(all,{id:requestId,container,project,checkout,profile,root,identity,
+                    action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
             });
             if (ending.length) ports.ending(at.project,ending);
             ports.launch({id:requestId,action,root:at.root,profile:at.profile,container:at.container,...(at.left ? {left:true} : {}),...(consent ? {expected:consent.container} : {}),accepted});
@@ -180,11 +183,16 @@ export function createEnvironments(ports: EnvironmentPorts) {
             return run("stop",at,requestId,consent);
         },
         /** Disconnecting a folder would take its running container out of sight. Deleting it takes the files of every container
-         *  away that was prepared there or below, also after a disconnection, so the saved operations tell and not the projects. */
+         *  away that was prepared there or below, also after a move or a disconnection, so the saved operations tell and not the projects. */
         async beforeDisconnect(path: string, folderStays: boolean) {
-            const isTaken = (root: string) => folderStays ? root === path : ports.inside(path,root);
-            for (const {project,checkout,container,profile,root} of ports.operations.read()) {
-                if (root === undefined || !isTaken(root)) continue;
+            const isTaken = (root: string, identity?: FolderIdentity) => {
+                if (folderStays) return root === path;
+                if (ports.inside(path,root)) return true;
+                const now = identity && ports.whereIs({path:root,identity},path);
+                return now !== undefined && ports.inside(path,now);
+            };
+            for (const {project,checkout,container,profile,root,identity} of ports.operations.read()) {
+                if (root === undefined || !isTaken(root,identity)) continue;
                 const now = await attempted(ports.observe({project,checkout,profile,root,container,left:true}));
                 const isRunning = now?.state === "running" && now.kept;
                 if (active(latest(container)) || isRunning) throw ports.refuse("environment-running","Stop the container of this folder first.");

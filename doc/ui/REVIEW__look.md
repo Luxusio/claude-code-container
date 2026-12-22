@@ -34,7 +34,6 @@ Compared with the code at the end of 2026-12-22. The row about 1024 and 390 px a
 | Recent sessions name the project behind the name, so long names hide it | panel-accounts | `light-390/30-dashboard` |
 | 연동 has no heading like the other sections. It uses the shared parts, so it can leave `frameless` | integrations | `light-1440/41-integrations` |
 | On the start screen 알림 is marked as the open page | uxpage | `dark-1440/01-first-run` |
-| The first view is 37.7 KB, the limit of `web-panels.cjs` is 32.6 KB. It was already above it before this review, which added about 0.1 KB | uxpage | |
 
 ## For the user to decide
 

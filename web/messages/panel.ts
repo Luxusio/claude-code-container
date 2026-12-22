@@ -7,6 +7,7 @@ import { badge, button, checkbox, empty, h, input, select, setButton, setOptions
     type Child, type Tone } from "../ui";
 import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
 import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
+import "../ui/molecules/layout.css";
 import "./panel.css";
 
 type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";

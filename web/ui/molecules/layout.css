@@ -8,3 +8,6 @@
 .ui-row.stacked .ui-row-text{grid-template-columns:minmax(0,1fr);gap:1px}.ui-row.stacked .ui-quiet{margin:0;white-space:normal;overflow-wrap:anywhere}.ui-row.stacked .ui-dot{align-self:flex-start;margin-top:6px}
 .ui-effects{padding:10px 13px;border:1px solid var(--border-strong);border-radius:var(--radius-card)}.ui-effects ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}
 .ui-effects li{display:flex;gap:9px;overflow-wrap:anywhere}.ui-effects .ui-dot{margin-top:6px}
+.ui-section{padding:14px;margin:12px 0;border:1px solid var(--border);border-radius:var(--radius-card)}.ui-section>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+.ui-section h3{flex:1;margin:0;font-size:var(--size);font-weight:600}.ui-section>p{margin:0 0 8px}
+.ui-details>summary{display:list-item;min-height:var(--target);padding:4px 2px;border-radius:var(--radius-small);cursor:pointer;color:var(--text-soft)}

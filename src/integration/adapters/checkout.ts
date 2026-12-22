@@ -22,7 +22,7 @@ async function git(cwd: string, none: number | undefined, ...args: Args<"safe">)
     if (stopped === "size") return undefined;
     if (!stopped && code === 0) return out.toString("utf8").trim() || undefined;
     if (!stopped && code !== null && (code === none || !await versioned(cwd))) return undefined;
-    throw new IntegrationError("failed","작업 폴더의 Git 정보를 읽지 못했습니다. 폴더가 있는지, Git에서 열리는지 확인한 뒤 다시 시도하세요.");
+    throw new IntegrationError("failed",`작업 폴더 ${cwd}의 Git 정보를 읽지 못했습니다. 폴더가 있는지, Git에서 열리는지 확인한 뒤 다시 시도하세요.`);
 }
 const refs = async (cwd: string, ...patterns: `refs/${string}`[]) =>
     (await git(cwd,undefined,"for-each-ref","--format=%(refname)",...patterns))?.split("\n") ?? [];

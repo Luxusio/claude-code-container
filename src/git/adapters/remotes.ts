@@ -65,8 +65,9 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
                 // Only the answer of the remote says what is there now.
                 if (!clear || now === undefined)
                     throw new ServerError("unconfirmed","push가 끝나지 않았고 결과를 알 수 없습니다. 원격 상태를 확인한 뒤 다시 결정하세요.",{output:written.output,remote:now ?? null});
-                throw refused("push-refused",now === there ? "push가 거절되었습니다. 원격은 그대로입니다."
-                    : "push가 거절되었습니다. 그 사이 원격 브랜치가 다른 커밋으로 바뀌었습니다.",written);
+                const since = now === there ? "원격은 그대로입니다."
+                    : now === "" ? "그 사이 원격 브랜치가 삭제되었습니다." : "그 사이 원격 브랜치가 다른 커밋으로 바뀌었습니다.";
+                throw refused("push-refused","push가 거절되었습니다. " + since,written);
             }
         }
         if (request.upstream) {

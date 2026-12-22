@@ -133,7 +133,9 @@ const withoutText = `
     target-folder time-limit timeout too-large unauthorized uncertain unknown-operation unknown-session unknown-state unreachable unstage-failed
     untrusted up-to-date upload-incomplete whole-file worktree-failed
 `.trim().split(/\s+/);
+/** No request is answered with them, so the page never shows them. */
+const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
-    expect(Object.values(codes).flat().filter(code => code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
+    expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
     expect(withoutText.length).toBeLessThanOrEqual(117);
 });

@@ -2,12 +2,12 @@ import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { listProfiles } from "../../profile.js";
+import { hostSocketAllowed } from "../../container-restart-guidance.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { inside } from "../../server/adapters/session-folders.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
-import { socketAllowed } from "../adapters/container.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
@@ -27,14 +27,16 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         projects:() => projects.list(true).map(p => p.id),
         roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
         inside,
+        whereIs:(folder,place) => projects.whereIs(folder,[place]),
         profiles:listProfiles,
         extended:id => context.services.extensions?.get("environments",id) !== undefined,
         place(id,checkoutId,name,fresh) {
-            const {project,checkout} = projects.resolve(id,checkoutId);
+            const {project,checkout,startFolder} = projects.resolve(id,checkoutId);
             if (fresh && project.archived) throw new ProjectError("archived","Restore the project before working in it.");
-            return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,container:getContainerName(checkout.path,normalizeProfile(name))};
+            return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,identity:startFolder.identity,
+                container:getContainerName(checkout.path,normalizeProfile(name))};
         },
-        socketAllowed,
+        socketAllowed:hostSocketAllowed,
         observe:at => processes.observe(at.root,at.profile,at.left),
         files:(_at,container) => processes.files(container),
         launch:job => processes.launch(job,error => {
@@ -66,7 +68,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentState:reading(z.strictObject(target),async input => ({...await environments.state(input),
                 mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
                 // The user's own CCC setting for trusted work. The page shows it and never sets it.
-                newSocket:socketAllowed()})),
+                newSocket:hostSocketAllowed()})),
             environmentOperation:reading(z.strictObject(target),input => environments.operation(input)),
             environmentReview:reading(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
             environmentPrepare:action(z.strictObject({...target,requestId}),({requestId,...input}) => environments.prepare(input,requestId)),

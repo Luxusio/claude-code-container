@@ -126,12 +126,15 @@ function loadedWith(starts: string[], files: Files) {
     return found;
 }
 it("the first view takes the parts it shows, not the lists of all parts", () => {
-    // The page, the panel it opens with, and the questions that follow at once.
-    const first = loadedWith(["app/main.ts","inbox/panel.ts","app/questions.ts"],all);
+    // The page with its questions, and the panel it opens with.
+    const first = loadedWith(["app/main.ts","inbox/panel.ts"],all);
     expect(first).toContain("ui/atoms/button.ts");
+    // A click opens its question also while the server is away.
+    expect(first).toContain("app/questions.ts");
     // A list of parts brings every part along. The others wait until something needs them.
     const later = ["ui/index.ts","ui/atoms/index.ts","ui/molecules/index.ts","ui/molecules/layout.ts","ui/molecules/menu.ts","ui/molecules/tabs.ts",
-        "app/attention.ts","app/messages.ts","sessions/parts/work.ts","ui/molecules/layout.css","sessions/parts/work.css"];
+        "app/attention.ts","app/messages.ts","sessions/parts/work.ts","ui/molecules/layout.css","ui/atoms/toggle.css",
+        "ui/atoms/checkbox.css","sessions/parts/work.css"];
     expect(later.filter(file => !all.has(file))).toEqual([]);
     expect(later.filter(file => first.has(file))).toEqual([]);
 });

@@ -117,7 +117,7 @@ export function delegation(ports: DelegationPorts) {
                 await ports.sessions().list(project).catch(report);
                 const command = await prepared.begin({session,key,port:port(),...(work ? {} : {task})},hold);
                 return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),refs,command};
-            });
+            },left => names?.began(project,session,left));
         };
     }
     /** Opens a session for a child that stays open for the user. */
