@@ -173,7 +173,8 @@ it("names a branch, the stash, HEAD and earlier positions of a submodule, and re
     sub("commit","-q","--allow-empty","--amend","-m","amended");
     made.push("lib: " + short());
     sub("checkout","-q",start);
-    sub("cherry-pick","--allow-empty","mine");
+    // Without -x it is the very same commit when the second is still the same.
+    sub("cherry-pick","-x","--allow-empty","mine");
     made.push("lib: " + short());
     sub("checkout","-q",start);
     const before = await f.preview(remove);
