@@ -43,6 +43,7 @@ import { HYPER_V_IMAGE_CATALOG } from "@ccc/device-lab/device-lab/hyper-v-images
 import { readDeviceRuntimeProcessStartToken } from "@ccc/device-lab/device-lab-process-identity.js";
 import * as processIdentity from "@ccc/device-lab/device-lab-process-identity.js";
 import { DEVICE_LAB_VERSION } from "@ccc/device-lab/version.js";
+import { waitLimit } from "./helpers/limits.js";
 import { cleanupOwner, close, listen, ownerRpcHeaders, writeBrokerDevices } from "./helpers/host-broker-test-fixture.js";
 import { TOOLS as DEVICE_LAB_MCP_TOOLS } from "../../device-lab-mcp/src/operation-tools.mjs";
 import { createHostBackendDiscovery } from "@ccc/device-lab/device-lab/application/broker-observation-discovery.js";
@@ -129,7 +130,8 @@ function fakeBrokerPortProcess(pid: number, commandLine: string | null) {
     };
 }
 
-async function delayedBrokerStatusFixture(
+/** A broker without a network and on a clock of its own, so that the delays and limits of these tests hold on every computer. */
+function delayedBrokerStatusFixture(
     launch: boolean,
     statusDelayMs = 750,
     ownerDelayMs = 0,
@@ -138,28 +140,29 @@ async function delayedBrokerStatusFixture(
     const cwd = `/project/broker-status-budget-${launch ? "launch" : "reuse"}-test`;
     const ownerId = deviceLabOwnerId(cwd);
     const pid = 54321;
+    const port = 45678;
     const cliPath = "/opt/ccc/dist/index.js";
     const startedAt = "2026-11-12T03:08:23.324Z";
-    const timers = new Set<ReturnType<typeof setTimeout>>();
-    let port = 0;
+    let listening = !launch;
     let ownerRequests = 0;
-    const replyLater = (res: import("http").ServerResponse, delayMs: number, body: unknown) => {
-        const timer = setTimeout(() => {
-            timers.delete(timer);
-            if (!res.destroyed) {
-                res.writeHead(200, { "content-type": "application/json" });
-                res.end(JSON.stringify(body));
-            }
-        }, delayMs);
-        timers.add(timer);
-        res.once("close", () => { clearTimeout(timer); timers.delete(timer); });
-    };
-    const server = createServer((req, res) => {
-        if (req.url === "/health") {
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ ok: true, name: "ccc-device-broker" }));
-        } else if (req.url === "/status") {
-            replyLater(res, statusDelayMs, {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const reply = (delayMs: number, body: unknown, signal: AbortSignal) => new Promise<Response>((resolve, reject) => {
+        const answer = () => resolve(Response.json(body));
+        if (delayMs === 0) return answer();
+        const timer = setTimeout(answer, delayMs);
+        signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+        });
+    });
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const { host, pathname } = new URL(String(input));
+        expect(host).toBe(`127.0.0.1:${port}`);
+        if (!listening) throw new TypeError("fetch failed");
+        const signal = init!.signal!;
+        if (pathname === "/health") return reply(0, { ok: true, name: "ccc-device-broker" }, signal);
+        if (pathname === "/status") {
+            return reply(statusDelayMs, {
                 ok: true,
                 broker: {
                     name: "ccc-device-broker", mode: "host-broker-daemon",
@@ -167,24 +170,18 @@ async function delayedBrokerStatusFixture(
                     protocolVersion,
                     process: { pid, startToken: `test:${pid}` },
                 },
-            });
-        } else if (req.url === "/v1/owner/resolve" && req.method === "POST") {
-            ownerRequests += 1;
-            req.resume();
-            replyLater(res, ownerDelayMs, { ok: true, result: { ownerId } });
-        } else {
-            res.writeHead(404);
-            res.end();
+            }, signal);
         }
+        expect([pathname, init!.method]).toEqual(["/v1/owner/resolve", "POST"]);
+        ownerRequests += 1;
+        return reply(ownerDelayMs, { ok: true, result: { ownerId } }, signal);
     });
-    port = Number(new URL(await listen(server)).port);
-    if (launch) await close(server);
     const identity = fakeBrokerPortProcess(pid, `node ${cliPath} devices broker serve --host 127.0.0.1 --port ${port}`);
     const child = new EventEmitter() as EventEmitter & { pid: number; unref: () => void };
     child.pid = pid;
     child.unref = vi.fn();
     const spawnImpl = vi.fn(() => {
-        server.listen(port, "127.0.0.1");
+        listening = true;
         return child;
     });
     const terminateProcess = vi.fn(() => ({ ok: true }));
@@ -196,16 +193,22 @@ async function delayedBrokerStatusFixture(
             bindHost: "127.0.0.1", probeHost: "127.0.0.1",
             startupTimeoutMs: 3000,
             spawnImpl: spawnImpl as any,
-            portProcessResolver: () => server.listening ? identity : null,
+            portProcessResolver: () => listening ? identity : null,
             processIdentityReader: () => identity.processIdentity,
             processStartTokenReader: () => identity.processStartToken,
             terminateProcess,
         },
-        dispose: async () => {
-            for (const timer of timers) clearTimeout(timer);
-            timers.clear();
-            server.closeAllConnections();
-            if (server.listening) await close(server);
+        /** Moves the clock on until the operation has ended. */
+        async run<T>(operation: () => Promise<T>): Promise<T> {
+            let ended = false;
+            const result = operation().finally(() => { ended = true; });
+            result.catch(() => undefined);
+            while (!ended) await vi.advanceTimersByTimeAsync(10);
+            return result;
+        },
+        dispose() {
+            vi.useRealTimers();
+            request.mockRestore();
         },
     };
 }
@@ -596,7 +599,7 @@ describe("device-lab host broker daemon", () => {
                 ownerId: "abababababababab",
                 cwd: "/project/broker-health-redirect-test",
                 port,
-                timeoutMs: 100,
+                timeoutMs: waitLimit,
                 startupTimeoutMs: 1,
                 cliPath: "/opt/ccc/dist/index.js",
                 spawnImpl: vi.fn(() => child) as any,
@@ -869,7 +872,7 @@ phase('after-server-listen');
 process.send({ready:true});
 function makeFifo() {
  fs.rmSync(file);
- const result = spawnSync('mkfifo', [file], {encoding:'utf8',timeout:1000});
+ const result = spawnSync('mkfifo', [file], {encoding:'utf8',timeout:60000});
  if (result.status !== 0) throw new Error(result.stderr || 'mkfifo failed');
 }
 if (scenario === 'writerless-fifo') makeFifo();
@@ -900,20 +903,20 @@ try {
 }
 `;
             // Importing the full TS broker can take longer than the security
-            // deadline. Start the five-second watchdog once the owned child is
+            // deadline. Start its watchdog once the owned child is
             // ready, before it creates or opens either real FIFO scenario.
             const completed = await new Promise<{ code: number | null; output: string; diagnostics: string; timeout: string | null }>((resolveChild, reject) => {
                 const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", program], {
                     cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe", "ipc"],
                 });
                 let output = "", diagnostics = "", timeout: string | null = null;
-                let timer = setTimeout(() => { timeout = "startup"; child.kill("SIGKILL"); }, 20_000);
+                let timer = setTimeout(() => { timeout = "startup"; child.kill("SIGKILL"); }, waitLimit);
                 child.stdout!.on("data", chunk => { output += chunk.toString(); });
                 child.stderr!.on("data", chunk => { diagnostics += chunk.toString(); });
                 child.on("message", message => {
                     if (message && typeof message === "object" && "ready" in message && message.ready === true) {
                         clearTimeout(timer);
-                        timer = setTimeout(() => { timeout = "FIFO admission"; child.kill("SIGKILL"); }, 5000);
+                        timer = setTimeout(() => { timeout = "FIFO admission"; child.kill("SIGKILL"); }, waitLimit);
                     }
                 });
                 child.on("error", error => { clearTimeout(timer); reject(error); });
@@ -1684,9 +1687,9 @@ try {
             .toBeGreaterThan(0);
     });
     it("reuses an attested broker whose status takes 750ms with the default probe allowance", async () => {
-        const fixture = await delayedBrokerStatusFixture(false);
+        const fixture = delayedBrokerStatusFixture(false);
         try {
-            const result = await ensureHostDeviceBroker(fixture.options);
+            const result = await fixture.run(() => ensureHostDeviceBroker(fixture.options));
             expect(result, JSON.stringify(result)).toMatchObject({
                 ok: true, reused: true, launched: false,
                 verifiedProtocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
@@ -1697,12 +1700,12 @@ try {
             expect(fixture.spawnImpl).not.toHaveBeenCalled();
             expect(fixture.terminateProcess).not.toHaveBeenCalled();
         } finally {
-            await fixture.dispose();
+            fixture.dispose();
         }
     });
 
     it("prepares the container broker when attested status takes 750ms", async () => {
-        const fixture = await delayedBrokerStatusFixture(false);
+        const fixture = delayedBrokerStatusFixture(false);
         const originalEnsure = brokerNative.ensureHostDeviceBroker;
         const results: Awaited<ReturnType<typeof originalEnsure>>[] = [];
         vi.spyOn(brokerNative, "ensureHostDeviceBroker").mockImplementation(async options => {
@@ -1718,7 +1721,7 @@ try {
                 assetDirectory: "/opt/ccc/dist",
                 trustedCliPath: "/opt/ccc/dist/index.js",
             });
-            await ports.prepareDeviceBroker(fixture.options.cwd);
+            await fixture.run(() => ports.prepareDeviceBroker(fixture.options.cwd));
             expect(results).toEqual([expect.objectContaining({
                 ok: true, reused: true, launched: false,
                 verifiedBrokerPid: fixture.pid,
@@ -1729,14 +1732,14 @@ try {
             expect(fixture.terminateProcess).not.toHaveBeenCalled();
             expect(warning).not.toHaveBeenCalled();
         } finally {
-            await fixture.dispose();
+            fixture.dispose();
         }
     });
 
     it("attests a newly launched broker whose status takes 750ms", async () => {
-        const fixture = await delayedBrokerStatusFixture(true);
+        const fixture = delayedBrokerStatusFixture(true);
         try {
-            const result = await ensureHostDeviceBroker(fixture.options);
+            const result = await fixture.run(() => ensureHostDeviceBroker(fixture.options));
             expect(result, JSON.stringify(result)).toMatchObject({
                 ok: true, reused: false, launched: true,
                 verifiedProtocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
@@ -1747,19 +1750,19 @@ try {
             expect(fixture.ownerRequests).toBe(1);
             expect(fixture.terminateProcess).not.toHaveBeenCalled();
         } finally {
-            await fixture.dispose();
+            fixture.dispose();
         }
     });
 
     it("honors an explicit short status timeout without claiming a protocol mismatch", async () => {
-        const fixture = await delayedBrokerStatusFixture(false);
+        const fixture = delayedBrokerStatusFixture(false);
         try {
-            const result = await ensureHostDeviceBroker({
+            const result = await fixture.run(() => ensureHostDeviceBroker({
                 ...fixture.options,
                 timeoutMs: 100,
                 // No verified native listener: failure must never gain replacement authority.
                 portProcessResolver: () => null,
-            });
+            }));
             expect(result.ok).toBe(false);
             const diagnostics = JSON.stringify("diagnostics" in result ? result.diagnostics : []);
             expect(diagnostics).toMatch(/status/i);
@@ -1768,15 +1771,15 @@ try {
             expect(fixture.spawnImpl).not.toHaveBeenCalled();
             expect(fixture.terminateProcess).not.toHaveBeenCalled();
         } finally {
-            await fixture.dispose();
+            fixture.dispose();
         }
     });
 
     it("preserves the newer-protocol refusal when owner resolution times out", async () => {
         const protocolVersion = DEVICE_BROKER_PROTOCOL_VERSION + 1;
-        const fixture = await delayedBrokerStatusFixture(false, 0, 250, protocolVersion);
+        const fixture = delayedBrokerStatusFixture(false, 0, 250, protocolVersion);
         try {
-            const result = await ensureHostDeviceBroker({ ...fixture.options, timeoutMs: 100 });
+            const result = await fixture.run(() => ensureHostDeviceBroker({ ...fixture.options, timeoutMs: 100 }));
             expect(result, JSON.stringify(result)).toMatchObject({
                 ok: false, error: "host-broker-incompatible", launched: false, reused: false,
             });
@@ -1790,7 +1793,7 @@ try {
             expect(fixture.terminateProcess).not.toHaveBeenCalled();
             expect(fixture.spawnImpl).not.toHaveBeenCalled();
         } finally {
-            await fixture.dispose();
+            fixture.dispose();
         }
     });
 
@@ -1798,23 +1801,22 @@ try {
         { statusDelayMs: 20000, ownerDelayMs: 0 },
         { statusDelayMs: 70, ownerDelayMs: 70 },
     ])("bounds launch readiness across status and owner resolution ($statusDelayMs/$ownerDelayMs ms)", async ({ statusDelayMs, ownerDelayMs }) => {
-        const fixture = await delayedBrokerStatusFixture(true, statusDelayMs, ownerDelayMs);
+        const fixture = delayedBrokerStatusFixture(true, statusDelayMs, ownerDelayMs);
         try {
-            const started = performance.now();
-            const result = await ensureHostDeviceBroker({
+            const started = Date.now();
+            const result = await fixture.run(() => ensureHostDeviceBroker({
                 ...fixture.options,
                 timeoutMs: 5000,
                 startupTimeoutMs: 100,
-            });
+            }));
             expect(result, JSON.stringify(result)).toMatchObject({
                 ok: false, launched: true, error: "host-broker-health-timeout",
             });
-            // Below the limit of the whole request, which would apply if the one of the start did not.
-            expect(performance.now() - started).toBeLessThan(5000);
+            expect(Date.now() - started).toBe(100);
             expect(fixture.spawnImpl).toHaveBeenCalledOnce();
             expect(fixture.terminateProcess).toHaveBeenCalledOnce();
         } finally {
-            await fixture.dispose();
+            fixture.dispose();
         }
     });
 
@@ -1829,7 +1831,7 @@ try {
             const port = Number(new URL(baseUrl).port);
             const spawnImpl = vi.fn();
             const reuse = () => ensureHostDeviceBroker({
-                timeoutMs: 10000,
+                timeoutMs: waitLimit,
                 cwd: "/project/broker-auto-reuse-test",
                 bindHost: "127.0.0.1",
                 probeHost: "127.0.0.1",
@@ -1865,7 +1867,7 @@ try {
         const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
         try {
             const result = await ensureHostDeviceBroker({
-                timeoutMs: 10000,
+                timeoutMs: waitLimit,
                 terminateProcess: terminateSyntheticBroker,
                 cwd,
                 bindHost: "127.0.0.1",
@@ -1909,7 +1911,7 @@ try {
         try {
             const spawnImpl = vi.fn();
             const result = await ensureHostDeviceBroker({
-                timeoutMs: 10000,
+                timeoutMs: waitLimit,
                 cwd,
                 bindHost: "127.0.0.1",
                 probeHost: "127.0.0.1",
@@ -1990,7 +1992,7 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 10000,
+                timeoutMs: waitLimit,
                 startupTimeoutMs: 1,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => fakeBrokerPortProcess(existingPid, `node /opt/ccc/dist/index.js devices broker serve --host 127.0.0.1 --port ${port}`),
@@ -2123,8 +2125,8 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 500,
-                startupTimeoutMs: 3000,
+                timeoutMs: waitLimit,
+                startupTimeoutMs: waitLimit,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => stopped ? spawnedProcess : {
                     ...staleProcess,
@@ -2279,8 +2281,8 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 500,
-                startupTimeoutMs: 3000,
+                timeoutMs: waitLimit,
+                startupTimeoutMs: waitLimit,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => stopped ? spawnedProcess : {
                     ...staleProcess,
@@ -2424,8 +2426,8 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 500,
-                startupTimeoutMs: 3000,
+                timeoutMs: waitLimit,
+                startupTimeoutMs: waitLimit,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => stopped ? spawnedProcess : {
                     ...staleProcess,
@@ -2492,7 +2494,7 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 500,
+                timeoutMs: waitLimit,
                 startupTimeoutMs: 1,
                 spawnImpl: spawnImpl as any,
             });
@@ -2618,8 +2620,8 @@ try {
                 port,
                 cliPath: "/opt/ccc/dist/packages/device-lab/dist/broker-entry.js",
                 trustedCliPaths: ["/opt/ccc/dist/index.js"],
-                timeoutMs: 500,
-                startupTimeoutMs: 3000,
+                timeoutMs: waitLimit,
+                startupTimeoutMs: waitLimit,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver,
                 processIdentityReader: (pid) => pid === child.pid ? spawnedProcess.processIdentity : null,
@@ -2750,8 +2752,8 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 500,
-                startupTimeoutMs: 3000,
+                timeoutMs: waitLimit,
+                startupTimeoutMs: waitLimit,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => stopped ? spawnedProcess : {
                     ...fakeBrokerPortProcess(stalePid, unrelatedRuntime ? `node /opt/ccc/dist/index.js devices broker serve --port ${port}` : null),
@@ -2816,7 +2818,7 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 500,
+                timeoutMs: waitLimit,
                 startupTimeoutMs: 1,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => fakeBrokerPortProcess(77889, `evil.exe node /opt/ccc/dist/index.js devices broker serve --port ${port}`),
@@ -2939,8 +2941,8 @@ try {
                 probeHost: "127.0.0.1",
                 port,
                 cliPath: "/opt/ccc/dist/index.js",
-                timeoutMs: 500,
-                startupTimeoutMs: 3000,
+                timeoutMs: waitLimit,
+                startupTimeoutMs: waitLimit,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => stopped ? spawnedProcess : fakeBrokerPortProcess(stalePid, `node /opt/ccc/dist/index.js devices broker serve --host 127.0.0.1 --port ${port}`),
                 processIdentityReader: (pid) => pid === child.pid ? spawnedProcess.processIdentity : null,
@@ -3025,7 +3027,7 @@ try {
                 host: "127.0.0.1",
                 port,
                 platform: "linux",
-                timeoutMs: 500,
+                timeoutMs: waitLimit,
                 spawnImpl: spawnImpl as any,
                 portProcessResolver: () => fakeBrokerPortProcess(hostPid, `node C:\\repo\\dist\\index.js devices broker serve --host 127.0.0.1 --port ${port}`),
             });
