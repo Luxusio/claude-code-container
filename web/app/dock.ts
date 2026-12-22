@@ -85,6 +85,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         for (const {root} of parts.values()) if (root.isConnected) keepPut(aside,root);
         rearrange(run);
         settlePlaces();
+        // Dockview leaves a new panel without a place while an earlier one with its ID still waits for a frame to be placed.
+        requestAnimationFrame(() => {
+            if (active) dock.layout(root.clientWidth,root.clientHeight,true);
+        });
     }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
      *  Leaving the field before that completes the syllable. */
