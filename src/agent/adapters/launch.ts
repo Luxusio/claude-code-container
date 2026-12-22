@@ -2,11 +2,14 @@ import { isDockerDesktop } from "../../docker.js";
 import type { Provider } from "../domain/session.js";
 import { nativeArguments, type Prompt } from "./native.js";
 
-export const hostUrl = (port: number) => "http://127.0.0.1:" + port;
+const onHost = "127.0.0.1", inContainer = "host.docker.internal";
+export const hostUrl = (port: number) => "http://" + onHost + ":" + port;
 /** The coordinator as a CCC container reaches it. */
 export function guestUrl(port: number) {
-    return process.platform === "linux" && !isDockerDesktop() ? hostUrl(port) : "http://host.docker.internal:" + port;
+    return process.platform === "linux" && !isDockerDesktop() ? hostUrl(port) : "http://" + inContainer + ":" + port;
 }
+/** The `Host` of a request to one of the two addresses above. */
+export const isCoordinatorHost = (host: string | undefined, port?: number) => [onHost,inContainer].some(name => host === name + ":" + port);
 export const agentIdentity = (key: string, url: string) => ({CCC_AGENT_KEY:key,CCC_AGENT_URL:url});
 
 /** Runs the provider through the ordinary CCC command, which owns the container. */

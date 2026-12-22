@@ -17,6 +17,8 @@ interface Job extends Place { runtime: "claude" | "codex" | "antigravity"; promp
 /** A step of CCC itself also knows the session it waited for, and can say that it waits for a container or a job. */
 type OwnStep = Omit<AutomationStep,"execute" | "reconcile" | "cancel"> & Pick<Operation,"execute" | "reconcile" | "cancel">;
 type Waiting = Extract<StepOutcome,{wait: unknown}>;
+const environment = {type:"string",title:"실행 환경",enum:["local","docker"],
+    description:"이 컴퓨터를 고르면 사용자 권한 전체로 실행됩니다. CCC가 파일, 로그인, 네트워크 접근을 제한할 수 없습니다."};
 const places = {checkout:folder,checkouts:{type:"array",title:"함께 쓸 폴더",description:"이 컴퓨터에서 실행할 때만 쓸 수 있습니다.",items:folder,maxItems:63}};
 /** Text of a model that fits into a text of a later step, see `insert` in the templates. The last part says what came out. */
 const longestAnswer = 20000, controlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -97,7 +99,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const start: OwnStep = {
         id:"session.start",title:"터미널 세션 열기",effect:"write",
         input:{type:"object",description:"사용자가 이어서 쓸 터미널을 엽니다. 연 뒤 바로 다음 단계로 가고, 에이전트의 답변은 다음 단계로 넘어가지 않습니다. 답변이 필요하면 '에이전트에게 작업 맡기기'를 쓰세요.",additionalProperties:false,required:["runtime","environment"],properties:{
-            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity","shell"]},environment:{type:"string",title:"실행 환경",enum:["local","docker"]},
+            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity","shell"]},environment,
             prompt:{type:"string",title:"첫 메시지",description:"Claude와 Codex만 받습니다.",maxLength:32768,"x-ccc-fixed-start":true},...places,profile:{type:"string",title:"프로필",maxLength:64,"x-ccc-choices":"profiles"}}},
         output:{type:"object",properties:{session:uuid,project:uuid,checkout:{type:"string"},runtime:{type:"string"}}},
         async preview(value,context) {
@@ -156,7 +158,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const delegate: OwnStep = {
         id:"session.delegate",title:"에이전트에게 작업 맡기기",effect:"write",
         input:{type:"object",description:"터미널 없이 작업 하나를 맡기고, 끝나면 마지막 답변을 다음 단계로 넘깁니다. 도중에 사용자가 대화할 수 없습니다. 직접 이어서 쓰려면 '터미널 세션 열기'를 쓰세요.",additionalProperties:false,required:["runtime","environment","prompt"],properties:{
-            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity"]},environment:{type:"string",title:"실행 환경",enum:["local","docker"]},
+            runtime:{type:"string",title:"도구",enum:["claude","codex","antigravity"]},environment,
             prompt:{type:"string",title:"맡길 작업",description:"에이전트가 받는 지시입니다. 앞 단계의 값을 넣을 수 있습니다.",minLength:1,maxLength:32768,"x-ccc-fixed-start":true},...places,
             profile:{type:"string",title:"프로필",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다.",maxLength:64,"x-ccc-choices":"profiles"},account:{...uuid,title:"계정",description:"Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 비워 두면 프로필의 계정 가운데 하나를 씁니다.","x-ccc-choices":"accounts"},
             minutes:{type:"integer",title:"최대 시간(분)",description:"지나면 작업을 끝내고 이 단계를 실패로 표시합니다. 비워 두면 끝날 때까지 기다립니다.",minimum:1,maximum:10080}}},

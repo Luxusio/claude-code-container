@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { noted } from "../../failure/adapters/incidents.js";
 import type { Coordinator, SavedCoordinator } from "../../agent/adapters/server.js";
 import type { Projects } from "../../project/application/projects.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
@@ -111,8 +112,7 @@ export function agentHosts({projects,owner,client,sessions,inbox,coordinate,repo
             if (!known) {
                 // Archiving hides a project. Agents that still work in it keep their connection.
                 if (project.archived && !hasAgents(project.id)) continue;
-                await host(project.id,checkout.path).catch((error: Error) =>
-                    console.error("Agents are unavailable in " + checkout.path + ": " + error.message));
+                await host(project.id,checkout.path).catch(error => noted("Agents are unavailable in " + checkout.path,error));
             } else if (known.root !== checkout.path && !await folderIsServed(checkout.path)) {
                 withdrawCoordinator(known.root,known.coordinator.admin);
                 publishCoordinator(checkout.path,{port:known.port,admin:known.coordinator.admin});
