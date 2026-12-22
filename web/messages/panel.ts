@@ -5,6 +5,7 @@ import { badge, button, checkbox, empty, h, input, loading, select, setButton, s
     type Child, type Tone } from "../ui";
 import { helperWords, sessionWords, type SessionFacts } from "../../src/agent/domain/index.js";
 import { runtimes, toolName as nameOf } from "../sessions/parts/state";
+import "../ui/molecules/layout.css";
 import "./panel.css";
 
 type State = "queued" | "received" | "processed" | "failed" | "undeliverable" | "unconfirmed";
