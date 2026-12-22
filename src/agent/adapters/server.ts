@@ -8,6 +8,7 @@ import { AgentError, type Beginning, type Place, type Provider, type SavedSessio
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
+import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
 import { agentTools, send } from "./rpc.js";
 
@@ -173,7 +174,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         const authorization = req.headers.authorization ?? "";
         const key = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
         const caller = keys.get(digest(key));
-        if ((!caller && key !== admin) || req.headers.origin || req.method !== "POST") {
+        if ((!caller && key !== admin) || req.headers.origin || !isCoordinatorHost(req.headers.host, req.socket.localPort) || req.method !== "POST") {
             res.writeHead(403).end();
             return;
         }

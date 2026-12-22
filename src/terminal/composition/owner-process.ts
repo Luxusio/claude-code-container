@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
+import { noted } from "../../failure/adapters/incidents.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
@@ -125,8 +126,8 @@ async function main() {
     for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,() => void shutdown());
     process.on("SIGHUP",() => { /* The terminal that started the server closed. */ });
     // One faulty request must not take down every shell of the user.
-    process.on("uncaughtException",error => console.error("Unexpected: " + error.message));
-    process.on("unhandledRejection",error => console.error("Unexpected: " + String((error as Error)?.message ?? error)));
+    process.on("uncaughtException",error => noted("Unexpected",error));
+    process.on("unhandledRejection",error => noted("Unexpected",error));
 
     let checking = false, reported = "";
     setInterval(() => {
@@ -150,7 +151,7 @@ async function main() {
             reported = "";
         })().catch(error => {
             const {message} = error as Error;
-            if (message !== reported) console.error("State check: " + message);
+            if (message !== reported) noted("State check",error);
             reported = message;
         }).finally(() => { checking = false; });
     },watchMs);

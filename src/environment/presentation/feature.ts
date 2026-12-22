@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { listProfiles } from "../../profile.js";
+import { hostSocketAllowed } from "../../container-restart-guidance.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
@@ -62,7 +63,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentState:reading(z.strictObject(target),async input => ({...await environments.state(input),
                 mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
                 // The user's own CCC setting for trusted work. The page shows it and never sets it.
-                newSocket:process.env.CCC_DOCKER_SOCKET === "1"})),
+                newSocket:hostSocketAllowed()})),
             environmentOperation:reading(z.strictObject(target),input => environments.operation(input)),
             environmentReview:reading(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
             environmentPrepare:action(z.strictObject({...target,requestId}),({requestId,...input}) => environments.prepare(input,requestId)),

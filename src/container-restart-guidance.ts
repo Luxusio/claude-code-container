@@ -14,6 +14,9 @@ export class ContainerRestartRequiredError extends Error {
     }
 }
 
+/** Containers get the host's Docker socket only if the user asks for it. It gives full control over the host. */
+export const hostSocketAllowed = () => process.env.CCC_DOCKER_SOCKET === "1";
+
 /** Expected refusal: every container of a version before CCC_DOCKER_SOCKET has this access. */
 export class ContainerSocketAccessError extends Error {
     constructor(
