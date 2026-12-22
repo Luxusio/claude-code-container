@@ -99,7 +99,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
     const repair = (key: string, question: string, cause: Repair | undefined, until = 0) =>
         ({wait:{reason:cause ? "limit" as const : "time" as const,...(cause ? {cause} : {}),key,question,until:Math.max(until,integration.now() + 60000)}});
     /** The integration publishes this event whenever the issue is no longer waiting, so a run that waits with this key looks again at once. */
-    const eventKey = (r: IssueRecord) => "integration.issue:" + r.id;
+    const eventKey = (r: IssueRecord) => "integration.issue:" + integration.pageId(r.id);
     const start: AutomationStep = {id:"issue.start",title:"이슈 개발 시작",effect:"write",
         input:{type:"object",required:["issue"],properties:{issue:issueInput,connection:connectionInput}},
         output:{type:"object",required:["issue","state","project","session"],properties:{issue:text("이슈 키"),state:text("상태"),project:text("프로젝트"),session:text("세션"),

@@ -6,7 +6,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { assignments, createMergeCreation, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
-import { decided, digest, pastWithout, scrubbed, settingsWithLogin } from "../adapters/disclosure.js";
+import { decided, digest, isClosed, pastWithout, scrubbed, settingsWithLogin } from "../adapters/disclosure.js";
 import { addedKinds, addedService, leadOf, placeValues, readSettings, sameLead, type AddedKind } from "../adapters/extension.js";
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
@@ -26,6 +26,8 @@ export interface ConnectionView extends Pick<Connection,"id" | "kind" | "name" |
     tracks: boolean;
     /** Fields whose stored address holds a login, by the names of refused fields. `settings` has the address without it. */
     login?: string[];
+    /** Why its issues cannot follow what the extension declares now. Only the user can end this. */
+    problem?: string;
 }
 /** What the page gets of an issue. The IDs that make a repetition safe and what only the queue needs stay inside. */
 const recordFields = ["id","connection","key","earlier","title","origin","state","at","reason","text","until","url","plan","checkouts","bases","onlyNew","session"] as const;
@@ -106,15 +108,18 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const changed = () => events.publish({type:"integration.changed"});
     /** What the page knows an issue by. The ID itself holds the address of the service. */
     const pageId = digest;
+    /** Why the issues of a connection did not follow at the last look. */
+    const refusals = new Map<string,string>();
     /** The only place that builds what the page gets of a connection. It goes by what was decided when the values were stored. */
     function shownConnection(c: Connection): ConnectionView {
-        const {id,name,baseUrl,place,shown} = c;
+        const {id,name,shown} = c, {baseUrl,place} = c.moving ?? c, problem = c.moving && refusals.get(id);
         if (!isExtension(c.kind)) return {id,kind:c.kind,name,baseUrl,...(c.email === undefined ? {} : {email:c.email}),token:secrets.has(c),tracks:true};
         const usable = {token:added(c) !== undefined,saved:Object.keys(ownSecrets(c)),tracks:tracks(c)};
         const login = settingsWithLogin(c).map(key => "settings." + key);
         // The addresses are made of the settings.
         if (!shown) return {id,kind:c.kind,name,baseUrl:"",settings:{},...usable};
-        return {id,kind:c.kind,name,baseUrl,...(place === undefined ? {} : {place}),settings:shown,...usable,...(login.length ? {login} : {})};
+        const more = {...(login.length ? {login} : {}),...(problem ? {problem} : {})};
+        return {id,kind:c.kind,name,baseUrl,...(place === undefined ? {} : {place}),settings:shown,...usable,...more};
     }
 
     async function repositories(project: string): Promise<{fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[]}> {
@@ -185,7 +190,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             const other = before && after && waits(after) && !asked && waited.get(r.id) !== said(after);
             if (after?.state !== "waiting" && after?.state !== "starting") waited.delete(r.id);
             if (moved || other || after && after.state !== before?.state && after.state !== "waiting" && after.state !== "starting")
-                events.publish({type:"integration.issue",...(project ? {project} : {}),data:{id:r.id,issue:r.key,state:moved ? "moved" : r.state}});
+                events.publish({type:"integration.issue",...(project ? {project} : {}),data:{id:pageId(r.id),issue:r.key,state:moved ? "moved" : r.state}});
             // Being tried again. The outcome says what has changed.
             if (after?.state === "starting" && after.reason === undefined) continue;
             if (after && needsUser(after)) {
@@ -339,9 +344,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             if (!kind) return {connection:{...c,past}};
             const {connection:now,became} = decided(kind,c);
             if (sameLead(c,now)) return {connection:{...now,past},became};
-            // Its issues follow the addresses first, see `refreshLeads`. Until then the addresses may hold what must not be sent.
-            const same = JSON.stringify(c.shown) === JSON.stringify(now.shown);
-            return {connection:{...c,past,shown:same ? c.shown : undefined}};
+            // The addresses follow together with the issues, see `refreshLeads`. The values are decided now, whether that works or not.
+            const {settings:values,shown,baseUrl,place} = now;
+            const moving = {baseUrl,place,...(isClosed(c,kindOf) ? {closed:true} : {})};
+            return {connection:{...c,settings:values,shown,moving,past},became};
         }
         if (settings.read().connections.every(c => JSON.stringify(next(c).connection) === JSON.stringify(c))) return;
         settings.update(s => {
@@ -372,8 +378,16 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                     keepSecrets(before,next,became);
                     s.connections[at] = next;
                 }));
+                refusals.delete(before.id);
                 some = true;
-            } catch (error) { if (!(error instanceof IntegrationError)) report(error); }
+            } catch (error) {
+                if (!(error instanceof IntegrationError)) report(error);
+                // Anything else passes by itself.
+                else if (error.code === "invalid" && refusals.get(before.id) !== error.message) {
+                    refusals.set(before.id,error.message);
+                    some = true;
+                }
+            }
         }
         if (some) changed();
     }
@@ -439,7 +453,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
         creation,beforeLook,
-        config:() => settings.read(),
+        config:() => settings.read(),pageId,
         eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
         /** What the event of this assignment was called before. Two services may have shared that name, so the connection of a run decides.
          *  The extension of today tells which earlier settings meant the same service. */
@@ -538,7 +552,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 if (Object.keys(entered).some(key => !added(c)?.settings.some(s => s.key === key && s.type === "secret"))) throw new IntegrationError("invalid","이 연결에 없는 비밀값입니다.");
                 token = JSON.stringify({...ownSecrets(c),...entered});
             }
-            const meant = address !== undefined && (extended ? address : serviceAddress(address)) === c.baseUrl && place === c.place;
+            const now = c.moving ?? c;
+            const meant = address !== undefined && (extended ? address : serviceAddress(address)) === now.baseUrl && place === now.place;
             if (token !== undefined && !meant)
                 throw new IntegrationError("changed","연결의 주소가 바뀌었습니다. 주소를 확인한 뒤 토큰을 다시 입력하세요.");
             if (token === undefined) secrets.remove(id); else secrets.set(c,token);

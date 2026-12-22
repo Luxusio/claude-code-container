@@ -125,6 +125,7 @@ export function connectionsView(host: Host): View {
     function status(c: Connection): [tone: Tone, text: string] {
         if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
         if (!c.token) return ["wait","확장 꺼짐"];
+        if (c.problem) return ["wait","확인 필요"];
         if (c.login) return ["wait","주소 수정 필요"];
         const missing = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
         return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good","준비됨"];
@@ -149,13 +150,16 @@ export function connectionsView(host: Host): View {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
         const [tone,text] = status(c), stored = added ? c.saved!.length > 0 : c.token;
         const check = () => host.act(() => test(c),{place,again:check});
-        const {id,kind,name,baseUrl,login = []} = c;
+        const {id,kind,name,baseUrl,login = [],problem} = c;
         function correct() {
             edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []});
             for (const about of login) fields.get(about)?.error("로그인 정보를 뺀 주소입니다. 확인한 뒤 저장하세요.");
         }
-        const wrong = login.length > 0 && h("div",{class:"ig-wide"},notice({kind:"state",
-            text:"저장된 주소에 로그인 정보가 들어 있습니다. 수정에서 로그인 정보 없는 주소로 저장하세요. 저장하면 이전 주소는 지웁니다."}));
+        const held = "저장된 주소에 로그인 정보가 들어 있습니다. ";
+        // A connection with a problem cannot be corrected: the server refuses the address for the same reason.
+        const told = problem ? problem + (login.length ? " " + held + "이 연결은 삭제하세요." : "")
+            : login.length ? held + "수정에서 로그인 정보 없는 주소로 저장하세요. 저장하면 이전 주소는 지웁니다." : "";
+        const wrong = told && h("div",{class:"ig-wide"},notice({kind:"state",text:told}));
         return h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),badge(text,tone)),
             h("div",{class:"ui-actions"},button("연결 확인",check,{blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),

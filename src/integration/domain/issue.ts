@@ -23,6 +23,9 @@ export interface Connection { id: string; kind: ConnectionKind; name: string; ba
     place?: string;
     /** The part of `place` that certainly names the service, such as a marked tenant. Tells apart the issues of two services at one address. */
     service?: string;
+    /** Set while the issues cannot follow a new declaration yet: `baseUrl` and `place` as they will be, which is what the page gets.
+     *  The stored ones still name the issues and bind the secrets. `closed`: they hold a login or a secret, so `past` gets only their hash. */
+    moving?: {baseUrl: string; place?: string; closed?: boolean};
     /** What it was before each change by the user or by an update of the extension. Tells which earlier event IDs meant the service of today. */
     past?: Past[];
     /** Whether its extension offered repositories when it was on. Absent when nobody knows. */

@@ -70,3 +70,14 @@ it("keeps only the hash of an address that held a login or a secret", () => {
     const unknown = pastWithout(connection({a:"b"},{baseUrl:old}),{id:"1",kind:"gitlab",name:"X",baseUrl:"https://x.example"},() => undefined);
     expect(JSON.stringify(unknown)).not.toContain("example");
 });
+it("keeps only the hash of an address whose setting is not declared any more", () => {
+    const old = "https://" + login + "one.example", renamed = kindWith(text("url")), kindOf = () => renamed;
+    const before = connection({address:old},{baseUrl:old}), {connection:now} = decided(renamed,before);
+    const past = pastWithout(before,now,kindOf);
+    expect(past).toMatchObject([{baseUrl:"",name:digest(old)}]);
+    expect(JSON.stringify(past)).not.toContain("pa55word");
+    // An earlier version of this rule kept it, and nothing else tells of the login any more.
+    const kept: Past = {kind:"x.y/z",baseUrl:"https://two.example " + old,settings:{address:old}};
+    expect(scrubbed(kept,connection({url:"https://one.example"}),kindOf))
+        .toMatchObject({baseUrl:"",name:digest(kept.baseUrl),settings:{address:"https://one.example"}});
+});

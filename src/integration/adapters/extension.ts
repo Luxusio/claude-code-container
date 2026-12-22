@@ -118,7 +118,10 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
         catch (error) {
             if (error instanceof IntegrationError) throw error;
             const {code = "",message = "",retryAt} = error as {code?: string; message?: string; retryAt?: unknown};
-            const text = plain(Object.values(secrets).filter(s => s.length >= 4).reduce((all,s) => all.replaceAll(s,"***"),String(message)),300);
+            // The extension may write a login in any form, for example encoded, so nothing of its text is passed on.
+            const text = kind.settings.some(s => withoutLogin(s,settings[s.key]) !== undefined)
+                ? "주소에 로그인 정보가 들어 있어 확장이 알린 오류 내용은 표시하지 않습니다. 주소에서 로그인 정보를 빼고 저장하세요."
+                : plain(Object.values(secrets).filter(s => s.length >= 4).reduce((all,s) => all.replaceAll(s,"***"),String(message)),300);
             if (code === "unconfirmed") throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
             if (life?.aborted) throw new IntegrationError("changed",connection.name + "의 연결 설정이 바뀌어 요청을 중단했습니다.");
             // Without a code nobody knows what the extension found.

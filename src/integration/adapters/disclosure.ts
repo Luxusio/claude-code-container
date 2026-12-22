@@ -22,7 +22,7 @@ export function decided(kind: AddedKind, connection: Connection): {connection: C
         const open = setting ? withoutLogin(setting,value) ?? value : before;
         if (open !== undefined) shown[key] = open;
     }
-    return {connection:{...connection,settings,shown,...leadOf(kind,settings)},became};
+    return {connection:{...connection,settings,shown,...leadOf(kind,settings),moving:undefined},became};
 }
 /** Names of the settings whose address holds a login. A new one is refused, so an earlier CCC stored it. */
 export const settingsWithLogin = ({settings = {},shown = {}}: Connection) =>
@@ -38,9 +38,13 @@ export function pastWithout(before: Connection, next: Connection, kindOf: KindOf
 }
 const settingOf = (kind: AddedKind | undefined, key: string) => kind?.settings.find(s => s.key === key);
 function cleaned(kind: AddedKind | undefined, key: string, value: unknown) {
-    const setting = settingOf(kind,key);
-    return setting && withoutLogin(setting,value);
+    // A setting that this version does not declare any more may have been an address.
+    return kind && withoutLogin(settingOf(kind,key) ?? {key,type:"text"},value);
 }
+const holdsLogin = (baseUrl: string) => baseUrl.split(" ").some(url => withoutLogin({key:"url",type:"text"},url) !== undefined);
+/** Whether the addresses that are stored now must not be kept. Asked before a value leaves the settings, because only then it can be told. */
+export const isClosed = (c: Connection, kindOf: KindOf) =>
+    scrubbed({kind:c.kind,baseUrl:c.baseUrl,service:c.service,settings:{}},c,kindOf).name !== undefined;
 /** Of an address that must not be kept only its hash stays. It still tells which events were named after it. */
 export function scrubbed(entry: Past, at: Connection, kindOf: KindOf): Past {
     const kind = kindOf(entry.kind), secret = (key: string) => settingOf(kind,key)?.type === "secret";
@@ -49,7 +53,8 @@ export function scrubbed(entry: Past, at: Connection, kindOf: KindOf): Past {
         .flatMap(([,value]) => [String(value).trim(),written(value)].map(text => text.replace(/\/+$/,""))).filter(Boolean);
     const told = entry.service === undefined ? [] : JSON.parse(entry.service) as [string,string][];
     const undecided = !kind && at.kind === entry.kind && at.shown === undefined;
-    const holds = undecided || hidden.some(text => entry.baseUrl.includes(text))
+    const isPresent = at.kind === entry.kind && at.baseUrl === entry.baseUrl && at.service === entry.service;
+    const holds = undecided || isPresent && at.moving?.closed || holdsLogin(entry.baseUrl) || hidden.some(text => entry.baseUrl.includes(text))
         || told.some(([key,value]) => secret(key) || cleaned(kind,key,value) !== undefined);
     const settings = Object.fromEntries(Object.entries(entry.settings).filter(([key]) => !secret(key))
         .map(([key,value]) => [key,cleaned(kind,key,value) ?? value]));

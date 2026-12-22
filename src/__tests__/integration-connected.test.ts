@@ -613,6 +613,115 @@ it("names a stored address with a login without showing it, and forgets it when 
     await until(async () => await events(w,made.id) === 2,"a new issue");
     expect(w.report.mock.calls).toEqual([]);
 });
+/** An extension with an address, whose other values are texts first and secrets later. */
+function typed(search: string) {
+    const id = {id:"test.typed",name:"Typed",capabilities:["issueTrackers"]}, folder = join(home,"typed");
+    const source = (type: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"token",title:"토큰",type:"${type}"},
+            {key:"hook",title:"알림",type:"${type}"}];
+        const issue = key => ({key,title:key,url:"",status:"open",fields:{assignee:["me"]}});
+        export const activate = context => context.register("issueTrackers",{id:"work",title:"Typed",settings,
+            search:async s => { ${search} },get:async (s,key) => issue(key)});`;
+    async function approve(w: World, type: string, version: string) {
+        const {extensions} = await w.call("extensionConnect",{path:writeExtension(folder,source(type),{...id,version})});
+        const {waiting} = extensions.find((e: any) => e.id === id.id);
+        if (waiting) await w.call("extensionApprove",{extension:id.id,revision:waiting.revision,permissions:waiting.permissions});
+        await until(async () => (await w.call("integrationState")).kinds[0]?.settings[1].type === type,"version " + version);
+    }
+    const turn = (w: World, enabled: boolean) => w.call("extensionEnable",{extension:id.id,enabled});
+    return {approve,turn,kind:"test.typed/work"};
+}
+it("passes on nothing that an extension says about an address with a login", async () => {
+    // Also in a form that cannot be found by looking for the address.
+    const {approve,kind} = typed(`try { new Request(s.address); return []; }
+        catch (error) { throw new Error(error.message + " " + Buffer.from(s.address).toString("base64")); }`);
+    let w = await serve([]);
+    await approve(w,"text","1.0.0");
+    const {id} = await w.call("integrationConnectionSave",{kind,name:"One",settings:{address:"https://api.example"}});
+    await w.stop();
+    const stored = "https://bob:pa55word@api.example";
+    changeConnections(([only]) => { delete only.shown; only.baseUrl = stored; only.settings.address = stored; });
+    w = await serve([]);
+    await w.call("integrationWatchSave",{connection:id,query:"",everySeconds:30,enabled:true,autoStart:false});
+    const draft = {trigger:{type:"issue.assigned",settings:{connection:"One",query:"",everySeconds:30}},limit:1,
+        steps:[{id:"note",type:"transform",input:{key:"x"}}]};
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"One",project:w.project,draft});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    const refused = await w.call("integrationConnectionTest",{id}).catch((error: unknown) => error);
+    expect(refused).toMatchObject({code:"failed",message:expect.stringContaining("로그인 정보")});
+    const status = async () => (await w.call("integrationState")).watches[0].status, trouble = async () => (await w.call("automationList")).rules[0].trouble;
+    await until(async () => (await status())?.error && await trouble(),"both tell the failure");
+    const told = [(refused as Error).message,await status(),await trouble(),await w.call("inboxList")].map(value => JSON.stringify(value)).join();
+    expect(told).not.toMatch(new RegExp("pa55word|" + Buffer.from(stored).toString("base64").slice(0,20)));
+    // Without the login the user reads again what the extension says.
+    await w.call("integrationConnectionSave",{id,kind,name:"One",settings:{address:"nothing"}});
+    await expect(w.call("integrationConnectionTest",{id})).rejects.toThrow("Failed to parse URL");
+});
+it("decides about the values of a connection whose issues cannot follow, says why, and lets them follow later", async () => {
+    const {approve,turn,kind} = typed("return [];");
+    let w = await serve([]);
+    await approve(w,"text","1.0.0");
+    const hook = "https://hook.example/TEXT-H", ids: string[] = [];
+    for (const name of ["A","B"]) {
+        const c = await w.call("integrationConnectionSave",{kind,name,settings:{address:"https://" + name + ".example",token:"TEXT-" + name,hook}});
+        ids.push(c.id);
+        // Without a mapping it waits.
+        expect(await w.call("integrationIssueStart",{connection:c.id,key:"P-1"})).toMatchObject({state:"waiting"});
+    }
+    await turn(w,false);
+    await w.stop();
+    // As an earlier CCC stored them: two accounts at one service.
+    const at = (user: string) => "https://" + user + ":pa55word@api.example", issues = join(home,".ccc/server/integration/issues.json");
+    let records = readFileSync(issues,"utf8");
+    for (const [name,user] of [["A","bob"],["B","amy"]]) records = records.replaceAll("https://" + name + ".example",at(user));
+    writeFileSync(issues,records,{mode:0o600});
+    changeConnections(all => all.forEach((c,i) => {
+        const address = at(["bob","amy"][i]);
+        delete c.shown;
+        Object.assign(c,{baseUrl:address + " " + hook,settings:{...c.settings,address}});
+    }));
+    w = await serve([]);
+    const state = () => w.call("integrationState"), second = async () => (await state()).connections[1];
+    const record = async () => (await state()).records.find((r: any) => r.connection === ids[1]);
+
+    // The page and a run that waits know the issue by the same name as every answer.
+    const {id} = await record();
+    await w.call("integrationIssueCancel",{id});
+    const events = () => w.events.since(0).events;
+    expect(events().find(e => e.type === "integration.issue")).toMatchObject({data:{id,state:"dismissed"}});
+
+    await turn(w,true);
+    await until(async () => (await second()).problem,"the reason");
+    expect((await state()).connections[0]).toMatchObject({baseUrl:"https://api.example " + hook,login:["settings.address"]});
+    expect((await state()).connections[0].problem).toBeUndefined();
+    expect(await second()).toMatchObject({baseUrl:"https://api.example " + hook,settings:{address:"https://api.example",token:"TEXT-B"},
+        login:["settings.address"],
+        problem:expect.stringContaining("다른 연결")});
+
+    await approve(w,"secret","1.1.0");
+    await until(async () => (await second()).baseUrl === "https://api.example","decided again");
+    expect(readFileSync(settingsFile(),"utf8")).not.toMatch(/TEXT-[AB]/);
+    expect(await second()).toMatchObject({settings:{address:"https://api.example"},saved:expect.arrayContaining(["token","hook"]),login:["settings.address"]});
+    await w.call("integrationTokenSet",{id:ids[1],secrets:{token:"NEW"},baseUrl:"https://api.example"});
+    await expect(w.call("integrationConnectionSave",{id:ids[1],kind,name:"B",settings:{address:"https://api.example"}}))
+        .rejects.toMatchObject({code:"invalid"});
+    await turn(w,false);
+    expect(await second()).toMatchObject({baseUrl:"https://api.example",settings:{address:"https://api.example"},login:["settings.address"]});
+    await turn(w,true);
+    expect(JSON.stringify([await state(),events()])).not.toMatch(/pa55word|TEXT-[AB]/);
+
+    // Its waiting issue goes with the first connection, so nothing holds the second one any more.
+    await w.call("integrationConnectionRemove",{id:ids[0]});
+    await until(async () => (await second())?.id === undefined && (await state()).connections[0].problem === undefined,"it follows");
+    expect((await state()).connections).toMatchObject([{id:ids[1],baseUrl:"https://api.example",saved:expect.arrayContaining(["token","hook"])}]);
+    // The old addresses held a login and a value that is a secret now.
+    const [only] = connections();
+    expect(only.past).toMatchObject([{baseUrl:"",name:expect.stringMatching(/^[a-f0-9]{64}$/)}]);
+    expect(JSON.stringify(only)).not.toContain("TEXT-H");
+    expect(readFileSync(issues,"utf8")).not.toContain("pa55word");
+    await w.call("integrationConnectionSave",{id:ids[1],kind,name:"B",settings:{address:"https://api.example"}});
+    expect(readFileSync(settingsFile(),"utf8")).not.toContain("pa55word");
+    expect(w.report.mock.calls).toEqual([]);
+});
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
     let w = await serve([]);
     await install(w);
