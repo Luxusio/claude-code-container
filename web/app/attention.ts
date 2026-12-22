@@ -9,6 +9,10 @@ const wish = "ccc-notices";
 const supported = "Notification" in window;
 const noticesOn = () => supported && Notification.permission === "granted" && localStorage.getItem(wish) === "on";
 const listeners = new Set<() => void>();
+/** How long after a lost message that the user looked it is sent again. */
+const retry = 3000;
+/** The tools that say what they do. */
+const reporting = new Set(["claude","codex"]);
 const waits = (s: Session) => s.activity?.state === "waiting" && !s.completed;
 const everySession = (store: Store) => store.projects().filter(p => !p.archived).flatMap(p => store.sessions(p.id));
 
@@ -42,17 +46,25 @@ export function noticeSwitch(app: App, store: Store) {
 export function createAttention(app: App, store: Store) {
     const known = new Map<string,string>(), told = new Map<string,number>();
     let title = document.title, shown = "", leading: AbortController | undefined, visible: AbortController | undefined;
-    /** What the one hidden tab that listens found out, for the others. */
+    /** What the one hidden tab that listens found out, for the others: how many wait, and which news it handled. */
     const others = new BroadcastChannel("ccc-attention");
+    const handled = new Map<string,number>();
     let heard: number | undefined;
 
     function draw() {
-        const own = everySession(store).filter(waits).length, count = document.hidden && !leading && heard !== undefined ? heard : own;
+        const own = everySession(store).filter(waits).length, count = document.hidden && heard !== undefined ? heard : own;
         const next = (count ? "(" + count + ") " : "") + title;
         if (next !== shown) document.title = shown = next;
         document.body.classList.toggle("waiting",count > 0);
     }
-    others.onmessage = ({data}) => { if (typeof data === "number") { heard = data; draw(); } };
+    function hear(count: number) {
+        heard = count;
+        draw();
+    }
+    others.onmessage = ({data}) => {
+        if (typeof data === "number") hear(data);
+        else handled.set(data.session,data.since);
+    };
 
     /** The user sees this session, so its result is no longer news. Told once per result. */
     function look() {
@@ -61,7 +73,10 @@ export function createAttention(app: App, store: Store) {
         const {project} = view, s = store.session(project,view.session);
         if (s?.activity?.state !== "ready" || told.get(s.id) === s.activity.since) return;
         told.set(s.id,s.activity.since);
-        app.request("sessionSeen",{project,session:s.id}).catch(() => told.delete(s.id));
+        app.request("sessionSeen",{project,session:s.id}).catch(() => setTimeout(() => {
+            told.delete(s.id);
+            look();
+        },retry));
     }
     async function raise(s: Session, state: "waiting" | "ready") {
         // Another tab of CCC is in front of the user.
@@ -78,7 +93,10 @@ export function createAttention(app: App, store: Store) {
             known.set(s.id,state ?? "");
             // The first look at a session is no news.
             if (before === undefined || state === before || s.completed || state !== "waiting" && state !== "ready") continue;
-            if (leading && noticesOn()) void raise(s,state).catch(() => undefined);
+            const {since} = s.activity!;
+            if (!leading || handled.get(s.id) === since) continue;
+            others.postMessage({session:s.id,since});
+            if (noticesOn()) void raise(s,state).catch(() => undefined);
         }
     }
     /** The page asks for nothing while it is hidden. Only if an agent could want the user, one hidden tab of the browser goes on listening. */
@@ -94,12 +112,15 @@ export function createAttention(app: App, store: Store) {
             const changed = new Set(answer.events.flatMap(e => e.project && /^(agent|session)\./.test(e.type) ? [e.project] : []));
             if (first || answer.gap) await store.load();
             else await Promise.all([...changed].map(id => store.loadSessions(id)));
-            others.postMessage(everySession(store).filter(waits).length);
+            const count = everySession(store).filter(waits).length;
+            others.postMessage(count);
+            hear(count);
         } catch { if (!signal.aborted) await pause(3000); }
     }
     function follow() {
-        const busy = (s: Session) => s.activity?.state === "working" || s.activity?.state === "waiting";
-        const wanted = document.hidden && (noticesOn() || everySession(store).some(busy));
+        // Also one that is idle: its next prompt may not have reached this page yet, or come from another window.
+        const reports = (s: Session) => s.state === "running" && !s.completed && reporting.has(s.refs.runtime);
+        const wanted = document.hidden && (noticesOn() || everySession(store).some(reports));
         if (!wanted) { leading?.abort(); leading = undefined; }
         else if (!leading) {
             const own = leading = new AbortController();

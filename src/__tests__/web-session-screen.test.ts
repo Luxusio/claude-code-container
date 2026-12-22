@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { treeRows, type TreeSession } from "../../web/app/tree.js";
-import { nameOf, sessionState } from "../../web/app/labels.js";
+import { found, nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
 import { decode, encode } from "../../web/files/text.js";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputPorts } from "../../web/terminal/input.js";
@@ -28,6 +28,14 @@ it("puts whoever waits for the user first, together with what it is nested in", 
     expect(shape(treeRows([s("a"),s("b",undefined,ready),s("c"),s("d","c"),s("e","c",waiting),s("f")]).active)).toEqual(["0c","1e","1d","0a","0b","0f"]);
     // The user has put it away, so it does not push itself to the front.
     expect(shape(treeRows([s("a"),s("b",undefined,{...waiting,completed:true})]).active)).toEqual(["0a"]);
+});
+
+it("finds a session by its name, by tool and number, and by its id", () => {
+    const session = {id:"1f0c",project:"p",source:"ccc" as const,title:"결제 테스트를 추가해줘",label:"Codex 3",
+        state:"running" as const,mode:"pty" as const,refs:{runtime:"codex"}};
+    for (const query of ["결제","codex 3","codex","1f0"]) expect(found(session,query),query).toBe(true);
+    expect(found(session,"claude")).toBe(false);
+    expect(found({...session,label:undefined},"undefined")).toBe(false);
 });
 
 it("shows what an agent reported, and claims nothing for a session that reported nothing", () => {

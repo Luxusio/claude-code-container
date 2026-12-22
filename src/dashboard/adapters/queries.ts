@@ -71,7 +71,8 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
     return async ({query,project,limit}: QueryRequest): Promise<object> => {
         switch (query) {
             case "recentSessions": {
-                const waits = (s: {activity?: {state: string}}) => Number(s.activity?.state === "waiting");
+                // The user has put an archived session away, so it does not push itself to the front.
+                const waits = (s: {activity?: {state: string}; completed?: boolean}) => Number(s.activity?.state === "waiting" && !s.completed);
                 const sorted = (await rows(project)).sort((a,b) => waits(b) - waits(a) || (b.createdAt ?? 0) - (a.createdAt ?? 0));
                 return {rows:sorted.slice(0,limit).map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,activity}) =>
                     ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,...(activity ? {activity} : {})}))};

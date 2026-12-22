@@ -20,7 +20,7 @@ Approved by the user on 2026-12-22. This file is the contract between the server
 
 ## 2. Names
 
-- A session of an agent takes the first line of its first prompt as name, at most 60 characters, cleaned like other titles. The prompt itself is not stored. A line that looks like a secret (token, key, password, long random word) is not used. The setting `sessions.nameFromPrompt` turns this off.
+- A session of an agent takes the first line of its first prompt as name, at most 60 characters, cleaned like other titles. The prompt itself is not stored. A line that looks like a secret (token, key, password, long random word) is not used; the next prompt gives the name then. The setting `sessions.nameFromPrompt` turns this off.
 - `sessionRename {project, session, title}`; an empty title returns to the automatic name. A name of the user always wins. Names of rules and issues stay as they are.
 - In the tree the name comes first; tool and number (`Claude 2`) are the second, quieter part.
 

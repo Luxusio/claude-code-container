@@ -85,6 +85,15 @@ sandbox(async t => {
     await l("[data-action=notices]").waitFor();
     await t.line(page,"!Stop");
     await looks(first,"idle"); // the user watches, so its end is no news
+    // Nobody works, and the window is hidden before the page hears of the next prompt.
+    await t.hidden(page,true);
+    await say(first,"다음 일");
+    await say(first,"!PermissionRequest");
+    await t.until(async () => /^\(1\) CCC/.test(await page.title()),"the title of a page that was hidden while all were idle");
+    await t.hidden(page,false);
+    await say(first,"!PostToolUse");
+    await say(first,"!Stop");
+    await looks(first,"idle");
     const second = await start("codex"), third = await start("claude");
     await say(second,"결제 테스트를 추가해줘");
     await say(third,"password: hunter2");
@@ -112,8 +121,16 @@ sandbox(async t => {
     await say(third,"!Stop");
     await looks(third,"ready");
     await row(third).getByText("확인하세요").waitFor();
+    // The message that the user looked is lost once.
+    let lost = 0;
+    await page.route("**/api",route => {
+        if (route.request().postDataJSON()?.action !== "sessionSeen" || lost++) return route.continue();
+        return route.abort("connectionreset");
+    });
     await row(third).click();
     await looks(third,"idle");
+    assert.equal(lost,2,"told again after a failure, and once");
+    await page.unroute("**/api");
     assert.match(await page.title(),/^\(1\) CCC/);
     for (const id of [first,second,third]) {
         const {data} = await server.api("sessionRead",{project,id,client:randomUUID(),after:0});
@@ -147,6 +164,47 @@ sandbox(async t => {
     await rename(third,"문서 담당");
     await row(third).getByText("문서 담당").waitFor();
     console.log("PASS a session is renamed and gets its automatic name back");
+
+    // The states of others change while the user presses a row, so the list is drawn anew and in another order.
+    const opened = async id => (await page.evaluate(() => location.hash)).endsWith(id);
+    await row(second).click();
+    // In one step, because the list may be drawn anew at any time.
+    const [x,y] = await page.evaluate(key => {
+        const r = document.querySelector(`.tree [data-key="${key}"]`).getBoundingClientRect();
+        return [r.x + r.width / 2,r.y + r.height / 2];
+    },"s:" + first);
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await say(third,"!PermissionRequest");
+    await t.delay(1500);
+    await page.mouse.up();
+    assert(await opened(first),"a click counts though the list changed meanwhile");
+    await looks(third,"waiting");
+    await row(second).focus();
+    await page.keyboard.down(" ");
+    await say(third,"!PostToolUse");
+    await t.delay(1500);
+    await page.keyboard.up(" ");
+    assert(await opened(second),"so does the space bar");
+    await looks(third,"working");
+    const pencil = l(`.tree [data-key="s:${second}"] + .icon`);
+    await row(second).focus();
+    await page.keyboard.press("Tab");
+    assert(await pencil.evaluate(b => b === document.activeElement));
+    await say(third,"!PermissionRequest");
+    await looks(third,"waiting");
+    assert(await pencil.evaluate(b => b === document.activeElement),"the pencil keeps the focus");
+    await say(third,"!PostToolUse");
+    await looks(third,"working");
+    await row(first).dblclick();
+    await l("dialog input").waitFor();
+    await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
+    await l(".filter input").fill("codex 2");
+    assert.deepEqual(await order(),["결제 테스트를 추가해줘"]);
+    await l(".filter input").fill("");
+    await row(third).click();
+    console.log("PASS rows can be used while others change, and are found by tool and number");
 
     // 5. Notices, only while nobody sees the page. They say who and where, not what.
     await t.hidden(page,true);
@@ -199,7 +257,24 @@ sandbox(async t => {
     const teller = await page.evaluate(() => window.notices.length) ? page : another;
     await teller.evaluate(() => window.notices[0].click());
     assert((await teller.evaluate(() => location.hash)).endsWith(third));
+    // Two hidden tabs: both titles are right, and the one that takes over does not repeat what the other said.
+    await t.hidden(another,false);
+    await t.hidden(page,false);
+    await another.evaluate(() => { Notification.permission = "granted"; });
+    await looks(third,"idle");
+    const listens = tab => tab.evaluate(async () => (await navigator.locks.query()).held.find(l => l.name === "ccc-attention")?.clientId);
+    await t.until(async () => !await listens(page),"nobody listens while a tab is visible");
+    await t.hidden(another,true);
+    const leader = await t.until(() => listens(another),"the first hidden tab listens");
+    await t.hidden(page,true);
+    const before = await told(page);
+    await say(third,"!PermissionRequest");
+    for (const tab of [another,page]) await t.until(async () => /^\(2\) CCC/.test(await tab.title()),"the title of every hidden tab");
+    await t.until(async () => (await told(another)).at(-1) === "문서 담당 | shop · 답변 필요","the notice of the first tab");
     await another.close();
+    await t.until(async () => { const now = await listens(page); return now && now !== leader; },"the second tab takes over");
+    await t.delay(3000);
+    assert.deepEqual(await told(page),before,"the second tab repeats nothing");
     await t.hidden(page,false);
     console.log("PASS notices come once, only while CCC is not visible, and open the session");
 

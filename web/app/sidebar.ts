@@ -2,7 +2,7 @@ import { h, icon, iconButton } from "./dom";
 import { noticeSwitch } from "./attention";
 import type { App } from "./contract";
 import { field, form } from "./dialogs";
-import { nameOf, runtimes, sessionState } from "./labels";
+import { found, nameOf, runtimes, sessionState } from "./labels";
 import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
 import type { Row } from "./tree";
@@ -65,7 +65,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         const edit = () => void rename(s);
         button.ondblclick = edit;
         button.onkeydown = event => { if (event.key === "F2") { event.preventDefault(); edit(); } };
-        return h("div",{class:"session-row"},button,iconButton("edit","세션 이름 바꾸기 (F2)",edit));
+        const pencil = iconButton("edit","세션 이름 바꾸기 (F2)",edit);
+        // Keeps the focus when the list is drawn anew.
+        pencil.dataset.key = "e:" + s.id;
+        return h("div",{class:"session-row"},button,pencil);
     }
     function section(key: string, title: string, rows: HTMLElement[]) {
         if (!rows.length) return [];
@@ -75,7 +78,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         return shown ? [toggle,...rows] : [toggle];
     }
     function projectRows(p: Project, query: string) {
-        const matches = (s?: Session) => !query || p.name.toLowerCase().includes(query) || !!s && (s.title + " " + (runtimes[s.refs.runtime] ?? "Extension") + " " + s.id).toLowerCase().includes(query);
+        const matches = (s?: Session) => !query || p.name.toLowerCase().includes(query) || !!s && found(s,query);
         const {active,archived} = store.rows(p.id);
         // A match keeps the rows it is nested in.
         const kept = new Set<Row<Session>>();
@@ -92,7 +95,28 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
             ...rows.map(row => sessionRow(p.id,row)),...section(p.id,"보관한 세션",old.map(row => sessionRow(p.id,row)))];
     }
+    /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is. */
+    let pressed = false, letGo = 0;
+    function press() {
+        clearTimeout(letGo);
+        pressed = true;
+    }
+    function release() {
+        clearTimeout(letGo);
+        if (!pressed) return;
+        pressed = false;
+        draw();
+    }
+    tree.addEventListener("pointerdown",event => { if (event.button === 0) press(); });
+    tree.addEventListener("keydown",event => { if (event.key === " ") press(); });
+    window.addEventListener("click",release);
+    // The click comes right after these, if it comes at all. A menu or another window can take the end of a press away.
+    for (const end of ["pointerup","pointercancel","keyup","contextmenu","blur"]) window.addEventListener(end,() => {
+        clearTimeout(letGo);
+        letGo = window.setTimeout(release);
+    });
     function draw() {
+        if (pressed) return;
         const view = store.view(), selected = "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
         const query = search.value.trim().toLowerCase();
         const state = JSON.stringify([selected,query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);

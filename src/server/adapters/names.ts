@@ -4,7 +4,7 @@ import { cleanName, firstLine, nameFrom } from "../../agent/domain/name.js";
 import { jsonStore } from "./json-store.js";
 
 const entry = z.object({project:z.uuid(),at:z.number(),
-    /** The next prompt gives the name. */
+    /** The next prompt that can give a name gives it. */
     wanted:z.literal(true).optional(),
     auto:z.string().optional(),
     /** The user's own name, which always wins. */
@@ -33,22 +33,26 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
             };
         }),undefined);
     }
+    /** Whether the session has a new name now. */
     function offer(session: string, line: string) {
-        const {name,later} = nameFrom(line);
-        if (later) return;
+        const name = nameFrom(line);
+        if (!name) return false;
+        let named = false;
         safely(() => store.update(names => {
             const known = names[session];
             if (!known?.wanted) return;
             delete known.wanted;
-            if (name) known.auto = name;
+            known.auto = name;
+            named = true;
         }),undefined);
+        return named;
     }
     return {
         /** `changed` hears that a list shows another name now. */
         of: (project: string, changed: (session: string) => void): Naming => ({
             expect:session => { if (enabled()) expect(project,session); },
             wanted:session => enabled() && safely(() => store.read()[session]?.wanted === true,false),
-            offer(session,line) { if (enabled()) { offer(session,line); changed(session); } },
+            offer(session,line) { if (enabled() && offer(session,line)) changed(session); },
         }),
         /** `earlier`: the session whose conversation this one continues. It hands on its name. */
         expect(project: string, session: string, earlier?: string) { if (enabled() || earlier) expect(project,session,earlier); },

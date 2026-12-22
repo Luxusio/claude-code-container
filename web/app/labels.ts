@@ -19,6 +19,9 @@ export function nameOf(s: Session): {name: string; tool?: string} {
     if (s.title === tool) return {name:tool};
     return {name:s.title.endsWith(ending) ? s.title.slice(0,-ending.length) : s.title,tool};
 }
+/** `query` in small letters. A session is known by its name, by what the tree shows beside it, and by its id. */
+export const found = (s: Session, query: string) =>
+    [s.title,s.label,runtimes[s.refs.runtime] ?? "Extension",s.id].filter(Boolean).join(" ").toLowerCase().includes(query);
 function processState(s: Session): {tone: Tone; label: string; detail?: string} {
     if (s.state === "lost") return {tone:"failed",label:"연결 유실",detail:"터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다. 자동으로 다시 시작하지 않습니다."};
     if (s.state === "unknown") return {tone:"unknown",label:"상태 미확인",detail:"프로세스가 아직 실행 중일 수 있지만 화면에 다시 연결할 수 없습니다. 자동으로 다시 시작하지 않습니다."};
