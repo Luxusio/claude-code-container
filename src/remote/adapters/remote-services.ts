@@ -53,6 +53,19 @@ function pinnedDockerProgram(runtime: NativeRemoteRuntime, program: string): str
     return `unset ${dockerEnvironmentVariables.join(" ")}; docker() { command docker --host ${shellEscapeArg(runtime.endpoint)} "$@"; }; ${program}`;
 }
 
+/** Puts the environment into a private file of the container through the input of ssh. As arguments, its tokens would be visible to
+ *  other users of both computers for the whole session. The session deletes the file when it has read it. A file is left only if
+ *  the session never began, and the next one removes it. */
+function sendEnvironment(runtime: NativeRemoteRuntime, containerId: string, environment: readonly (readonly [string, string])[], options: object): string {
+    const receive = "umask 077; find /tmp -maxdepth 1 -type f -name 'ccc-env.*' -user \"$(id -u)\" -mmin +10 -exec rm -f {} + 2>/dev/null; "
+        + "file=$(mktemp /tmp/ccc-env.XXXXXXXXXX) && cat > \"$file\" && printf 'ccc-env=%s\\n' \"$file\"";
+    const result = spawnSync("ssh", [`${runtime.user}@${runtime.host}`, pinnedDockerProgram(runtime, `docker exec -i ${containerId} sh -c ${shellEscapeArg(receive)}`)],
+        { ...options, encoding: "utf-8", timeout: 60000, input: environment.map(([key, value]) => `export ${key}=${shellEscapeArg(value)}\n`).join("") });
+    const file = /^ccc-env=(\/tmp\/ccc-env\.[A-Za-z0-9]+)$/m.exec(result.stdout ?? "")?.[1];
+    if (result.error || result.status !== 0 || !file) throw new Error("The environment could not be sent to the remote container. Check the connection and try again.");
+    return file;
+}
+
 function record(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -526,11 +539,12 @@ export function createNativeRemoteServicesPorts(): RemoteServicesPorts<NativeEvi
             const runtime = runtimeFor(request.config);
             if (!runtime) throw new Error("Remote Docker runtime is not prepared");
             const claudeArgs = request.arguments.length > 0 ? request.arguments.map(shellEscapeArg).join(" ") : "--dangerously-skip-permissions";
-            const envFlags = [`-e ${shellEscapeArg(`${CONTAINER_ENV_KEY}=${CONTAINER_ENV_VALUE}`)}`, ...request.environment.map(([key, value]) => "-e " + shellEscapeArg(key + "=" + value))];
-            const program = `cd ${shellEscapeArg(`/project/${request.projectId}`)} && mise trust . 2>/dev/null; mise install -y || true; exec claude ${claudeArgs}`;
+            const file = request.environment.length > 0 ? sendEnvironment(runtime, request.containerId, request.environment, mutagenOptions) : undefined;
+            const readEnvironment = file ? `. ${file}; rm -f ${file}; ` : "";
+            const program = `${readEnvironment}cd ${shellEscapeArg(`/project/${request.projectId}`)} && mise trust . 2>/dev/null; mise install -y || true; exec claude ${claudeArgs}`;
             const encodedProgram = Buffer.from(program, "utf8").toString("base64");
             const decoder = `printf %s ${shellEscapeArg(encodedProgram)} | base64 -d | sh`;
-            const command = `docker exec ${envFlags.join(" ")} -it ${request.containerId} sh -c ${shellEscapeArg(decoder)}`;
+            const command = `docker exec -e ${shellEscapeArg(`${CONTAINER_ENV_KEY}=${CONTAINER_ENV_VALUE}`)} -it ${request.containerId} sh -c ${shellEscapeArg(decoder)}`;
             const restoreTerminal = captureInteractiveTerminal();
             let child: ReturnType<typeof spawn>;
             try { child = spawn("ssh", ["-t", `${runtime.user}@${runtime.host}`, pinnedDockerProgram(runtime, command)], { ...mutagenOptions, stdio: "inherit" }); }

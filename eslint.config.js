@@ -1,6 +1,12 @@
 import pluginN from "eslint-plugin-n";
 import tseslint from "typescript-eslint";
 
+const starts = ":matches(CallExpression[callee.name=/spawn|exec|run/i], CallExpression[callee.property.name=/spawn|exec|run/i])";
+const startsGit = {
+    selector: ["value", "quasis.0.value.raw"].map(text => starts + "[arguments.0." + text + "=/^git(\\.exe)?( |$)/]").join(", "),
+    message: "Start Git through src/git/adapters/process.ts.",
+};
+
 export default tseslint.config(
     { ignores: ["src/__tests__/**"] },
     {
@@ -15,6 +21,23 @@ export default tseslint.config(
                 "error",
                 { version: ">=20.19.0" },
             ],
+        },
+    },
+    {
+        // That file knows what each command of Git may see. src/worktree.ts belongs to the ccc command and is older.
+        files: ["src/**/*.ts", "packages/*/src/**/*.ts"],
+        ignores: ["src/git/adapters/process.ts", "src/worktree.ts"],
+        rules: { "no-restricted-syntax": ["error", startsGit] },
+    },
+    {
+        // Several codes leave it open whether something was done. The kind of the error covers all of them.
+        // A later entry replaces the rule, so the one about Git is repeated.
+        files: ["src/server/**/*.ts", "src/system/**/*.ts"],
+        rules: {
+            "no-restricted-syntax": ["error", startsGit, ...["BinaryExpression > Literal", "SwitchCase > Literal"].map(place => ({
+                selector: place + "[value='unconfirmed']",
+                message: 'Read the kind of the error: kind === "unsure".',
+            }))],
         },
     },
     {

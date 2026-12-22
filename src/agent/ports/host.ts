@@ -1,19 +1,19 @@
 import type { ActivityState } from "../domain/activity.js";
 import type { SavedMessage } from "../domain/message.js";
-import type { Place, Provider } from "../domain/session.js";
+import type { Beginning, Place, Provider } from "../domain/session.js";
 
 /** `undefined` means that nobody can tell whether the job finished. */
 export type Finish = (ok: boolean | undefined, result: string) => void;
 
 /** A child with a terminal of its own. */
-export interface TerminalRequest { parent?: string; provider: Provider; environment?: string; task: string; requestId: string }
+export interface TerminalRequest { parent?: string; provider: Provider; environment?: string; task: string; requestId: string; origin: NonNullable<Beginning["origin"]> }
 /** Facts for the page. Never a text. */
 export type AgentFact = {kind: "message"} & Pick<SavedMessage, "id" | "from" | "to" | "state"> | {kind: "session"; id: string}
     | {kind: "activity"; id: string; state: ActivityState};
 
 /** Where work without a parent runs. */
 export interface WorkPlace extends Place { account?: string; /** Only a name for the user. */ title?: string }
-export interface LaunchRequest { id?: string; work?: WorkPlace }
+export interface LaunchRequest { id?: string; work?: WorkPlace; origin: NonNullable<Beginning["origin"]> }
 
 export interface AgentHost {
     id(): string;

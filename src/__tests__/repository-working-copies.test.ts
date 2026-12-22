@@ -274,7 +274,10 @@ it("offers repositories of a service, passes on its settings and drops addresses
     expect(search).toHaveBeenCalledWith({host:"git.example",token:"s3cret"},"go",expect.any(AbortSignal));
     expect(JSON.stringify(run("repositoryProviders",{}))).not.toContain("s3cret");
     search.mockRejectedValueOnce(new Error("token s3cret refused"));
-    await expect(run("repositorySearch",{provider:"gitlab",query:""})).rejects.toMatchObject({name:"ServerError",code:"provider-failed",message:expect.not.stringContaining("s3cret")});
+    await expect(run("repositorySearch",{provider:"gitlab",query:""})).rejects.toMatchObject({name:"ServerError",code:"provider-failed",message:expect.not.stringContaining("s3cret"),
+        details:{service:expect.any(String)}});
+    // A defect in these leaves nothing the user has to look for.
+    expect(Object.keys(actions!).filter(name => actions![name].reads)).toEqual(["repositoryList","repositoryInspect","repositoryProviders","repositorySearch"]);
     const project = projects.open(repository("w")).project.id;
     await expect(run("repositoryAdd",{project,requestId:id(),url:"ext::sh"})).rejects.toMatchObject({name:"ServerError",code:"url-invalid"});
     expect(services).toHaveProperty("repositories");

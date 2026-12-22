@@ -62,3 +62,4 @@ export function platform(environments: Environment[], runtimes: Runtime[]) {
 
 export * from "./contributions.js";
 export * from "./extension.js";
+export * from "./operations.js";

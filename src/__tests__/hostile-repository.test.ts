@@ -1,5 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -7,7 +9,7 @@ import * as extensionSource from "../extension/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
 import * as checkouts from "../integration/adapters/checkout.js";
-import { nativeGit } from "../repository/adapters/git.js";
+import * as repositoryGit from "../repository/adapters/git.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { nativeOperations } from "../server/composition/operations.js";
@@ -16,17 +18,35 @@ import { gitServer } from "./helpers/git-http.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 import * as worktrees from "../worktree.js";
 
+const {nativeGit} = repositoryGit;
+
 /**
- * One repository that names a program everywhere Git would run one. Every request of the page and every other use of Git
- * passes it, and none of the programs may start before the user has allowed it. The lists below are compared with what
- * exists, so something new fails here until it passes the repository too.
+ * One repository that names a program everywhere Git would run one, and another computer everywhere Git would connect.
+ * Every request of the page and every other use of Git passes it. None of the programs may start, and nothing may reach
+ * that computer, before the user has allowed it. The lists below are compared with what exists, so something new fails
+ * here until it passes the repository too.
  */
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>, http: Awaited<ReturnType<typeof gitServer>> | undefined;
-beforeEach(() => {
+/** The other computer: the first line of everything that reaches it. */
+let elsewhere: Server, address: string, reached: string[];
+beforeEach(async () => {
     box = gitSandbox("-C hostile repository");
     f = box.feature();
+    reached = [];
+    elsewhere = createServer(socket => {
+        const place = reached.push("a connection") - 1;
+        socket.on("error",() => { /* the other side may leave at any time */ });
+        socket.once("data",data => {
+            reached[place] = data.toString("latin1").split("\r\n")[0];
+            socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+    });
+    elsewhere.listen(0,"127.0.0.1");
+    await once(elsewhere,"listening");
+    address = "http://127.0.0.1:" + (elsewhere.address() as AddressInfo).port;
 });
 afterEach(() => {
+    elsewhere.close();
     http?.close();
     http = undefined;
     box.close();
@@ -46,10 +66,11 @@ function ran() {
     rmSync(file,{force:true});
     return [...new Set(names)].sort();
 }
-/** Everything passes here: no program was started, whatever became of the work. */
+/** Everything passes here: no program was started and nobody was reached, whatever became of the work. */
 async function quietly<T>(what: string, work: Promise<T>) {
     const result = await work.then(value => ({value,code:"done"}),(error: {code?: string}) => ({value:undefined,code:error.code}));
     expect(ran(),what).toEqual([]);
+    expect(reached,what).toEqual([]);
     return result;
 }
 
@@ -66,7 +87,7 @@ const silent = (): Settings => [["core.fsmonitor",trap("fsmonitor","exit 1")],["
     ["pager.diff",trap("pager")],["pager.branch",trap("pager")],["core.editor",trap("editor","exit 0")],["sequence.editor",trap("editor","exit 0")],
     ["alias.status","!" + trap("alias")],["alias.lost","!" + trap("alias")],["interactive.diffFilter",trap("diff-filter")],["difftool.x.cmd",trap("tool")],
     ["mergetool.x.cmd",trap("tool")],["diff.tool","x"],["merge.tool","x"],["protocol.ext.allow","always"],["remote.ext.url","ext::" + trap("ext","exit 1")],
-    ["remote.-u.url",box.home + "/server.git"],["url.ext::" + trap("ext","exit 1") + " .insteadOf","short:"],["remote.short.url","short:x"],["log.showSignature","true"],
+    ["remote.-u.url",box.home + "/server.git"],["remote.short.url","short:x"],["http.postBuffer","1048576"],["log.showSignature","true"],
     ["status.submoduleSummary","true"],["diff.submodule","log"],["submodule.recurse","true"],["fetch.recurseSubmodules","true"],["push.recurseSubmodules","check"]];
 /** CCC asks before it uses these. */
 const named = (): Settings => [["filter.evil.clean",trap("clean")],["filter.evil.smudge",trap("smudge")],["filter.evil.required","true"],["filter.long.process",trap("process")],
@@ -77,6 +98,14 @@ const named = (): Settings => [["filter.evil.clean",trap("clean")],["filter.evil
     ["gpg.ssh.program",trap("gpg","exit 1")],["gpg.ssh.defaultKeyCommand",trap("gpg-key")],["remote.origin.uploadpack",trap("uploadpack","exit 1")],
     ["remote.origin.receivepack",trap("receivepack","exit 1")],["remote.vcs.vcs","evil"],["submodule.sub module.update","!" + trap("update")],
     ["trailer.x.command",trap("trailer")],["trailer.x.cmd",trap("trailer")],["gc.recentObjectsHook",trap("recent","exit 0")],["lfs.extension.x.clean",trap("lfs")]];
+/** CCC also asks before Git connects elsewhere or in another way because of these. `servers` are addresses that are really used. */
+const connecting = (...servers: string[]): Settings => [...servers.map((server): Settings[number] => ["url." + address + "/.insteadOf",server]),
+    ["url." + address + "/push/.pushInsteadOf",box.home],["url.ext::" + trap("ext","exit 1") + " .insteadOf","short:"],
+    ["http.proxy",address],["http.http://127.0.0.1.proxy",address],["http.https://example.invalid.sslVerify","false"],["http.extraHeader","X-Login: secret"],
+    ["http.cookieFile",join(box.home,"cookies")],["credential.useHttpPath","true"],["credential.https://example.invalid.username","somebody"],
+    ["remote.origin.proxy",address],["remote.origin.proxyAuthMethod","basic"],["remote.origin.lfsurl",address],["lfs.url",address],["lfs.pushurl",address],
+    ["protocol.allow","always"],["protocol.http.allow","always"],["ssh.variant","simple"],["transfer.credentialsInUrl","allow"],["transfer.bundleURI","true"],
+    ["fetch.bundleURI",address + "/bundle"],["fetch.uriProtocols","http"]];
 function set(file: string, settings: Settings) { for (const [key,value] of settings) at(box.home)("config","--file",file,"--add",key,value); }
 const asked = (settings: Settings) => settings.filter(([key]) => !/\.(required|event)$/.test(key)).map(([key]) => key.replace(/^[^.]+|[^.]+$/g,part => part.toLowerCase()));
 
@@ -256,23 +285,35 @@ it("starts none of its programs for any request of the page before the user has 
     expect([...requests.keys()].sort()).toEqual(kinds());
 
     // Then everything that needs an answer.
-    const settings = named();
-    plant(settings);
+    const own = join(box.root,".git/config"), programs = named(), connections = connecting(box.home + "/server.git");
+    plant(programs);
+    const onlyPrograms = readFileSync(own);
+    plant(connections);
     writeFileSync(join(box.home,"more"),`[filter "plain"]\n\tclean = ${trap("include")}\n`);
     writeFileSync(join(box.home,"some"),`[filter "if"]\n\tclean = ${trap("include-if")}\n`);
-    set(join(box.root,".git/config"),[["include.path",join(box.home,"more")],["includeIf.gitdir:**.path",join(box.home,"some")]]);
+    set(own,[["include.path",join(box.home,"more")],["includeIf.gitdir:**.path",join(box.home,"some")]]);
     change();
     ran();
     const {untrusted} = (await quietly("gitStatus",f.status())).value!, shown = untrusted!.commands.map(command => command.slice(0,command.indexOf(" = ")));
-    for (const key of [...asked(settings),"filter.plain.clean","filter.if.clean"]) expect(shown,key).toContain(key);
-    expect(shown).toContain("sub module: filter.evil.clean");
+    for (const key of [...asked([...programs,...connections]),"filter.plain.clean","filter.if.clean"]) expect(shown,key).toContain(key);
+    for (const key of ["filter.evil.clean","http.proxy"]) expect(shown).toContain("sub module: " + key);
+    expect(untrusted!.commands.join("\n")).not.toContain("secret");
     await lookAtEverything();
     for (const [kind,request] of requests) {
         expect((await quietly("preview " + kind,f.preview(request))).value?.blocked?.code,kind).toBe("untrusted");
         expect((await quietly("run " + kind,f.run(request,{}))).code,kind).toBe("untrusted");
     }
 
-    // The programs are really there: ordinary Git starts them.
+    // The other computer is really there: ordinary Git reaches it. It answers from this process, so Git must not hold it up.
+    const visit = (url: string) => new Promise<void>(done => { execFile("git",["ls-remote",url],{cwd:box.root,timeout:60000},() => done()); });
+    await visit(box.home + "/server.git");
+    expect(reached.join("\n")).toContain("/info/refs");
+    reached.length = 0;
+    await visit("http://git.example.invalid/x");
+    expect(reached.join("\n")).toContain("GET http://git.example.invalid/x/info/refs");
+
+    // So are the programs, once nothing leads Git away from their server.
+    writeFileSync(own,onlyPrograms);
     const git = (...args: string[]) => { try { at(box.root)(...args); } catch { /* most of them fail */ } };
     for (const args of [["status"],["log"],["tag","-a","edited"],["checkout-index","--prefix=out/","-a"],["diff"],["show","side"],["show","--textconv","main:-rf"],["cat-file","--textconv","main:-rf"],["-c","diff.external=","diff","--no-ext-diff"],
         ["add","-A"],["commit","-m","x"],["commit","--no-verify","-m","y"],["merge","side"],["fetch","origin"],["push","origin","main"],["fetch","ext"],
@@ -293,7 +334,7 @@ it("starts none of its programs for the repositories, which leave them out witho
     build();
     http = await gitServer(box.home);
     hooks(join(box.root,".git/hooks"),"own-");
-    plant([...silent(),...named()]);
+    plant([...silent(),...named(),...connecting(box.home + "/server.git",http.url)]);
     change();
     ran();
     const {project} = f.base, {names,call,services} = repositoryFeature(), requestId = () => crypto.randomUUID();
@@ -307,7 +348,7 @@ it("starts none of its programs for the repositories, which leave them out witho
     expect(added.code).toBe("done");
     const original = readdirSync(join(box.home,".ccc/repositories"),{recursive:true,encoding:"utf8"}).find(name => name.endsWith(".git/config"))!;
     const common = join(box.home,".ccc/repositories",original,"..");
-    set(join(common,"config"),[...silent(),...named()].filter(([key]) => !key.startsWith("filter.")));
+    set(join(common,"config"),[...silent(),...named(),...connecting(http.url)].filter(([key]) => !key.startsWith("filter.")));
     hooks(join(common,"hooks"),"own-");
     ran();
     const forked = await go("repositoryFork",{project,requestId:requestId(),repository:added.value.repository,base:"side",branch:"task"});
@@ -342,7 +383,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
     build();
     http = await gitServer(box.home);
     hooks(join(box.root,".git/hooks"),"own-");
-    plant([...silent(),...named()]);
+    plant([...silent(),...named(),...connecting(box.home + "/server.git",http.url)]);
     change();
     const common = join(box.root,".git"), [name] = readdirSync(join(common,"worktrees")), directory = join(common,"worktrees",name), main = box.git("rev-parse","main~1");
     const copy = realpathSync(join(box.home,"--copy of it"));
@@ -408,6 +449,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
             },
         },
     };
+    expect(Object.keys(repositoryGit)).toEqual(["nativeGit"]);
     const present = {worktrees:fromWorktrees(),nativeGit:Object.keys(nativeGit),checkouts:Object.keys(checkouts),extensionSource:Object.keys(extensionSource)};
     for (const [area,names] of Object.entries(present)) {
         expect(Object.keys(uses[area]).sort(),area).toEqual(names.sort());
@@ -425,7 +467,7 @@ it("knows every file that starts Git or uses the part that does",() => {
         .toEqual(["git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
-        .toEqual(["extension/adapters/git-source.ts","integration/adapters/checkout.ts","repository/adapters/safe-git.ts"]);
-    // It passes on what starts Git. Everything that `git.ts` makes of it is compared above.
+        .toEqual(["extension/adapters/git-source.ts","integration/adapters/checkout.ts","repository/adapters/git.ts","repository/adapters/safe-git.ts"]);
+    // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });

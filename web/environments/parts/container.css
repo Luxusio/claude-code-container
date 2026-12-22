@@ -1,0 +1,2 @@
+.container-status{display:flex;flex-wrap:wrap;align-items:center;gap:2px 9px;min-height:var(--target)}
+.container-status [role=status]{font-weight:600;outline:none}

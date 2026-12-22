@@ -26,7 +26,7 @@ const widgets = (n, rect = i => [i % 12,Math.floor(i / 12),1,1]) => Array.from({
 try {
     await serve();
     ({projects:[{id:project}]} = await api("projectList"));
-    const {page,problems,open,shot,by} = await browse();
+    const {page,problems,open,shot,by,more} = await browse();
 
     // --- a question exists as soon as the agent hears "sent", however the server ends
     const agent = await terminal();
@@ -122,11 +122,11 @@ try {
     // The same after an import and a removal: nobody can open what was there before.
     const hold = async () => { let open; const gate = new Promise(done => { open = done; }); await page.route("**/api",async route => { if (route.request().postData()?.includes('"dashboardList"')) await gate; await route.continue(); }); return async () => { open(); await by("편집").click(); }; };
     const imported = JSON.stringify({version:2,dashboards:[{schemaVersion:1,id:"default",title:"가져온 것",columns:12,widgets:[]}]});
-    const chosen = page.waitForEvent("filechooser"); await by("가져오기").click(); await (await chosen).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(imported)});
+    const chosen = page.waitForEvent("filechooser"); await more("가져오기"); await (await chosen).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(imported)});
     await page.getByLabel(/가져오기 방법/).selectOption("use"); const show = await hold(); await by("적용").click(); await page.getByRole("dialog").waitFor({state:"detached"}); await delay(200);
     assert.equal(await by("편집").isEnabled(),false,"nothing old to edit after an import"); await show(); assert.equal(await name.inputValue(),"가져온 것"); await by("편집 끝내기").click(); await page.unroute("**/api");
-    await by("복제").click(); await name.fill("지울 것"); await by("변경 검토").click(); await by("저장").click(); await page.waitForFunction(() => !document.querySelector(".dash-edit")); await by("삭제").waitFor();
-    const rest = await hold(); await by("삭제").click(); await until(async () => (await api("dashboardList",{kind:"dashboard"})).items.length === 1,"removed"); await delay(200); assert.equal(await by("편집").isEnabled(),false,"nothing old to edit after a removal");
+    await more("복제"); await name.fill("지울 것"); await by("변경 검토").click(); await by("저장").click(); await page.waitForFunction(() => document.querySelector(".dash-grid:not(.dash-edit)")); 
+    const rest = await hold(); await more("삭제"); await until(async () => (await api("dashboardList",{kind:"dashboard"})).items.length === 1,"removed"); await delay(200); assert.equal(await by("편집").isEnabled(),false,"nothing old to edit after a removal");
     await rest(); assert.equal(await name.inputValue(),"가져온 것"); await by("편집 끝내기").click(); await page.unroute("**/api");
     pass("typing, the first click and edits during a save are kept, and an import or a removal leaves nothing old to edit");
 

@@ -1,0 +1,14 @@
+.graph{display:flex;flex-direction:column;height:100%;min-height:0;container-type:inline-size}
+.graph-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;border-bottom:1px solid var(--border)}
+.graph-bar>div{display:flex;align-items:center;gap:4px}.graph-bar>.ui-input[type=search]{flex:0 1 210px}
+.graph-bar>.graph-zoom{margin-left:auto;gap:0}
+.graph-line{display:inline-block;width:20px;border-top:2px solid var(--muted)}.graph-line.talks{border-top:2px dashed var(--talks)}.graph-line.uses{border-top:2px dotted var(--uses)}
+.graph-body{flex:1;min-height:0;display:flex}.graph-body>.graph-canvas{flex:1;min-width:0;min-height:0}
+.graph-canvas>.ui-notice{margin:14px;max-width:560px}
+.graph-side{flex:none;width:280px;overflow:auto;padding:12px 14px;border-left:1px solid var(--border)}
+.graph-side>header{display:flex;align-items:flex-start;gap:8px}.graph-side h2{flex:1;margin:0;min-width:0;overflow-wrap:anywhere;font-size:var(--size-title)}
+.graph-side p{margin:8px 0}.graph-side h3{margin:18px 0 2px;color:var(--muted);font-size:var(--size-small);font-weight:500}
+.graph-side dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin:10px 0 14px}.graph-side dt{color:var(--muted)}
+.graph-state{display:flex;align-items:center;gap:7px}.graph-side dd{margin:0;overflow-wrap:anywhere}
+.graph-side .ui-row{margin:0 -8px}
+@container (max-width:640px){.graph-body{flex-direction:column}.graph-side{width:auto;max-height:50%;border-left:0;border-top:1px solid var(--border)}}

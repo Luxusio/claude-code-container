@@ -196,6 +196,12 @@ function assembleWorkspaceRuntimeInside(projectRoot) {
             cpSync(join(source, path), join(destination, path), { recursive: true,
                 filter: candidate => !relative(source, candidate).split(sep).includes("node_modules") });
         }
+        // Everything an outside author needs lies in one folder of every installation.
+        if (name === "extension-sdk") for (const [from, to] of [
+            ["packages/extension-sdk/example", "example"],
+            ["packages/extension-sdk/check.mjs", "check.mjs"],
+            ["doc/extension/GUIDE__extensions.md", "README.md"],
+        ]) if (existsSync(join(projectRoot, from))) cpSync(join(projectRoot, from), join(destination, to), { recursive: true });
         manifests.set(manifest.name, { manifest, destination });
     }
     writeVersion(projectRoot);

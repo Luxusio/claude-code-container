@@ -36,6 +36,7 @@ sandbox(async t => {
     console.log("PASS waiting for room leaves nothing in the lists");
     const {lease} = await server.api("sessionClaim",{project,id:kept[0].id,client});
     await server.api("sessionStop",{project,id:kept[0].id,client,lease});
+    await server.api("sessionForget",{project,id:kept[0].id});
     await t.until(async () => await waits() === "done","the run after there is room",70000);
     const now = await list();
     assert.deepEqual([now.length,now.filter(s => s.refs.runtime === "codex").map(s => [s.source,s.state])],[16,[["ccc","running"]]]);

@@ -5702,6 +5702,10 @@ const workspaceSubmoduleInitialization = createWorkspaceSubmoduleInitialization(
         return (result.stdout ?? "").trim();
     },
     originUrl: getRemoteUrl,
+    reportLoginLeftOut: name => {
+        console.warn(`[ccc] The remote address of ${name} contains a login. It was left out of .gitmodules; the repository itself keeps it.`);
+        return undefined;
+    },
     addSubmodule: (root, name, url, branch) => {
         const args = ["submodule", "add"];
         if (branch) args.push("-b", branch);

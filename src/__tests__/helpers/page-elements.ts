@@ -31,6 +31,7 @@ export class StandInElement extends EventTarget {
 export function standInPage() {
     const create = (_space: string, tag = _space) => new StandInElement(tag);
     vi.stubGlobal("document",{createElement:create,createElementNS:create,body:new StandInElement("body")});
+    vi.stubGlobal("MutationObserver",class { observe() { /* nothing changes by itself */ } disconnect() { /* nothing to end */ } });
     vi.stubGlobal("innerWidth",1000);
     vi.stubGlobal("innerHeight",1000);
 }
