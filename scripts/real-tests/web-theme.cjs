@@ -128,6 +128,8 @@ sandbox(async t => {
     assert.equal(await theme(second),"dark");
     await saved.getByText("이 화면을 닫을 때까지만 적용됩니다.").waitFor();
     await second.context().setOffline(false);
+    // What the page asked for meanwhile could not be read, as intended.
+    t.problems.splice(0,t.problems.length,...t.problems.filter(p => !p.includes("ERR_INTERNET_DISCONNECTED")));
     await page.evaluate(() => { localStorage.setItem("ccc-theme","dark"); });
     await second.reload();
     await second.locator(".dot.running").first().waitFor();
