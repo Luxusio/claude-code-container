@@ -1,6 +1,6 @@
 import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
-import { states } from "../automation/model";
+import { runText } from "../automation/parts/run";
 import { drawGraph, runtimes, stateOf } from "../graph/draw";
 import { button, h, message, when } from "./dom";
 
@@ -45,7 +45,8 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
     changedRepositories:({rows = [],checked = 0,failed = 0},app) => [...list(rows.map(r => row(r.operation ? "conflict" : "waiting",text(r.name) + (r.folder && r.folder !== r.name ? " (" + text(r.folder) + ")" : ""),
         (r.branch ? text(r.branch) : "분리된 HEAD") + " · " + (r.operation ? operations[text(r.operation)] ?? text(r.operation) : "변경 있음"),() => app.open("git",{project:text(r.project),checkout:text(r.checkout)}))),
         checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),failed ? h("p",{class:"dash-empty dash-warning"},"작업 사본 " + failed + "개는 확인하지 못했습니다.") : ""].filter((n): n is HTMLElement => n !== ""),
-    automationRuns:({rows = []},app) => list(rows.map(r => row(text(r.state),text(r.title),((states as Record<string,string>)[text(r.state)] ?? text(r.state)) + " · " + when(Number(r.at)),() => app.open("automation"))),"실행한 기록이 없습니다."),
+    automationRuns:({rows = []},app) => list(rows.map(r => row(text(r.state),text(r.title),runText({status:text(r.state)}) + " · " + when(Number(r.at)),
+        () => app.open("automation"))),"실행한 기록이 없습니다."),
     issues:({rows = []}) => list(rows.map(r => {
         const url = /^https?:\/\//i.test(text(r.url)) ? text(r.url) : undefined, content = [h("b",{},text(r.key)),h("span",{class:"dash-clip"},text(r.title)),h("span",{class:"dash-quiet"},text(r.status))];
         return url ? h("a",{class:"dash-row",href:url,target:"_blank",rel:"noopener noreferrer"},...content) : h("div",{class:"dash-row"},...content);

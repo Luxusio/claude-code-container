@@ -3,6 +3,7 @@ import type { Definition, Problem, Review, Rule, StepDefinition } from "../../sr
 import type { Activity, RunEvent, Status, Wait } from "../../src/automation/domain/run.js";
 import type { Sent } from "../../src/automation/domain/trigger.js";
 import { fits, inferred, schemaAt, type Schema } from "../../src/automation/domain/schema.js";
+import type { Option } from "../ui";
 
 export type { Activity, Definition, Json, JsonObject, Problem, Schema, Sent, Status, StepDefinition, Wait };
 export interface OperationInfo { id: string; title: string; effect: "read" | "write"; input: Schema; output: Schema }
@@ -21,13 +22,7 @@ export interface RuleDetail extends Rule { definition?: Definition; problems: Pr
 export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> { event: RunEvent; retried: boolean; steps: {id: string; type: string; title?: string; activity?: Activity}[] }
 
-export const states: Record<Status,string> = {queued:"동시 실행 한도로 대기",running:"실행 중",resumed:"실패 후 다시 실행 중",paused:"일시정지",failed:"실패",done:"완료",stopped:"조건에 따라 종료",cancelled:"취소됨",
-    answer:"답변 대기",approval:"승인 대기",limit:"한도 대기",time:"시간 대기",event:"이벤트 대기",unconfirmed:"실행 여부 확인 필요"};
-export const comparisons: Choice[] = [["equals","같음"],["not-equals","다름"],["contains","포함"],["one-of","다음 중 하나"],["exists","값이 있음"],["missing","값이 없음"],["above","초과"],["below","미만"]].map(([id,label]) => ({id,label}));
-
-const causes: Record<NonNullable<Wait["cause"]>,string> = {account:"계정 한도 대기",login:"로그인 대기",places:"동시 개발 한도 대기",setup:"설정 대기",container:"실행 환경 대기",job:"맡긴 작업 대기"};
-/** A wait may say more exactly what is missing. */
-export const stateText = (status: Status, wait?: Wait) => wait?.cause && status === wait.reason ? causes[wait.cause] : states[status];
+export const comparisons: Option[] = [["equals","같음"],["not-equals","다름"],["contains","포함"],["one-of","다음 중 하나"],["exists","값이 있음"],["missing","값이 없음"],["above","초과"],["below","미만"]].map(([value,label]) => ({value,label}));
 
 export interface Source { path: string; label: string; schema: Schema }
 /** Values a step may connect to: the event and the steps before it. */

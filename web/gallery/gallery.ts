@@ -1,6 +1,7 @@
 import "../app/tokens.css";
 import "../app/app.css";
 import "./gallery.css";
+import { runBadge, runRow } from "../automation/parts/run";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { badge, button, checkbox, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
@@ -84,6 +85,9 @@ menu(opener,() => [{label:"이름 바꾸기",icon:"editor",run() { toast("이름
 
 const at = Date.UTC(2026,11,22,3,4), states: NoticeState[] = ["answered","delivering","delivered","unconfirmed","undelivered","closed"];
 const domain = [
+    part("automation/run",line(...["queued","running","resumed","paused","failed","done","stopped","cancelled","answer","approval","limit","time","event",
+        "unconfirmed"].map(status => runBadge({status})),runBadge({status:"event",wait:{reason:"event",cause:"login"}})),
+        runRow({title:"배포 확인",status:"answer",at,open() { /* example */ }})),
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
 ];
