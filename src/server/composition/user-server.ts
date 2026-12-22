@@ -140,7 +140,7 @@ async function become(entry: string, folder?: string) {
         async beforeDisconnect(project,checkout) {
             if (sessions.isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
             await askBeforeDisconnect(features,project,checkout);
-        }};
+        },holdFolder:sessions.holdFolder};
     const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });

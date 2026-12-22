@@ -1,7 +1,7 @@
-import type { GitLink } from "../domain/index.js";
+import { releaseFirst, type GitLink } from "../domain/index.js";
 import type { Ports } from "../ports/index.js";
 
-type Needed = Pick<Ports,"git" | "places" | "projects" | "busy" | "outsideUsers">;
+type Needed = Pick<Ports,"git" | "places" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder">;
 export interface LookOptions {
     /** Leave out what is behind the links, for example of a folder that is not the expected one. */
     links?: Extract<GitLink,{kind: "repository" | "worktree"}>;
@@ -13,7 +13,7 @@ export interface LookOptions {
     checkout?: {project: string; id: string};
 }
 /** Place, inspection and removal of working copies, for the Git panel and the repositories alike. */
-export function createWorkingCopies({git,places,projects,busy,outsideUsers}: Needed) {
+export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers,holdFolder}: Needed) {
     const place = (common: string, branch: string) => places.beside(common,branch);
     return {
         place,
@@ -27,7 +27,7 @@ export function createWorkingCopies({git,places,projects,busy,outsideUsers}: Nee
         /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
         async look(path: string, {links,gone,branch,checkout}: LookOptions) {
             const missing = !places.exists(path);
-            const all = projects.list(true).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,alone:p.checkouts.length === 1})));
+            const all = projects.list(true).flatMap(p => p.checkouts.map(c => ({...c,name:p.name,archived:p.archived,alone:p.checkouts.length === 1})));
             const status = links ? await git.status(path) : undefined;
             const newBranch = branch !== undefined && (!status || status.branch === branch);
             const rest = status ? await git.leftovers(path,newBranch ? branch : undefined) : undefined;
@@ -38,11 +38,9 @@ export function createWorkingCopies({git,places,projects,busy,outsideUsers}: Nee
             const below = missing ? [] : all.filter(c => c.state !== "missing" && places.below(path,c.path));
             const worktrees = links ? (await git.worktrees(links.common)).map(w => w.path).filter(p => places.below(path,p) && places.exists(p)) : [];
             const folders = [...new Set([...below.map(c => c.path),...worktrees])], known = new Set(folders.map(folder => folder.slice(path.length + 1)));
-            const used = new Set([...(checkout ? [checkout.id] : []),...here.map(c => c.id),...below.map(c => c.id)]);
-            let sessions = 0;
-            for (const project of new Set([...(checkout ? [checkout.project] : []),...here.map(c => c.project),...below.map(c => c.project)]))
-                sessions += (await busy(project)).filter(id => used.has(id)).length;
-            if (!missing) for (const folder of [path,...below.map(c => c.path)]) sessions += await outsideUsers(folder);
+            const sessions = await sessionsIn(path,checkout);
+            let outside = 0;
+            if (!missing) for (const folder of [path,...below.map(c => c.path)]) outside += await outsideUsers(folder);
             const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.tags ?? registered?.tags ?? []].sort();
             return {status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
                 /** Edited files that Git was told not to look at. */
@@ -50,10 +48,21 @@ export function createWorkingCopies({git,places,projects,busy,outsideUsers}: Nee
                 /** Files that Git ignores, and tags that hold commits alone. The user has to see the names, and `contents`
                  *  changes with any of them. */
                 ignored,tags,contents:places.digest(JSON.stringify([ignored,tags])),
+                /** Sessions of CCC. `facts` counts those of others too. */
+                sessions,
+                /** How the connected folders below can be released, and the project that has no other folder than this one. */
+                release:releaseFirst(below),onlyOf:here.find(c => c.alone)?.name,
                 facts:{missing,unfinished:false,replaced:false,broken:false,
                     locked:!!links && git.locked(links.directory),operation:links && git.operation(links.directory),changes:(status?.changes ?? 0) + (rest?.hidden.length ?? 0),
                     unpushed:rest?.unpushed ?? 0,submoduleWork,
-                    nested:[...folders,...(rest?.nested ?? []).filter(name => !known.has(name))],sessions,lastFolder:here.some(c => c.alone)}};
+                    nested:[...folders,...(rest?.nested ?? []).filter(name => !known.has(name))],
+                    sessions:sessions.length + outside,lastFolder:here.some(c => c.alone)}};
+        },
+        /** No session starts in this folder or below it while `work` looks at it once more and removes it. Refused while one is starting. */
+        async vacate<T>(path: string, work: () => Promise<T>): Promise<T> {
+            const release = holdFolder?.(path);
+            try { return await work(); }
+            finally { release?.(); }
         },
         /** Git itself refuses changed and untracked files, unless `force`. It cannot do that for submodules. */
         remove:(common: string, path: string, force: boolean) => git.removeWorktree(common,path,force),

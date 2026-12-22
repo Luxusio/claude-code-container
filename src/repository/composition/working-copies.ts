@@ -1,3 +1,4 @@
+import { sessionsIn } from "../../server/adapters/session-folders.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
@@ -12,5 +13,6 @@ export const busySessions = ({projects,sessions}: Sources) => async (project: st
     return (await sessions.list(project)).sessions.filter(s => s.state !== "exited" && s.state !== "lost").flatMap(s =>
         [...new Set("checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first])].filter(id => id !== undefined));
 };
-export const nativeWorkingCopies = (sources: Sources, users = outsideUsers) =>
-    createWorkingCopies({git:nativeGit,places:nativePlaces,projects:sources.projects,busy:busySessions(sources),outsideUsers:users});
+export const nativeWorkingCopies = ({projects,sessions,holdFolder}: Sources & Pick<FeatureContext,"holdFolder">, users = outsideUsers) =>
+    createWorkingCopies({git:nativeGit,places:nativePlaces,projects,outsideUsers:users,holdFolder,
+        sessionsIn:(path,checkout) => sessionsIn(projects,sessions,path,checkout)});

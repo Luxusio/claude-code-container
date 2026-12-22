@@ -5,7 +5,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
 import { realBranch, usedBy } from "./branches.js";
 import { parseWorktrees } from "../domain/porcelain.js";
-import type { WorkingCopies } from "../../repository/application/working-copies.js";
+import type { LookOptions, WorkingCopies } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
 import { readLink } from "./files.js";
 import { surviving } from "./lock.js";
@@ -140,26 +140,33 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         return {state:"done"};
     },found.main ? blocked("invalid","원본 작업 폴더는 잠글 수 없습니다.") : {});
 
-    Object.assign(ids,{head:found.head,branch:found.branch ?? "",sessions:sessionIds(found.sessions)});
+    Object.assign(ids,{head:found.head,branch:found.branch ?? ""});
     const reason = found.main ? blocked("main","저장소 원본입니다. 제거할 수 없습니다.") : found.here ? blocked("here","지금 보고 있는 사본입니다. 다른 사본을 연 뒤 제거하세요.")
         : found.locked !== undefined ? blocked("locked","잠긴 사본입니다. 먼저 잠금을 푸세요.")
-        : found.sessions.length ? blocked("sessions",`실행 중인 세션 ${found.sessions.length}개를 먼저 끝내세요.`)
         : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
-    const kept = reason ? undefined : around.keep(path), needed = reason || kept ? undefined : await around.needed(path);
+    const needed = reason ? undefined : await around.needed(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
-    let force = false;
-    const run = async () => {
-        await around.copies.remove(repo.commonDir,path,force);
+    let options: LookOptions = {gone:repo.commonDir};
+    // The plan took a moment. Sessions, folders and files that came meanwhile count too.
+    const run = () => around.copies.vacate(path,async () => {
+        const now = await around.copies.look(path,options), [objection] = objections(now.facts);
+        if (objection) {
+            const why = refusal(objection,now,0).blocked;
+            throw new ServerError(why.code,why.message);
+        }
+        if (now.facts.missing !== found.missing || now.contents !== ids.ignored)
+            throw new ServerError("changed","확인한 뒤 작업 사본이 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.");
+        await around.copies.remove(repo.commonDir,path,now.submodules);
         around.disconnect(path);
         return {state:"done" as const,head:found.head};
-    };
+    });
     if (reason) return plan(ids,facts,run,reason);
-    if (kept) return plan(ids,facts,run,blocked("last-folder",kept));
     if (needed) return plan(ids,facts,run,blocked("in-use",needed));
     if (found.missing) {
         const kept = /^0*$/.test(found.head) || (await read(repo,["for-each-ref","--count=1","--format=x","--contains",found.head])).out.length > 0;
         if (!kept) return plan(ids,facts,run,blocked("lost-commits",lostText + found.head));
         const seen = await around.copies.look(path,{gone:repo.commonDir}), [objection] = objections(seen.facts);
+        Object.assign(ids,{sessions:sessionIds(seen.sessions),ignored:seen.contents});
         if (objection) return plan(ids,facts,run,refusal(objection,seen,0));
         return plan({...ids,ignored:seen.contents},{...facts,tags:seen.tags},run,{confirm:{field:"missing",
             message:"폴더를 찾을 수 없습니다. 옮겼거나 연결하지 않은 디스크에 있다면, 정리한 뒤에는 그 폴더를 Git으로 쓸 수 없고 스테이징한 내용도 사라집니다."
@@ -168,9 +175,9 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const target = await openRepository(path), links = readLink(path);
     if (target.untrusted) return plan(ids,facts,run,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
     if (links.kind !== "worktree") return plan(ids,facts,run,blocked("links-broken","폴더 위치와 Git 연결 정보가 다릅니다. 그 폴더에서 git worktree repair를 실행한 뒤 다시 시도하세요."));
-    const [seen,state] = await Promise.all([around.copies.look(path,{links}),snapshot(target)]);
-    force = seen.submodules;
-    Object.assign(ids,{stamp:digest(state.index,...state.changes.map(c => c.id + c.seen)),ignored:seen.contents});
+    options = {links};
+    const [seen,state] = await Promise.all([around.copies.look(path,options),snapshot(target)]);
+    Object.assign(ids,{sessions:sessionIds(seen.sessions),stamp:digest(state.index,...state.changes.map(c => c.id + c.seen)),ignored:seen.contents});
     const files = state.changes.map(({path,from,code}) => ({path,from,code})), [objection] = objections(seen.facts);
     const losses = [...(seen.ignored.length ? [`Git이 무시하는 파일 ${seen.ignored.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`] : []),
         ...(seen.tags.length ? [tagText(seen)] : [])];
@@ -183,15 +190,18 @@ const lostText = "어느 브랜치에도 없는 커밋이 있습니다. 먼저 �
 type Seen = Awaited<ReturnType<WorkingCopies["look"]>>;
 const tagText = ({tags}: Seen) => `태그나 서브모듈 기록에만 남은 커밋이 함께 지워집니다(${tags.length}건). 원격에 없으면 되찾을 수 없습니다.`;
 /** The words of this panel for what the shared check found. */
-function refusal({code,message}: {code: string; message: string}, {facts,hidden,status}: Seen, changes: number) {
+function refusal({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
-        case "in-use": return blocked(code,"이 폴더나 그 안의 폴더를 쓰는 세션 또는 컨테이너가 있습니다. 먼저 끝내세요.");
+        case "in-use":
+            if (sessions.length) return blocked("sessions",`실행 중인 세션 ${sessions.length}개를 먼저 끝내세요.`);
+            return blocked(code,"이 폴더나 그 안의 폴더를 쓰는 세션 또는 컨테이너가 있습니다. 먼저 끝내세요.");
         case "operation": return blocked("unfinished","끝나지 않은 " + facts.operation + " 작업이 있습니다.");
         case "dirty": return changes || !hidden.length ? blocked(code,`커밋하지 않은 변경 ${changes || facts.changes}개가 있습니다. 먼저 커밋하거나 stash에 넣으세요.`)
             : blocked("hidden",`Git에 숨긴 수정(assume-unchanged, skip-worktree) ${hidden.length}개가 있습니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: ` + names(hidden));
         case "unpushed": return blocked("lost-commits",lostText + status?.head);
         case "submodule-work": return blocked(code,"서브모듈에 다른 곳에 없는 작업이 있습니다: " + names(facts.submoduleWork));
-        case "nested": return blocked(code,"다른 작업 폴더나 저장소가 안에 있습니다. 먼저 정리하거나 옮기세요: " + names(facts.nested));
+        case "last-folder": return blocked(code,"프로젝트 " + onlyOf + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요.");
+        case "nested": return blocked(code,release ?? "다른 작업 폴더나 저장소가 안에 있습니다. 먼저 정리하거나 옮기세요: " + names(facts.nested));
         case "locked": return blocked(code,"잠긴 사본입니다. 먼저 잠금을 푸세요.");
         default: return blocked(code,message);
     }

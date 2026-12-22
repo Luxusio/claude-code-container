@@ -22,8 +22,6 @@ export interface Surroundings {
     /** Place, inspection and removal, the same as for the repositories. */
     copies: WorkingCopies;
     connect(path: string): {checkout?: string; note?: string};
-    /** Reason why this working copy must stay connected, for example as the only folder of a project. */
-    keep(path: string): string | undefined;
     /** Reason why something else of CCC still needs this folder, for example its running container. */
     needed(path: string): Promise<string | undefined>;
     disconnect(path: string): void;

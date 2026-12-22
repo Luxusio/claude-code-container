@@ -7,7 +7,7 @@ type Other = {copy: string; path: string; branch: string; state: string; missing
 type Overview = {folders: Folder[]; repositories: Repository[]; others: Other[]};
 type Candidate = {ref: string; sha: string};
 type Facts = {path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; changes: number; unpushed: number; sessions: number; submoduleWork: string[]; nested: string[]; files: string[]; commits: {sha: string; subject: string}[];
-    ignored: string[]; ignoredCount: number; tags: string[]; contents: string; objections: {code: string; message: string}[]};
+    ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string; objections: {code: string; message: string}[]};
 type Remote = {id: string; name: string; cloneUrl: string; defaultBranch?: string};
 
 const css = `
@@ -278,6 +278,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 if (facts.files.length) lines.push("파일: " + some(facts.files));
                 if (facts.submoduleWork.length) lines.push("서브모듈: " + facts.submoduleWork.join(", "));
                 if (facts.nested.length) lines.push("안에 있는 폴더: " + facts.nested.slice(0,5).join(", "));
+                if (facts.release) lines.push(facts.release);
                 throw new RequestError("refused",lines.join(" "));
             }
             const text = facts.missing ? "폴더는 이미 없습니다. 목록에서만 지웁니다." : facts.path + " 폴더를 지웁니다." + (facts.newBranch ? " CCC가 만든 " + facts.branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다." : " 브랜치는 남습니다.")

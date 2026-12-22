@@ -15,12 +15,16 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
     try { return await work(); }
     catch (error) { throw error instanceof RepositoryError ? new ServerError(error.code,error.message,error.details) : error; }
 }
-export function nativeRepositories({projects,sessions,events,operations,beforeDisconnect}: Pick<FeatureContext,"projects" | "sessions" | "events" | "operations" | "beforeDisconnect">, users = outsideUsers) {
-    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,clock:{id:randomUUID,now:Date.now},
+type NeededContext = "projects" | "sessions" | "events" | "operations" | "beforeDisconnect" | "holdFolder";
+export function nativeRepositories({projects,sessions,events,operations,beforeDisconnect,holdFolder}: Pick<FeatureContext,NeededContext>,
+    users = outsideUsers) {
+    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,
+        clock:{id:randomUUID,now:Date.now},
         // The outcome is stored inside, so a repeated request needs the known kind of error there.
         operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
         busy:busySessions({projects,sessions}),
-        changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }},nativeWorkingCopies({projects,sessions},users));
+        changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }},
+        nativeWorkingCopies({projects,sessions,holdFolder},users));
 }
 
 const project = {project:z.uuid()}, checkout = {...project,checkout:z.uuid()}, requestId = {requestId:z.uuid()}, copy = {...project,copy:z.uuid()};
