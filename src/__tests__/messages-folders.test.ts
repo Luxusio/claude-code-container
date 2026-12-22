@@ -2,14 +2,15 @@
 // Real Git, project files and features in a temporary HOME. Only the terminal owner is a stand-in.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Preview, References } from "../git/domain/model.js";
+import type { Outcome, Preview, References } from "../git/domain/model.js";
 import { gitFeature } from "../git/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import type { Projects } from "../project/application/projects.js";
 import { nativeRepositories } from "../repository/presentation/feature.js";
+import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
@@ -380,4 +381,64 @@ it("says once that a project with several folders has all of them inside a copy"
     expect(await release()).not.toContain("Inner");
     for (const {id,path:at} of projects.list().find(p => p.id === inner.id)!.checkouts) if (at.startsWith(path)) projects.disconnect(inner.id,id);
     expect(await look(path)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+});
+
+it.each(["the same project","another project"])("keeps a moved worktree whose session was started from the folder around it, connected to %s", async owner => {
+    writeFileSync(join(box.root,".git/info/exclude"),".claude/\n");
+    const folder = ".claude/worktrees/one", path = worktree("one",join(box.root,folder)), moved = join(box.home,"moved");
+    mkdirSync(join(path,"sub"));
+    if (owner === "the same project") projects.connect(project,path);
+    else {
+        mkdirSync(join(box.home,"other"));
+        projects.connect(projects.open(path).project.id,join(box.home,"other"));
+    }
+    await start(main,folder + "/sub");
+    move(path,moved);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    // Nobody can tell whether the session began before or after another worktree took the old place, so it counts for both.
+    worktree("two",path);
+    mkdirSync(join(path,"sub"));
+    expect(await look(path)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    running = [];
+    await (await removal(moved,async () => undefined))();
+    expect(existsSync(moved)).toBe(false);
+});
+
+it.each([false,true])("keeps a worktree whose session was started from a connected folder around it that was renamed, connected: %s", async known => {
+    const outer = join(box.home,"ws"), renamed = join(box.home,"ws2"), path = join(outer,"one"), now = join(renamed,"one");
+    mkdirSync(outer);
+    worktree("one",path);
+    const around = projects.open(outer);
+    if (known) projects.connect(project,path);
+    await start(around.checkout.id,"one",around.project.id);
+    renameSync(outer,renamed);
+    execFileSync("git",["worktree","repair",now],{cwd:box.root,stdio:"ignore"});
+    expect(await look(now)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    running = [];
+    expect(await look(now)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+});
+
+it("keeps the connection of an earlier folder at the same path, says so, and still asks what needs it", async () => {
+    const {path,checkout} = copyOf("one");
+    execFileSync("git",["worktree","remove",path],{cwd:box.root});
+    execFileSync("git",["worktree","add","-q",path,"one"],{cwd:box.root});
+    // The new folder must differ from the removed one for this case.
+    expect(projects.list()[0].checkouts.find(c => c.id === checkout)?.state).toBe("replaced");
+    let running = true;
+    const {actions} = gitFeature(async () => 0)({...context(),async beforeDisconnect(_: string, id: string) {
+        if (running && id === checkout) throw new ServerError("environment-running","Stop it.");
+    }} as FeatureContext);
+    const call = async <T>(name: string, params: object) => {
+        const {input,run} = actions![name];
+        return await run(input.parse({project,checkout:main,...params}) as never) as T;
+    };
+    const {worktrees} = await call<References>("gitReferences",{});
+    const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id};
+    expect((await call<Preview>("gitPreview",{request})).blocked?.code).toBe("in-use");
+    running = false;
+    const {ids} = await call<Preview>("gitPreview",{request});
+    const outcome = await call<Outcome>("gitRun",{request,seen:ids,requestId:randomUUID()});
+    expect(outcome).toMatchObject({state:"done",note:expect.stringContaining("다른 폴더의 연결이 남아 있습니다")});
+    expect([existsSync(path),connected()]).toEqual([false,[main,checkout]]);
 });

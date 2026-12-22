@@ -150,7 +150,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
     const reason = found.main ? blocked("main","저장소 원본입니다. 제거할 수 없습니다.") : found.here ? blocked("here","지금 보고 있는 사본입니다. 다른 사본을 연 뒤 제거하세요.")
         : found.locked !== undefined ? blocked("locked","잠긴 사본입니다. 먼저 잠금을 푸세요.")
         : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
-    const needed = reason ? undefined : await around.needed(path);
+    const needed = reason ? undefined : await around.needed(repo,path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
     // The plan took a moment. Sessions, folders and files that came meanwhile count too.
     const removing = (options: LookOptions) => () => around.copies.vacate(path,async () => {
@@ -158,10 +158,9 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         const agreed = {head:headOf(found),contents:ids.ignored,missing:found.missing};
         const {removal,refused} = around.copies.clear(repo.commonDir,now,agreed);
         if (refused) throw late(wording(refused,now,0));
-        const disconnect = around.disconnecting(path);
+        const disconnect = await around.disconnecting(repo,path);
         await around.copies.remove(removal);
-        disconnect();
-        return {state:"done" as const,head:found.head};
+        return withNote({state:"done",head:found.head},disconnect());
     });
     if (reason) return refusal(ids,facts,reason);
     if (needed) return refusal(ids,facts,blocked("in-use",needed));

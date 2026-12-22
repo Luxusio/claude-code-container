@@ -64,10 +64,10 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         }
         return map;
     }
-    /** The connection of this very folder, also if it was moved here and not connected again. Another folder may have taken a path. */
-    function connectionOf(path: string) {
-        const all = projects.located([path]).flatMap(p => p.checkouts.map(c => ({project:p.id,checkout:c.id,path:c.path,state:c.state})));
-        return all.find(c => c.path === path && c.state !== "replaced");
+    /** The connections that lead to this folder or have its path. Every worktree is a place where a folder may have been moved to. */
+    async function connectionsOf(repo: Repository, path: string) {
+        const all = projects.located((await worktrees(repo)).map(w => w.path)).flatMap(p => p.checkouts.map(c => ({...c,project:p.id,name:p.name})));
+        return all.filter(c => c.path === path || c.recorded === path);
     }
     function around(project: string, checkout: string): Surroundings {
         return {
@@ -93,20 +93,25 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     return {checkout:projects.find(path)?.checkout.id};
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
             },
-            async needed(path) {
-                const at = connectionOf(path);
-                try { if (at) await context.beforeDisconnect?.(at.project,at.checkout); }
+            async needed(repo,path) {
+                // Containers go by the path, whatever folder is there now.
+                try { for (const c of await connectionsOf(repo,path)) await context.beforeDisconnect?.(c.project,c.id); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
                     return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
                 }
             },
-            disconnecting(path) {
-                const at = connectionOf(path);
+            async disconnecting(repo,path) {
+                const here = (await connectionsOf(repo,path)).filter(c => c.path === path);
+                const own = here.find(c => c.state !== "replaced"), lost = here.filter(c => c.state === "replaced");
                 return () => {
-                    if (!at) return;
-                    projects.disconnect(at.project,at.checkout);
-                    events.publish({type:"project.changed",project:at.project});
+                    if (own) {
+                        projects.disconnect(own.project,own.id);
+                        events.publish({type:"project.changed",project:own.project});
+                    }
+                    // It was made for another folder. That one may be deleted, or be where CCC cannot see it, with sessions in it.
+                    if (lost.length) return `프로젝트 ${lost.map(c => c.name).join(", ")}에는 전에 이 경로에 있던 다른 폴더의 연결이 남아 있습니다. `
+                        + "그 폴더가 지금 어디에 있는지는 알 수 없습니다. 더 쓰지 않으면 프로젝트에서 연결을 해제하세요.";
                 };
             },
         };

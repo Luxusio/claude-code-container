@@ -90,6 +90,18 @@ await sandbox(async ({home,root,env,serve}) => {
     const {id:lost} = (await server.api("checkoutConnect",{project,path:before})).checkouts.find(c => c.path === before);
     const fourth = await start({checkout:lost});
     git("worktree","move",before,after);
+    // A connected one is moved while a session works in it that was started from the folder around it.
+    const carriedFolder = ".claude/worktrees/carried", carried = join(home,"carried");
+    git("worktree","add","-q","-b","carried",join(root,carriedFolder));
+    await server.api("checkoutConnect",{project,path:join(root,carriedFolder)});
+    const fifth = await start({checkout:main,folder:carriedFolder});
+    git("worktree","move",join(root,carriedFolder),carried);
+    // Another one was removed and added again at the same path by Git.
+    const again = join(home,"again");
+    git("worktree","add","-q","-b","again",again);
+    const {id:earlier} = (await server.api("checkoutConnect",{project,path:again})).checkouts.find(c => c.path === again);
+    git("worktree","remove",again);
+    git("worktree","add","-q",again,"again");
     // All folders of a project are inside of one copy.
     const packages = join(home,"packages");
     git("worktree","add","-q","-b","packages",packages);
@@ -122,10 +134,17 @@ await sandbox(async ({home,root,env,serve}) => {
             await shot("folders-" + why.slice(0,2));
             await sheet.getByRole("button",{name:"닫기"}).click();
         };
-        for (const path of [outside,inner,after]) {
+        for (const path of [outside,inner,after,carried]) {
             await row(path).getByText("세션 1").waitFor();
             await refused(path,"실행 중인 세션 1개를 먼저 끝내세요.");
         }
+        await stop(fifth);
+        await ask(again);
+        await remove.click();
+        await until(() => !existsSync(again),"the worktree that was added again is removed");
+        await panel.getByText("전에 이 경로에 있던 다른 폴더의 연결이 남아 있습니다.").waitFor();
+        assert((await checkouts()).some(c => c.id === earlier));
+        await shot("folders-again");
         await stop(fourth);
         await ask(after);
         await remove.click();

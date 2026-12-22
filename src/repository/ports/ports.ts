@@ -85,7 +85,7 @@ export interface ProjectView { id: string; name: string; archived: boolean; chec
 export interface LocatedProject extends ProjectView { checkouts: (ProjectView["checkouts"][number] & {recorded: string})[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
-    /** All projects. A folder that was moved and not connected again is found if it is at or below one of `places`. */
+    /** All projects. A folder that was moved and not connected again is found if it is at, below or around one of `places`. */
     located(places: readonly string[]): LocatedProject[];
     connect(project: string, path: string): ProjectView;
     relink(project: string, checkout: string, path: string): ProjectView;
