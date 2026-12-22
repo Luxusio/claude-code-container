@@ -151,8 +151,9 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         if (objection) throw stopped(refusal(objection,now,0));
         if (now.facts.missing !== found.missing || now.contents !== ids.ignored)
             throw new ServerError("changed","확인한 뒤 작업 사본이 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.");
+        const disconnect = around.disconnecting(path);
         await around.copies.remove(repo.commonDir,path,now.submodules);
-        around.disconnect(path);
+        disconnect();
         return {state:"done" as const,head:found.head};
     });
     if (reason) return plan(ids,facts,run,reason);

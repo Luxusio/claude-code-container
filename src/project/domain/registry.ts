@@ -53,6 +53,17 @@ function moved(registry: Registry, folder: Folder) {
     for (const project of registry.projects) for (const checkout of project.checkouts)
         if (sameFolder(checkout.identity,folder.identity)) return {project,checkout};
 }
+/** Path where the folder of this connection is now, if it was moved to one of these paths or lies at the same place below one.
+ *  Only the identity of the folder decides. */
+export function movedTo(checkout: Checkout, places: readonly string[], observe: Observe) {
+    if (checkoutState(checkout,observe) === "ready") return undefined;
+    // The folder itself can have moved, or any folder around it: each end of the old path is looked for in the new place.
+    const ends = [...checkout.path.matchAll(/[\\/]/g)].map(({index}) => checkout.path.slice(index));
+    for (const place of places) for (const end of ["",...ends]) {
+        const found = observe(place + end);
+        if (found && sameFolder(found,checkout.identity)) return place + end;
+    }
+}
 
 /** The user opened this folder. Reuse its project or create one. Mutates the registry. */
 export function open(registry: Registry, folder: Folder, observe: Observe, id: () => string, now: number) {

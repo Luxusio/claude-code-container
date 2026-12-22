@@ -1,10 +1,16 @@
-import { checkoutOf, checkoutState, connect, disconnect, locate, open, projectOf, ProjectError, relink, type Project } from "../domain/registry.js";
+import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, projectOf, ProjectError, relink, type Project } from "../domain/registry.js";
 import type { Clock, Folders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: Folders, clock: Clock) {
     const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c => ({id:c.id,path:c.path,state:checkoutState(c,folders.observe)}))});
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
+        /** All projects, with the place where each folder really is. A folder that was moved and not connected again is found if it
+         *  is now at or below one of `places`. `recorded` is the path that the project still has. */
+        located: (places: readonly string[]) => store.read().projects.map(project => ({...project,checkouts:project.checkouts.map(c => {
+            const moved = movedTo(c,places,folders.observe);
+            return {id:c.id,path:moved ?? c.path,recorded:c.path,state:moved === undefined ? checkoutState(c,folders.observe) : "ready" as const};
+        })})),
         /** Project of an exact, already canonical folder. Registers nothing. */
         find: (path: string) => locate(store.read(),path,folders.observe),
         /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */

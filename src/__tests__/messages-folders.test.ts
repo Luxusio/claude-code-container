@@ -18,6 +18,9 @@ import type { Feature, FeatureContext } from "../server/presentation/feature.js"
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
+// Every case runs many real Git processes, which take long on a busy computer.
+vi.setConfig({testTimeout:120000});
+
 let box: GitSandbox, projects: Projects, sessions: Sessions, project: string, main: string;
 let running: {id: string; requestId: string; state: string; refs: StartSession}[];
 /** Holds the terminal owner's answer to a start back. */
@@ -290,5 +293,91 @@ it.each([false,true])("says how the only folder of a project inside a copy is re
     mkdirSync(join(box.home,"other"));
     projects.connect(inner.id,join(box.home,"other"));
     projects.disconnect(inner.id,inner.checkouts[0].id);
+    expect(await look(path)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+});
+
+/** A connected worktree whose folder the user or an agent moves without telling CCC. */
+const move = (from: string, to: string) => execFileSync("git",["worktree","move",from,to],{cwd:box.root});
+
+it("keeps a worktree that was moved but not connected again while a session works in it", async () => {
+    const {path,checkout} = copyOf("one"), moved = join(box.home,"moved");
+    await start(checkout);
+    move(path,moved);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    // Another worktree at the old place is not the folder of that session, and its removal leaves the connection alone.
+    worktree("two",path);
+    expect(await look(path)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+    await (await removal(path,async () => undefined))();
+    expect([existsSync(path),existsSync(moved),connected()]).toEqual([false,true,[main,checkout]]);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    // Without the session it can be removed, and its connection goes with it.
+    running = [];
+    await (await removal(moved,async () => undefined))();
+    expect([existsSync(moved),connected()]).toEqual([false,[main]]);
+});
+
+it("finds the connected folders inside of a worktree that was moved", async () => {
+    box.put("packages/app/index.js","1\n");
+    box.git("add","-A");
+    box.git("commit","-qm","app");
+    writeFileSync(join(box.root,".git/info/exclude"),".claude/\n");
+    const path = worktree("one"), app = join(path,"packages/app"), moved = join(box.home,"moved");
+    const {id} = projects.connect(project,app).checkouts.find(c => c.path === app)!;
+    await start(id);
+    move(path,moved);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    running = [];
+    const call = gitPanel(), {worktrees} = await call<References>("gitReferences");
+    const {blocked} = await call<Preview>("gitPreview",{request:{kind:"worktree-remove",worktree:worktrees.find(w => w.path === moved)!.id}});
+    expect(blocked).toMatchObject({code:"nested",message:expect.stringContaining(join(moved,"packages/app") + " (프로젝트에는 옮기기 전 위치 " + app + ")")});
+    projects.disconnect(project,id);
+
+    // A worktree that was moved into another one, under a new name.
+    const {path:two,checkout} = copyOf("two"), inner = join(moved,".claude/inner");
+    await start(checkout);
+    mkdirSync(join(moved,".claude"));
+    move(two,inner);
+    expect(await look(inner)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    expect(await look(moved)).toEqual({sessions:0,blocked:"sessions",answer:"sessions"});
+});
+
+it("asks for what uses a moved worktree under its old path", async () => {
+    const {path,checkout} = copyOf("one"), moved = join(box.home,"moved");
+    move(path,moved);
+    const asked: string[] = [], needed: string[][] = [];
+    const {actions} = gitFeature(async folder => { asked.push(folder); return folder === path ? 1 : 0; })({...context(),
+        beforeDisconnect:async (...place: string[]) => { needed.push(place); }} as FeatureContext);
+    const call = async <T>(name: string, params: object = {}) => {
+        const {input,run} = actions![name];
+        return await run(input.parse({project,checkout:main,...params}) as never) as T;
+    };
+    const {worktrees} = await call<References>("gitReferences");
+    const {blocked} = await call<Preview>("gitPreview",{request:{kind:"worktree-remove",worktree:worktrees.find(w => w.path === moved)!.id}});
+    expect(blocked?.code).toBe("in-use");
+    expect(asked).toEqual([moved,path]);
+    expect(needed).toEqual([[project,checkout]]);
+});
+
+it("says once that a project with several folders has all of them inside a copy", async () => {
+    for (const name of ["app","lib"]) box.put("packages/" + name + "/index.js","1\n");
+    box.git("add","-A");
+    box.git("commit","-qm","packages");
+    const {path,repositories,copy} = await made(), [app,lib] = ["app","lib"].map(name => join(path,"packages",name));
+    const inner = projects.open(app).project;
+    projects.rename(inner.id,"Inner");
+    projects.connect(inner.id,lib);
+    const release = async () => (await repositories.inspect(project,copy)).release;
+    const text = await release();
+    expect(text).toContain(app + ", " + lib);
+    expect(text!.split("프로젝트 Inner에는 이 안의 폴더만 있으니, 다른 폴더를 먼저 연결")).toHaveLength(2);
+    const call = gitPanel(), {worktrees} = await call<References>("gitReferences");
+    const {blocked} = await call<Preview>("gitPreview",{request:{kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id}});
+    expect(blocked).toMatchObject({code:"nested",message:text});
+
+    // With a folder elsewhere both can be disconnected, and nothing more is said about the project.
+    mkdirSync(join(box.home,"other"));
+    projects.connect(inner.id,join(box.home,"other"));
+    expect(await release()).not.toContain("Inner");
+    for (const {id,path:at} of projects.list().find(p => p.id === inner.id)!.checkouts) if (at.startsWith(path)) projects.disconnect(inner.id,id);
     expect(await look(path)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
 });

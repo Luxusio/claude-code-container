@@ -64,11 +64,16 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         }
         return map;
     }
+    /** The connection of this very folder, also if it was moved here and not connected again. Another folder may have taken a path. */
+    function connectionOf(path: string) {
+        const all = projects.located([path]).flatMap(p => p.checkouts.map(c => ({project:p.id,checkout:c.id,path:c.path,state:c.state})));
+        return all.find(c => c.path === path && c.state !== "replaced");
+    }
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
                 const all = await worktrees(repo), paths = all.map(w => w.path);
-                const open = await sessionsAround(projects,sessions,paths);
+                const open = await sessionsAround(projects,sessions,paths,{known:paths});
                 // A copy can lie inside another one. A folder belongs to the innermost.
                 const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
                 return all.map(found => {
@@ -89,18 +94,20 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
             },
             async needed(path) {
-                const at = projects.find(path);
-                try { if (at) await context.beforeDisconnect?.(at.project.id,at.checkout.id); }
+                const at = connectionOf(path);
+                try { if (at) await context.beforeDisconnect?.(at.project,at.checkout); }
                 catch (error) {
                     if (!(error instanceof ServerError)) throw error;
                     return error.code === "environment-running" ? "이 폴더의 컨테이너가 계속 실행 중입니다. 설정의 실행 환경에서 먼저 중지하세요." : error.message;
                 }
             },
-            disconnect(path) {
-                const at = projects.find(path);
-                if (!at) return;
-                projects.disconnect(at.project.id,at.checkout.id);
-                events.publish({type:"project.changed",project:at.project.id});
+            disconnecting(path) {
+                const at = connectionOf(path);
+                return () => {
+                    if (!at) return;
+                    projects.disconnect(at.project,at.checkout);
+                    events.publish({type:"project.changed",project:at.project});
+                };
             },
         };
     }

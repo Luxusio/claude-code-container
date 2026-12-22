@@ -54,6 +54,8 @@ await sandbox(async ({home,root,env,serve}) => {
     const git = repository({home,root,env});
     mkdirSync(join(root,"packages/app"),{recursive:true});
     writeFileSync(join(root,"packages/app/index.js"),"1\n");
+    mkdirSync(join(root,"packages/lib"));
+    writeFileSync(join(root,"packages/lib/index.js"),"1\n");
     writeFileSync(join(root,".gitignore"),".claude/\n");
     git("add","-A");
     git("commit","-qm","first");
@@ -82,6 +84,18 @@ await sandbox(async ({home,root,env,serve}) => {
     const made = await server.api("repositoryFork",{project,repository:own,requestId:randomUUID()}), moved = join(home,"moved");
     git("worktree","move",made.path,moved);
     await server.api("checkoutConnect",{project,path:moved});
+    // The place of another one is not connected after the move. A session goes on in it.
+    const before = join(home,"before"), after = join(home,"after");
+    git("worktree","add","-q","-b","before",before);
+    const {id:lost} = (await server.api("checkoutConnect",{project,path:before})).checkouts.find(c => c.path === before);
+    const fourth = await start({checkout:lost});
+    git("worktree","move",before,after);
+    // All folders of a project are inside of one copy.
+    const packages = join(home,"packages");
+    git("worktree","add","-q","-b","packages",packages);
+    const several = await server.api("projectOpen",{path:join(packages,"packages/app")});
+    await server.api("projectRename",{project:several.id,name:"Several"});
+    await server.api("checkoutConnect",{project:several.id,path:join(packages,"packages/lib")});
     const third = await start({checkout:made.checkout});
     const first = await start({checkout:below}), second = await start({checkout:main,folder});
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
@@ -108,10 +122,16 @@ await sandbox(async ({home,root,env,serve}) => {
             await shot("folders-" + why.slice(0,2));
             await sheet.getByRole("button",{name:"닫기"}).click();
         };
-        for (const path of [outside,inner]) {
+        for (const path of [outside,inner,after]) {
             await row(path).getByText("세션 1").waitFor();
             await refused(path,"실행 중인 세션 1개를 먼저 끝내세요.");
         }
+        await stop(fourth);
+        await ask(after);
+        await remove.click();
+        await until(() => !existsSync(after),"the worktree is removed at its new place");
+        await until(async () => !(await checkouts()).some(c => c.id === lost),"the connection of the moved worktree is gone");
+        await refused(packages,"프로젝트 Several에는 이 안의 폴더만 있으니, 다른 폴더를 먼저 연결한 뒤 해제하세요.");
         await stop(first);
         await refused(outside,"이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + app);
         await server.api("checkoutDisconnect",{project,checkout:below});

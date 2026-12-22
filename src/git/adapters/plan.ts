@@ -23,7 +23,8 @@ export interface Surroundings {
     connect(path: string): {checkout?: string; note?: string};
     /** Reason why something else of CCC still needs this folder, for example its running container. */
     needed(path: string): Promise<string | undefined>;
-    disconnect(path: string): void;
+    /** Call it while the folder is still there. The answer takes the folder from its project. */
+    disconnecting(path: string): () => void;
 }
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;
 export interface Context { repo: Repository; now: Snapshot; around: Surroundings; signal?: AbortSignal }

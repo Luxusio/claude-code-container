@@ -81,8 +81,12 @@ export interface Places {
 }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
 export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+/** `path` is where the folder really is, `recorded` where the project has it. */
+export interface LocatedProject extends ProjectView { checkouts: (ProjectView["checkouts"][number] & {recorded: string})[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
+    /** All projects. A folder that was moved and not connected again is found if it is at or below one of `places`. */
+    located(places: readonly string[]): LocatedProject[];
     connect(project: string, path: string): ProjectView;
     relink(project: string, checkout: string, path: string): ProjectView;
     disconnect(project: string, checkout: string): ProjectView;
@@ -99,8 +103,9 @@ export interface Ports {
     operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
-    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */
-    sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
+    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection.
+     *  `known`: folders where a connected one may be now, if it was moved. */
+    sessionsIn(path: string, known: readonly string[], checkout?: {project: string; id: string}): Promise<{id: string}[]>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this connected folder. */

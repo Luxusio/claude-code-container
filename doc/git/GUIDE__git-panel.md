@@ -76,7 +76,9 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - A diff on the screen counts as seen: staging refers to it, also if the list is still older.
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
   containers, a lock, edits hidden with skip-worktree or assume-unchanged, work in a submodule, or commits that no branch
-  or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
+  or tag holds is not removed. Sessions of a connected worktree are found by the identity of its folder, also after
+  `git worktree move` without a new connection. A worktree with another working copy, project folder or repository with own
+  work inside is not removed either.
   Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again. The registration of a
   missing folder also holds the commits of its submodules, so it stays while one of them exists nowhere else.
 - Commits in a submodule or an ignored clone that only tags hold do not refuse the removal. The sheet names every such tag

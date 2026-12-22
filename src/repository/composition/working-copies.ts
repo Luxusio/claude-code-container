@@ -15,4 +15,4 @@ export const busySessions = ({projects,sessions}: Sources) => async (project: st
 };
 export const nativeWorkingCopies = ({projects,sessions,holdFolder}: Sources & Pick<FeatureContext,"holdFolder">, users = outsideUsers) =>
     createWorkingCopies({git:nativeGit,places:nativePlaces,projects,outsideUsers:users,holdFolder,
-        sessionsIn:(path,checkout) => sessionsIn(projects,sessions,path,checkout)});
+        sessionsIn:(path,known,connection) => sessionsIn(projects,sessions,path,{known,connection})});
