@@ -20,11 +20,12 @@ export const style = `
 .ext form{display:grid;gap:6px;margin-top:10px}
 .ext label{display:grid;gap:4px}
 .ext-settings button[type=submit]{justify-self:start}
-div.ext-review,.ext-problem{display:grid;gap:7px;padding:10px;border-radius:6px;background:#26292f}
+div.ext-review,.ext-problem,.ext-package{display:grid;gap:7px;padding:10px;border-radius:6px;background:#26292f}
 .ext-problem{background:#35282a}
 .ext ul{margin:0;padding-left:18px}
 .ext em{font-style:normal;color:#f0b866}
 .ext .ext-versions{list-style:none;padding:0;display:grid;gap:6px}
 .ext-versions li{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ext .ext-files{max-height:220px;overflow:auto;font-size:12px}
 .ext pre{max-height:180px;overflow:auto;font-size:12px;white-space:pre-wrap;margin:6px 0 0}
 `;

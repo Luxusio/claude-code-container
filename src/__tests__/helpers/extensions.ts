@@ -10,7 +10,7 @@ import { nativeOperations } from "../../server/composition/operations.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { sessionApi } from "../../server/presentation/api.js";
 
-export const sample = fileURLToPath(new URL("../../../examples/extension-sample",import.meta.url));
+export const sample = fileURLToPath(new URL("../../../packages/extension-sdk/example",import.meta.url));
 /** Runs the real extension process from the TypeScript sources. */
 export const extensionLauncher = {command:process.execPath,args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../extension/composition/host-process.ts",import.meta.url))]};
 
@@ -26,8 +26,11 @@ export function copySample(folder: string) { cpSync(sample,folder,{recursive:tru
 export const edit = (file: string, change: (text: string) => string) => writeFileSync(file,change(readFileSync(file,"utf8")));
 
 export interface Listed {
-    id: string; state: string; active?: string; follow: boolean; inUse: number; output: string; problem?: {code: string; message: string; revision?: string};
-    waiting?: {revision: string; version: string; permissions: string[]; added: string[]};
+    id: string; state: string; active?: string; follow: boolean; inUse: number; output: string;
+    problem?: {code: string; message: string; revision?: string; output?: string};
+    waiting?: {revision: string; version: string; permissions: string[]; added: string[];
+        from?: string; commit?: string; files?: {path: string; change: string}[]};
+    omitted: string[];
     versions: {revision: string; version: string; approved: boolean; ran: boolean}[];
     settings: {key: string; value?: unknown; saved?: boolean}[]; contributions: {kind: string; id: string}[];
 }

@@ -44,7 +44,7 @@ try {
     assert.deepEqual(processes(),[],"no other extension process of this checkout");
     let server = await serve();
     const sample = join(home,"sample"), hostile = join(home,"hostile"), tools = join(home,"tools");
-    cpSync(join(process.cwd(),"examples/extension-sample"),sample,{recursive:true});
+    cpSync(join(process.cwd(),"packages/extension-sdk/example"),sample,{recursive:true});
     const project = (await server.call("projectList")).projects[0], checkout = project.checkouts[0].id;
 
     const {outputFiles:[bundle]} = await build({stdin:{contents:'export {mount} from "./web/extensions/panel"; export {mountExtensionPage} from "./web/extensions/frame";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",globalName:"ext"});
@@ -251,6 +251,7 @@ try {
     const download = page.waitForEvent("download");
     await one.getByText(/^버전 \d+개$/).click();
     await one.getByRole("button",{name:"파일로 저장"}).first().click();
+    await one.getByRole("button",{name:"이 내용으로 저장"}).click();
     const file = join(home,"sample.cccext");
     await (await download).saveAs(file);
     await one.getByRole("button",{name:"끄기"}).click();

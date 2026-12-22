@@ -1,4 +1,5 @@
 import type { Graph, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
+import { settingValues } from "../../src/extension/domain/index.js";
 import { RequestError, type App, type Panel, type Scope } from "../app/contract";
 import { states } from "../automation/model";
 import { drawGraph, runtimes, stateOf } from "../graph/draw";
@@ -126,12 +127,19 @@ function extensionPage(body: HTMLElement, app: App, extension: string, page: str
     return {setVisible(next) { visible = next; panel?.setVisible(next); },setScope(next) { scope = next; panel?.setScope?.(next); },dispose() { gone = true; panel?.dispose(); body.replaceChildren(); }};
 }
 
+/** The dialog shows the default of a missing value as in effect, so the widget gets it too. Also for a value that does not fit. */
+function valuesOf(widget: CatalogWidget, entry: WidgetEntry): Record<string,unknown> {
+    const saved = (entry.settings ?? {}) as Record<string,unknown>, declared = new Set(widget.settings.map(s => s.key));
+    const others = Object.entries(saved).filter(([key]) => !declared.has(key));
+    return {...Object.fromEntries(others),...settingValues(widget.settings,saved,{})};
+}
+
 /** Fills one widget. `sample` shows example data and sends nothing. */
 export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean): Content {
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return notice(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
-    if ("page" in widget.source) return sample || !widget.extension ? notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.") : extensionPage(body,app,widget.extension,widget.source.page,scope,entry.settings as Record<string,unknown> | undefined);
+    if ("page" in widget.source) return sample || !widget.extension ? notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.") : extensionPage(body,app,widget.extension,widget.source.page,scope,valuesOf(widget,entry));
     const {query} = widget.source, own = widget.extension, view = own ? (answer: Answer) => general((answer as {value?: unknown}).value) : views[query];
     if (own && sample) return notice(body,"Extension 위젯입니다. 저장한 뒤 표시됩니다.");
     if (!view) return notice(body,"지원하지 않는 조회입니다: " + query);
@@ -146,7 +154,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
         if (!visible) return;
         const mine = abort = new AbortController(), at = project();
         try {
-            const answer = own ? await app.request<Answer>("extensionQuery",{extension:own,revision:widget!.revision,query,parameters:{...(at ? {project:at} : {}),settings:entry.settings ?? {}}},mine.signal)
+            const answer = own ? await app.request<Answer>("extensionQuery",{extension:own,revision:widget!.revision,query,parameters:{...(at ? {project:at} : {}),settings:valuesOf(widget!,entry)}},mine.signal)
                 : query === "issues" ? await readIssues(app,entry,mine.signal) : query === "attention" ? await app.request<Answer>("inboxList",at ? {project:at} : {},mine.signal)
                 : await app.request<Answer>("dashboardQuery",{query,...(at ? {project:at} : {}),...(entry.limit ? {limit:entry.limit} : {})},mine.signal);
             if (mine.signal.aborted) return;

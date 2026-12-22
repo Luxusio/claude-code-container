@@ -3,13 +3,17 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { copies, decodePackage, encodePackage, packageLimit, readCopy, readFolder } from "../adapters/copies.js";
 import { checkRepository, readRepository } from "../adapters/git-source.js";
-import { createExtensions, type ExtensionOptions } from "../composition/extensions.js";
-import { ExtensionError, kinds, operations, pagesOf, versionOf, type Installed, type Version } from "../domain/index.js";
+import { createExtensions, pageLimit, type ExtensionOptions } from "../composition/extensions.js";
+import { kit } from "../composition/kit.js";
+import {
+    changedFiles, confirmed, ExtensionError, kinds, operations, pagesOf, versionOf, withoutPrivate, type Installed, type Version,
+} from "../domain/index.js";
 import type { Registration } from "../ports/index.js";
 
 const id = z.string().min(1).max(64), revision = z.string().regex(/^[a-f0-9]{64}$/), requestId = z.uuid(), page = z.string().min(1).max(400);
 const one = {extension:id}, exact = {...one,revision};
-const pageLimit = 1024 * 1024;
+/** Tells a page that it belongs to an earlier version. Code of an extension cannot answer with it. */
+const replaced = "extension-replaced";
 const uploadTime = 10 * 60000;
 
 /** Errors of this area reach the page with their code and text. */
@@ -24,8 +28,19 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
     const uploads = new Map<string,{parts: string[]; size: number; at: number}>();
 
     function version(extension: Installed, item: Version) {
-        const {manifest,at,approved,ran} = item;
-        return {revision:item.revision,version:manifest.version,at,approved,ran,permissions:manifest.permissions,added:lifecycle.added(extension,item),capabilities:manifest.capabilities};
+        const {manifest,at,approved,ran,source} = item;
+        return {revision:item.revision,version:manifest.version,at,approved,ran,...(source?.type === "git" ? {commit:source.commit} : {}),permissions:manifest.permissions,added:lifecycle.added(extension,item),capabilities:manifest.capabilities};
+    }
+    /** What the user looks at before a version runs. Every file, because a long list is no reason to hide one. */
+    async function review(extension: Installed, waiting: Version) {
+        const base = confirmed(extension), compared = base && base.revision !== waiting.revision ? base : undefined;
+        try {
+            const [before,after] = await Promise.all([
+                compared ? copies.hashes(extension.id,compared.revision) : [],
+                copies.hashes(extension.id,waiting.revision),
+            ]);
+            return {...(compared ? {from:compared.manifest.version} : {}),files:changedFiles(before,after)};
+        } catch { return {}; } // A damaged copy. The page says that nothing could be compared.
     }
     function settings(extension: string) {
         const values = lifecycle.settings(extension);
@@ -33,21 +48,25 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
         return lifecycle.definitions(extension).map(({key,title,type,choices,description}) => ({key,title,type,choices,description,
             ...(type === "secret" ? {saved:values[key] !== undefined} : {value:values[key]})}));
     }
-    function list() {
+    async function list() {
         const {extensions:installed,holds} = lifecycle.view();
         const contributed = (items: Registration[]) => items.map(({kind,id,value}) => ({kind,id,title:(value as {title?: string}).title ?? id.slice(id.indexOf("/") + 1)}));
         const owners = new Map(kinds.flatMap(kind => service.list(kind)).filter(c => !c.extension.revision).map(c => [c.extension.id,c.extension.version]));
         return {
+            kit:kit(),
             builtin:[...owners].map(([id,version]) => ({id,version,contributions:contributed(registry.ofBuiltin(id)),settings:settings(id)})),
-            extensions:installed.map(e => {
-                const current = versionOf(e,e.active) ?? e.versions.at(-1)!, waiting = versionOf(e,e.waiting), host = e.active && lifecycle.hostFor(e.id,e.active);
+            extensions:await Promise.all(installed.map(async e => {
+                const current = versionOf(e,e.active) ?? e.versions.at(-1)!, waiting = versionOf(e,e.waiting), failed = e.problem?.revision;
                 const {name,description} = current.manifest;
                 return {id:e.id,name,description,source:current.source ?? e.source,follow:e.follow,active:e.active,
                     state:!e.enabled ? "disabled" : lifecycle.isRunning(e.id) ? "running" : e.waiting ? "review" : "failed",
-                    waiting:waiting && version(e,waiting),versions:[...e.versions].sort((a,b) => b.at - a.at).map(v => version(e,v)),
-                    problem:e.problem,settings:registry.reserved(e.id) ? [] : settings(e.id),contributions:contributed(registry.of(e.id)),output:host ? host.output() : "",
+                    waiting:waiting && {...version(e,waiting),...await review(e,waiting)},
+                    omitted:(waiting ?? current).omitted ?? [],
+                    versions:[...e.versions].sort((a,b) => b.at - a.at).map(v => version(e,v)),
+                    problem:e.problem && {...e.problem,...(failed && failed !== e.active ? {output:lifecycle.output(e.id,failed)} : {})},
+                    settings:registry.reserved(e.id) ? [] : settings(e.id),contributions:contributed(registry.of(e.id)),output:e.active ? lifecycle.output(e.id,e.active) : "",
                     inUse:[...new Set(holds.filter(h => h.extension === e.id).map(h => h.holder))].length};
-            }),
+            })),
         };
     }
     const after = async (work: Promise<unknown>) => { await work; return list(); };
@@ -55,7 +74,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
     function running(extension: string, expected?: string) {
         const installed = lifecycle.need(extension), current = versionOf(installed,installed.active);
         if (!current || !lifecycle.isRunning(extension)) throw new ExtensionError("extension-stopped","이 Extension은 꺼져 있습니다. 설정에서 켜세요.");
-        if (expected && expected !== current.revision) throw new ExtensionError("changed","Extension이 업데이트되었습니다. 화면을 다시 불러옵니다.");
+        if (expected && expected !== current.revision) throw new ExtensionError(replaced,"Extension이 업데이트되었습니다. 화면을 다시 불러옵니다.");
         return current;
     }
 
@@ -64,14 +83,14 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
             extensionList:shown(z.strictObject({}),list),
             extensionConnect:shown(z.strictObject({path:z.string().min(1).max(4096)}),async ({path}) => {
                 const folder = await readFolder(path);
-                return after(lifecycle.offer({type:"folder",path:folder.path},folder.files));
+                return after(lifecycle.offer({source:{type:"folder",path:folder.path},files:folder.files,omitted:folder.omitted}));
             }),
             extensionInstallGit:shown(z.strictObject({url:z.string().min(1).max(1000),ref:z.string().min(1).max(200).optional(),requestId}),({url,ref,requestId}) => {
                 checkRepository(url,ref);
                 // Installing the same content again changes nothing, so an interrupted attempt may simply run again.
                 return after(context.operations.run(requestId,JSON.stringify(["extensionInstallGit",url,ref]),async () => {
-                    const {files,commit} = await readRepository(url,ref);
-                    return lifecycle.offer({type:"git",url,...(ref ? {ref} : {}),commit},files);
+                    const {files,omitted,commit} = await readRepository(url,ref);
+                    return lifecycle.offer({source:{type:"git",url,...(ref ? {ref} : {}),commit},files,omitted});
                 },async () => "not-done" as const));
             }),
             /** A package comes from the browser in parts, because one request is limited to 128 KB. */
@@ -91,7 +110,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                 const file = uploads.get(upload);
                 if (!file) throw new ExtensionError("upload-incomplete","올린 파일이 없습니다. 다시 선택하세요.");
                 uploads.delete(upload);
-                return after(lifecycle.offer({type:"file",name},decodePackage(file.parts.join(""))));
+                return after(lifecycle.offer({source:{type:"file",name},...decodePackage(file.parts.join(""))}));
             }),
             extensionApprove:shown(z.strictObject({...exact,permissions:z.array(z.string().max(60)).max(50)}),({extension,revision,permissions}) => after(lifecycle.approve(extension,revision,permissions))),
             extensionDecline:shown(z.strictObject(exact),({extension,revision}) => after(lifecycle.decline(extension,revision))),
@@ -101,6 +120,11 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
             extensionRemove:shown(z.strictObject(one),({extension}) => after(lifecycle.remove(extension))),
             extensionSettings:shown(z.strictObject({...one,values:z.record(z.string(),z.union([z.string(),z.number(),z.boolean()])),secrets:z.record(z.string(),z.string().min(1).nullable())}),
                 ({extension,values,secrets}) => { lifecycle.configure(extension,values,secrets); return list(); }),
+            /** Shown before a package is saved. Private files never get into it. */
+            extensionFiles:shown(z.strictObject(exact),async ({extension,revision}) => {
+                const {files,omitted} = withoutPrivate(await copies.verify(extension,revision));
+                return {files:files.map(f => ({path:f.path,size:f.bytes.length})),omitted};
+            }),
             extensionExport:shown(z.strictObject(exact),async ({extension,revision}) => {
                 const found = versionOf(lifecycle.need(extension),revision);
                 if (!found) throw new ExtensionError("not-found","이 버전의 사본이 없습니다. 목록을 새로고침하세요.");
@@ -116,7 +140,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                 const page = "page" in input ? input.page : panel && panel.data.page as string;
                 if (!page || !pagesOf(contributions).includes(page)) throw new ExtensionError("not-found","이 버전에 없는 화면입니다.");
                 const html = await readCopy(extension,revision,page);
-                if (html.length > pageLimit) throw new ExtensionError("package-too-large","화면 파일은 1MB까지 표시할 수 있습니다.");
+                if (Buffer.byteLength(html) > pageLimit) throw new ExtensionError("package-too-large","화면 파일은 1MB까지 표시할 수 있습니다.");
                 return {html,revision,name:manifest.name,queries:[...manifest.queries,...contributions.filter(c => c.kind === "queries").map(c => c.id)]};
             }),
             /** Everything a page or widget can ask for: its own queries, and read operations named in its manifest. */
@@ -124,7 +148,11 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                 const current = running(extension,revision), own = service.get("queries",extension + "/" + query);
                 if (own) {
                     const project = (parameters as {project?: unknown} | undefined)?.project;
-                    return {value:await own.run(parameters,{...(typeof project === "string" ? {project} : {}),signal:AbortSignal.timeout(30000)}) ?? null};
+                    const asked = {...(typeof project === "string" ? {project} : {}),signal:AbortSignal.timeout(30000)};
+                    const value = await own.run(parameters,asked).catch((error: {code?: string; message: string}) => {
+                        throw error.code === replaced ? new ExtensionError("failed",error.message) : error;
+                    });
+                    return {value:value ?? null};
                 }
                 if (!current.manifest.queries.includes(query) || operations[query]?.effect !== "read") throw new ExtensionError("permission-denied","이 화면에 허용되지 않은 조회입니다: " + query);
                 return {value:await extensions.carryOut(current.manifest,query,parameters)};

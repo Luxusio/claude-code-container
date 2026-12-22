@@ -15,6 +15,8 @@ export interface Version {
     contributions: Described[];
     /** Where exactly these files came from, for example the commit. */
     source?: Source;
+    /** Private files of the source that did not get into the copy. */
+    omitted?: string[];
 }
 export interface Problem { code: string; message: string; at: number; revision?: string }
 export interface Installed {
@@ -52,9 +54,22 @@ export function addedPermissions(extension: Installed, manifest: Manifest): Perm
     const known = confirmed(extension)?.manifest.permissions ?? [];
     return manifest.permissions.filter(p => !known.includes(p));
 }
-/** A first install and a package file from elsewhere are always shown to the user before their code runs. */
-export const needsReview = (extension: Installed, manifest: Manifest) =>
-    !confirmed(extension) || extension.source.type === "file" || addedPermissions(extension,manifest).length > 0;
+/** Whether the user has to see this version before its code runs. */
+export function needsReview(extension: Installed, version: Version): boolean {
+    const current = confirmed(extension);
+    if (!current) return true;
+    // Code from elsewhere: looking for an update never runs one, also not an earlier version that came back.
+    if (extension.source.type !== "folder") return ![current.revision,extension.wanted].includes(version.revision);
+    // A connected folder is what the user works on. It is loaded with every saved change.
+    return !version.approved && addedPermissions(extension,version.manifest).length > 0;
+}
+export interface FileChange { path: string; change: "added" | "changed" | "removed" }
+export function changedFiles(before: readonly {path: string; sha256: string}[], after: readonly {path: string; sha256: string}[]): FileChange[] {
+    const old = new Map(before.map(f => [f.path,f.sha256])), now = new Set(after.map(f => f.path));
+    const added = after.filter(f => old.get(f.path) !== f.sha256).map((f): FileChange => ({path:f.path,change:old.has(f.path) ? "changed" : "added"}));
+    const removed = before.filter(f => !now.has(f.path)).map((f): FileChange => ({path:f.path,change:"removed"}));
+    return [...added,...removed].sort((a,b) => a.path < b.path ? -1 : 1);
+}
 
 /** Copies nobody needs. Five versions that worked stay available for a return. */
 export function disposable(extension: Installed, held: readonly string[]): string[] {
