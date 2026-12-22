@@ -1,9 +1,9 @@
 import "./panel.css";
+import { helperWords } from "../../src/agent/domain/index.js";
 import type { EdgeKind, Graph } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { showReadingFailure } from "../dashboard/failure";
-import { withoutTerminal } from "../sessions/parts/state";
 import { button, dot, empty, h, iconButton, input, loading, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
 
@@ -116,8 +116,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const close = iconButton("close","선택 해제",() => { const id = selected; choose(""); find(id)?.focus(); });
         const facts = (...lines: [string, Child][]) => h("dl",{},...lines.flatMap(([label,value]) => [h("dt",{},label),h("dd",{},value)]));
         const helpers = (session?.subagents ?? []).map(a => {
-            const running = a.state === "running";
-            return row({title:a.type || "보조 에이전트",tone:running ? "good" : "off",detail:running ? "실행 중" : "끝남"});
+            const {tone,label} = helperWords(a);
+            return row({title:a.type || "보조 에이전트",tone,detail:label});
         });
         const pick = (kind: EdgeKind, from: "from" | "to", silent = false) => graph.edges
             .filter(e => e.kind === kind && Boolean(e.silent) === silent && e[from] === selected).map(e => e[from === "from" ? "to" : "from"]);
@@ -126,11 +126,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             facts(["저장소",checkout.repository ?? "확인되지 않음"],["위치",checkout.path || "프로젝트에서 연결을 끊었습니다."]),
             related("이 폴더를 쓰는 세션",pick("uses","to")));
         if (session) {
-            const {tone,label} = stateOf(session);
+            const {tone,label,text} = stateOf(session);
             content.push(h("header",{},h("h2",{},session.title),close),
                 facts(["상태",h("span",{class:"graph-state"},dot(tone),label)],["도구",runtimes[session.runtime] ?? "확장 · " + session.runtime],
                     ["프로젝트",projects?.get(session.project)]),
-                session.external ? h("p",{class:"ui-quiet"},withoutTerminal(session.state))
+                session.external ? h("p",{class:"ui-quiet"},text)
                     : button("세션 열기",() => app.select({project:session.project,session:session.id}),{kind:"main"}),
                 related("만든 세션",pick("created","to")),related("여기서 만든 세션",pick("created","from")),
                 related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]),

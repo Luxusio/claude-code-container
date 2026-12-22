@@ -126,7 +126,7 @@ sandbox(async t => {
     await old.locator(center).getByText("CCC는 이 세션이 끝났는지 모릅니다.").waitFor();
     if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown.png"});
     await old.locator(center + " [data-action=stop]").click();
-    await ask.getByText(/끝났는지 모르며/).waitFor();
+    await ask.getByText(/끝났는지 모릅니다/).waitFor();
     if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown-remove.png"});
     await ask.getByRole("button",{name:"제거",exact:true}).click();
     await old.locator(`.tree [data-key="s:${lost.id}"]`).waitFor({state:"detached"});

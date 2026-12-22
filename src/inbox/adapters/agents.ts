@@ -1,4 +1,5 @@
 import type { AgentReports } from "../../server/presentation/feature.js";
+import { sessionWords } from "../../agent/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Inbox } from "../application/index.js";
 import type { Incoming } from "../domain/index.js";
@@ -6,9 +7,9 @@ import type { Incoming } from "../domain/index.js";
 type Reported = ReturnType<AgentReports["registry"]["notifications"]>[number];
 const labels = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 const kinds = {input:"question",conflict:"conflict",limit:"limit",failed:"failed",completed:"completed",cancelled:"completed"} as const;
-const titles = {input:"에서 답변을 기다립니다",conflict:"에서 충돌을 알렸습니다",limit:"에서 한도에 도달했습니다",
-    failed:" 작업이 실패했습니다",completed:" 작업이 끝났습니다",cancelled:" 작업이 취소되었습니다"};
-const asks = (kind: Reported["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
+const titles = {input:"에서 답변을 기다립니다",conflict:"에서 충돌을 알렸습니다",limit:"에서 한도에 도달했습니다"};
+type Question = keyof typeof titles;
+const asks = (kind: Reported["kind"]): kind is Question => kind in titles;
 const feature = "agent";
 /** A session ends once, whoever reports it first. */
 export const endKey = (session: string) => "ended:" + session;
@@ -45,7 +46,10 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
         const job = ended ? at(project)?.list().find(s => s.id === n.session) : undefined, origin = job?.parent;
         // The coordinator has no kind of its own for this. Told as a failure, the user might start the job again.
         const unknown = job?.phase === "unknown";
-        const incoming: Incoming = {key:ended ? endKey(n.session) : "agent:" + n.id,kind:unknown ? "unknown" : kinds[n.kind],project,session:n.session,title:labels[n.provider] + (unknown ? " 작업의 결과를 확인하지 못했습니다" : titles[n.kind]),
+        // Whether its process is gone is another question than what came of it.
+        const words = sessionWords({state:unknown && !job.over ? "unknown" : "exited",job:true,phase:unknown ? "unknown" : n.kind});
+        const title = labels[n.provider] + (asks(n.kind) ? titles[n.kind] : " 작업 · " + words.label);
+        const incoming: Incoming = {key:ended ? endKey(n.session) : "agent:" + n.id,kind:unknown ? "unknown" : kinds[n.kind],project,session:n.session,title,
             ...(n.text ? {text:n.text} : {}),...(asks(n.kind) && n.provider !== "antigravity" ? {reply:true} : {}),source:{feature,id:n.id},...(origin ? {origin} : {})};
         inbox.raise(incoming);
     }
