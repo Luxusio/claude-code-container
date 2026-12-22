@@ -1,9 +1,10 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
-import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { basename, join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { References } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -55,39 +56,61 @@ it("shows refusals of both sides and an unreachable remote as failures that chan
     expect(inBare("for-each-ref")).toBe("");
 });
 
-/** Real Git protocol over TCP, with a connection that can break after everything was sent. */
+/** Real Git protocol over TCP, with a connection that can break after everything was sent.
+ *  Git serves each connection through pipes of this process. No daemon listens, and what is left of a connection ends with this process. */
 class Line {
-    server!: Server; daemon!: ChildProcess; port = 0; writes = 0; mode: "open" | "cut" | "closed" = "open"; after: "open" | "closed" = "open";
+    server!: Server; port = 0; writes = 0; mode: "open" | "cut" | "closed" = "open"; after: "open" | "closed" = "open";
+    serving = new Set<ChildProcess>();
     async start(base: string) {
-        const free = createServer().listen(0,"127.0.0.1"); await new Promise(r => free.once("listening",r));
-        const target = (free.address() as AddressInfo).port; await new Promise(r => free.close(r));
-        this.daemon = spawn("git",["daemon","--reuseaddr","--listen=127.0.0.1","--port=" + target,"--base-path=" + base,"--export-all","--enable=receive-pack"],{stdio:"ignore",detached:true});
-        this.server = createServer(client => this.relay(client,connect(target,"127.0.0.1"))).listen(0,"127.0.0.1");
-        await new Promise(r => this.server.once("listening",r));
+        this.server = createServer(client => this.relay(client,base)).listen(0,"127.0.0.1");
+        await once(this.server,"listening");
         this.port = (this.server.address() as AddressInfo).port;
-        for (let i = 0; i < 100; i++) { const ok = await new Promise(r => { const s = connect(target,"127.0.0.1").once("connect",() => { s.destroy(); r(true); }).once("error",() => r(false)); }); if (ok) return; await new Promise(r => setTimeout(r,50)); }
     }
-    relay(client: Socket, server: Socket) {
-        client.on("error",() => {}); server.on("error",() => {});
-        if (this.mode === "closed") { client.destroy(); server.destroy(); return; }
+    relay(client: Socket, base: string) {
+        client.on("error",() => {});
+        if (this.mode === "closed") { client.destroy(); return; }
+        const args = ["daemon","--inetd","--log-destination=none","--base-path=" + base,"--export-all","--enable=receive-pack"];
+        const git = spawn("git",args,{stdio:["pipe","pipe","ignore"]});
+        this.serving.add(git);
+        git.on("close",() => { this.serving.delete(git); client.end(); });
+        git.stdin.on("error",() => {});
         // TCP may cut a message anywhere, so both sides are read as one text each.
         let request = "", answer = "";
         client.on("data",d => {
             const known = request.includes("git-receive-pack");
             request += d.toString("latin1");
             if (!known && request.includes("git-receive-pack")) this.writes++;
-            server.write(d);
+            git.stdin.write(d);
         });
-        server.on("data",d => {
+        git.stdout.on("data",d => {
             answer += d.toString("latin1");
             // The remote has moved its branch and reports it. This report is lost.
             if (this.mode === "cut" && answer.includes("unpack ok")) { this.mode = this.after; client.destroy(); return; }
             client.write(d);
         });
-        client.on("end",() => server.end()); server.on("close",() => client.destroy());
+        client.on("close",() => git.stdin.end());
+        client.on("end",() => git.stdin.end());
     }
-    stop() { this.server?.close(); if (this.daemon?.pid) try { process.kill(-this.daemon.pid,"SIGTERM"); } catch { /* gone */ } }
+    stop() { this.server?.close(); }
 }
+/** Git processes that this process started and that still run. */
+const helpers = () => execFileSync("ps",["-axo","ppid=,comm="],{encoding:"utf8"}).split("\n").map(l => l.trim().split(/\s+/))
+    .filter(([parent,name]) => Number(parent) === process.pid && basename(name ?? "").startsWith("git"));
+it("serves a remote without a process that could outlive an interrupted test",async () => {
+    const line = new Line();
+    try {
+        await line.start(box.home);
+        expect(helpers()).toEqual([]);
+        // A connection that says nothing. An interrupted test closes the pipe in the same way.
+        const open = connect(line.port,"127.0.0.1");
+        await vi.waitFor(() => expect(helpers()).toHaveLength(1));
+        const [git] = line.serving, ended = once(git,"close");
+        git.stdin!.end();
+        await ended;
+        expect(helpers()).toEqual([]);
+        open.destroy();
+    } finally { line.stop(); }
+});
 it("reads the remote after a lost answer and never sends twice", async () => {
     const line = new Line();
     try {

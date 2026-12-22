@@ -14,6 +14,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
+import { waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const token = "tok-SECRET-1";
@@ -52,7 +53,7 @@ function world(services: Services = {}) {
     const context = {projects:nativeProjects(),owner:{},sessions:{list:async () => ({sessions:list}),start},events,operations:nativeOperations(),report,origin:() => "",
         services:{extensions:registry,...services}} as unknown as FeatureContext;
     const create = (more: IntegrationFeatureOptions = {}) => {
-        const feature: Feature = createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:500,tickMs:50,...more});
+        const feature: Feature = createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:500,tickMs:50,answerMs:2 * waitLimit,...more});
         cleanup.push(() => feature.stop!());
         const call = async (name: string, input: object = {}) => { const {input:schema,run} = feature.actions!["integration" + name]; return (await run(schema.parse(input) as never)) as any; };
         return {feature,call};

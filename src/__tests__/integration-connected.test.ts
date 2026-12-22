@@ -700,8 +700,11 @@ it("looks again under the same request ID after a lost answer, and repeats a ref
     expect(await create(first)).toMatchObject({id:"1"});
     expect([sent(),stored().merges.length]).toEqual([2,1]);
 });
+/** Answers the only run that `runs` gives. With several, the newest one could be another than the one that asked. */
 const answering = (w: World, runs: () => Promise<any[]>) => async (choice: string) => {
-    const {id} = (await runs())[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity;
+    const all = await runs();
+    expect(all).toHaveLength(1);
+    const {id} = all[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity;
     await w.call("automationAnswer",{run:id,wait:wait.id,choice});
     await until(async () => (await w.call("automationRun",{run:id})).steps[1].activity.wait?.id !== wait.id && !["running","queued","resumed"].includes((await runs())[0].status),"outcome of " + choice);
     return (await runs())[0].status as string;
@@ -825,17 +828,19 @@ it("ends the question about a merge request after the address of its connection 
     const connection = await connect(w);
     await map(w);
     faults({lost:true});
-    const runs = await activated(w), answer = answering(w,runs);
+    const runs = await activated(w);
     await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
-    const moved = "https://forge.example/new?x=" + service;
+    const [{id:first}] = await runs(), moved = "https://forge.example/new?x=" + service;
     await w.call("integrationConnectionSave",{id:connection,kind,name:"Forge",settings:{address:moved}});
     await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:moved});
     faults({});
     // The same uncertain creation, also for others: nothing is sent to the new address without asking.
     const two = await activated(w);
     await until(async () => (await two())[0]?.status === "unconfirmed","question of the second run");
+    // The issues of another address are new ones for the watch, so the first rule begins a second run too.
+    await until(async () => (await runs()).map(r => r.status).join() === "unconfirmed,unconfirmed","question of the new run of the first rule");
     appears();
-    expect([await answer("recheck"),sent()]).toEqual(["done",1]);
+    expect([await answering(w,async () => (await runs()).filter(r => r.id === first))("recheck"),sent()]).toEqual(["done",1]);
 });
 it.each(["merged","closed"] as const)("takes a merge request that is %s by now as the end of the question, and creates another one for later work", async now => {
     change(s => { s.issues.splice(1); s.merges.push({id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"}); });

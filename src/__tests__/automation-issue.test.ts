@@ -12,6 +12,7 @@ import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
+import { waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 /** The queue of the present server, so that a test can wait for a look of it. */
@@ -68,7 +69,7 @@ beforeEach(async () => {
     await map("TMF *");
 });
 async function serve() {
-    integration = createIntegrationFeature(context,{timeoutMs:2000,tickMs:50});
+    integration = createIntegrationFeature(context,{timeoutMs:2000,tickMs:50,answerMs:2 * waitLimit});
     s = createAutomations(context,() => clock);
     await integration.start!();
     await s.open();
