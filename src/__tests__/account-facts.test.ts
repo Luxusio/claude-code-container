@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { forgetProfile, remembersProfile } from "../account/adapters/forget.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import { accountFeature } from "../account/presentation/feature.js";
 import { keptDirectory, returnOf } from "../credentials/adapters/kept-login.js";
@@ -40,7 +41,7 @@ function accounts() {
         return await action.run(action.input.parse(input) as never) as any;
     };
     const apply = async (change: object) => ask("accountApply",{change,stamp:(await ask("accountPreview",{change})).stamp,requestId:randomUUID()});
-    return {ask,apply,service:context.services.accounts!};
+    return {ask,apply,feature,service:context.services.accounts!};
 }
 
 const posix = it.skipIf(process.platform === "win32");
@@ -159,6 +160,84 @@ it("keeps the connections of profiles whose folders are missing for a while", as
     const {accounts:known,profiles} = await ask("accountList");
     expect(known).toMatchObject([{alias:"personal"}]);
     expect(profiles.find((p: {name: string}) => p.name === "work")).toMatchObject({separate:true,accounts:[known[0].id]});
+});
+
+it("connecting again after a restored backup keeps the login that was issued later", async () => {
+    for (const name of ["work","other"]) createProfile(name);
+    const file = join(home,".ccc/profiles/work/codex/auth.json"), kept = join(keptDirectory("work"),"auth.json"), old = join(home,"backup.json");
+    const refresh = (path: string) => JSON.parse(readFileSync(path,"utf8")).tokens.refresh_token;
+    logins.codex("work","A",Date.now() + hour);
+    cpSync(file,old);
+    logins.codex("work","A",Date.now() + hour);
+    const later = refresh(file), {ask,apply} = accounts();
+    const connect = {kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"};
+    await apply(connect);
+    cpSync(old,file);
+    const work = async () => (await ask("accountList")).logins.find((l: {source: string}) => l.source === "work");
+    // The page offers a new sign-in only for a login that is not connected.
+    expect(await work()).toMatchObject({connected:true});
+    for (const profile of ["work","other"]) await apply({...connect,profile});
+    expect(refresh(kept)).toBe(later);
+    // Programs in the container get the copy of the later one again.
+    await plainLogin("work",undefined,[],logins.host);
+    expect(refresh(file)).toBe("");
+    // Nobody can tell which of two logins of one second is later, so neither replaces the other.
+    const twin = JSON.parse(readFileSync(kept,"utf8"));
+    twin.tokens.refresh_token = "another";
+    writeFileSync(file,JSON.stringify(twin),{mode:0o600});
+    expect(await work()).toMatchObject({connected:false});
+    await expect(ask("accountPreview",{change:connect})).rejects.toMatchObject({code:"account-login"});
+    expect(() => takeLogin("work",A)).toThrow();
+    expect([refresh(file),refresh(kept)]).toEqual(["another",later]);
+    // A new sign-in is later than both.
+    logins.codex("work","A",Date.now() + 2 * hour);
+    const newest = refresh(file);
+    expect(await work()).toMatchObject({connected:false});
+    await apply(connect);
+    expect(refresh(kept)).toBe(newest);
+});
+
+it("keeps the complete login of a profile whose folder is missing at a start, until the profile is removed", async () => {
+    createProfile("work");
+    logins.codex("work","A",Date.now() + hour);
+    const {ask,apply,feature} = accounts(), folder = join(home,".ccc/profiles/work"), kept = join(keptDirectory("work"),"auth.json");
+    await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"company"});
+    const before = readFileSync(kept,"utf8");
+    renameSync(folder,join(home,"elsewhere"));
+    await feature.start!();
+    await feature.stop!();
+    expect(readFileSync(kept,"utf8")).toBe(before);
+    renameSync(join(home,"elsewhere"),folder);
+    expect((await ask("accountList")).accounts).toMatchObject([{state:"ready",sources:["work"]}]);
+    rmSync(folder,{recursive:true});
+    expect(remembersProfile("work")).toBe(true);
+    forgetProfile("work");
+    expect(remembersProfile("work")).toBe(false);
+    expect(existsSync(keptDirectory("work"))).toBe(false);
+});
+
+it("does not call a login missing whose usage could not be asked for", async () => {
+    logins.claude("A",Date.now() + hour);
+    createProfile("work");
+    const {apply,service} = accounts();
+    await apply({kind:"connect",profile:"work",runtime:"claude",source:"mac",alias:"personal"});
+    logins.lock();
+    expect(await service.usage()).toMatchObject([{provider:"claude",profile:"personal",state:"failed"}]);
+    logins.lock(false);
+    rmSync(join(home,"keychain.json"));
+    expect(await service.usage()).toMatchObject([{provider:"claude",profile:"personal",state:"login"}]);
+});
+
+it("names the alias that an account already has, also if only a profile with a missing folder uses it", async () => {
+    for (const name of ["work","company"]) createProfile(name);
+    logins.codex("mac","A",Date.now() + hour);
+    const {ask,apply} = accounts(), connect = {kind:"connect",profile:"work",runtime:"codex",source:"mac",alias:"old"};
+    await apply(connect);
+    renameSync(join(home,".ccc/profiles/work"),join(home,"elsewhere"));
+    const change = {...connect,profile:"company",alias:"new"};
+    expect((await ask("accountPreview",{change})).effects).toContainEqual({fact:"same-login",values:["old"]});
+    await apply(change);
+    expect((await ask("accountList")).accounts).toMatchObject([{alias:"old"}]);
 });
 
 it("keeps the settings of a shared profile that it cannot read before it writes new ones", () => {

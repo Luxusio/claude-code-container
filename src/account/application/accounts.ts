@@ -121,8 +121,15 @@ export function createAccounts(ports: AccountPorts) {
     /** One row per connected account and per login that is not connected. Reads the same answers as the page. */
     async function usageRows() {
         const {accounts,logins:places} = await refresh();
-        const row = (runtime: Runtime, measured: Usage | undefined) => ({runtime,state:measured?.state ?? "login" as const,windows:measured?.windows ?? []});
-        return [...accounts.map(a => ({...row(a.runtime,a.usage),profile:a.alias,account:a.id})),...places.filter(l => !l.account).map(l => ({...row(l.runtime,l.usage),profile:l.source}))];
+        const rows = accounts.map(({runtime,usage: measured,unread,state,alias,id}) => {
+            // Only a place that answered can say that nobody is signed in there. What was measured before stays valid until its reset.
+            const missing = !unread && state !== "ready";
+            return {runtime,state:(unread ? undefined : measured?.state) ?? (missing ? "login" as const : "failed" as const),
+                windows:measured?.windows ?? [],profile:alias,account:id};
+        });
+        const others = places.filter(l => !l.account).map(({runtime,usage: measured,source}) =>
+            ({runtime,state:measured?.state ?? "failed" as const,windows:measured?.windows ?? [],profile:source}));
+        return [...rows,...others];
     }
     async function usageById(id: string) {
         const account = connected().accounts.find(a => a.id === id);
@@ -142,8 +149,12 @@ export function createAccounts(ports: AccountPorts) {
             if (!login.stable) throw refuse("account-unidentified","CCC cannot tell which account this is. Start its CLI once in that profile, then try again.");
             if (login.renewal === "cli" && change.source !== change.profile)
                 throw refuse("unsupported","Only its own container can renew this login. It can be used in its own profile only.");
-            const same = state.accounts.find(a => a.runtime === change.runtime && a.identity === login!.identity);
-            const replaced = state.accounts.find(a => a !== same && a.runtime === change.runtime && a.sources.includes(change.source));
+            if (place!.mounted?.identity === place!.identity && place!.held === "stays")
+                throw refuse("account-login","CCC cannot tell which of two logins of this account is later. Sign in there again, then try once more.");
+            // Also accounts of profiles whose folder is missing now. The change finds and keeps them too.
+            const {accounts} = connections.read();
+            const same = accounts.find(a => a.runtime === change.runtime && a.identity === login!.identity);
+            const replaced = accounts.find(a => a !== same && a.runtime === change.runtime && a.sources.includes(change.source));
             if (same) effects.push({fact:"same-login",values:[same.alias]});
             if (replaced) effects.push({fact:"replaces-login",values:[replaced.alias]});
             // Left there by an earlier disconnect, and another sign-in takes its place. Next to an API key the held login itself is connected.
@@ -302,18 +313,16 @@ export function createAccounts(ports: AccountPorts) {
         });
     }
     const conversationsOf = (sessions: string[]) => new Map(conversations.read().filter(c => sessions.includes(c.session)).map(c => [c.session,c.conversation]));
-    /** Puts back logins that CCC still holds although no account uses them, for example after a crash, and drops those of removed profiles.
+    /** Puts back logins that CCC still holds although no account uses them, for example after a crash. One of a profile whose folder is
+     *  missing stays, because the folder can come back and this can be the only complete login.
      *  One that is busy does not hold up the others. Returns the profiles that are left, so the caller can try again. */
     function settle(): string[] {
         const {accounts} = connected(), names = profiles.list(), left: string[] = [];
         for (const source of logins.held()) {
-            const removed = !names.includes(source);
             const used = accounts.some(a => a.runtime === "codex" && a.sources.includes(source));
-            if (used && !removed) continue;
-            try {
-                if (removed) logins.drop("codex",source);
-                else logins.giveBack("codex",source);
-            } catch { left.push(source); }
+            if (used || !names.includes(source)) continue;
+            try { logins.giveBack("codex",source); }
+            catch { left.push(source); }
         }
         return left;
     }

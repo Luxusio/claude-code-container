@@ -174,7 +174,7 @@ export function giveLogin(source: string) {
     if (kept && returnOf(source) !== "stays") whileNotRenewed(kept.identity, () => returnLogin(source));
 }
 
-/** For a profile that no longer exists. A renewal that still runs would write the login again. */
+/** For a profile that is removed. A renewal that still runs would write the login again. */
 export function dropLogin(source: string) {
     const kept = keptLogin(source);
     if (kept) whileNotRenewed(kept.identity, () => forgetLogin(source));

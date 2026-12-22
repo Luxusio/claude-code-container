@@ -70,14 +70,21 @@ function decoded(file: CodexFile | undefined): Login | undefined {
 export const keptLogin = (profile: string) => decoded(read(keptFile(profile)));
 export const keptCodexFile = (profile: string) => read(keptFile(profile));
 
-/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. Never CCC's own copy.
+/** Which of two logins of one account the provider issued later. Undefined: they belong to different accounts, or nobody can tell. */
+function later(mounted: Login | undefined, kept: Login | undefined): "mounted" | "kept" | undefined {
+    if (!mounted?.issuedAt || !kept?.issuedAt || mounted.identity !== kept.identity || mounted.issuedAt === kept.issuedAt) return undefined;
+    return mounted.issuedAt > kept.issuedAt ? "mounted" : "kept";
+}
+/** The login in the mounted folder: the only one, or a new sign-in that the user has not connected yet. Never CCC's own copy,
+ *  and never an older login of the kept account, for example from a backup of the profile: the kept one replaces it.
  *  Changes nothing, because it runs without the lock of the login. */
 export function mountedCodexFile(profile: string): CodexFile | undefined {
     const own = read(mountedFile(profile)), kept = own && read(keptFile(profile));
     if (!kept?.tokens?.refresh_token) return own;
     if (own?.tokens && !own.tokens.refresh_token) return undefined;
     // Another process is between the two steps of a move, or ended there.
-    return kept.tokens.refresh_token === own?.tokens?.refresh_token ? undefined : own;
+    if (kept.tokens.refresh_token === own?.tokens?.refresh_token) return undefined;
+    return later(decoded(own),decoded(kept)) === "kept" ? undefined : own;
 }
 export const mountedLogin = (profile: string) => decoded(mountedCodexFile(profile));
 
@@ -99,10 +106,13 @@ export function shareAccess(profile: string) {
 /** An access token lives for days. A container can write any date, and one far away would never be renewed. */
 const longest = 90 * 24 * 3600_000;
 
-/** Moves the login of a profile out of the reach of its containers. Replaces the one kept before. */
+/** Moves the login of a profile out of the reach of its containers. Replaces the one kept before, but one of the same account only if
+ *  that was issued earlier. */
 export function keepLogin(profile: string, identity: string) {
     const own = mountedCodexFile(profile), login = own && codexLogin(own);
     if (!own || login?.identity !== identity || login.expiresAt > Date.now() + longest || (own.auth_mode && own.auth_mode !== "chatgpt")) throw new Error("This login cannot be moved.");
+    const before = keptLogin(profile);
+    if (before?.identity === identity && later(login,before) !== "mounted") throw new Error("Nobody can tell which login is later.");
     const {account_id,id_token,access_token} = own.tokens, refresh_token = required(own.tokens.refresh_token);
     const refreshed = typeof own.last_refresh === "string" && Number.isFinite(Date.parse(own.last_refresh)) ? new Date(own.last_refresh) : new Date();
     for (const path of ["server","server/account","server/account/logins"].map(name => join(cccHome(),name)).concat(keptDirectory(profile))) {
@@ -119,10 +129,7 @@ export type Return = "returns" | "newer" | "stays";
 export function returnOf(profile: string): Return {
     const own = mountedCodexFile(profile);
     if (!own) return "returns";
-    const mounted = decoded(own), kept = keptLogin(profile);
-    if (!mounted?.issuedAt || !kept?.issuedAt || mounted.identity !== kept.identity || mounted.issuedAt === kept.issuedAt) return "stays";
-    // The file can be older, for example from a backup of the profile.
-    return mounted.issuedAt > kept.issuedAt ? "newer" : "returns";
+    return later(decoded(own),keptLogin(profile)) === "mounted" ? "newer" : "stays";
 }
 /** Puts the complete login back into the profile, as before it was connected. */
 export function returnLogin(profile: string) {
