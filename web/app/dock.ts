@@ -209,7 +209,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 } finally { changing = false; }
             });
         }
-        dock.layout(root.clientWidth,root.clientHeight);
+        // Also with the size of before: a panel that Dockview measured while the dock was hidden has none until it is told again.
+        dock.layout(root.clientWidth,root.clientHeight,true);
         // A panel at its smallest size takes another share now. That is not a change of the user.
         if (!narrow) look();
         settle();
