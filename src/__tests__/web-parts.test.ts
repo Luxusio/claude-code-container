@@ -6,10 +6,6 @@ import { kindOf } from "../failure/domain/index.js";
 import { panels } from "../../web/app/panels.js";
 
 const web = join(import.meta.dirname,"../../web");
-/** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
- *  Take an area off when it is migrated. Never add one. */
-const notMigrated: string[] = [];
-const mostAreas = 0;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,
@@ -103,9 +99,7 @@ it("panels bring no parts, colors or texts for failures of their own", () => {
         const list = own(file,text).filter(f => !allowed.includes(f));
         areas.set(areaOf(file),[...areas.get(areaOf(file)) ?? [],...new Set(list.map(f => file + ": " + f))]);
     }
-    expect([...areas].filter(([area]) => !notMigrated.includes(area)).flatMap(([,list]) => list)).toEqual([]);
-    expect(notMigrated.filter(area => !areas.get(area)?.length),"migrated: take them off the list").toEqual([]);
-    expect(notMigrated.length,"the list may only become shorter").toBeLessThanOrEqual(mostAreas);
+    expect([...areas.values()].flat()).toEqual([]);
 });
 
 it("imports go only downwards, and parts of domains have no circle", () => {
