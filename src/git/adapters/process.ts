@@ -60,7 +60,7 @@ export const commands = {
         "--absolute-git-dir","--git-path","--show-toplevel","--end-of-options","*"]},
     // A field such as %(signature) starts a program, also as an order. So each format is here as a whole.
     "for-each-ref":{kind:"safe",real:true,known:["--count=1","--count=100","--sort=-committerdate","--contains=*","refs/*","--format=x","--format=%(refname)",
-        "--format=%(refname) %(objectname)","--format=%(refname) %(symref)","--format=%(refname:lstrip=2) %(symref)",
+        "--format=%(refname) %(objectname)","--format=%(refname) %(symref)",
         "--format=%(objecttype) %(objectname) %(*objecttype) %(*objectname)",
         "--format=%(refname)%00%(objectname)%00%(*objectname)%00","--format=%(refname)%00%(upstream:track,nobracket)%00",
         "--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)",

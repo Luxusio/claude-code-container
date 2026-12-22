@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
+import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
+import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
 import { clone, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
@@ -29,13 +31,13 @@ const found = (result: Result) => result.code === 1 ? undefined : output(result)
 const within = <T>(path: string, work: (view: View) => Promise<T>) => view(linked(path),path,work);
 
 const operations: [file: string, name: string][] = [["rebase-merge","rebase"],["rebase-apply","rebase"],["MERGE_HEAD","merge"],["CHERRY_PICK_HEAD","cherry-pick"],["REVERT_HEAD","revert"],["BISECT_LOG","bisect"]];
-const operation = (directory: string) => operations.find(([file]) => existsSync(join(directory,file)))?.[1];
+/** Between two commits of a cherry-pick or revert only the list of the rest is left. */
+function operation(directory: string) {
+    const todo = join(directory,"sequencer/todo");
+    return operations.find(([file]) => existsSync(join(directory,file)))?.[1]
+        ?? (existsSync(todo) ? parseTodo(text(todo,16 * 1024 * 1024))?.kind : undefined);
+}
 
-interface Entry { flag: string; mode: string; sha: string; name: string }
-const entries = async ({read}: View) => (await read(["ls-files","-v","--stage","-z"])).split("\0").filter(Boolean).map((row): Entry => {
-    const tab = row.indexOf("\t"), [flag,mode,sha] = row.slice(0,tab).split(" ");
-    return {flag,mode,sha,name:row.slice(tab + 1)};
-});
 /** Folders of submodules. A link in place of one is a change of this repository and is never followed. */
 const submodules = (path: string, rows: Entry[]) => rows.filter(r => r.mode === "160000" && lstatSync(join(path,r.name),{throwIfNoEntry:false})?.isDirectory()).map(r => r.name);
 
@@ -59,7 +61,7 @@ async function status(path: string): Promise<Status> {
                 if (kind === "1") listed.add(rest.slice(4).join(" "));
             }
         }
-        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git))) if (!listed.has(name)) {
+        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git.read))) if (!listed.has(name)) {
             const folder = join(path,name);
             // Git says nothing about files in the folder of a submodule that was never filled.
             if (readLink(folder).kind === "none" ? readdirSync(folder).length : (await status(folder)).changes) { result.changes++; result.edits++; }
@@ -75,16 +77,13 @@ async function lonely({read}: View, tips: string[], places: string[], limit: num
         .map(row => ({sha:row.slice(0,row.indexOf("\t")),subject:row.slice(row.indexOf("\t") + 1,row.indexOf("\t") + 201)})) : [];
     return {unpushed,commits};
 }
-/** What `git worktree list --porcelain` answers. */
-const listed = (raw: string) => raw.split(/\n\n/).filter(Boolean).map(block => {
-    const path = /^worktree (.+)$/m.exec(block)?.[1] ?? "";
-    return {path:real(path) ?? path,branch:/^branch refs\/heads\/(.+)$/m.exec(block)?.[1]};
-});
+const worktrees = async (read: Read) => (await worktreeList(read))
+    .map(({path,branch}) => ({path:real(path) ?? path,branch:branch?.replace(/^refs\/heads\//,"")}));
 /** The remote had these at the last fetch, also one in the background by `git maintenance`. */
 const remote = ["--remotes","--glob=refs/prefetch"];
 /** Folders that work with a repository and would be left without it. Asked with the private settings, because the real
  *  ones of a submodule name its folder, and Git stops if that is gone. */
-const users = async ({read}: View) => listed(await read(["worktree","list","--porcelain"])).slice(1).filter(w => existsSync(w.path)).map(w => w.path);
+const users = async ({read}: View) => (await worktrees(read)).slice(1).filter(w => existsSync(w.path)).map(w => w.path);
 /** Git takes objects that it cannot read for missing ones. With those of its own refs it fails here instead. */
 const readableRefs = ({read}: View) => read(["rev-list","--max-count=1","--all","--"]);
 /**
@@ -117,26 +116,10 @@ const keptIn = (place: string, commits: string[]) => view({directory:place,commo
     const whole = await run(["rev-list","--objects","--quiet","--missing=allow-promisor","--stdin","--not","--all"],undefined,undefined,there);
     return whole.code === 0 ? there.split("\n") : [];
 });
-/** Edits of files that Git was told not to look at. */
-async function hiddenEdits({read}: View, path: string, rows: Entry[]) {
-    const found: string[] = [], files: Entry[] = [];
-    for (const row of rows) if ((row.flag === "S" || /[a-z]/.test(row.flag)) && row.mode !== "160000") {
-        let stat;
-        try { stat = lstatSync(join(path,row.name)); } catch { continue; } // left out on purpose, for example by a sparse checkout
-        if (stat.isFile() && row.mode !== "120000") files.push(row); else found.push(row.name);
-    }
-    for (let i = 0; i < files.length; i += 200) {
-        const part = files.slice(i,i + 200), now = (await read(["hash-object","--",...part.map(f => f.name)])).split("\n");
-        found.push(...part.filter((f,n) => f.sha !== now[n]).map(f => f.name));
-    }
-    return found.sort();
-}
-/** Other names of a branch, made with `git symbolic-ref`. They lead nowhere without it. */
-const aliases = async ({read}: View, branch: string) => (await read(["for-each-ref","--format=%(refname:lstrip=2) %(symref)","refs/heads"])).split("\n")
-    .filter(row => row.endsWith(" refs/heads/" + branch)).map(row => row.slice(0,row.indexOf(" ")));
 /** Every ref that keeps commits when this branch is deleted. */
 async function placesWithout(git: View, branch?: string) {
-    const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
+    const others = branch === undefined ? [] : [...await aliases(git.read)].filter(([,target]) => target === "refs/heads/" + branch);
+    const gone = branch === undefined ? [] : [branch,...others.map(([name]) => name.replace(/^refs\/heads\//,""))];
     return [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
 }
 const ignoredIn = async ({read}: View) => (await read(["status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=all"])).split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3));
@@ -226,9 +209,9 @@ async function workIn(folder: string, name: string, stays: string[], own = false
     try {
         const link = linked(folder), state = await status(folder);
         return await view(link,folder,async git => {
-            const rows = await entries(git), found = nothing(), worktree = link.kind === "worktree";
+            const rows = await entries(git.read), found = nothing(), worktree = link.kind === "worktree";
             const tips = worktree ? ["HEAD"] : ["--exclude=refs/tags/*","--all"], places = worktree ? ["--branches","--remotes"] : [...remote,"--tags"];
-            const unsaved = state.changes > 0 || operation(link.directory) !== undefined || (await hiddenEdits(git,folder,rows)).length > 0
+            const unsaved = state.changes > 0 || operation(link.directory) !== undefined || (await hiddenEdits(git.read,folder,rows)).length > 0
                 || ((worktree || own) && state.head !== undefined && (await lonely(git,tips,places,0)).unpushed > 0);
             if (unsaved) found.work.push(name);
             else if (!worktree) include(found,await heldBy(git,name,stays));
@@ -273,7 +256,7 @@ async function foreign(git: View, path: string, commit: string) {
     }
     const added: string[] = [], changed = new Set<string>(), check: string[] = [];
     // What was only staged is work as well, also if its file is gone.
-    for (const {name,mode,sha} of await entries(git)) { const known = own.get(name); if (!known) added.push(name); else if (known.mode !== mode || known.sha !== sha) changed.add(name); }
+    for (const {name,mode,sha} of await entries(git.read)) { const known = own.get(name); if (!known) added.push(name); else if (known.mode !== mode || known.sha !== sha) changed.add(name); }
     for (const name of (await git.read(["ls-files","--others","-z"])).split("\0").filter(Boolean)) {
         const plain = name.replace(/\/$/,"");
         // Git makes room for a file of the commit and would delete what is in its place.
@@ -342,7 +325,7 @@ export const nativeGit: Git = {
             if (at === dirname(at)) return undefined;
         }
     },
-    emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,entries)).filter(name => !readdirSync(join(path,name)).length).length : 0,
+    emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,git => entries(git.read))).filter(name => !readdirSync(join(path,name)).length).length : 0,
     operation,
     locked:directory => existsSync(join(directory,"locked")),
     leftovers:(path, branch) => {
@@ -352,7 +335,7 @@ export const nativeGit: Git = {
             // A branch without a commit has no HEAD, but its folder can still hold files.
             const started = found(await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])) !== undefined;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
-            const rows = await entries(git), stays = link.kind === "worktree" ? staying(link.common,[link.directory]) : [];
+            const rows = await entries(git.read), stays = link.kind === "worktree" ? staying(link.common,[link.directory]) : [];
             const held = borrowers(stays,[path,link.directory]), {present:submodules,...work} = await submoduleWork(path,link.directory,rows,stays);
             include(held,work);
             const ignored = [...await ignoredIn(git),...held.ignored];
@@ -364,7 +347,7 @@ export const nativeGit: Git = {
                 lost.push(...found.lost);
                 unreadable.push(...found.unreadable);
             }
-            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,hidden:await hiddenEdits(git,path,rows),nested};
+            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,hidden:await hiddenEdits(git.read,path,rows),nested};
         });
     },
     registeredWork,
@@ -422,7 +405,7 @@ export const nativeGit: Git = {
     },
     ancestor:async (common, older, newer) => found(await query(common,["merge-base","--is-ancestor",older,newer])) !== undefined,
     async worktrees(common) {
-        return listed(await inside(common,["worktree","list","--porcelain"]));
+        return worktrees(args => inside(common,args as Args<"safe">));
     },
     async followers(common, name) {
         return (await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)","refs/heads"])).split("\n").filter(Boolean).flatMap(row => {

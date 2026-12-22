@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { blocked, names } from "./plan.js";
+import { entries, hiddenEdits, type Read } from "./reading.js";
 import type { Repository, Snapshot } from "./repository.js";
 import { maybe, text } from "./run.js";
 
@@ -87,16 +88,7 @@ export async function protect(repo: Repository, all: Target[], kept?: (path: str
     return files.length ? blocked("overwrites","Git에 저장되지 않은 파일을 덮어쓰게 됩니다. 먼저 다른 곳으로 옮기거나 이름을 바꾸세요: " + names(files)) : undefined;
 }
 
-/** Edits of files that Git was told not to look at. `git status` keeps quiet about them.
- *  A reset spares files with skip-worktree, but not those that only have assume-unchanged. */
-export async function hidden(repo: Repository, by: "all" | "reset" = "all") {
-    const {cwd} = repo, raw = await text(repo,["ls-files","-v","-z"],{limit:256 * 1024 * 1024,timeout:60000}), found: string[] = [], regular: string[] = [];
-    for (const path of raw.split("\0").filter(line => (by === "reset" ? /^h / : /^[a-zS] /).test(line)).map(line => line.slice(2))) {
-        const stat = await lstat(join(cwd,path)).catch(() => undefined);
-        if (stat?.isFile() && !path.includes("\n")) regular.push(path); else if (stat && !stat.isDirectory()) found.push(path);
-    }
-    if (!regular.length) return found;
-    const [now,index] = await Promise.all([text(repo,["hash-object","--stdin-paths"],{input:regular.join("\n") + "\n",limit:64 * 1024 * 1024,timeout:60000}),text(repo,["ls-files","-s","-z"],{limit:256 * 1024 * 1024,timeout:60000})]);
-    const kept = new Map(index.split("\0").map(line => [line.slice(line.indexOf("\t") + 1),line.split(" ")[1]])), hashes = now.split("\n");
-    return [...found,...regular.filter((path,i) => kept.get(path) !== hashes[i])].sort();
+export async function hidden(repo: Repository, by?: "all" | "reset") {
+    const ask: Read = (args,input) => text(repo,args,{input,limit:256 * 1024 * 1024,timeout:60000});
+    return hiddenEdits(ask,repo.cwd,await entries(ask),by);
 }

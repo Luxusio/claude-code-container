@@ -4,12 +4,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
 import { realBranch, usedBy } from "./branches.js";
-import { parseWorktrees } from "../domain/porcelain.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
 import { readLink } from "./files.js";
 import { surviving } from "./lock.js";
 import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
+import { worktreeList } from "./reading.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write, writeWithout, type Written } from "./run.js";
 
@@ -40,8 +40,8 @@ async function mainFolder(repo: Repository, path: string) {
     return folder ? resolve(repo.commonDir,folder) : path;
 }
 export async function worktrees(repo: Repository): Promise<Found[]> {
-    const [raw,known,main] = await Promise.all([text(repo,["worktree","list","--porcelain","-z"]),registrations(repo),holds(repo.commonDir)]);
-    return Promise.all(parseWorktrees(raw).map(async (w,i) => {
+    const [list,known,main] = await Promise.all([worktreeList(args => text(repo,args)),registrations(repo),holds(repo.commonDir)]);
+    return Promise.all(list.map(async (w,i) => {
         const folder = i === 0 ? await mainFolder(repo,w.path) : w.path, missing = !existsSync(folder);
         const path = missing ? folder : await realpath(folder), held = i === 0 ? main : known.get(w.path)?.holds ?? [];
         return {id:digest(w.path),path,name:basename(path),main:i === 0,here:path === repo.cwd,head:w.head,...(w.branch ? {branch:w.branch} : {}),

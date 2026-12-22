@@ -4,7 +4,7 @@ import { appendFile, lstat, readFile, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
-import { conflicted, parseRaw, parseStatus2, type Entry } from "../domain/porcelain.js";
+import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
 import { digest, fileState } from "./files.js";
 import { maybe, read, text, type Place, type Trusted } from "./run.js";
@@ -75,9 +75,8 @@ const line = async (path: string) => { try { return (await readFile(path,"utf8")
  */
 export async function series(repo: Repository) {
     const [todo,head,safe] = await Promise.all(["todo","head","abort-safety"].map(name => line(join(repo.gitDir,"sequencer",name))));
-    const steps = todo?.split("\n").flatMap(text => { const found = /^(pick|revert) ([0-9a-f]+)/.exec(text); return found ? [found] : []; });
-    if (!steps?.length) return undefined;
-    return {kind:steps[0][1] === "pick" ? "cherry-pick" as const : "revert" as const,todo:steps.map(step => step[2]),
+    const left = todo === undefined ? undefined : parseTodo(todo);
+    return left && {...left,
         began:head && await commitOf(repo,head),safe,moved:safe !== await maybe(repo,["rev-parse","--verify","--quiet","HEAD"])};
 }
 export type Series = NonNullable<Awaited<ReturnType<typeof series>>>;

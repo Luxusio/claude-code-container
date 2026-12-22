@@ -37,6 +37,24 @@ it("tells a folder without a remote or branch from one that Git cannot read", as
     await refused(box.root);
 });
 
+it("sees a cherry-pick or revert between two of its commits as unfinished, like the Git panel", async () => {
+    const common = join(box.root,".git"), save = (content: string) => {
+        box.put("f",content);
+        box.git("add","f");
+        box.git("commit","-qm",content);
+    };
+    for (const content of ["1\n","2\n","3\n","4\n"]) save(content);
+    expect(nativeGit.operation(common)).toBeUndefined();
+    expect(() => box.git("revert","--no-edit","HEAD~1","HEAD~2")).toThrow();
+    expect(nativeGit.operation(common)).toBe("revert");
+    box.git("commit","-qam","by hand");
+    // Now only the list of Git is left.
+    expect(nativeGit.operation(common)).toBe("revert");
+    expect((await box.feature().status()).operation).toMatchObject({kind:"revert",waiting:true});
+    box.git("revert","--quit");
+    expect(nativeGit.operation(common)).toBeUndefined();
+});
+
 it("does not say that a repository has no address or a commit is not merged if Git could not look", async () => {
     const common = join(box.root,".git"), first = box.git("rev-parse","HEAD");
     box.git("commit","-q","--allow-empty","-m","two");

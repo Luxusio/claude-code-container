@@ -153,6 +153,20 @@ extensions and the integrations. It removes variables of a calling Git, ends the
 hides logins in addresses, and gives every reading command its safe options: no file watcher, no signature program, no
 external diff, no look into submodules. The callers add their options and their kind of error.
 
+`src/git/adapters/reading.ts` holds the questions that this panel and the repositories both ask: the index, edits hidden from
+Git, other names of a branch, and the list of worktrees. Each side asks in its own way, and the answer is judged once.
+
+Left as they are, on purpose:
+
+- Two readers of `git status`. The panel lists files and leaves out what it cannot name. A removal counts everything, also
+  whole folders and names that are not UTF-8, because it must not miss anything.
+- The commit of the panel is the one that Git answers. A mark given in advance does not help: hooks inherit the environment
+  (`GIT_REFLOG_ACTION`), so their own commits would carry it too, a trailer changes the message of the user, and making the
+  commit without `git commit` leaves out hooks and signing.
+- Steps of a series are compared by their change only for what other programs did. The panel notes its own in
+  `ccc-settled`. Git keeps no such record, so "cannot tell" stays an answer.
+- The words of a refusal exist in both panels, because the panels speak of different buttons. The codes are the same.
+
 ## Limits
 
 1,000 changed files per kind in the list, 1 MiB or 20,000 lines per diff, 300,000 commits in the graph (search covers all), 90,000 characters
