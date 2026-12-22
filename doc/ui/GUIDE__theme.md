@@ -25,10 +25,8 @@ THEME_LOOK=/tmp/faint.txt PW=<playwright-core> BIN=<chromium> node scripts/real-
 
 The measuring switches the theme of the page for a moment. A check that compares computed styles (`dashboard-page.mjs`) must run without it.
 
-## Panels that stay dark for now
+## Panels that stay dark
 
 `staysDark` in `web/app/panels.ts` keeps the dark tokens (`.theme-dark`) in panels that have colors of their own. When a panel uses tokens only, the test asks to take it off the list; then look at it in the light theme.
 
-| Panels | Colors in | What breaks in light |
-| --- | --- | --- |
-| integrations | `web/integrations/dom.ts` | dark fields and buttons with `#eee` text |
+None does now.
