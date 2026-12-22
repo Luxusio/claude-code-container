@@ -280,14 +280,23 @@ await sandbox(async t => {
     const about = ["extensionContributed","extensionPage","extensionQuery","dashboardList","dashboardCatalog"];
     const tally = list => Object.fromEntries([...new Set(list)].sort().map(name => [name,list.filter(n => n === name).length]));
     let greeting = "메모", other;
+    /** Until the page has asked everything that the last step caused. Otherwise that would count for the next one. */
+    async function quiet() {
+        const asked = () => page.calls.filter(name => about.includes(name)).length;
+        for (let before = -1; before !== asked();) {
+            before = asked();
+            await t.delay(1500);
+        }
+    }
     /** A setting saved in a second window is one event. What this page asks because of it shows how often it listens. */
     async function reaction() {
+        await quiet();
         const next = "인사 " + Math.random().toString(36).slice(2,6), from = page.calls.length;
         await other.locator(`[name="${id}/greeting"]`).fill(next);
         await other.locator(".ext article").getByRole("button",{name:"설정 저장"}).click();
         await boardFrame.getByText(next).waitFor();
         greeting = next;
-        await t.delay(700);
+        await quiet();
         return tally(page.calls.slice(from).filter(name => about.includes(name)));
     }
     async function measure() {
@@ -295,7 +304,8 @@ await sandbox(async t => {
         await boardFrame.getByText(greeting).waitFor();
         const asked = await reaction();
         const from = page.calls.length, at = Date.now(), beats = await beating();
-        await t.delay(10000 - (Date.now() - at));
+        // Two rounds of the lists that are read every 10 s, so that one more or less changes the rate by half as much.
+        await t.delay(20000 - (Date.now() - at));
         const calls = tally(page.calls.slice(from)), perMinute = Math.round((page.calls.length - from) * 60000 / (Date.now() - at));
         await page.cdp.send("HeapProfiler.collectGarbage");
         return {contributions:await contributed(),processes:processes(),beats:beats.map(b => b.pid),asked,calls,perMinute,listeners:(await page.cdp.send("Memory.getDOMCounters")).jsEventListeners,
@@ -306,6 +316,8 @@ await sandbox(async t => {
     const single = await clause("Nothing doubles after 6 reloads of the page and 8 openings of its panel: contributions, process, timer, listeners, requests",async () => {
         other = await t.page(context,server.url + "#v/extensions");
         await other.locator(`[name="${id}/greeting"]`).waitFor();
+        // A browser gives a tab behind another one little time: on a busy computer a reload there took 23 s instead of 0.1 s.
+        await page.bringToFront();
         // Both measurements see a page that has shown the dashboard once.
         const round = async () => { await openDashboard(); await tileFrame.getByText("마지막 이름").waitFor(); await show(shell); };
         await round();

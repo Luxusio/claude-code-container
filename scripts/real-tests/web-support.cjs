@@ -8,7 +8,9 @@ const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
-async function until(check, what, timeout = 10000) {
+/** A loaded computer is slow, and that is not what these checks look for. */
+const patience = 60000;
+async function until(check, what, timeout = patience) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(30)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }
@@ -52,7 +54,7 @@ async function sandbox(run, extra = {}) {
         },
         async page(context, url) {
             const page = last = await context.newPage();
-            page.setDefaultTimeout(20000); // a loaded computer is slow, that is not what these checks look for
+            page.setDefaultTimeout(patience);
             const calls = [];
             page.on("pageerror",error => problems.push(error.stack));
             page.on("console",m => { if (m.type() === "error"
