@@ -14,7 +14,8 @@ afterEach(() => { for (const c of open.splice(0)) c.shutdown(); });
 
 async function serve(surroundings: Surroundings = {}, continuity?: Continuity) {
     const facts: AgentFact[] = [], jobs: ((ok: boolean, text: string) => void)[] = [];
-    const host = coordinator((_key,_provider,_task,finish) => { jobs.push(finish); return () => undefined; },20000,continuity,{fact:f => facts.push(f),...surroundings});
+    const host = coordinator((_key,_provider,_task,finish) => { jobs.push(finish); return () => undefined; },20000,
+        continuity,{fact:f => facts.push(f),...surroundings});
     open.push(host);
     host.server.listen(0,"127.0.0.1");
     await once(host.server,"listening");
@@ -23,7 +24,10 @@ async function serve(surroundings: Surroundings = {}, continuity?: Continuity) {
     const states = () => facts.flatMap(f => f.kind === "activity" ? [f.state] : []);
     return {host,url,state,states,facts,jobs};
 }
-const claudeHooks = (url: string) => { const args = nativeArguments("claude",url); return JSON.parse(args[args.indexOf("--settings") + 1]).hooks as Record<string,Group[]>; };
+const claudeHooks = (url: string) => {
+    const args = nativeArguments("claude",url);
+    return JSON.parse(args[args.indexOf("--settings") + 1]).hooks as Record<string,Group[]>;
+};
 const run = (command: string, input: unknown, env: Record<string,string>) => new Promise<{out: string; code: unknown}>(done => {
     const child = execFile("/bin/sh",["-c",command],{env:{PATH:process.env.PATH!,...env}},(error,out) => done({out,code:error?.code ?? 0}));
     child.stdin!.on("error",() => undefined).end(typeof input === "string" ? input : JSON.stringify(input));
@@ -71,7 +75,8 @@ it("follows an agent through the hooks that Claude Code runs", async () => {
     expect(states()).toEqual(["working",...Array(5).fill(["waiting","working"]).flat(),"ready","idle","working","ready","working","ready"]);
     host.close(id);
     expect(host.registry.list()[0].activity).toBeUndefined();
-    await expect(run(claudeHooks(url).Stop[0].hooks[0].command,{hook_event_name:"Stop"},{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).resolves.toEqual({out:"",code:0});
+    await expect(run(claudeHooks(url).Stop[0].hooks[0].command,{hook_event_name:"Stop"},
+        {CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).resolves.toEqual({out:"",code:0});
 },20000);
 
 it("sends event names only, in the background, and gives up without a word", async () => {
@@ -85,7 +90,10 @@ it("sends event names only, in the background, and gives up without a word", asy
         expect(command).toContain("timeout=2");
     }
     const {createServer} = await import("node:http");
-    const spy = createServer((req,res) => { let body = ""; req.on("data",c => { body += c; }).on("end",() => { seen.push([req.url,JSON.parse(body)]); res.end("{}"); }); });
+    const spy = createServer((req,res) => {
+        let body = "";
+        req.on("data",c => { body += c; }).on("end",() => { seen.push([req.url,JSON.parse(body)]); res.end("{}"); });
+    });
     const deaf = createServer(() => { /* never answers */ });
     for (const s of [spy,deaf]) { s.listen(0,"127.0.0.1"); await once(s,"listening"); }
     const at = (s: typeof spy) => "http://127.0.0.1:" + (s.address() as {port: number}).port;
@@ -96,7 +104,8 @@ it("sends event names only, in the background, and gives up without a word", asy
     const from = Date.now();
     expect(await run(command,input,{CCC_AGENT_URL:at(deaf),CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     expect(Date.now() - from).toBeLessThan(4500);
-    for (const broken of ["","not json","[]",{},{hook_event_name:"Other"}]) expect(await run(command,broken,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
+    for (const broken of ["","not json","[]",{},{hook_event_name:"Other"}])
+         expect(await run(command,broken,{CCC_AGENT_URL:url,CCC_AGENT_KEY:key})).toEqual({out:"",code:0});
     expect(host.registry.list()[0].activity).toBeUndefined();
     for (const s of [spy,deaf]) { s.close(); s.closeAllConnections(); }
 },20000);
@@ -132,7 +141,11 @@ it("waits for the user while a question is open, whatever the CLI does meanwhile
 
 it("keeps the last state over a server change, and claims nothing for sessions of an earlier version", async () => {
     let stored: SavedCoordinator | undefined;
-    const keep = (saved?: SavedCoordinator): Continuity => ({saved,save(state) { stored = parseCoordinator(JSON.parse(JSON.stringify(state))); },resume:() => () => undefined});
+    const keep = (saved?: SavedCoordinator): Continuity => ({
+        saved,
+        save(state) { stored = parseCoordinator(JSON.parse(JSON.stringify(state))); },
+        resume:() => () => undefined,
+    });
     const one = await serve({},keep());
     const a = one.host.open("claude"), b = one.host.open("claude");
     await claude(one.url,a.key,{hook_event_name:"UserPromptSubmit",session_id:randomUUID(),prompt:"x"});

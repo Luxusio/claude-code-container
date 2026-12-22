@@ -44,7 +44,9 @@ except Exception: pass'`;
  *  and only if CCC answers that the session has no name yet. It prints nothing, so it decides nothing. */
 const activityHook = `/usr/bin/python3 -I -c 'import os,sys,json,urllib.request as u
 def tell(path,data):
- return json.load(u.build_opener(u.ProxyHandler({})).open(u.Request(os.environ["CCC_AGENT_URL"]+path,data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}),timeout=2))
+ headers={"Authorization":"Bearer "+os.environ["CCC_AGENT_KEY"]}
+ request=u.Request(os.environ["CCC_AGENT_URL"]+path,data=json.dumps(data).encode(),headers=headers)
+ return json.load(u.build_opener(u.ProxyHandler({})).open(request,timeout=2))
 try:
  e=json.load(sys.stdin)
  if tell("/activity",{"event":e["hook_event_name"],"type":str(e.get("notification_type") or "")[:200]}).get("name"):

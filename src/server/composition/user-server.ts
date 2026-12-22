@@ -144,7 +144,10 @@ async function become(entry: string, folder?: string) {
     const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
-    const api = sessionApi({projects,owner,sessions,events,features,agents:project => hosted(project)?.coordinator.registry,async changed() { await refresh(); events.publish({type:"project.changed"}); }});
+    const api = sessionApi({
+        projects,owner,sessions,events,features,agents:project => hosted(project)?.coordinator.registry,
+        async changed() { await refresh(); events.publish({type:"project.changed"}); },
+    });
     /** Another `ccc agent serve` of this user. */
     async function control(req: IncomingMessage, res: ServerResponse) {
         const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from("Bearer " + key);

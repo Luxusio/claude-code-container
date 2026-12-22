@@ -35,7 +35,7 @@ const schemas = {
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
-    sessionClaim:z.strictObject({...holder,open:z.array(z.uuid()).max(64).optional()}),
+    sessionClaim:z.strictObject({...holder,open:z.array(z.uuid()).max(1000).optional()}),
     sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),

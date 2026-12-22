@@ -15,7 +15,8 @@ it("lists the folders of the home folder, and what is a repository or connected"
     symlinkSync(join(home,"work"),join(home,"link"));
     const projects = nativeProjects(), {project} = projects.open(join(home,"work"));
     const all = projects.list(true);
-    expect(browseFolders(all)).toEqual({path:home,parent:join(home,".."),entries:[{name:"A",repository:false},{name:"b9",repository:true},{name:"b10",repository:false},
+    expect(browseFolders(all)).toEqual({path:home,parent:join(home,".."),
+        entries:[{name:"A",repository:false},{name:"b9",repository:true},{name:"b10",repository:false},
         {name:"work",repository:false,project:project.id},{name:"worktree",repository:true}]});
     expect(browseFolders(all,join(home,"work"))).toEqual({path:join(home,"work"),parent:home,entries:[{name:"inner",repository:false}]});
     // Typed by hand a link is followed, and the answer says where it led.
@@ -26,7 +27,8 @@ it("lists the folders of the home folder, and what is a repository or connected"
 it("refuses what is no readable folder", () => {
     writeFileSync(join(home,"file"),"");
     mkdirSync(join(home,"closed"));
-    for (const path of ["work","../x","/a\0b",join(home,"file")]) expect(() => browseFolders([],path),path).toThrow(expect.objectContaining({code:"folder-invalid"}));
+    for (const path of ["work","../x","/a\0b",join(home,"file")])
+         expect(() => browseFolders([],path),path).toThrow(expect.objectContaining({code:"folder-invalid"}));
     expect(() => browseFolders([],join(home,"none"))).toThrow(expect.objectContaining({code:"folder-missing"}));
     if (process.platform === "win32" || process.getuid?.() === 0) return;
     chmodSync(join(home,"closed"),0);

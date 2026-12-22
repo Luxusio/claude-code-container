@@ -4,7 +4,10 @@ export type ActivityState = typeof activityStates[number];
 export interface Activity { state: ActivityState; /** Milliseconds. */ since: number }
 
 /** Events of the CLIs that CCC listens to. Not every CLI has all of them. */
-export const activityEvents = ["UserPromptSubmit","PostToolUse","PostToolUseFailure","PermissionRequest","Notification","Stop","StopFailure","Interrupt"] as const;
+export const activityEvents = [
+    "UserPromptSubmit","PostToolUse","PostToolUseFailure","PermissionRequest",
+    "Notification","Stop","StopFailure","Interrupt",
+] as const;
 export type ActivityEvent = typeof activityEvents[number];
 /** Notifications that mean the CLI waits for the user. Others, such as the end of a sign-in, say nothing about the work. */
 export const waitingNotifications = ["permission_prompt","elicitation_dialog","elicitation_url_dialog","agent_needs_input"];

@@ -33,7 +33,10 @@ export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" 
     // A shell passes on the result of its last command, and Ctrl+C ends a CLI on purpose.
     return v.exitCode && v.exitCode !== 130 && v.runtime !== "shell" ? {tone:"failed",label:"오류로 종료됨"} : {tone:"ended",label:"종료됨"};
 }
-const colors: Record<string,string> = {running:"#7acda2",working:"#7acda2",waiting:"#e6be61",ready:"#7db3ff",idle:"#77777c",failed:"#ff9185",lost:"#ff9185",unknown:"#e6be61",ended:"#87878c"};
+const colors: Record<string,string> = {
+    running:"#7acda2",working:"#7acda2",waiting:"#e6be61",ready:"#7db3ff",idle:"#77777c",
+    failed:"#ff9185",lost:"#ff9185",unknown:"#e6be61",ended:"#87878c",
+};
 export const helpersOf = (v: Session) => {
     const running = v.subagents?.filter(a => a.state === "running").length ?? 0;
     return v.subagents?.length ? "보조 " + (running ? running + "개 실행 중" : v.subagents.length + "개 종료") : "";
@@ -59,7 +62,8 @@ function box(item: Placed) {
     const title = session ? session.title : checkout!.name;
     const named = tool && !session!.title.includes(tool) ? tool : session?.id.slice(0,7);
     const helpers = session ? helpersOf(session) : "";
-    const detail = session ? state!.label + " · " + (helpers || named) : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
+    const detail = session ? state!.label + " · " + (helpers || named)
+        : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
     const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-label":title + ", " + detail},
         s("rect",{width:node.width,height:node.height,rx:session ? 8 : 3}));
     if (session) group.append(s("circle",{cx:16,cy:18,r:4.5,class:"state " + state!.tone,fill:colors[state!.tone]}));

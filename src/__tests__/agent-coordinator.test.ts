@@ -140,18 +140,23 @@ it("pins trust to the constant Codex submission hook without a global override",
     const args = nativeArguments("codex","http://localhost:9876");
     expect(args.join(" ")).not.toContain("bypass-hook-trust");
     const state = args.find(a => a.startsWith("hooks.state="))!;
-    const trusted = new Map([...state.matchAll(/"\/<session-flags>\/config\.toml:(\w+:\d+:0)"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g)].map(([,key,hash]) => [key,hash]));
-    expect([...trusted.keys()]).toEqual(["user_prompt_submit:0:0","user_prompt_submit:1:0","user_prompt_submit:2:0","post_tool_use:0:0","permission_request:0:0","stop:0:0","interrupt:0:0"]);
+    const hashes = state.matchAll(/"\/<session-flags>\/config\.toml:(\w+:\d+:0)"=\{trusted_hash="sha256:([a-f0-9]{64})"\}/g);
+    const trusted = new Map([...hashes].map(([,key,hash]) => [key,hash]));
+    expect([...trusted.keys()]).toEqual(["user_prompt_submit:0:0","user_prompt_submit:1:0","user_prompt_submit:2:0",
+        "post_tool_use:0:0","permission_request:0:0","stop:0:0","interrupt:0:0"]);
     // What Codex hashes, written out by hand after codex-rs/hooks/src/engine/discovery.rs.
     const hash = (text: string) => createHash("sha256").update(text).digest("hex");
     const setting = (event: string) => args.find(a => a.startsWith("hooks." + event + "="))!;
     const commands = (event: string) => [...setting(event).matchAll(/command=("(?:[^"\\]|\\.)*")/g)].map(m => m[1]);
     const [inbox,conversation,activity] = commands("UserPromptSubmit");
-    expect(trusted.get("user_prompt_submit:0:0")).toBe(hash(`{"event_name":"user_prompt_submit","hooks":[{"async":false,"command":${inbox},"timeout":600,"type":"command"}]}`));
-    expect(trusted.get("user_prompt_submit:1:0")).toBe(hash(`{"event_name":"user_prompt_submit","hooks":[{"async":false,"command":${conversation},"timeout":600,"type":"command"}]}`));
-    for (const [key,event] of [["user_prompt_submit:2:0","UserPromptSubmit"],["post_tool_use:0:0","PostToolUse"],["permission_request:0:0","PermissionRequest"],["stop:0:0","Stop"]]) {
+    const submit = `"event_name":"user_prompt_submit"`;
+    expect(trusted.get("user_prompt_submit:0:0")).toBe(hash(`{${submit},"hooks":[{"async":false,"command":${inbox},"timeout":600,"type":"command"}]}`));
+    expect(trusted.get("user_prompt_submit:1:0")).toBe(hash(`{${submit},"hooks":[{"async":false,"command":${conversation},"timeout":600,"type":"command"}]}`));
+    for (const [key,event] of [["user_prompt_submit:2:0","UserPromptSubmit"],["post_tool_use:0:0","PostToolUse"],
+        ["permission_request:0:0","PermissionRequest"],["stop:0:0","Stop"]]) {
         expect(setting(event)).toContain(activity + ",timeout=5,async=true}");
-        expect(trusted.get(key)).toBe(hash(`{"event_name":"${key.split(":")[0]}","hooks":[{"async":true,"command":${activity},"timeout":5,"type":"command"}]}`));
+        const label = key.split(":")[0];
+        expect(trusted.get(key)).toBe(hash(`{"event_name":"${label}","hooks":[{"async":true,"command":${activity},"timeout":5,"type":"command"}]}`));
     }
     // Codex runs this one in the foreground and allows it three seconds at most.
     expect(setting("Interrupt")).toBe(`hooks.Interrupt=[{hooks=[{type="command",command=${activity},timeout=2}]}]`);

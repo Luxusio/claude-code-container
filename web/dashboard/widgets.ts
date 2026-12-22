@@ -84,7 +84,11 @@ const samples: Record<string,Answer> = {
     automationRuns:{rows:[{title:"예시 자동화",state:"done",at:0}]},
     issues:{rows:[{key:"EX-1",title:"예시 이슈",status:"진행 중"}]},
 };
-const events: Record<string,string[]> = {recentSessions:["session.*","project.*","agent.*"],attention:["inbox.changed"],graph:["session.*","project.*","agent.*"],changedRepositories:["git.*","repository.*","project.*","session.ended"],automationRuns:["automation.*"],usage:[],issues:["integration.changed"]};
+const events: Record<string,string[]> = {
+    recentSessions:["session.*","project.*","agent.*"],attention:["inbox.changed"],
+    graph:["session.*","project.*","agent.*"],changedRepositories:["git.*","repository.*","project.*","session.ended"],
+    automationRuns:["automation.*"],usage:[],issues:["integration.changed"],
+};
 const intervals: Record<string,number> = {recentSessions:15000,graph:8000,changedRepositories:30000,automationRuns:30000,usage:300000,issues:300000,attention:60000};
 
 export interface Content { setVisible(visible: boolean): void; setScope(scope: Scope): void; dispose(): void }

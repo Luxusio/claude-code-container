@@ -128,7 +128,11 @@ export function createSessions(ports: SessionPorts) {
             return {title:names.get(id) ?? title,label:title.split(" · ").at(-1)!,...(activity ? {activity} : {})};
         };
         return {sessions:[
-            ...hosted.map(s => ({...s,...more(s.id,s.title,s.state === "running"),...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
+            ...hosted.map(s => ({
+                ...s,...more(s.id,s.title,s.state === "running"),
+                ...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,
+                ...(links.has(s.id) ? {agent:links.get(s.id)} : {}),
+            })),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
             ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,...more(a.id,labels[a.provider],true),
                 refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,

@@ -22,7 +22,7 @@ export const requests = {
     read:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(20000).optional()}),
     settled:z.strictObject({...target,wait:z.int().min(0).max(20000)}),
     /** An owner of an earlier version refuses `open`, so nothing is taken from anyone there. */
-    claim:z.strictObject({...holder,open:z.array(z.uuid()).max(64).optional()}),
+    claim:z.strictObject({...holder,open:z.array(z.uuid()).max(1000).optional()}),
     input:z.strictObject({...holder,data:z.string().min(1).max(16384),lease,sequence:z.int().positive().optional()}),
     resize:z.strictObject({...holder,...size,lease}),
     stop:z.strictObject({...holder,lease}),

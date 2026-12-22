@@ -7,7 +7,8 @@ export function cleanName(text: string, limit = longest) {
     return letters.length > limit ? letters.slice(0,limit - 1).join("").trimEnd() + "…" : letters.join("");
 }
 
-const spoken = /(password|passwd|passphrase|passcode|secret|credential|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|비밀번호|비번|암호|토큰)s?["']?\s*(is\s|[:=]|은\s|는\s|이\s|가\s)\s*\S/i;
+const kinds = "password|passwd|passphrase|passcode|secret|credential|token|(api|access|private)[ _-]?key|비밀번호|비번|암호|토큰";
+const spoken = new RegExp(`(${kinds})s?["']?\\s*(is\\s|[:=]|은\\s|는\\s|이\\s|가\\s)\\s*\\S`,"i");
 const count = (text: string, kind: RegExp) => text.match(kind)?.length ?? 0;
 /** Something a generator wrote, not a person: long, and letters mixed with digits. Paths and names with dots are taken apart. */
 const random = (word: string) => /^[\w+/=-]{24,}$/.test(word) && /[a-z]/.test(word) && /[A-Z]/.test(word) && /\d/.test(word)

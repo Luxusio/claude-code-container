@@ -200,6 +200,8 @@ the event, and the type of a notification, to `/activity` of the coordinator.
 `notify_operator` counts as waiting until it is answered or the user gives the
 session a prompt. Jobs report only such questions. The state is saved with the
 coordinator. While no server runs, events are lost and the last state stays.
+Background hooks have no fixed order, so two events within a moment can arrive
+swapped on a very busy computer. The next event corrects that.
 
 The hook runs in the background, gives up after two seconds and prints nothing,
 so it decides nothing. Neither CLI offers the background for `Interrupt`; it runs

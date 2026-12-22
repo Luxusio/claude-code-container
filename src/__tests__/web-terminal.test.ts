@@ -89,7 +89,8 @@ it("removes the oldest ended session for a new one, but never an archived one", 
 it("gives the input to a window that asks by itself only if the holder is gone", async () => {
     let now = 1000;
     const manager = terminalSessions({
-        id:randomUUID, now:() => now, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone", timeout:wake => { setTimeout(wake); return () => undefined; },
+        id:randomUUID, now:() => now, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone",
+         timeout:wake => { setTimeout(wake); return () => undefined; },
         open:() => ({pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true}),
     });
     const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};

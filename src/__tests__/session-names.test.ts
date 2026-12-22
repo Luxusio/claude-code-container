@@ -21,10 +21,14 @@ it("makes one short clean line of a prompt", () => {
 });
 
 it("takes no name from a line that could hold a secret, and lets ordinary work through", () => {
-    for (const line of ["ghp_abcdefghijklmnop1234 로 로그인해","password: hunter2","비밀번호는 바다1234","내 토큰은 abc 이야","API key = 12ab","DB_PASSWORD=x npm test","curl https://me:pw@example.com",
-        "Tr0ub4dor&3","deploy with 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","use aB3dE5gH7jK9mN1pQ3sT5vW7 now","AKIAIOSFODNN7EXAMPLE 확인"])
+    for (const line of ["ghp_abcdefghijklmnop1234 로 로그인해","password: hunter2","비밀번호는 바다1234","내 토큰은 abc 이야",
+        "API key = 12ab","DB_PASSWORD=x npm test","curl https://me:pw@example.com",
+        "Tr0ub4dor&3","deploy with 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "use aB3dE5gH7jK9mN1pQ3sT5vW7 now","AKIAIOSFODNN7EXAMPLE 확인"])
         expect(nameFrom(line),line).toEqual({});
-    for (const line of ["src/server/composition/user-server.ts 정리","PAY-1234 결제 오류","비밀번호 찾기 화면 만들기","token 만료 처리 추가","fix createSessionNameFromPromptFeature","claude-code-container-2 문서 갱신","2026-12-22 배포 확인","https://example.com/a/b 읽고 요약해줘"])
+    for (const line of ["src/server/composition/user-server.ts 정리","PAY-1234 결제 오류","비밀번호 찾기 화면 만들기","token 만료 처리 추가",
+        "fix createSessionNameFromPromptFeature","claude-code-container-2 문서 갱신","2026-12-22 배포 확인",
+        "https://example.com/a/b 읽고 요약해줘"])
         expect(nameFrom(line).name,line).toBe(line);
 });
 

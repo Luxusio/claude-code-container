@@ -7,14 +7,34 @@ const {sandbox,center} = require("./web-support.cjs");
 
 /** A line is a prompt. `!Event {json}` is another event. Every hook gets it as the real CLI would send it. */
 const cli = name => `
-const {execFile}=require("node:child_process"),args=process.argv.slice(2),name=${JSON.stringify(name)};
-const hooks=name==="claude"?JSON.parse(args[args.indexOf("--settings")+1]).hooks
- :Object.fromEntries(args.flatMap(a=>{const [,event,groups]=/^hooks\\.([A-Z]\\w+)=(.*)$/s.exec(a)??[];return event?[[event,[...groups.matchAll(/command=("(?:[^"\\\\]|\\\\.)*")/g)].map(m=>({hooks:[{command:JSON.parse(m[1])}]}))]]:[]}));
-const send=async(event,more={})=>{for(const {matcher,hooks:list} of hooks[event]??[])if(!matcher||matcher.split("|").includes(more.notification_type))for(const {command} of list)await new Promise(done=>{
- const c=execFile("/bin/sh",["-c",command],(_e,out)=>{if(out)console.log("HOOK SAID "+out);done()});c.stdin.end(JSON.stringify({session_id:"${randomUUID()}",hook_event_name:event,...more}))})};
-let text="";process.stdin.setEncoding("utf8");console.log(name+" ready");
-process.stdin.on("data",async data=>{text+=data;for(let end;(end=text.search(/[\\r\\n]/))>=0;){const line=text.slice(0,end);text=text.slice(end+1);if(!line)continue;
- const [,event,more]=/^!(\\w+) ?(.*)$/.exec(line)??[];await send(event??"UserPromptSubmit",event?JSON.parse(more||"{}"):{prompt:line});console.log("did "+(event??"prompt"))}});`;
+const {execFile}=require("node:child_process"),args=process.argv.slice(2),session_id="${randomUUID()}";
+// Codex gets its hooks as TOML in arguments, Claude as JSON.
+const codex=()=>Object.fromEntries(args.flatMap(arg=>{
+ const [,event,groups]=/^hooks\\.([A-Z]\\w+)=(.*)$/s.exec(arg)??[];
+ if(!event)return [];
+ return [[event,[...groups.matchAll(/command=("(?:[^"\\\\]|\\\\.)*")/g)].map(m=>({hooks:[{command:JSON.parse(m[1])}]}))]];
+}));
+const hooks=${JSON.stringify(name)}==="claude"?JSON.parse(args[args.indexOf("--settings")+1]).hooks:codex();
+const run=(command,input)=>new Promise(done=>{
+ const child=execFile("/bin/sh",["-c",command],(_error,out)=>{if(out)console.log("HOOK SAID "+out);done()});
+ child.stdin.end(JSON.stringify(input));
+});
+const send=async(event,more={})=>{
+ for(const {matcher,hooks:list} of hooks[event]??[]){
+  if(matcher&&!matcher.split("|").includes(more.notification_type))continue;
+  for(const {command} of list)await run(command,{session_id,hook_event_name:event,...more});
+ }
+};
+const enter=async line=>{
+ const [,event,more]=/^!(\\w+) ?(.*)$/.exec(line)??[];
+ await(event?send(event,JSON.parse(more||"{}")):send("UserPromptSubmit",{prompt:line}));
+ console.log("did "+(event??"prompt"));
+};
+let text="",turn=Promise.resolve();process.stdin.setEncoding("utf8");console.log(${JSON.stringify(name)}+" ready");
+process.stdin.on("data",data=>{
+ text+=data;
+ for(let end;(end=text.search(/[\\r\\n]/))>=0;){const line=text.slice(0,end);text=text.slice(end+1);if(line)turn=turn.then(()=>enter(line))}
+});`;
 
 sandbox(async t => {
     for (const name of ["claude","codex"]) t.program(name,cli(name));
@@ -34,14 +54,21 @@ sandbox(async t => {
         };
     });
     const page = await t.page(context,server.url), l = (s, more) => page.locator(s,more);
-    const picture = async name => { if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,"attention-" + name + ".png")}); };
+    const pictures = process.env.CCC_WEB_TEST_ARTIFACTS;
+    const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,"attention-" + name + ".png")}); };
     const row = id => l(`.tree [data-key="s:${id}"]`), look = async id => (await row(id).locator(".dot").getAttribute("class")).replace("dot ","");
     const looks = (id, wanted) => t.until(async () => await look(id) === wanted,id.slice(0,4) + " looks " + wanted);
     const order = () => l(".tree .session .clip").allTextContents();
     const listed = async () => (await server.api("sessionList",{project})).sessions;
-    const start = async (runtime, client = randomUUID()) => (await server.api("sessionStart",{project,environment:"local",runtime,client,requestId:randomUUID(),cols:100,rows:30})).id;
+    const start = async runtime => (await server.api("sessionStart",{
+        project,environment:"local",runtime,client:randomUUID(),requestId:randomUUID(),cols:100,rows:30,
+    })).id;
     /** Types into a session that no window shows. */
-    const say = async (id, line) => { const client = randomUUID(); await server.api("sessionClaim",{project,id,client}); await server.api("sessionInput",{project,id,client,data:line + "\r"}); };
+    const say = async (id, line) => {
+        const client = randomUUID();
+        await server.api("sessionClaim",{project,id,client});
+        await server.api("sessionInput",{project,id,client,data:line + "\r"});
+    };
 
     // 1. Nothing is claimed before an agent said something. The first prompt gives the name.
     await t.start(page,"shop","claude");
@@ -88,7 +115,10 @@ sandbox(async t => {
     await row(third).click();
     await looks(third,"idle");
     assert.match(await page.title(),/^\(1\) CCC/);
-    for (const id of [first,second,third]) assert(!(await server.api("sessionRead",{project,id,client:randomUUID(),after:0})).data.includes("HOOK SAID"),"the hooks print nothing");
+    for (const id of [first,second,third]) {
+        const {data} = await server.api("sessionRead",{project,id,client:randomUUID(),after:0});
+        assert(!data.includes("HOOK SAID"),"the hooks print nothing");
+    }
     console.log("PASS working, waiting, ready and idle, in the tree and the title");
 
     // 3. The dashboard and the graph say the same.
@@ -137,7 +167,20 @@ sandbox(async t => {
     assert.equal(await page.evaluate(() => window.notices.length),0,"none while the page is visible");
     await say(third,"!PostToolUse");
     await looks(third,"working");
-    const another = await t.page(context,server.url);
+    // A tab that is shown and hidden while the browser is slow to grant what it asks for lets go of all of it.
+    const another = await context.newPage();
+    await another.addInitScript(() => {
+        const request = navigator.locks.request.bind(navigator.locks);
+        navigator.locks.request = async (name, ...rest) => {
+            if (name === "ccc-visible") await new Promise(done => setTimeout(done,1500));
+            return request(name,...rest);
+        };
+    });
+    await another.goto(server.url);
+    await another.locator(".tree .session").first().waitFor();
+    const seen = async () => (await another.evaluate(() => navigator.locks.query())).held.filter(l => l.name === "ccc-visible").length;
+    await t.until(async () => await seen() > 1,"two visible tabs");
+    await another.bringToFront();
     await t.hidden(page,true);
     await t.delay(600);
     await say(third,"!PermissionRequest");
@@ -148,7 +191,8 @@ sandbox(async t => {
     await say(third,"!PostToolUse");
     await t.delay(800);
     await say(third,"!Stop");
-    const notices = () => Promise.all([page,another].map(p => p.evaluate(() => window.notices.map(({title,body}) => title + " | " + body)))).then(all => all.flat());
+    const told = tab => tab.evaluate(() => window.notices.map(({title,body}) => title + " | " + body));
+    const notices = async () => [...await told(page),...await told(another)];
     await t.until(async () => (await notices()).length,"a notice");
     await t.delay(700);
     assert.deepEqual(await notices(),["문서 담당 | shop · 확인하세요"],"one browser, one notice");

@@ -18,7 +18,8 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC"),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
-        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",actions.newProject)),tree,h("div",{class:"account-nav"},settings,noticeSwitch(app,store)));
+        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",actions.newProject)),tree,
+        h("div",{class:"account-nav"},settings,noticeSwitch(app,store)));
     const open = new Set<string>();
     let drawn = "";
 
@@ -52,8 +53,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
             return gone;
         }
         const {mark,label} = sessionState(s), {name,tool} = nameOf(s);
-        const button = h("button",{type:"button",class:"session",title:[name,tool,label].filter(Boolean).join(" · "),data:{key:"s:" + s.id,project},onclick:() => go({project,session:s.id})},
-            h("i",{class:"dot " + mark}),h("i",{class:"logo " + (Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension")}),h("span",{class:"names"},h("span",{class:"clip"},name),besides(s,tool)),
+        const button = h("button",{type:"button",class:"session",title:[name,tool,label].filter(Boolean).join(" · "),
+            data:{key:"s:" + s.id,project},onclick:() => go({project,session:s.id})},
+            h("i",{class:"dot " + mark}),h("i",{class:"logo " + (Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension")}),
+            h("span",{class:"names"},h("span",{class:"clip"},name),besides(s,tool)),
             s.agent?.queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + s.agent.queued + "개"},String(s.agent.queued)) : undefined);
         button.style.cssText = indent;
         button.setAttribute("aria-level",String(row.depth + 2));

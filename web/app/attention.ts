@@ -41,7 +41,7 @@ export function noticeSwitch(app: App, store: Store) {
  *  Returns how to set the title. */
 export function createAttention(app: App, store: Store) {
     const known = new Map<string,string>(), told = new Map<string,number>();
-    let title = document.title, shown = "", leading: AbortController | undefined, visible: (() => void) | undefined;
+    let title = document.title, shown = "", leading: AbortController | undefined, visible: AbortController | undefined;
     /** What the one hidden tab that listens found out, for the others. */
     const others = new BroadcastChannel("ccc-attention");
     let heard: number | undefined;
@@ -88,7 +88,8 @@ export function createAttention(app: App, store: Store) {
         const pause = (ms: number) => new Promise(done => setTimeout(done,ms));
         while (!signal.aborted) try {
             const first = after === undefined;
-            const answer = await connection.request<{events: ServerEvent[]; sequence: number; gap: boolean}>("eventList",{after:after ?? 0,...(first ? {} : {wait:25000})},signal);
+            const from = {after:after ?? 0,...(first ? {} : {wait:25000})};
+            const answer = await connection.request<{events: ServerEvent[]; sequence: number; gap: boolean}>("eventList",from,signal);
             after = answer.sequence;
             const changed = new Set(answer.events.flatMap(e => e.project && /^(agent|session)\./.test(e.type) ? [e.project] : []));
             if (first || answer.gap) await store.load();
@@ -104,10 +105,15 @@ export function createAttention(app: App, store: Store) {
             const own = leading = new AbortController();
             void navigator.locks.request("ccc-attention",{signal:own.signal},() => listen(own.signal)).catch(() => { /* seen again before its turn */ });
         }
-        if (document.hidden) { visible?.(); visible = undefined; }
+        if (document.hidden) { visible?.abort(); visible = undefined; }
         else if (!visible) {
             heard = undefined;
-            void navigator.locks.request("ccc-visible",{mode:"shared"},() => new Promise<void>(done => { if (document.hidden) done(); else visible = done; }));
+            // Kept before the browser grants the lock, so that a second update does not ask for another one.
+            const {signal} = visible = new AbortController();
+            void navigator.locks.request("ccc-visible",{mode:"shared",signal},() => new Promise<void>(done => {
+                if (signal.aborted) done();
+                else signal.addEventListener("abort",() => done());
+            })).catch(() => { /* hidden before its turn */ });
         }
     }
     function update() {

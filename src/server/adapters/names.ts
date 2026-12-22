@@ -25,7 +25,12 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
         safely(() => store.update(names => {
             const {auto,own} = (earlier && names[earlier]) || {};
             const known = auto !== undefined || own !== undefined;
-            names[session] = {project,at:now(),...(auto !== undefined ? {auto} : {}),...(own !== undefined ? {own} : {}),...(known ? {} : {wanted:true as const})};
+            names[session] = {
+                project,at:now(),
+                ...(auto !== undefined ? {auto} : {}),
+                ...(own !== undefined ? {own} : {}),
+                ...(known ? {} : {wanted:true as const}),
+            };
         }),undefined);
     }
     function offer(session: string, line: string) {

@@ -7,7 +7,8 @@ import { nativeFolders } from "./folders.js";
 
 const most = 500;
 /** macOS asks the user before a program looks into these. A list of the home folder must not cause such questions. */
-const guarded = new Set(process.platform === "darwin" ? ["Desktop","Documents","Downloads","Library","Movies","Music","Pictures"].map(n => join(homedir(),n)) : []);
+const asks = process.platform === "darwin" ? ["Desktop","Documents","Downloads","Library","Movies","Music","Pictures"] : [];
+const guarded = new Set(asks.map(n => join(homedir(),n)));
 export interface FolderListing {
     path: string;
     parent?: string;
