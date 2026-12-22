@@ -4,6 +4,7 @@ import { explain } from "../app/errors";
 import { badge, button, details, dot, effects, empty, field, form, h, iconButton, input, loading, menu, notice, section, select, table, timeText,
     type Child, type Field, type MenuItem } from "../ui";
 import { profileName } from "./parts/profile";
+import { questions } from "./parts/question";
 import { remainingUsage, type Remaining } from "./parts/usage";
 import { effectOf, names, place, pools, renewals, type Fact, type Runtime } from "./words";
 
@@ -26,6 +27,7 @@ const fixInField = ["invalid","name-taken"];
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     let scope = first ?? {}, visible = false, disposed = false, stale = true, editing = 0, warning = 20;
     let list: List | undefined, failed: unknown;
+    const question = questions();
     const running: {accountList?: AbortController; accountUsage?: AbortController} = {};
     /** `usageDue`: the usage still has to be asked for once. `lists` counts the lists that arrived. */
     let usageDue = false, lists = 0;
@@ -70,8 +72,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         await load("accountList");
     }
 
-    /** The user left the panel. A question that comes late must not open over another page. */
-    const away = () => disposed || !visible;
+    /** A message stays on screen when the user leaves. What it offers happens here. */
+    const here = (run: () => Promise<void>) => () => {
+        app.open("accounts");
+        return run();
+    };
     const look = (change: Change) => app.request<Preview>("accountPreview",{change});
     /** Nothing while a field of the form says it. */
     const shownIn = (own?: Field) => (error: unknown): Child => {
@@ -82,9 +87,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return undefined;
     };
     async function ask(options: Parameters<typeof form>[0]) {
+        const opener = document.activeElement;
         editing++;
         try { return await form(options); }
-        finally { editing--; }
+        finally {
+            editing--;
+            if (opener instanceof HTMLElement && !opener.isConnected && document.activeElement === document.body) refocus(opener);
+        }
     }
     /** Carries out what the user agreed to. After a lost answer nobody knows whether it happened, so nothing here repeats it. */
     async function apply(change: Change, preview: Preview) {
@@ -93,21 +102,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             app.say("적용했습니다.");
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
-            app.failed(error,{check:reload});
+            app.failed(error,{check:here(reload)});
         }
         void load("accountList");
     }
     /** Shows what a change does and carries it out. If something changed meanwhile, the user sees the new effects and decides again. */
-    async function review(change: Change, title: string, action = "적용", danger = false): Promise<void> {
+    async function review(change: Change, title: string, action = "적용", danger = false, signal = question.next()): Promise<void> {
         let preview: Preview;
         try { preview = await look(change); }
-        catch (error) { return away() ? undefined : app.failed(error,{again:() => review(change,title,action,danger)}); }
-        if (away()) return;
+        catch (error) {
+            if (!signal.aborted) app.failed(error,{again:here(() => review(change,title,action,danger))});
+            return;
+        }
         const shown = h("div",{class:"acct-preview"});
         const show = () => shown.replaceChildren(effects(preview.effects.map(effectOf)));
         show();
         // Not awaited: the button that opened it is not busy while the user reads.
-        void ask({title,action,danger,body:[shown],failed:shownIn(),async submit() {
+        void ask({signal,title,action,danger,body:[shown],failed:shownIn(),async submit() {
             try { await apply(change,preview); }
             catch (error) {
                 if (error instanceof RequestError && error.code === "changed") { preview = await look(change); show(); }
@@ -119,16 +130,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const name = input({max:64,code:true,oninput:() => update()}), own = field("이름",name,{hint:"소문자, 숫자, 점, 하이픈, 밑줄을 쓸 수 있습니다."});
         let main: (state: {blocked: string}) => void = () => undefined;
         const update = () => { own.error(); main({blocked:name.value.trim() ? "" : "이름을 입력하세요."}); };
-        const change = () => ({kind:"create",profile:name.value.trim()});
-        const next = await ask({title:"프로필 만들기",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 Plugin, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
+        const change = () => ({kind:"create",profile:name.value.trim()}), signal = question.next();
+        const next = await ask({signal,title:"프로필 만들기",action:"계속",body:[h("p",{class:"ui-quiet"},"프로필마다 Plugin, Skill, MCP 설정과 로그인을 나눌 수 있습니다."),own.root],
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
-        if (next) await review(change(),change().profile + " 프로필 만들기","만들기");
+        if (next) await review(change(),change().profile + " 프로필 만들기","만들기",false,signal);
     }
     async function rename(account: Account) {
         const alias = input({max:60,value:account.alias,oninput:() => update()}), own = field("계정 별칭",alias);
         let main: (state: {blocked: string}) => void = () => undefined;
         const update = () => { own.error(); main({blocked:alias.value.trim() ? "" : "별칭을 입력하세요."}); };
-        await ask({title:account.alias + " 이름 변경",action:"저장",body:[own.root],opened(set) { main = set; update(); },failed:shownIn(own),async submit() {
+        await ask({signal:question.next(),title:account.alias + " 이름 변경",action:"저장",body:[own.root],failed:shownIn(own),
+            opened(set) { main = set; update(); },async submit() {
             const change = {kind:"rename",account:account.id,alias:alias.value.trim()};
             // It has no effects to agree to.
             await apply(change,await look(change));
@@ -148,22 +160,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const {login} = choices.find(c => key(c.login) === chosen.value)!;
             return {kind:"connect",profile:profile.name,runtime:login.runtime,source:login.source,alias:alias.value.trim()};
         };
-        const next = await ask({title:profile.name + "에 계정 연결",action:"계속",body:[field("연결할 로그인",chosen).root,own.root],
+        const signal = question.next();
+        const next = await ask({signal,title:profile.name + "에 계정 연결",action:"계속",body:[field("연결할 로그인",chosen).root,own.root],
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
-        if (next) await review(change(),change().alias + " 계정을 " + profile.name + "에 연결");
+        if (next) await review(change(),change().alias + " 계정을 " + profile.name + "에 연결","적용",false,signal);
     }
     /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. */
     async function signIn(profile: string, runtime: Runtime) {
+        const signal = question.next();
         try {
             const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean}[]}>("projectList");
-            if (away()) return;
+            if (signal.aborted) return;
             const open = projects.filter(p => !p.archived), project = open.find(p => p.id === scope.project) ?? open[0];
             if (!project) return app.say("먼저 프로젝트를 추가하세요.");
             const otherwise = runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 "
                 + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.");
             const text = "프로젝트 " + project.name + "의 Docker 컨테이너에서 프로필 " + profile + "의 " + names[runtime]
                 + "를 엽니다. 거기서 로그인한 뒤 이 화면에서 상태를 확인하세요." + otherwise;
-            if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text})) return;
+            if (!await app.confirm({title:names[runtime] + " 로그인",action:"열기",text,signal})) return;
             const {id} = await app.request<{id: string}>("sessionStart",{project:project.id,environment:"docker",runtime,profile,signIn:true,
                 client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30});
             app.select({project:project.id,session:id});
@@ -248,9 +262,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             h("p",{class:"ui-quiet"},"Antigravity는 대화를 알려 주지 않아 마지막 대화를 엽니다. CLI 안의 목록에는 이 프로필의 다른 계정 대화도 나오며, 거기서 직접 고르면 CCC는 계정을 확인하거나 막지 않습니다."))]);
     }
 
+    /** Finds the button that was drawn again. If what it was about is gone, the first button of the same card gets the focus. */
+    function refocus(gone: HTMLElement) {
+        const again = [...content.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === gone.dataset.key);
+        const card = gone.closest<HTMLElement>("[data-card]")?.dataset.card ?? "";
+        (again ?? cards.get(card)?.element.querySelector<HTMLElement>("[data-key]"))?.focus({preventScroll:true});
+    }
     /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open. */
     function draw() {
-        if (away()) return;
+        if (disposed || !visible) return;
         const shown = failed === undefined ? undefined : explain(failed);
         problem.replaceChildren(...shown ? [notice(shown,{again:reload,check:reload})] : []);
         if (!list) return content.replaceChildren(...shown ? [] : [loading()]);
@@ -259,7 +279,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const card = (id: string, about: unknown, build: () => HTMLElement) => {
             const key = JSON.stringify(about);
             if (cards.get(id)?.key !== key) cards.set(id,{key,element:build()});
-            wanted.push(cards.get(id)!.element);
+            const {element} = cards.get(id)!;
+            element.dataset.card = id;
+            wanted.push(element);
         };
         const places = data.logins.map(login => ({...login,usage:undefined}));
         for (const p of data.profiles) card("p:" + p.name,[p,data.accounts.filter(a => p.accounts.includes(a.id)),places,warning],() => profileCard(data,p));
@@ -270,8 +292,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         for (const [i,element] of wanted.entries()) if (content.childNodes[i] !== element) content.insertBefore(element,content.childNodes[i] ?? null);
         while (content.childNodes.length > wanted.length) content.lastChild!.remove();
         for (const [id,{element}] of cards) if (!element.isConnected && !wanted.includes(element)) cards.delete(id);
-        if (!held || held.isConnected) return;
-        [...content.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === held.dataset.key)?.focus({preventScroll:true});
+        if (held && !held.isConnected) refocus(held);
     }
     const off = app.onEvents(["account.changed","session.started","session.ended"],() => {
         stale = true;
@@ -281,6 +302,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setVisible(next) {
             if (visible === next) return;
             visible = next;
+            question.setVisible(next);
             if (!next) {
                 stopLoading();
                 stale = true;
@@ -291,6 +313,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },
         setScope(next) { scope = next; },
         dirty:() => editing > 0,
-        dispose() { disposed = true; stopLoading(); off(); page.remove(); },
+        dispose() { disposed = true; question.dispose(); stopLoading(); off(); page.remove(); },
     };
 };

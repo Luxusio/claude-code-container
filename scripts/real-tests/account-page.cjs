@@ -201,7 +201,28 @@ sandbox(async t => {
     assert.equal(await dialog.count(),0,"a question opens over another page");
     await page.unroute("**/api");
     await l("[data-section=accounts]").click();
-    console.log("ok an open menu survives the usage, and a late preview does not open over another page");
+    // Back in the browser closes the question, also the first step of a new profile.
+    const left = async () => {
+        await page.goBack();
+        await dialog.waitFor({state:"detached"});
+        assert.equal(await l("[data-section=environments]").getAttribute("aria-pressed"),"true");
+        await l("[data-section=accounts]").click();
+    };
+    const inTab = Promise.withResolvers();
+    await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountPreview") await inTab.promise; await route.continue(); });
+    const shownLater = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountPreview");
+    await release();
+    await t.hidden(page,true);
+    inTab.resolve();
+    await shownLater; await t.delay(200);
+    await t.hidden(page,false);
+    await preview.waitFor();
+    await page.unroute("**/api");
+    await left();
+    await page.getByRole("button",{name:"프로필 만들기"}).click();
+    await dialog.waitFor();
+    await left();
+    console.log("ok an open menu survives the usage, a late preview opens after a hidden tab but not over another page, and Back closes it");
     // Styles of other panels stay in the page after they were opened once. None of them may reach this panel.
     for (const name of await l(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section))) { await l(`[data-section=${name}]`).click(); await t.delay(120); }
     await l("[data-section=accounts]").click();
@@ -234,6 +255,7 @@ sandbox(async t => {
     await press("연결 해제");
     await page.getByRole("heading",{name:"연결하지 않은 로그인"}).waitFor();
     assert.deepEqual(now(),login);
+    assert.equal(await opener.evaluate(b => b === document.activeElement),true,"the focus stays in the card of the profile");
     await shot("returned");
     console.log("ok the login moves after a preview and comes back complete; no style of another panel reaches this one");
 

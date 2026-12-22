@@ -22,7 +22,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    const id="a".repeat(64);
    w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
    let own=null,standard={environment:"docker",profile:"default"};
-   w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);},open(){},select(){},async confirm(){return true;},
+   w.app={onEvents(types,handle){w.emit=handle;return()=>{w.emit=undefined;};},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
      w.log.push([action,params]);
      if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});
@@ -185,6 +185,62 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await dialog.locator(".ui-notice").waitFor();
   await press("취소");
   await dialog.waitFor({state:"detached"});
+  // Only the browser tab is hidden. The user comes back to the question, or to the reason why there is none.
+  const tab=hidden=>page.evaluate(hidden=>{
+   Object.defineProperty(document,"hidden",{configurable:true,get:()=>hidden});
+   window.view.setVisible(!hidden);
+   document.dispatchEvent(new Event("visibilitychange"));
+  },hidden);
+  await slowly(button("중지"));
+  await tab(true);await released();await tab(false);
+  await dialog.getByText("컨테이너를 중지할까요?").waitFor();
+  await press("취소");await dialog.waitFor({state:"detached"});
+  await slowly(button("중지"));
+  await page.evaluate(()=>{window.failures.length=0;window.fail=["environmentReview","engine-unavailable","outside"];});
+  await tab(true);await released();await tab(false);
+  assert.deepEqual(await page.evaluate(()=>window.failures),[["engine-unavailable",["again","check"]]]);
+  // The user turned to another project and page. Trying again leads back to the container it was about.
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await page.evaluate(()=>{window.view.setVisible(false);void window.offered.again();});
+  await dialog.getByText("앱 · /work/app · 프로필 default",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.opened),["environments",{project:page1.id,profile:"default"}]);
+  assert.equal(await root.getByLabel("프로젝트",{exact:true}).inputValue(),page1.id);
+  // Another page came to the front while the tab was hidden, as after a click on a notice of the browser.
+  await tab(true);
+  assert.equal(await dialog.count(),1);
+  await page.evaluate(()=>{Object.defineProperty(document,"hidden",{configurable:true,get:()=>false});document.dispatchEvent(new Event("visibilitychange"));});
+  await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>window.view.setVisible(true));
+  // Only the last press counts.
+  await page.evaluate(()=>{
+   window.held=[];
+   const {request}=window.app;
+   window.app.request=async(action,params)=>{
+    if(action==="environmentReview")await new Promise(done=>window.held.push(done));
+    return request(action,params);
+   };
+  });
+  await button("중지").click();await button("교체").click();
+  await page.waitForFunction(()=>window.held.length===2);
+  await page.evaluate(()=>window.held.splice(0).forEach(done=>done()));
+  await dialog.getByText("컨테이너를 교체할까요?").waitFor();
+  await page.waitForTimeout(200);
+  assert.equal(await dialog.count(),1,"one question at a time");
+  // The user leaves. A question goes with them, but not a change that is being sent: its failure has to be seen.
+  await page.evaluate(()=>window.view.setVisible(false));
+  await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>window.view.setVisible(true));
+  await button("중지").click();
+  await page.waitForFunction(()=>window.held.length===1);
+  await page.evaluate(()=>window.held.pop()());
+  await dialog.waitFor();
+  await slowly(accept,"environmentStop");
+  await page.evaluate(()=>{window.fail=["environmentStop","busy","state"];window.view.setVisible(false);});
+  await released();
+  await dialog.locator(".ui-notice").waitFor();
+  await press("취소");await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>window.view.setVisible(true));
+  console.log("PASS a hidden tab keeps the question, trying again leads back, one question at a time, and it goes when the user leaves");
   console.log("PASS a late question does not open elsewhere, names its container and shows a late refusal");
   console.log("PASS a container of a disconnected folder is shown and stopped");
 

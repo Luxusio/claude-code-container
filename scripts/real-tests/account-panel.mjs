@@ -47,7 +47,7 @@ const app={async request(action,input={},signal){calls.push(action);if(window.sl
  if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}
  window.edit?.(action,b);
  if(!r.ok)throw new RequestError(b.code,b.message,b.details,{kind:b.kind,original:b.message,action});return b},
- onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(){},select(s){selected.push(s)},say(t){said.push(t)},failed(e,next){failures.push({code:e.code,next:Object.keys(next??{})})},confirm:async()=>true};
+ onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(...where){window.opened=where;panel.setVisible(true)},select(s){selected.push(s)},say(t){said.push(t)},failed(e,next){failures.push({code:e.code,next:Object.keys(next??{})});window.offered=next},confirm:async question=>{window.asked=question;return true}};
 window.panel=mount(document.querySelector("#root"),app,{});panel.setVisible(true);
 </script></html>`;
 const code = bundle.outputFiles[0].text;
@@ -171,7 +171,9 @@ try {
     await page.waitForFunction(() => selected.length === 1);
     assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30});
     logins.codex("company","E",hour);
+    assert.equal(await page.evaluate(() => asked.signal.aborted),false);
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
+    assert.equal(await page.evaluate(() => asked.signal.aborted),true,"the question before a sign-in goes with the page");
     await office.getByRole("button",{name:"새 로그인 사용"}).click();
     await button("적용").click();
     await office.getByText("로그인 저장됨").waitFor();
@@ -224,6 +226,63 @@ try {
         await page.evaluate(() => panel.setVisible(true));
     }
     await page.evaluate(() => { window.edit = undefined; });
+    // Only the browser tab is hidden. The user comes back to the question or to the failure.
+    const tab = hidden => page.evaluate(hidden => {
+        Object.defineProperty(document,"hidden",{configurable:true,get:() => hidden});
+        panel.setVisible(!hidden);
+        document.dispatchEvent(new Event("visibilitychange"));
+    },hidden);
+    const late = async (action, press, fails = false) => {
+        await page.evaluate(action => { window.slow = action; failures.length = 0; },action);
+        await press();
+        await page.waitForFunction(() => window.release);
+        await tab(true);
+        await page.evaluate(lost => { window.lost = lost; release(); },fails ? action : undefined);
+        await page.waitForTimeout(300);
+        await tab(false);
+    };
+    const disconnect = () => choose(company,"새 회사 메뉴","연결 해제");
+    await late("accountPreview",disconnect,true);
+    assert.deepEqual(await page.evaluate(() => failures.map(f => f.next)),[["again"]]);
+    await page.evaluate(() => { panel.setVisible(false); void offered.again(); });
+    await preview.waitFor();
+    assert.deepEqual(await page.evaluate(() => opened),["accounts"],"trying again leads back");
+    await button("취소").click();
+    await late("accountPreview",disconnect);
+    await preview.waitFor();
+    await page.evaluate(() => panel.setVisible(false));
+    await dialog.waitFor({state:"detached"});
+    await page.evaluate(() => panel.setVisible(true));
+    // The account and its menu are gone afterwards, whether the list arrives before or after the dialog closes.
+    for (const early of [false,true]) {
+        await disconnect();
+        await preview.waitFor();
+        const remaining = await company.locator(".acct-item").count();
+        if (early) {
+            // The change is done and its event draws the list, but the answer is still on its way.
+            await page.route("**/api",async route => {
+                const response = await route.fetch();
+                if (route.request().postDataJSON().action === "accountApply") {
+                    await page.evaluate(() => handlers[0]([],false));
+                    await company.locator(".acct-item b",{hasText:"새 회사"}).waitFor({state:"detached"});
+                }
+                await route.fulfill({response});
+            });
+        }
+        await button("연결 해제").click();
+        await dialog.waitFor({state:"detached"});
+        await company.locator(".acct-item b",{hasText:"새 회사"}).waitFor({state:"detached"});
+        await page.waitForTimeout(200);
+        assert.equal(await focused(),"계정 연결","the focus stays in the card of the profile");
+        assert.equal(await company.locator(".acct-item").count(),remaining - 1);
+        if (early) await page.unroute("**/api");
+        else {
+            await connect("codex:company","새 회사");
+            await button("적용").click();
+            await company.getByText("새 회사",{exact:true}).waitFor();
+        }
+    }
+    console.log("ok a hidden tab keeps the question, it goes when the user leaves, and the focus stays in the card after disconnecting");
     console.log("ok an open menu, the focus and a running change survive updates; a late preview does not open elsewhere");
 
     await page.evaluate(() => { panel.setVisible(false); calls.length = 0; handlers[0]([],false); });

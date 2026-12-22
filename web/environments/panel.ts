@@ -1,5 +1,6 @@
 import "./panel.css";
 import { profilePicker, setProfiles } from "../accounts/parts/profile";
+import { questions } from "../accounts/parts/question";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, details, dot, field, form, h, iconButton, notice, section, select, setButton, setOptions, type Option, type Tone } from "../ui";
@@ -55,9 +56,27 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     let project = first.project, checkout = first.checkout, profile = first.profile;
     const target = () => ({project,...(checkout ? {checkout} : {}),...(profile ? {profile} : {})});
     const chosen = () => projects.find(p => p.id === project);
+    const question = questions();
+    function turnTo(scope: Scope) {
+        const sameFolder = scope.project === project && scope.checkout === checkout;
+        if (!scope.project || sameFolder && (!scope.profile || scope.profile === profile)) return;
+        project = scope.project;
+        checkout = scope.checkout;
+        profile = scope.profile;
+        state = undefined;
+        failure = undefined;
+        question.end();
+        if (visible) void load(); else turn++;
+    }
+    /** A message stays on screen when the user leaves. What it offers happens here, with the container it is about. */
+    const here = (run: () => Promise<void>, at = target()) => () => {
+        turnTo(at);
+        app.open("environments",at);
+        return run();
+    };
 
     // Controls stay the same elements for the whole life of the panel, so an update never takes the focus or an open list away.
-    const move = (change: () => void) => { change(); state = undefined; failure = undefined; void load(); };
+    const move = (change: () => void) => { question.end(); change(); state = undefined; failure = undefined; void load(); };
     const pickProject = select([],{onchange:id => move(() => { project = id; checkout = undefined; profile = undefined; })});
     const pickCheckout = select([],{onchange:id => move(() => { checkout = id; })});
     const pickProfile = profilePicker([],{onchange:name => move(() => { profile = name; })});
@@ -97,7 +116,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         async function save(choice: Choice | null) {
             try { await app.request<List>("environmentChoose",{...(own ? {project} : {}),choice}); await load(); }
             // Shows again what is saved.
-            catch (error) { app.failed(error,{check:load}); renew.clear(); draw(); }
+            catch (error) { app.failed(error,{check:here(load)}); renew.clear(); draw(); }
         }
         return {root:row,draw() {
             row.hidden = own && !project;
@@ -210,7 +229,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         };
         return h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
             stopping && h("span",{class:"ui-quiet"},"중지하는 중"),
-            button("중지",() => void confirmEnd("stop",named(item.path,item.profile),item,send,look,loadLeft),
+            button("중지",() => void confirmEnd(question.next(),"stop",named(item.path,item.profile),item,send,look,loadLeft),
                 {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""}));
     }
     async function loadLeft() {
@@ -236,7 +255,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!current()) return;
             projects = found;
             known = true;
-            if (!projects.some(p => p.id === project)) { project = projects[0]?.id; checkout = undefined; }
+            if (!projects.some(p => p.id === project)) { question.end(); project = projects[0]?.id; checkout = undefined; }
             const offered = await app.request<List>("environmentList",project ? {project} : {});
             if (!current()) return;
             list = offered;
@@ -277,23 +296,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     /** Shows what ends and carries it out. If something changed meanwhile, the user sees that and decides again.
      *  After a lost answer nobody knows whether it happened, so nothing here repeats it. */
-    async function confirmEnd(purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
+    async function confirmEnd(signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
         look: () => Promise<Review | undefined>, after: () => Promise<void>) {
-        const box = h("div",{class:"env-review"});
+        const box = h("div",{class:"env-review"}), check = here(after);
         const label = () => (shown.sessions.length ? "세션을 끝내고 " : "") + containerActions[purpose];
         let main: (state: {label: string}) => void = () => undefined;
         const show = () => { box.replaceChildren(...reviewed(purpose,shown)); main({label:label()}); };
         show();
         asking++;
         try {
-            await form({title:purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?",action:label(),danger:true,
+            await form({signal,title:purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?",action:label(),danger:true,
                 body:[h("p",{},h("strong",{},name)),box],
                 opened(set) { main = set; },
                 failed(error) { const about = explain(error); return about && notice(about); },
                 async submit() {
                     try { await send({container:shown.container.id,accepted:shown.sessions.map(s => s.key),requestId:crypto.randomUUID()}); }
                     catch (error) {
-                        if (unsure(error)) return app.failed(error,{check:after});
+                        if (unsure(error)) return app.failed(error,{check});
                         const now = error instanceof RequestError && error.code === "changed" ? await look() : undefined;
                         if (now) { shown = now; show(); }
                         throw error;
@@ -305,20 +324,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function ask(purpose: Ending, at = target()): Promise<void> {
         const look = () => app.request<Review>("environmentReview",{...at,purpose});
         // Docker can take a moment. The question must not open over another container or another page.
-        const away = () => disposed || !visible || JSON.stringify(at) !== JSON.stringify(target());
+        const signal = question.next();
         let shown: Review;
         try { shown = await look(); }
-        catch (error) { return away() ? undefined : app.failed(error,{again:() => ask(purpose,at),check:load}); }
-        if (away()) return;
+        catch (error) {
+            if (!signal.aborted) app.failed(error,{again:here(() => ask(purpose,at),at),check:here(load,at)});
+            return;
+        }
+        if (signal.aborted) return;
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
         const send = (consent: Consent) => app.request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent});
         // Not awaited: the button that opened the question is not busy while the user reads.
-        void confirmEnd(purpose,named(place,at.profile),shown,send,look,load);
+        void confirmEnd(signal,purpose,named(place,at.profile),shown,send,look,load);
     }
     async function start() {
+        const check = here(load);
         try { await app.request("environmentPrepare",{...target(),requestId:crypto.randomUUID()}); }
-        catch (error) { app.failed(error,{check:load}); }
+        catch (error) { app.failed(error,{check}); }
         await load();
     }
     const unsubscribe = app.onEvents(["environment.changed","environment.chosen","session.started","session.ended","project.changed"],events => {
@@ -332,17 +355,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setVisible(next) {
             if (next === visible) return;
             visible = next;
+            question.setVisible(next);
             if (visible) void load(); else { turn++; clearTimeout(timer); }
         },
-        setScope(scope) {
-            if (!scope.project || (scope.project === project && scope.checkout === checkout && (!scope.profile || scope.profile === profile))) return;
-            project = scope.project;
-            checkout = scope.checkout;
-            profile = scope.profile;
-            state = undefined;
-            failure = undefined;
-            if (visible) void load(); else turn++;
-        },
-        dispose() { disposed = true; turn++; clearTimeout(timer); unsubscribe(); root.replaceChildren(); },
+        setScope:turnTo,
+        dispose() { disposed = true; question.dispose(); turn++; clearTimeout(timer); unsubscribe(); root.replaceChildren(); },
     };
 };
