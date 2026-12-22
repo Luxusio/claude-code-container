@@ -102,3 +102,10 @@ it.skipIf(process.platform === "win32")("lets a test find and link a program who
             refused(() => fs.linkSync(${JSON.stringify(join(programs,"tool"))},"/nonexistent/x"))]);`,{PATH:programs + ":/usr/bin:/bin"}))
         .toEqual([join(programs,"tool"),programs + ":/usr/bin:/bin","REAL_HOME","REAL_HOME"]);
 });
+it.skipIf(process.platform === "win32")("lets code look for a program in a folder of PATH, but not read, change or look below it", () => {
+    const programs = join(userInfo().homedir,".claude/ccc-test-no-such-entry"), tool = JSON.stringify(join(programs,"tool"));
+    expect(withoutHome(`
+        tell([refused(() => fs.accessSync(${tool},fs.constants.X_OK)),fs.existsSync(${tool}),
+            refused(() => fs.readFileSync(${tool})),refused(() => fs.writeFileSync(${tool},"")),refused(() => fs.existsSync(${tool} + "/x"))]);`,{PATH:"/usr/bin:/bin:" + programs}))
+        .toEqual(["ENOENT",false,"REAL_HOME","REAL_HOME","REAL_HOME"]);
+});

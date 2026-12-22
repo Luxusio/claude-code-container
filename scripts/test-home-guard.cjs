@@ -6,13 +6,15 @@
 const fs = require("node:fs");
 const { syncBuiltinESMExports } = require("node:module");
 const { userInfo } = require("node:os");
-const { dirname, relative, resolve, sep } = require("node:path");
+const { delimiter, dirname, relative, resolve, sep } = require("node:path");
 const { fileURLToPath } = require("node:url");
 
 const marker = Symbol.for("ccc.testHomeGuard");
 const kept = /^\.(?:(?:ccc|claude(?:\.json[^/]*)?|codex|gemini|antigravity[^/]*|ssh|gitconfig|git-credentials|netrc)(?:\/|$)|config\/(?:gh|git|opencode)(?:\/|$))/;
 const twoPaths = /^(?:rename|copyFile|cp|link)(?:Sync)?$/;
 const linkOnly = /^symlink(?:Sync)?$/; // The target is only a text in the link: making the link does not touch it.
+// Finding a program tries every folder of PATH, and one of them can be below ~/.claude. It learns that a file is there, not what it says.
+const lookup = /^(?:access|exists|stat|lstat|realpath)(?:Sync)?$/;
 
 function privatePath(value, homes, repository) {
     let path;
@@ -31,10 +33,11 @@ function installHomeGuard() {
     if (process.platform === "win32" || fs[marker]) return;
     const account = userInfo().homedir, homes = [...new Set([account, fs.existsSync(account) ? fs.realpathSync(account) : account])];
     const repository = dirname(__dirname), touched = [];
+    const programs = new Set((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(folder => resolve(folder)));
     const check = (name, value) => {
         if (typeof value !== "string" && !(value instanceof URL) && !Buffer.isBuffer(value)) return;
         const path = privatePath(value, homes, repository);
-        if (!path) return;
+        if (!path || lookup.test(name) && programs.has(dirname(path))) return;
         const error = Object.assign(new Error("A test used the real home folder: " + name + " " + path + ". Give it a home of its own."), { code: "REAL_HOME" });
         touched.push(error);
         throw error;
