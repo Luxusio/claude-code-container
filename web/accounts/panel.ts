@@ -195,7 +195,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const helps = problem?.signIn || (there && failed);
         const status = !there ? badge(problem.badge,"wait") : failed ? badge(text,"wait") : problem && badge(problem.badge,"wait");
         // Said once: a failed renewal is in the badge, unless a worse problem stands there.
-        const origin = [failed !== there && text,account.sources.map(place).join(", ") || (!account.blocked?.profiles && "로그인 위치 없음"),account.renewal && renewals[account.renewal]];
+        const origin = [failed !== there && text,account.sources.map(place).join(", ") || (!account.blocked?.profiles && "로그인 위치 없음"),
+            account.renewal && renewals[account.renewal]];
         return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(problem || failed ? "wait" : "good"),h("b",{},account.alias),
             h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 실행 중" : "")),status,
             h("span",{class:"acct-grow"}),
@@ -203,7 +204,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 : signInAt && helps && button("로그인",() => signIn(signInAt,account.runtime),{data:{key:"login:" + key}}),
             more(account.alias + " 메뉴","menu:" + key,() => [...(index > 0 ? [{label:"먼저 선택",run:order}] : []),{label:"이름 변경",run:() => rename(account)},
                 {label:"연결 해제",danger:true,run:release}])),
-        problem && h("p",{class:"ui-quiet"},problem.text + (problem.usable ? " 그때까지 자동 선택에서 제외됩니다." : "")),left(account.usage),h("span",{class:"ui-quiet"},origin.filter(Boolean).join(" · ")),
+        problem && h("p",{class:"ui-quiet"},problem.text + (problem.usable ? " 그때까지 자동 선택에서 제외됩니다." : "")),
+        left(account.usage),h("span",{class:"ui-quiet"},origin.filter(Boolean).join(" · ")),
         !signInAt && helps && elsewhere(account.runtime));
     }
     function profileCard(data: List, profile: Profile) {

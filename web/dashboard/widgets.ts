@@ -40,7 +40,8 @@ function usageOf({provider,profile,state,blocked,windows}: Quota, warning: numbe
     const meters = windows.map(w => h("div",{class:"dash-meter",title:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
         h("meter",{min:0,max:100,value:w.remaining,class:w.remaining < warning ? "low" : "",ariaLabel:w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
     // The numbers can be older than what is known about the login, so they never stand alone then.
-    const problem = blocked && accountProblem(blocked), lookup = state === "ready" ? meters.length ? "" : usageProblems.unsupported[0] : usageProblems[state][0];
+    const problem = blocked && accountProblem(blocked);
+    const lookup = state === "ready" ? meters.length ? "" : usageProblems.unsupported[0] : usageProblems[state][0];
     const said = problem ? [h("p",{class:"ui-quiet"},problem.text)] : lookup ? [h("p",{class:"ui-quiet"},lookup)] : [];
     return h("section",{class:"dash-usage"},h("header",{},h("b",{},name),h("span",{class:"ui-quiet ui-clip"},profile),problem && badge(problem.badge,"wait")),
         ...meters,...said);

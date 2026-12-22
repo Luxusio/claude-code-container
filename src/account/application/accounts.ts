@@ -38,7 +38,8 @@ export function createAccounts(ports: AccountPorts) {
     /** A login used up at the last successful lookup stays used up until its reset, also if later lookups fail. */
     function limitOf(measured: Usage | undefined): Blocked | undefined {
         if (!measured) return undefined;
-        const used = exhausted(measured.state === "ready" ? measured.windows : measured.windows.map(w => w.reset === undefined ? {...w,remaining:100} : w),ports.now());
+        const used = exhausted(measured.state === "ready" ? measured.windows
+            : measured.windows.map(w => w.reset === undefined ? {...w,remaining:100} : w),ports.now());
         return used && {reason:"limit",...(used.until === undefined ? {} : {retryAt:used.until})};
     }
     /** Profiles that this account takes its login from, but whose folder is missing now. It can come back, so nobody knows about the login there. */
@@ -248,11 +249,14 @@ export function createAccounts(ports: AccountPorts) {
         const {reason,...details} = timed(blocked);
         switch (reason) {
             case "login": return refuse("account-login","No connected account of this profile is signed in. Sign in again or choose another account.");
-            case "changed": return refuse("account-changed","Another account is signed in where the login of the connected account was. Sign in with the connected account again.");
-            case "unread": return refuse("account-unread","The Keychain gave no answer, so CCC could not read the login of the connected account. Unlock it, then try again.",details);
+            case "changed": return refuse("account-changed","Another account is signed in where the login of the connected account was."
+                + " Sign in with the connected account again.");
+            case "unread": return refuse("account-unread","The Keychain gave no answer, so CCC could not read the login of the connected account."
+                + " Unlock it, then try again.",details);
             case "missing": return refuse("account-missing","The login of the connected account is in a profile whose folder is missing: "
                 + (blocked.profiles ?? []).join(", ") + ". Bring the folder back, or remove the profile with `ccc profile rm`.",details);
-            case "renewal": return refuse("account-renewal","CCC could not renew the login of the connected account now. Check the network and try again. If it keeps failing, sign in again.",details);
+            case "renewal": return refuse("account-renewal","CCC could not renew the login of the connected account now."
+                + " Check the network and try again. If it keeps failing, sign in again.",details);
             case "limit": return refuse("account-limit","The connected accounts of this profile reached their limit.",details);
         }
     }

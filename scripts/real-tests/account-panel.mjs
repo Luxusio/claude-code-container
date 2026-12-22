@@ -188,7 +188,8 @@ try {
     await button("계속").click();
     await preview.waitFor();
     await button("적용").click();
-    const borrowed = elsewhere.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})}), again = () => page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
+    const borrowed = elsewhere.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})});
+    const again = () => page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
     await borrowed.getByText("로그인 저장됨").waitFor();
     renameSync(folder,folder + ".away");
     await again();

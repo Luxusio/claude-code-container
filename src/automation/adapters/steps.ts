@@ -126,7 +126,8 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     };
     const checked = (value: unknown) => {
         const input = value as Job;
-        if (input.environment === "local" && (input.profile || input.account)) throw new ServerError("invalid","프로필과 계정은 Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 이 컴퓨터에서 실행하면 이 컴퓨터의 로그인을 씁니다.");
+        if (input.environment === "local" && (input.profile || input.account))
+            throw new ServerError("invalid","프로필과 계정은 Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 이 컴퓨터에서 실행하면 이 컴퓨터의 로그인을 씁니다.");
         if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 이 컴퓨터에서 실행할 때만 쓸 수 있습니다.");
         return input;
     };

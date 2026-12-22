@@ -233,7 +233,7 @@ it("starts nothing in a preview, and nothing after a run was cancelled before th
     expect(steps[0].shows).toMatchObject({folder:join(home,"app"),environment:"local",runtime:"codex",minutes:5,prompt:"요약: A-1"});
     expect([find.mock.calls.length,jobs.length,lookup.mock.calls.length]).toEqual([0,0,0]);
     // An event alone cannot choose the command, nor reach the options of the CLI.
-    expect(s.rules.check(manual([job({prompt:"{{issue.key}}"})]),project).map(p => p.text)).toEqual(["prompt: 고정된 문구로 시작해야 합니다."]);
+    expect(s.rules.check(manual([job({prompt:"{{issue.key}}"})]),project).map(p => p.text)).toEqual(["맡길 작업: 고정된 문구로 시작해야 합니다."]);
     let check = () => { /* set below */ };
     context.services.environments = {standard:() => ({environment:"docker",profile:"default"}),ready:() => new Promise(done => { check = () => done({environment:"docker",profile:"default",ready:true}); })} as never;
     const {run} = s.start(enable(s,manual([job({environment:"docker"})])),randomUUID(),{issue:{key:"A-1"}});

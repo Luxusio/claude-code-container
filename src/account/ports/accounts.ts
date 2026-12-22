@@ -33,7 +33,8 @@ export interface AccountPorts {
         /** Reads only. Causes no renewal and no request. Undefined: there is none. `unread`: the place gave no answer, so nobody knows. */
         find(runtime: Runtime, source: string): Promise<FoundLogin | undefined | "unread">;
         /** Checks that a session can start now, and renews the login if it is about to expire. */
-        usable(account: Account, profile: string): Promise<{usable: "host" | "cli"} | {usable?: undefined; reason: Exclude<BlockedReason, "limit" | "missing">}>;
+        usable(account: Account, profile: string): Promise<{usable: "host" | "cli"}
+            | {usable?: undefined; reason: Exclude<BlockedReason, "limit" | "missing">}>;
         /** Moves the login of a profile to a folder that no container mounts. From then on only the host renews it. */
         hold(runtime: Runtime, source: string, identity: string): void;
         /** Puts such a login back into the profile, unless that has a sign-in to another account now. */

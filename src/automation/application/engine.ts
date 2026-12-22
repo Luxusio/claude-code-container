@@ -86,7 +86,8 @@ export function createEngine(ports: EnginePorts) {
     }
     /** `since`: number of events when the attempt began. */
     function suspend(id: string, path: string, given: Omit<Wait,"id">, since = events) {
-        const {reason,question,choices} = given, before = runs.read(id)!, cause = causes.find(c => c === given.cause), account = blockedReasons.find(r => r === given.account);
+        const {reason,question,choices} = given, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
+        const account = blockedReasons.find(r => r === given.account);
         const looks = reason === "limit" || reason === "event";
         const key = id + "|" + path, count = events - since;
         const awaited = {...given,key:String(given.key).slice(0,200)} as Wait;
@@ -101,7 +102,9 @@ export function createEngine(ports: EnginePorts) {
             || ports.operation(a.operation,before.revisions)?.effect === "read");
         const wait = {reason,key:String(given.key).slice(0,200),...(question ? {question:String(question).slice(0,4000)} : {}),
             ...(choices?.length ? {choices:choices.slice(0,20).map(c => ({id:String(c.id),label:String(c.label).slice(0,200)}))} : {}),...(until === undefined ? {} : {until}),
-            ...(cause ? {cause} : {}),...(account ? {account} : {}),...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),...(cause === "setup" && changedNothing ? {yields:true} : {})};
+            ...(cause ? {cause} : {}),...(account ? {account} : {}),
+            ...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),
+            ...(cause === "setup" && changedNothing ? {yields:true} : {})};
         const run = change(id,r => [{type:"waiting",path,wait:{...wait,id:path + "#" + (r.activities[path].waits + 1)}}]);
         const a = run.activities[path], earlier = before.activities[path]?.limited;
         announce(run,a);

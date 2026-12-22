@@ -2,7 +2,8 @@ import { blockedBy, blockedText, type Blocked, type BlockedReason } from "../../
 import { refusal } from "../../automation/domain/index.js";
 import type { IssueRecord, StartPlan, WaitReason } from "./issue.js";
 
-export interface Obstacle { reason: Extract<WaitReason,"mapping" | "copy" | "environment" | "account">; text: string; account?: BlockedReason; bases?: IssueRecord["bases"]; onlyNew?: boolean }
+export interface Obstacle { reason: Extract<WaitReason,"mapping" | "copy" | "environment" | "account">; text: string;
+    account?: BlockedReason; bases?: IssueRecord["bases"]; onlyNew?: boolean }
 /** What the mapping can correct. Everything else is told in the words of the shared table. */
 const mapping: Record<string,string> = {
     "unknown-repository":"매핑의 저장소가 이 프로젝트에 연결되어 있지 않습니다. 매핑을 확인하세요.",

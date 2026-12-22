@@ -159,7 +159,8 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             } else if (told.delete(key) || needsUser(before) || before?.state === "starting") services.inbox?.close(key);
             const common = shared(after);
             attend(r.id,common,() => after!.reason === "service" ? askRepair(after!.connection,after!.repair!,after!.text ?? "",after!.id)
-                : services.inbox?.raise({key:common!,kind:after!.account === "limit" ? "limit" : "question",title:"이슈 시작 대기",text:after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
+                : services.inbox?.raise({key:common!,kind:after!.account === "limit" ? "limit" : "question",title:"이슈 시작 대기",
+                    text:after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
             if (after) remember(after);
         } catch (error) { report(error); }
     }

@@ -66,7 +66,8 @@ export function createStarter(ports: StartPorts) {
         write(waiting.filter(made).map(r => { const {watch:_watch,...rest} = settled(r); return {...rest,state:"left"}; }),waiting.filter(r => !made(r)).map(r => r.id));
     }
     /** Without what only a waiting issue needs. */
-    const settled = ({reason:_reason,text:_text,until:_until,repair:_repair,account:_account,choice:_choice,bases:_bases,onlyNew:_onlyNew,withdrawn:_withdrawn,...rest}: IssueRecord) => rest;
+    const settled = ({reason:_reason,text:_text,until:_until,repair:_repair,account:_account,choice:_choice,
+        bases:_bases,onlyNew:_onlyNew,withdrawn:_withdrawn,...rest}: IssueRecord) => rest;
     /** Also by a key that the issue had before it was moved. */
     function find(connection: string, key: string) {
         const at = trackers.connection(connection), id = issueId(at,key);
@@ -161,7 +162,8 @@ export function createStarter(ports: StartPorts) {
             const base: IssueRecord = {id,connection,key:issue.key,...(issue.title ? {title:issue.title} : {}),...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin,at,state:"waiting",
                 ...(watched ? {watch:watched} : {}),...(old?.earlier ? {earlier:old.earlier} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
             // The answer of the user stays until it was used.
-            const wait = (reason: IssueRecord["reason"], text: string, until?: number, bases?: IssueRecord["bases"], account?: IssueRecord["account"]): IssueRecord => ({...base,reason,text,
+            const wait = (reason: IssueRecord["reason"], text: string, until?: number,
+                bases?: IssueRecord["bases"], account?: IssueRecord["account"]): IssueRecord => ({...base,reason,text,
                 ...(account ? {account} : {}),...(until === undefined ? {} : {until}),...(choice ? {choice} : {}),...(bases ? {bases} : {})});
 
             const decision = decide(mapping,issue,connection);
@@ -218,7 +220,8 @@ export function createStarter(ports: StartPorts) {
         flights.set(record.id,flight);
         return flight;
     }
-    async function carryOut({reason:_reason,text:_text,account:_account,until:_until,withdrawn:_withdrawn,...record}: IssueRecord, asked: boolean): Promise<IssueRecord> {
+    async function carryOut({reason:_reason,text:_text,account:_account,until:_until,withdrawn:_withdrawn,...record}: IssueRecord,
+        asked: boolean): Promise<IssueRecord> {
         const plan = record.plan!, branch = issueBranch(record.key,record.copy);
         let current: IssueRecord = record;
         const recalled = () => !!one(record.id)?.withdrawn;

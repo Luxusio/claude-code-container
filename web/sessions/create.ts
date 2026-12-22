@@ -182,7 +182,8 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         const usable = own.flatMap(id => connected!.accounts.filter(a => a.id === id && a.runtime === runtime.value));
         accountRow.hidden = !usable.length;
         const problems = usable.map(a => a.blocked && accountProblem(a.blocked,a.alias + " 계정"));
-        setOptions(account,[{value:"",label:"자동 선택"},...usable.map((a,i) => ({value:a.id,label:a.alias + (problems[i]?.usable ? " (" + problems[i].badge + ")" : ""),
+        setOptions(account,[{value:"",label:"자동 선택"},...usable.map((a,i) => ({value:a.id,
+            label:a.alias + (problems[i]?.usable ? " (" + problems[i].badge + ")" : ""),
             blocked:problems[i]?.usable ? undefined : problems[i]?.badge}))]);
         // Only if none is left. The start decides for itself, because this can have changed since.
         noneLeft = problems.length > 0 && problems.every(p => p && !p.usable);
