@@ -55,7 +55,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 
 ## Sessions, environments and folders
 
-- A default environment is the user's choice. Read it with `services.environments.standard(project)`, and do not assume Docker or Local. The page reads `environmentList({project}).effective`.
+- A default environment is the user's choice. Read it with `services.environments.standard(project)`, and do not assume Docker or Local. The page reads `environmentList({project}).effective`. `profile` is the one for Docker, also while another environment is the usual one. Local takes none.
 - Before you start a session by yourself, ask `services.environments.ready({project, checkout?, environment?, profile?})`. The page sends `environmentReady`. It returns `environment` and `profile`, with the saved default where you gave none, and `ready`. If `ready` is false, `reason` is one of:
 
 | Reason | Meaning |

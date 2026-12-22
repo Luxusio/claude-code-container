@@ -57,7 +57,8 @@ async function become(entry: string, folder?: string) {
         observe(project,id,runtime);
     }
     const accounts = () => services.accounts;
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,started,report,names});
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,started,report,names,
+        usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
     const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,accounts,started,

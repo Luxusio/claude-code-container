@@ -16,6 +16,7 @@ button.primary,button.primary:hover:not(:disabled){background:var(--main);border
 .git-bar{padding:7px 9px;border-bottom:1px solid var(--border)}.git-bar select{flex:0 1 210px}.git-bar .git-branch{overflow:hidden;text-overflow:ellipsis;max-width:240px;color:var(--blue)}
 .git-space{flex:1}.git-sides mark{background:var(--yellow-soft);color:inherit}
 .git-op{padding:7px 9px;background:var(--yellow-soft);border-bottom:1px solid var(--yellow-line)}.git-op b{color:var(--yellow)}.git-op span{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.git-unread{padding:7px 9px}
 .git-notice{padding:7px 9px;background:var(--info);border-bottom:1px solid var(--info-line);max-height:35%;overflow:auto}.git-notice.error{background:var(--alert);border-color:var(--alert-line);color:var(--on-alert)}.git-notice span{flex:1;overflow-wrap:anywhere}
 .git-notice pre,.git-message pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;background:var(--bg-code);color:var(--text);padding:7px;margin-top:6px;font:12px/1.5 ui-monospace,monospace;flex-basis:100%}
 .git-tabs{display:none;border-bottom:1px solid var(--border)}.git-tabs button{flex:1;border:0;border-radius:0;background:none;padding:7px 2px}.git-tabs button[aria-selected=true]{box-shadow:inset 0 -2px var(--focus);color:var(--text-strong)}

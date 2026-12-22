@@ -14,7 +14,7 @@ A rule is one JSON document. The form and the code view edit the same document, 
 
 - A rule fills in only settings that its trigger declares. An unknown setting, a value of another type or a secret in the rule is a problem, and the rule does not start.
 - Saved secrets of an extension belong to the address in its settings, or to the default address. While a rule names another address, its trigger does not run at all.
-- What counts as an address: a setting marked `address: true` in the SDK, one with a name such as `baseUrl`, `host` or `hostname`, or a value with a scheme. The mark also works on a number, a switch and a choice. `address: false` excludes a setting.
+- What counts as an address: a setting marked `address: true` in the SDK, one with a name such as `baseUrl`, `host` or `hostname`, or a value with a scheme. A choice counts like a text, but only one that looks like a host name (`a.example`) needs a confirmation. A number and a switch count only with the mark. `address: false` excludes a setting.
 - Any other text that differs from the settings of the extension may still name a service, for example a site. The user confirms these values, like code, before a rule with such an extension is turned on. If the settings of the extension change afterwards, the trigger waits for a new confirmation.
 - When the settings of an extension change, its triggers end before its process gets the new values, and begin again with them.
 - A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing extension after one minute. The notice closes when the trigger works again or the rule is turned off.
@@ -48,7 +48,7 @@ A step keeps its request ID while it waits. The operations store therefore carri
 
 | Question | Answer |
 | --- | --- |
-| Who prevents a second run? | The run ID is a hash of rule and event ID. Creating the file fails if it exists, in every process. |
+| Who prevents a second run? | The run ID is a hash of rule and event ID. Creating the file fails if it exists, in every process. A trigger of CCC can name IDs that its event had before (`earlier`). A run under one of them counts too. |
 | Who drives a run? | One process, named in the run file by PID and start time. Another one takes over after that process is gone. |
 | What is stored? | A list of facts in `~/.ccc/server/automation-runs/<run>.json`: intent before a step, result after it. State is computed from it. |
 | Intent without result? | A `read` step runs again. A `write` step calls `reconcile`: a result is adopted, `not-done` allows the same request ID again, anything else waits for the user. An error with the code `unconfirmed` does the same, and its text is added to the question. So does a step that was interrupted three times in a row. An attempt that ended with a wait is not counted. |

@@ -25,6 +25,8 @@ interface DelegationPorts {
     /** Read when work starts, because they are created later. */
     sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
+    /** The Docker profile that the user chose for new sessions of a project. */
+    usualProfile?(project: string): string | undefined;
     /** The process of a job exists. Reports its end later. */
     started(session: OwnerReplies["start"]): void;
     report(error: unknown): void;
@@ -69,7 +71,8 @@ export function delegation(ports: DelegationPorts) {
             if (work) return agentProfile(work.profile,environment);
             // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
             if (environment === "local") return "default";
-            return (from?.environment === environment && from.profile) || process.env.CCC_PROFILE || "default";
+            const usual = ports.usualProfile ? ports.usualProfile(project) : process.env.CCC_PROFILE;
+            return (from?.environment === environment && from.profile) || usual || "default";
         }
         const profile = profileOf(), {project:known,...folders} = resolveFolders(projects,project,at ?? {});
         refuseArchived(known);
