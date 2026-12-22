@@ -1,7 +1,7 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
 import { metadataMounts, type LinkedCheckout } from "./workspace/domain/metadata-mounts.js";
-import { spawnSync } from "child_process";
+import { spawnSync as startProgram } from "child_process";
 import { createBrokenWorkspaceRepair } from "./workspace/application/repair-broken.js";
 import { createRootWorkspaceRepair } from "./workspace/application/repair-root.js";
 import { createNestedWorkspaceRepair } from "./workspace/application/repair-nested.js";
@@ -57,6 +57,13 @@ import {
     formatWorkspaceSiblingBasename,
     iterateWorkspaceSourceBasenames,
 } from "./workspace/domain/workspace-naming.js";
+
+/**
+ * Every Git call of this file goes through here. A session in a container can write the settings of a repository, and Git
+ * starts the program in `core.fsmonitor` on the host whenever it reads the index. The page also comes here, without asking.
+ */
+const spawnSync = ((command: string, args: string[], options: object) =>
+    startProgram(command, command === "git" ? ["-c", "core.fsmonitor=false", ...args] : args, options)) as typeof startProgram;
 
 /** Recursive directory copy (Node 14 compatible replacement for cpSync) */
 function copyDirRecursive(src: string, dest: string, depth: number = 0): void {

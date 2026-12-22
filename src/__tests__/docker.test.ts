@@ -255,6 +255,8 @@ vi.mock("child_process", async (importOriginal) => {
                         ? `${TEST_CONTAINER_SHORT_ID}${argument.slice(TEST_CONTAINER_ID.length)}`
                         : argument
             ));
+            // The question before a removal: none of these containers has work of a session.
+            if (argv?.[0] === "diff") return { status: 0, stdout: "" };
             let result = spawnSyncMock(args[0], mockArgv, ...args.slice(2));
             if (autoInspectCreatedContainer && latestCreatedContainer
                 && argv?.[0] === "inspect" && argv.includes("{{.Id}}|{{.State.Running}}")

@@ -256,7 +256,7 @@ async function page({connection,project,close}) {
             const seen = selector => [...document.querySelectorAll(selector)].some(e => e.checkVisibility());
             return seen(".panel-body") && !seen(".ui-spinner");
         });
-        for (const name of ["알림","대시보드","자동화","세션 관계"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await loaded(); }
+        for (const id of ["inbox","dashboard","automation","graph"]) { await p.locator(`[data-key="v:${id}"]`).click(); await loaded(); }
         await p.locator("#settings").click();
         for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await loaded(); }
         await open();

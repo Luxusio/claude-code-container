@@ -11,8 +11,8 @@ vi.mock("child_process", async () => {
     const actual = await vi.importActual<typeof import("node:child_process")>("child_process");
     return { ...actual, spawnSync: ((...args: unknown[]) => {
         const result = Reflect.apply(actual.spawnSync, undefined, args) as ReturnType<typeof actual.spawnSync>;
-        const argv = args[1] as string[] | undefined;
-        return interception.processError && argv?.[0] === "checkout" && argv[1] === "--force"
+        const argv = gitArguments(args[1]);
+        return interception.processError && argv[0] === "checkout" && argv[1] === "--force"
             ? { ...result, error: new Error("addition status-zero native process error") }
             : result;
     }) as typeof actual.spawnSync };
@@ -32,6 +32,7 @@ vi.mock("../../workspace/application/worktree-addition.js", async () => {
     return { ...actual, createWorktreeAddition: wrapped };
 });
 import { createWorkspace, getWorkspacePath } from "../../worktree.js";
+import { gitArguments } from "../helpers/git-arguments.js";
 
 function git(repository: string, ...args: string[]): string {
     const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 15_000, windowsHide: true });

@@ -21,7 +21,9 @@ vi.mock("../../container-runtime.js", async () => {
     });
     // This unit owner supplies the process leaf explicitly; emitted integration owns native routing.
     const runner = () => { const capturedCli = "podman"; return { invocation,
-        spawnSync: (args: readonly string[], options?: import("child_process").SpawnSyncOptions) => native.spawn(capturedCli, args, options),
+        spawnSync: (args: readonly string[], options?: import("child_process").SpawnSyncOptions) =>
+            // The question before a removal: none of these containers has work of a session.
+            args[0] === "diff" ? { status: 0, stdout: "" } : native.spawn(capturedCli, args, options),
     }; };
     return { ...({ runtimeCli: native.runtime }), getRuntimeInvocation: () => invocation, bindNativeRuntimeInvocation: runner,
         runtimeSpawnSync: (args: readonly string[], options?: import("child_process").SpawnSyncOptions) => runner().spawnSync(args, options),

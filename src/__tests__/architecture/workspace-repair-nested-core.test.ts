@@ -17,8 +17,8 @@ vi.mock("child_process", async () => {
     const actual = await vi.importActual<typeof import("node:child_process")>("child_process");
     return { ...actual, spawnSync: ((...args: unknown[]) => {
         const result = Reflect.apply(actual.spawnSync, undefined, args) as ReturnType<typeof actual.spawnSync>;
-        const argv = args[1] as string[] | undefined;
-        return injection.processError && argv?.[0] === "checkout" && argv[1] === "--force"
+        const argv = gitArguments(args[1]);
+        return injection.processError && argv[0] === "checkout" && argv[1] === "--force"
             ? { ...result, error: new Error("nested process error"), stderr: "  fatal: nested native detail  \n" }
             : result;
     }) as typeof actual.spawnSync };
@@ -43,6 +43,7 @@ vi.mock("../../workspace/application/repair-nested.js", async () => {
 });
 import { createNestedWorkspaceRepair } from "../../workspace/application/repair-nested.js";
 import { createWorkspace, isValidWorktree, repairWorkspace } from "../../worktree.js";
+import { gitArguments } from "../helpers/git-arguments.js";
 
 function git(repository: string, ...args: string[]): string {
     const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 15_000, windowsHide: true });

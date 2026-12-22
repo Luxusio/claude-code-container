@@ -8,7 +8,7 @@ export interface ServerEvent {
     session?: string;
     data?: Record<string, string | number | boolean | string[]>;
 }
-export type NewEvent = Omit<ServerEvent, "sequence" | "at">;
+type NewEvent = Omit<ServerEvent, "sequence" | "at">;
 const kept = 1000;
 
 /** In memory only. Whoever must survive a restart keeps its own state and compares it on start. */
