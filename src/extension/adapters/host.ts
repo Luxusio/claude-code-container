@@ -89,8 +89,11 @@ export function extensionHost(options: HostOptions): Host {
         }
         const again = resident || watches.size > 0;
         events.problem(code,message + (again ? " 다시 시작합니다 (" + crashes.length + "번째)." : ""));
-        // A failing restart counts like another crash.
-        if (again) running(delay).catch(error => { if (!stopped) crashed((error as ExtensionError).code,(error as Error).message); });
+        // What the crashed process offered may not be there yet, or never again. A failing restart counts like another crash.
+        if (!again) return;
+        running(delay).then(() => events.contributions(items)).catch(error => {
+            if (!stopped) crashed((error as ExtensionError).code,(error as Error).message);
+        });
     }
     /** A start that only this use asked for. Failing counts like a crash, so that a queue of events cannot repeat it forever. */
     const used = () => given || launching || current ? running() : running().catch((error: ExtensionError) => { crashed(error.code,error.message); throw error; });
