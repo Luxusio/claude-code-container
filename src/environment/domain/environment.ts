@@ -61,10 +61,13 @@ export interface Observation {
     outdated?: boolean;
     /** Processes inside can control the Docker of this computer. */
     socket?: boolean;
-    /** The page prepared it, so it stays when its last session ends. */
+    /** The page prepared it, so it stays when its last session ends. CCC knows this from its own claims, also without an answer of Docker. */
     kept?: boolean;
     claims: Claim[];
 }
+/** Nobody could look, and CCC has no proof that nothing keeps the container running. Undefined: the look itself failed. */
+export const mayRun = (seen?: Pick<Observation,"state" | "kept">) =>
+    !seen || ((seen.state === "unavailable" || seen.state === "unverified") && seen.kept !== false);
 export interface Files { total: number; groups: {path: string; count: number}[] }
 
 export interface PageSession { id: string; title: string; runtime: string; pid?: number;

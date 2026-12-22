@@ -84,21 +84,21 @@ export function observeContainer(root: string, profile: string, left = false): O
     const prefix = containerPrefix(root,profile);
     const all = observeActiveSessionsForContainer(prefix).map(name => readClaim(prefix,name));
     const claims = all.filter(c => !internal(c.tool));
-    try {
-        if (getRuntimeInvocation().runtime !== "docker") return {state:"unavailable",reason:"engine-unsupported",claims};
-        if (!isDockerRunning()) return {state:"unavailable",reason:dockerProblem(),claims};
-    } catch { return {state:"unavailable",reason:engineProblem(),claims}; }
     const kept = all.some(c => c.tool === keeper);
+    try {
+        if (getRuntimeInvocation().runtime !== "docker") return {state:"unavailable",reason:"engine-unsupported",claims,kept};
+        if (!isDockerRunning()) return {state:"unavailable",reason:dockerProblem(),claims,kept};
+    } catch { return {state:"unavailable",reason:engineProblem(),claims,kept}; }
     if (left) {
         const found = leftContainer(root,profile);
-        if (found === undefined) return {state:"unverified",reason:"container-inspection-unavailable",claims};
+        if (found === undefined) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};
         return found ? {state:found.running ? "running" : "stopped",id:found.containerId,claims,kept} : {state:"none",claims};
     }
     const found = inspectSessionContainerOwnership(root,normalizeProfile(profile));
-    if (!found.known) return {state:"unverified",reason:found.reason,claims};
+    if (!found.known) return {state:"unverified",reason:found.reason,claims,kept};
     if (!found.containerId) return {state:"none",claims};
     const details = inspect(found.containerId);
-    if (!details) return {state:"unverified",reason:"container-inspection-unavailable",claims};
+    if (!details) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};
     const base = details.Config.Labels?.["ccc.identity.base"], current = getCurrentImageId();
     return {state:found.running ? "running" : "stopped",id:found.containerId,claims,
         // Without the current image nobody can tell. The next preparation fetches it.
