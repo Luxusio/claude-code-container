@@ -6,7 +6,7 @@ import { outsideUsers } from "../../repository/adapters/users.js";
 import { nativeWorkingCopies } from "../../repository/composition/working-copies.js";
 import { RepositoryError } from "../../repository/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { inside, sessionsAround } from "../../server/adapters/session-folders.js";
+import { inside, runningSessions } from "../../server/adapters/session-folders.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
@@ -73,7 +73,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {
             async worktrees(repo): Promise<Worktree[]> {
                 const all = await worktrees(repo), paths = all.map(w => w.path);
-                const open = await sessionsAround(projects,sessions,paths,{known:paths});
+                const open = await runningSessions(projects,sessions,paths);
                 // A copy can lie inside another one. A folder belongs to the innermost.
                 const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
                 return all.map(found => {

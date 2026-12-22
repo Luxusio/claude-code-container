@@ -5,7 +5,7 @@ import { Agent, request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { earlierReferences, recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
+import { earlierReferences, recovered, TerminalError, type LaterReferences, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
@@ -203,14 +203,15 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
     }
 }
 /** Starts a session, if necessary with a new owner. An owner of an earlier version that still runs refuses what it does not know
- *  before it starts anything. It then keeps the session without that. `without` hears so before the session is started that way. */
-export async function startTerminal(owner: Pick<OwnerClient,"call">, request: OwnerRequests["start"], without?: () => void): Promise<OwnerReplies["start"]> {
+ *  before it starts anything. It then keeps the session without that. `without` hears what was left out before the session is started that way. */
+export async function startTerminal(owner: Pick<OwnerClient,"call">, request: OwnerRequests["start"],
+    without?: (left: LaterReferences) => void): Promise<OwnerReplies["start"]> {
     try { return await owner.call("start",request,true); }
     catch (error) {
         if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
-        const {refs} = request;
-        if (refs.origin === undefined && refs.forkOf === undefined) throw error;
-        without?.();
+        const {refs} = request, {origin,forkOf,startFolder} = refs;
+        if (origin === undefined && forkOf === undefined && startFolder === undefined) throw error;
+        without?.({origin,forkOf,startFolder});
         return owner.call("start",{...request,refs:earlierReferences(refs)},true);
     }
 }

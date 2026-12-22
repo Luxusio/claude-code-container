@@ -3,6 +3,8 @@ import { origins } from "../domain/origin.js";
 
 const text = z.string().min(1).max(4096);
 export const size = {cols:z.int().min(2).max(500),rows:z.int().min(2).max(250)};
+/** A directory itself, and the path it had. */
+export const knownFolder = z.object({path:text,identity:z.object({device:text,inode:text,born:text})});
 const lease = z.int().positive().optional();
 const target = {project:text,id:z.uuid()};
 const holder = {...target,client:z.uuid()};
@@ -17,7 +19,7 @@ export const requests = {
         project:text, client:z.uuid(), size:z.strictObject(size), label:z.string().regex(/^[^\u0000-\u001f\u007f]{1,120}$/),
         id:z.uuid().optional(), requestId:z.uuid().optional(),
         refs:z.strictObject({checkouts:z.array(text).max(64), cwdRef:text, folder:text.optional(), environment:text, profile:text, runtime:text, parent:z.uuid().optional(),
-            origin:z.enum(origins).optional(), forkOf:z.uuid().optional()}),
+            origin:z.enum(origins).optional(), forkOf:z.uuid().optional(), startFolder:knownFolder.optional()}),
         command:z.strictObject({file:text, args:z.array(z.string()).max(4096), cwd:text, env:z.record(z.string(),z.string()), mode:z.enum(["pty","pipe"]),
             cleanup:z.strictObject({file:text,args:z.array(z.string()).max(64),remains:z.array(z.string()).max(64).optional()}).optional()}),
     }),

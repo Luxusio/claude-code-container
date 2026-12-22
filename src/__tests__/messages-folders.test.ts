@@ -13,17 +13,18 @@ import { nativeRepositories } from "../repository/presentation/feature.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
-import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
+import { createSessions, type Sessions } from "../server/composition/sessions.js";
 import { sessionApi } from "../server/presentation/api.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import type { SessionReferences } from "../terminal/domain/session.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 // Every case runs many real Git processes, which take long on a busy computer.
 vi.setConfig({testTimeout:120000});
 
 let box: GitSandbox, projects: Projects, sessions: Sessions, project: string, main: string;
-let running: {id: string; requestId: string; state: string; refs: StartSession}[];
+let running: {id: string; project: string; requestId: string; state: string; refs: SessionReferences}[];
 /** Holds the terminal owner's answer to a start back. */
 let slow: Promise<void> | undefined;
 
@@ -39,9 +40,9 @@ beforeEach(() => {
     running = [];
     slow = undefined;
     const owner = {leftovers:() => [],call:async (method: string, request: typeof running[number]) => {
-        if (method === "list") return {sessions:structuredClone(running)};
+        if (method === "list") return {sessions:structuredClone(running.filter(s => s.project === request.project))};
         await slow;
-        const session = {...request,project,state:"running",title:"Shell"};
+        const session = {...request,state:"running",title:"Shell"};
         running.push(session);
         return session;
     }} as unknown as OwnerClient;
@@ -395,14 +396,72 @@ it.each(["the same project","another project"])("keeps a moved worktree whose se
     await start(main,folder + "/sub");
     move(path,moved);
     expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
-    // Nobody can tell whether the session began before or after another worktree took the old place, so it counts for both.
+    // Another worktree at the old place is not the folder of that session.
     worktree("two",path);
     mkdirSync(join(path,"sub"));
+    expect(await look(path)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    // Of a session of an earlier version only the path is known. It may have begun before or after that, so it counts for both.
+    delete running[0].refs.startFolder;
     expect(await look(path)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
     expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
     running = [];
     await (await removal(moved,async () => undefined))();
     expect(existsSync(moved)).toBe(false);
+});
+
+it("keeps a worktree that was moved out of a main folder that was renamed and connected again, while a session works in it", async () => {
+    writeFileSync(join(box.root,".git/info/exclude"),".claude/\n");
+    const folder = ".claude/worktrees/one", path = worktree("one",join(box.root,folder));
+    projects.connect(project,path);
+    await start(main,folder);
+    const renamed = join(box.home,"renamed"), moved = join(box.home,"moved");
+    renameSync(box.root,renamed);
+    const git = (...args: string[]) => execFileSync("git",args,{cwd:renamed,stdio:"ignore"});
+    git("worktree","repair",join(renamed,folder));
+    projects.connect(project,renamed);
+    expect(await look(join(renamed,folder))).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    git("worktree","move",join(renamed,folder),moved);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    running = [];
+    expect(await look(moved)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+});
+
+it("keeps a moved worktree with a session after its new place was connected, and after it was moved once more", async () => {
+    writeFileSync(join(box.root,".git/info/exclude"),".claude/\n");
+    const folder = ".claude/worktrees/one", path = worktree("one",join(box.root,folder)), moved = join(box.home,"moved"), last = join(box.home,"last");
+    projects.connect(project,path);
+    await start(main,folder);
+    move(path,moved);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    // As "프로젝트에 연결" in the Git panel does.
+    const call = gitPanel(), {worktrees} = await call<References>("gitReferences");
+    const request = {kind:"worktree-connect",worktree:worktrees.find(w => w.path === moved)!.id};
+    const {ids} = await call<Preview>("gitPreview",{request});
+    await call("gitRun",{request,seen:ids,requestId:randomUUID()});
+    expect(projects.list()[0].checkouts.map(c => c.path)).toEqual([box.root,moved]);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    move(moved,last);
+    expect(await look(last)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    running = [];
+    expect(await look(last)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+});
+
+it.each(["was never connected","is connected no more","leads to another folder now"])("keeps a moved worktree with a session if its folder %s", async state => {
+    writeFileSync(join(box.root,".git/info/exclude"),".claude/\n");
+    const folder = ".claude/worktrees/one", path = worktree("one",join(box.root,folder)), moved = join(box.home,"moved");
+    if (state === "was never connected") await start(main,folder);
+    else {
+        const {id} = projects.connect(project,path).checkouts.find(c => c.path === path)!;
+        await start(id);
+        if (state === "is connected no more") projects.disconnect(project,id);
+        else projects.relink(project,id,worktree("own"));
+    }
+    expect(await look(path)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    move(path,moved);
+    expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+    running = [];
+    expect(await look(moved)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
 });
 
 it.each([false,true])("keeps a worktree whose session was started from a connected folder around it that was renamed, connected: %s", async known => {

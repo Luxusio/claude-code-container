@@ -2,10 +2,11 @@ import { CccError } from "../../failure/domain/index.js";
 
 /** Identifies a directory itself. A path only says where it was last seen. */
 export interface FolderIdentity { device: string; inode: string; born: string }
-export interface Checkout { id: string; path: string; identity: FolderIdentity }
+export interface KnownFolder { path: string; identity: FolderIdentity }
+export interface Checkout extends KnownFolder { id: string }
 export interface Project { id: string; name: string; createdAt: number; archived: boolean; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
-export interface Folder { path: string; name: string; identity: FolderIdentity }
+export interface Folder extends KnownFolder { name: string }
 export type CheckoutState = "ready" | "missing" | "replaced";
 export type Observe = (path: string) => FolderIdentity | undefined;
 
@@ -22,7 +23,7 @@ export class ProjectError extends CccError {
 export function sameFolder(a: FolderIdentity, b: FolderIdentity) {
     return a.device === b.device && a.inode === b.inode && a.born === b.born;
 }
-export function checkoutState(checkout: Checkout, observe: Observe): CheckoutState {
+export function checkoutState(checkout: KnownFolder, observe: Observe): CheckoutState {
     const current = observe(checkout.path);
     // The device number of an external volume changes when it is mounted again.
     return !current ? "missing" : current.inode === checkout.identity.inode && current.born === checkout.identity.born ? "ready" : "replaced";
@@ -53,20 +54,20 @@ function moved(registry: Registry, folder: Folder) {
     for (const project of registry.projects) for (const checkout of project.checkouts)
         if (sameFolder(checkout.identity,folder.identity)) return {project,checkout};
 }
-/** Path where the folder of this connection is now, if it was moved to one of these paths, lies at the same place below one, or is around one.
+/** Path where this folder is now, if it was moved to one of these paths, lies at the same place below one, or is around one.
  *  Only the identity of the folder decides. */
-export function movedTo(checkout: Checkout, places: readonly string[], observe: Observe) {
-    if (checkoutState(checkout,observe) === "ready") return undefined;
+export function movedTo(folder: KnownFolder, places: readonly string[], observe: Observe) {
+    if (checkoutState(folder,observe) === "ready") return undefined;
     // The folder itself can have moved, or any folder around it: each end of the old path is looked for in the new place.
-    const ends = [...checkout.path.matchAll(/[\\/]/g)].map(({index}) => checkout.path.slice(index));
+    const ends = [...folder.path.matchAll(/[\\/]/g)].map(({index}) => folder.path.slice(index));
     for (const place of places) for (const end of ["",...ends]) {
         const found = observe(place + end);
-        if (found && sameFolder(found,checkout.identity)) return place + end;
+        if (found && sameFolder(found,folder.identity)) return place + end;
     }
     const around = new Set(places.flatMap(place => [...place.matchAll(/[\\/]/g)].map(({index}) => place.slice(0,index))));
-    for (const folder of around) {
-        const found = observe(folder);
-        if (found && sameFolder(found,checkout.identity)) return folder;
+    for (const path of around) {
+        const found = observe(path);
+        if (found && sameFolder(found,folder.identity)) return path;
     }
 }
 

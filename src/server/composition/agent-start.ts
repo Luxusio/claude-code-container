@@ -9,6 +9,7 @@ import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import type { Origin } from "../../terminal/domain/index.js";
+import type { KnownFolder } from "../../project/domain/index.js";
 import type { SessionReferences } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { executable, preparedContainer } from "../adapters/environments.js";
@@ -121,6 +122,7 @@ export interface AgentWork {
     profile: string;
     checkout: {id: string; path: string};
     cwd: string;
+    startFolder: KnownFolder;
     folder?: string;
     others: {checkout: {id: string}; cwd: string}[];
     parent?: string;
@@ -152,7 +154,7 @@ export interface PreparedAgent {
 
 /** The common way to every agent, in a terminal or as a job. Refuses before anything is registered or reserved. The caller opens the process. */
 export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Promise<PreparedAgent> {
-    const {provider,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,prompt,joins = true} = work;
+    const {provider,environment,profile,checkout,cwd,startFolder,folder,others,parent,origin,forkOf,prompt,joins = true} = work;
     const docker = environment === "docker";
     if (work.account && !docker) throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
     if (prompt) checkPrompt(provider,prompt);
@@ -164,7 +166,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
     const prepared = docker && joins ? agentContainer({provider,cwd,profile},ports.container) : undefined;
     const refs: SessionReferences = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(folder ? {folder} : {}),
-        environment,profile,runtime:provider,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
+        environment,profile,runtime:provider,...(parent ? {parent} : {}),origin,startFolder,...(forkOf ? {forkOf} : {})};
 
     async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity): Promise<StartingAgent> {
         const accounts = ports.accounts?.();

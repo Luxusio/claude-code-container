@@ -3,7 +3,7 @@ import type { Prompt } from "../../agent/adapters/native.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
 import { cleanName } from "../../agent/domain/name.js";
-import { active, isProvider, type Beginning, type Provider } from "../../agent/domain/session.js";
+import { active, isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
@@ -12,7 +12,7 @@ import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.j
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 import { alreadyEnded } from "../../terminal/application/sessions.js";
 import type { Origin } from "../../terminal/domain/index.js";
-import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
+import { mayHaveHappened, TerminalError, type LaterReferences } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainerVariable } from "../../environment/domain/environment.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
@@ -203,15 +203,16 @@ export function createSessions(ports: SessionPorts) {
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
         const names = ports.names?.read(project,registry && new Set([...hosted,...elsewhere].map(s => s.id))) ?? new Map<string,string>();
         const pinned = ports.names?.pinned(project) ?? new Set<string>();
-        const beginnings = ports.names?.beginnings(project) ?? new Map<string,Beginning>();
+        const beginnings = ports.names?.beginnings(project) ?? new Map<string,LaterReferences>();
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
         const more = (id: string, title: string, live: boolean) => {
             const activity = live ? activities.get(id) : undefined;
             return {title:names.get(id) ?? title,label:title.split(" · ").at(-1)!,...(activity ? {activity} : {})};
         };
+        const startFolderOf = (s: OwnerReplies["start"]) => s.refs.startFolder ?? beginnings.get(s.id)?.startFolder;
         return {sessions:[
             ...hosted.map(s => ({
-                ...s,...more(s.id,s.title,s.state === "running"),
+                ...s,refs:{...s.refs,startFolder:startFolderOf(s)},...more(s.id,s.title,s.state === "running"),
                 ...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,
                 ...relations(s.id,s.refs),...forkable(s),
                 ...(links.has(s.id) ? {agent:links.get(s.id)} : {}),
@@ -267,15 +268,15 @@ export function createSessions(ports: SessionPorts) {
         return {id:id ?? "",about};
     }
     async function open(request: StartSession) {
-        const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
+        const {project,checkout,cwd,startFolder} = projects.resolve(request.project,request.checkout,request.folder);
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
         const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id),request.folder);
-        try { return await openIn(request,{project,checkout,cwd,others}); }
+        try { return await openIn(request,{project,checkout,cwd,startFolder,others}); }
         finally { release(); }
     }
     type Resolved = ReturnType<Projects["resolve"]>;
     async function openIn(request: StartSession, place: Resolved & {others: Resolved[]}) {
-        const {project,checkout,cwd,others} = place;
+        const {project,checkout,cwd,startFolder,others} = place;
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
         const profile = sessionProfile(request);
         const {environment,runtime,parent,origin,requestId,resumeOf,forkOf,signIn} = request;
@@ -289,11 +290,11 @@ export function createSessions(ports: SessionPorts) {
             throw new ServerError("invalid","The parent session is not in this project.");
         if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
-            environment,profile,runtime,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
+            environment,profile,runtime,...(parent ? {parent} : {}),origin,startFolder,...(forkOf ? {forkOf} : {})};
         let resumed: {id: string; about?: string} | undefined;
         const label = (title?: string) => named(request.title ?? resumed?.about,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
         const start = (id: string, command: Command, title?: string) => startTerminal(owner,{project:project.id,client:request.client,id,requestId,
-            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},() => ports.names?.began(project.id,id,{origin,forkOf}));
+            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},left => ports.names?.began(project.id,id,left));
 
         if (runtime.includes("/") || environment.includes("/")) {
             // Agents exchange messages over a link that only the built-in environments provide.
@@ -322,7 +323,7 @@ export function createSessions(ports: SessionPorts) {
             return start(id,{...dockerTerminal(container,id,env),cwd:checkout.path,mode:"pty"} as Command);
         }
         const {account,prompt,folder} = request;
-        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,account,prompt});
+        const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,startFolder,folder,others,parent,origin,forkOf,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
         const earlier = forkOf ?? resumeOf;

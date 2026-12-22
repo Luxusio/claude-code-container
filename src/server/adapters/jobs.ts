@@ -2,7 +2,7 @@ import { finalText } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
 import { callAboutListed, listSessions, startTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
-import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
+import { mayHaveHappened, TerminalError, type LaterReferences } from "../../terminal/domain/session.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
 const missing = "No confirmed final provider output. Check the CLI login and project setup.";
@@ -83,8 +83,10 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
     return {
         launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
             /** Gets the process, or nothing but the reason if none was started. Called later if that is unknown at first. */
-            opened?: (pid?: number, error?: Error) => void) {
-            const started = prepare().then(request => startTerminal(owner,{...request,project,client,id})).then(({pid}) => pid,async error => {
+            opened?: (pid?: number, error?: Error) => void,
+            /** Hears what a terminal owner of an earlier version does not keep. */
+            without?: (left: LaterReferences) => void) {
+            const started = prepare().then(request => startTerminal(owner,{...request,project,client,id},without)).then(({pid}) => pid,async error => {
                 if (!mayHaveHappened(error)) throw error;
                 // The process may exist all the same. Then it is followed and can be stopped like any other.
                 let found: number | undefined;

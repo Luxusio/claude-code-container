@@ -72,7 +72,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 - Never prepare a container for the user. Preparing can fetch an image and keeps running afterwards.
 - A Docker session uses exactly one connected folder. See `doc/environment/GUIDE__execution-environments.md`.
 - Before you take a folder from a project, call `context.beforeDisconnect(project, checkout)`. It throws the reason if a feature still needs the folder. A feature that does implements `Feature.beforeDisconnect`.
-- Remove a working copy with `src/repository/application/working-copies.ts`, as the Git and repositories panels do. For any other folder, directly before you remove it, call `context.holdFolder(path)` and then ask `sessionsIn(projects, sessions, path)` of `src/server/adapters/session-folders.ts`. Both cover the folder and everything below it, in every project: a connected subfolder, or a session that was started from a folder around it. It throws `in-use` while a session is starting there. Until you call the function it returns, a new start there is refused with `in-use`. Release it in `finally`.
+- Remove a working copy with `src/repository/application/working-copies.ts`, as the Git and repositories panels do. For any other folder, directly before you remove it, call `context.holdFolder(path)` and then ask `sessionsIn(projects, sessions, path, {known: [path]})` of `src/server/adapters/session-folders.ts`. Both cover the folder and everything below it, in every project: a connected subfolder, or a session that was started from a folder around it. It throws `in-use` while a session is starting there. Until you call the function it returns, a new start there is refused with `in-use`. Release it in `finally`.
 
 ## Tests
 

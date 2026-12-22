@@ -6,7 +6,7 @@ Asked for by the user on 2026-12-22: the left side shows only sessions of the us
 
 - Every session records at its start who asked for it: `origin: "user" | "agent" | "automation"`. The server sets it from the way the request came in: the page is `user`, the agent endpoint is `agent`, a rule is `automation`. A client cannot choose it.
 - `parent` alone says nothing about this. A session of an earlier version has no origin and stays on the left, so nothing disappears by an update.
-- A terminal owner of an earlier version that still runs refuses `origin` and `forkOf`. The session is then started without them, and the server keeps them beside names and pins.
+- A terminal owner of an earlier version that still runs refuses `origin`, `forkOf` and `startFolder` (the identity of the folder that the session was started in). The session is then started without them, and the server keeps them beside names and pins.
 
 ## Left side
 

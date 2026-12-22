@@ -23,7 +23,7 @@ import { TerminalError, type SessionReferences } from "../terminal/domain/sessio
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 type Start = OwnerRequests["start"];
-interface Listed { id: string; title: string; state: string; resumable?: true; parent?: string; origin?: string; forkOf?: string; pinned?: true; fork?: string; agent?: {job: boolean} }
+interface Listed { id: string; refs: SessionReferences; title: string; state: string; resumable?: true; parent?: string; origin?: string; forkOf?: string; pinned?: true; fork?: string; agent?: {job: boolean} }
 let home: string, project: string, earlier: boolean, open: {id: string; state: string; refs: SessionReferences; args: string[]}[], asked: Start[];
 const talks = new Map<string,string>(), servers: (() => void)[] = [];
 const owner = {leftovers:() => [],call:async (method: string, params: Start) => {
@@ -36,7 +36,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: Start) => 
     if (method !== "start") throw new Error("Unexpected " + method);
     asked.push(params);
     // What the schema of an owner of the version before origins answers, before it starts anything.
-    if (earlier && ("origin" in params.refs || "forkOf" in params.refs)) throw new TerminalError("bad-request","unrecognized key");
+    if (earlier && ["origin","forkOf","startFolder"].some(name => name in params.refs)) throw new TerminalError("bad-request","unrecognized key");
     const {id,refs,requestId,command,label} = params;
     const session = {id,project:params.project,requestId,refs,title:label + " 1",mode:command.mode ?? "pty",state:"running",pid:process.pid,args:command.args};
     open.push(session);
@@ -197,8 +197,13 @@ it("keeps what a terminal owner of an earlier version refuses, also for a shell 
     const shell = await first.start("shell",{parent:parent.id}), copy = await first.start("claude",{forkOf:parent.id});
     expect(open.map(o => o.id)).toEqual([parent.id,shell.id,copy.id]);
     for (const {refs} of open) expect(Object.keys(refs)).not.toEqual(expect.arrayContaining(["origin"]));
+    // Also for a job, which starts in another way.
+    const job = await first.tool(keyOf(parent.id),"spawn_agent",{provider:"codex",task:"review"});
+    await vi.waitFor(() => expect(open).toHaveLength(4));
     first.end();
     const second = await serve();
+    const app = nativeProjects().resolve(project).startFolder;
+    for (const {id} of [parent,shell,job]) expect((await second.listed(id)).refs.startFolder).toEqual(app);
     expect(await second.listed(shell.id)).toMatchObject({origin:"user",parent:parent.id});
     expect(await second.listed(copy.id)).toMatchObject({origin:"user",forkOf:parent.id});
 });
@@ -219,7 +224,7 @@ it("repeats a start only for an earlier owner that refused the new fields, and l
         await expect(startTerminal({call:once as never},params,without)).rejects.toBe(error);
         expect(once).toHaveBeenCalledOnce();
     }
-    expect(without).toHaveBeenCalledOnce();
+    expect(without.mock.calls).toEqual([[{origin:"user",forkOf:"f"}]]);
 });
 
 it("says that the text of a finished task is still being read, until it is there", () => {
