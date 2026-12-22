@@ -14,13 +14,17 @@ export class StandInElement extends EventTarget {
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
     matches() { return false; }
+    checkValidity() { return true; }
     showPopover() { /* nothing is drawn */ }
     hidePopover() { /* nothing is drawn */ }
     getBoundingClientRect() { return {left:0,top:0,bottom:0,width:0,height:0}; }
     get textContent(): string { return this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }
     set textContent(text: string) { this.children = text ? [text] : []; }
     get all(): StandInElement[] { return this.children.flatMap(c => typeof c === "string" ? [] : [c,...c.all]); }
-    querySelector(selector: string) { return this.all.find(e => e.className.split(" ").includes(selector.slice(1))) ?? null; }
+    /** One class or the name of an element. */
+    querySelector(selector: string) {
+        return this.all.find(e => selector.startsWith(".") ? e.className.split(" ").includes(selector.slice(1)) : e.tag === selector) ?? null;
+    }
     /** Presses it like a user. Says whether the browser would go on, for example send the form. */
     press() {
         const event = new Event("click",{cancelable:true});
