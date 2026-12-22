@@ -25,6 +25,8 @@ type ProcessIdentityOptions = {
     readIdentity?: (pid: number) => DeviceRuntimeProcessIdentity | null;
     probeLiveness?: (pid: number) => "alive" | "exited" | "unknown";
     kill?: (pid: number, signal: NodeJS.Signals) => void;
+    /** Whether a thread of this process still holds the expected process as its child. */
+    childHeld?: () => boolean;
 };
 
 export type ProcessIdentityAsyncOptions = Omit<ProcessIdentityOptions, "readIdentity"> & {
@@ -186,14 +188,23 @@ export async function withOwnFactsAsync(identity: DeviceRuntimeProcessIdentity |
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
 
+/** macOS still lists a process that exits or waits for its parent, with another command line than before. */
+export function deviceRuntimeProcessHasEnded(pid: number, remainingMs?: () => number): boolean {
+    const timeout = processIdentityProbeTimeoutMs(remainingMs);
+    if (process.platform !== "darwin" || !timeout) return false;
+    const state = spawnSync("/bin/ps", ["-p", String(pid), "-o", "stat="], identityProbeOptions(timeout));
+    return state.status === 0 ? /[ZE]/.test(state.stdout) : probeDeviceRuntimeProcessLiveness(pid) === "exited";
+}
+
 type OwnChild = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "once">;
-const ownChildren = new Map<number, { child: OwnChild; identity: DeviceRuntimeProcessIdentity }>();
+/** `seen` has every program that was observed in the place of this child, so a record of any of them is its own. */
+const ownChildren = new Map<number, { child: OwnChild; seen: DeviceRuntimeProcessIdentity[] }>();
 
 /** Keeps what was recorded about a child of this process until it exits. A launcher such as
  *  `env` or `xcrun` runs the final program in its own place: same process, other command line. */
 export function rememberOwnChild(child: OwnChild, identity: DeviceRuntimeProcessIdentity): void {
     if (child.pid !== identity.pid) return;
-    const entry = { child, identity };
+    const entry = { child, seen: [identity] };
     ownChildren.set(identity.pid, entry);
     child.once("exit", () => {
         if (ownChildren.get(identity.pid) === entry) ownChildren.delete(identity.pid);
@@ -204,8 +215,10 @@ export function rememberOwnChild(child: OwnChild, identity: DeviceRuntimeProcess
 function isOwnChildAfterLauncher(expected: unknown, current: DeviceRuntimeProcessIdentity): boolean {
     const entry = ownChildren.get(current.pid);
     if (!entry || entry.child.exitCode !== null || entry.child.signalCode !== null) return false;
-    return entry.identity.startToken === current.startToken
-        && deviceRuntimeProcessIdentityMatches(entry.identity, expected);
+    if (!sameDeviceRuntimeProcessStart(entry.seen[0], current)) return false;
+    if (!entry.seen.some(identity => deviceRuntimeProcessIdentityMatches(identity, expected))) return false;
+    if (!entry.seen.some(identity => deviceRuntimeProcessIdentityMatches(identity, current))) entry.seen.push(current);
+    return true;
 }
 
 /** Second look before a recorded process is taken for a different one. */
@@ -296,6 +309,17 @@ export function ownProcessRecord(remainingMs?: () => number): DeviceRuntimeProce
     return current && processIdentityProbeTimeoutMs(remainingMs) ? current : null;
 }
 
+/** Same PID and start, whatever program runs. Alone this proves neither the same process, as the start
+ *  can be as coarse as a second, nor a different one, as a launcher runs the final program in its place. */
+export function sameDeviceRuntimeProcessStart(expected: unknown, current: unknown): boolean {
+    const expectedIdentity = expected as Partial<DeviceRuntimeProcessIdentity> | null | undefined;
+    const currentIdentity = current as Partial<DeviceRuntimeProcessIdentity> | null | undefined;
+    return validPid(expectedIdentity?.pid)
+        && expectedIdentity.pid === currentIdentity?.pid
+        && typeof expectedIdentity.startToken === "string"
+        && expectedIdentity.startToken === currentIdentity.startToken;
+}
+
 export function deviceRuntimeProcessIdentityMatches(expected: unknown, current: unknown): boolean {
     if (!expected || typeof expected !== "object" || Array.isArray(expected)
         || !current || typeof current !== "object" || Array.isArray(current)) return false;
@@ -330,18 +354,20 @@ export function inspectDeviceRuntimeProcessIdentity(
     if (!validPid(pid) || !processIdentityProbeTimeoutMs(options.remainingMs)) return { status: "unavailable", current: null, liveness: "unknown" };
     const readIdentity = options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentity(value, options));
     const current = readIdentity(pid);
-    const observation = classifyCurrentIdentity(expected, current, options.remainingMs);
+    const observation = classifyCurrentIdentity(expected, current, options);
     return observation || inspectMissingIdentity(pid, options);
 }
 
 function classifyCurrentIdentity(
     expected: unknown,
     current: DeviceRuntimeProcessIdentity | null,
-    remainingMs?: () => number,
+    { remainingMs, childHeld }: Pick<ProcessIdentityOptions, "remainingMs" | "childHeld">,
 ): DeviceRuntimeProcessObservation | null {
     const hasTime = processIdentityProbeTimeoutMs(remainingMs) > 0;
     if (current) {
-        let matches = deviceRuntimeProcessIdentityMatches(expected, current) || isOwnChildAfterLauncher(expected, current);
+        let matches = deviceRuntimeProcessIdentityMatches(expected, current)
+            || isOwnChildAfterLauncher(expected, current)
+            || (sameDeviceRuntimeProcessStart(expected, current) && childHeld?.() === true);
         if (!matches && recordedFacts(expected)) {
             const look = secondLook(expected, current.pid, stableProcessFacts(current.pid, remainingMs));
             // Not having looked is not proof of a different process.
@@ -376,7 +402,7 @@ export async function inspectDeviceRuntimeProcessIdentityAsync(
         ? { pid: expectedRecord.pid, startToken: expectedRecord.startToken, commandHash: expectedRecord.commandHash, stable: expectedRecord.stable } : expected;
     const readIdentity = options.readIdentity || ((value: number) => readNativeDeviceRuntimeProcessIdentityAsync(value, options));
     const current = await readIdentity(pid);
-    const observation = classifyCurrentIdentity(saved, current, options.remainingMs);
+    const observation = classifyCurrentIdentity(saved, current, options);
     return observation || inspectMissingIdentity(pid, options);
 }
 

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { appiumWebDriverRequestTimeoutMs, createDeviceBrokerServer, discoverBrokerPortProcessForTest, DEVICE_BROKER_APPIUM_LOCK_MANIFEST_LIMIT_BYTES, DEVICE_BROKER_APPIUM_RESPONSE_LIMIT_BYTES, DEVICE_BROKER_COMMAND_OUTPUT_LIMIT, managedAppiumCommandLine, registerDeviceBrokerOwner } from "@ccc/device-lab/device-lab-broker.js";
 import { deviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
 import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
-import { cleanupOwner, close, listen, ownerRpcEndpoint, ownerRpcHeaders, writeBrokerDevices } from "./helpers/host-broker-test-fixture.js";
+import { backendRoot, cleanupOwner, close, listen, ownerRpcEndpoint, ownerRpcHeaders, writeBrokerDevices } from "./helpers/host-broker-test-fixture.js";
 import { renderBrokerAppium } from "@ccc/device-lab/device-lab/broker/broker-outcomes-codec.js";
 
 vi.mock("fs", async (importOriginal) => ({ ...await importOriginal<typeof import("fs")>() }));
@@ -1749,6 +1749,17 @@ describe("device-lab host broker Appium session authority", () => {
             });
             expect(start.status, JSON.stringify(await start.json())).toBe(200);
             await launcher.release();
+
+            const status = await fetch(endpoint, {
+                method: "POST",
+                headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.appium.status", params: { backend: "android-emulator", deviceId: "pixel-late-launcher" } }),
+            });
+            const { appium } = (await status.json() as { result: { appium: { serverPid: number; processIdentity: unknown } } }).result;
+            // Stored, a later broker knows it too: it compares only what is stored.
+            expect(appium.processIdentity).toEqual(processIdentityAdapters.readDeviceRuntimeProcessIdentity(appium.serverPid));
+            const devices = JSON.parse(readFileSync(join(backendRoot(ownerId, "android"), "devices.json"), "utf8")).devices;
+            expect(devices[0].appium).toEqual(appium);
 
             const stop = await fetch(endpoint, {
                 method: "POST",

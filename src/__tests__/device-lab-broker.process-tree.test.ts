@@ -1087,12 +1087,22 @@ describe("device broker timed-out process tree cleanup", () => {
         `;
         const actualNow = performance.now.bind(performance);
         let offset = 0;
-        vi.spyOn(performance, "now").mockImplementation(() => actualNow() + offset);
+        // The runner reads the clock first when it is called. Its timer may fire a little early, so compare with that start.
+        let startedAt: number | undefined;
+        vi.spyOn(performance, "now").mockImplementation(() => {
+            const now = actualNow() + offset;
+            startedAt ??= now;
+            return now;
+        });
+        const captured = () => startedAt! + 150 + 15000 + 50 - actualNow() - offset;
         const remainders: number[] = [];
+        const allowed: number[] = [];
         let inspections = 0;
         backendNative.inspect = (_expected, _pid, nativeOptions) => {
             const remainingMs = (nativeOptions as { remainingMs?: () => number }).remainingMs;
+            allowed.push(captured());
             remainders.push(remainingMs?.() ?? Number.NaN);
+            allowed.push(captured());
             if (inspections++ === 0) offset += 14900;
             remainders.push(remainingMs?.() ?? Number.NaN);
             return { status: "match", current: _expected };
@@ -1105,16 +1115,17 @@ describe("device broker timed-out process tree cleanup", () => {
         const terminateAsync = vi.spyOn(windowsProcesses, "terminateWindowsProcessByStartTokenAsync")
             .mockImplementation(async pid => ({ok: true, pid, status: 0}));
         const signal = vi.spyOn(process, "kill").mockImplementation(() => true);
+        startedAt = undefined;
         const command = { mode: "exec" as const, provider: "captured-fallback-provider", executable: process.execPath, args: [] };
         const result = asynchronous
             ? await defaultProviderCommandRunnerAsync(command, { timeoutMs: 30000, wrapperTimeoutMs: 150, cleanupGraceMs: 50, outputLimit: 16 })
             : defaultProviderCommandRunner(command, { timeoutMs: 30000, wrapperTimeoutMs: 150, cleanupGraceMs: 50, outputLimit: 16 });
         expect(result).toMatchObject({ timedOut: true, error: "device-lab provider wrapper timed out after 150ms" });
         expect(remainders).toHaveLength(process.platform === "win32" ? 4 : 2);
-        expect(remainders[0]).toBeGreaterThan(14800);
-        expect(remainders[0]).toBeLessThanOrEqual(15050);
+        expect(remainders[0]).toBeLessThanOrEqual(allowed[0]);
+        expect(remainders[0]).toBeGreaterThan(allowed[1] - 1);
         expect(remainders[1]).toBeGreaterThan(0);
-        expect(remainders[1]).toBeLessThanOrEqual(150);
+        expect(remainders[1]).toBeLessThanOrEqual(allowed[1] - 14900);
         for (let index = 2; index < remainders.length; index++) {
             expect(remainders[index]).toBeGreaterThan(0);
             expect(remainders[index]).toBeLessThanOrEqual(remainders[index - 1]);
@@ -1578,5 +1589,60 @@ describe('asynchronous broker fallback process-tree cleanup', () => {
         if (accepted) expect(result.cleanup).toMatchObject({attempted: evidence === 'success', ...(evidence === 'stale' ? {stale: true} : {})});
         else expect(result.cleanup).toMatchObject({attempted: true, error: 'kill EPERM'});
         expect(kill).toHaveBeenCalledExactlyOnceWith(-expected.pid, 'SIGKILL');
+    });
+
+    // The runner closes the input only after it has read the identity, so the launcher is always the one it knows.
+    const launch = (program: string) => ["-c", `cat >/dev/null; exec ${program}`];
+
+    it.skipIf(process.platform === "win32").each([false, true])("ends a command whose launcher ran the final program in its place (%s async)", async asynchronous => {
+        const program = `"$0" -e 'process.stdout.write("x".repeat(64)); setInterval(() => {}, 1000)'`;
+        const command = { mode: "exec" as const, provider: "launched-provider", executable: "/bin/sh", args: [...launch(program), process.execPath] };
+        const options = { timeoutMs: 120000, outputLimit: 32 };
+        const result = asynchronous
+            ? await defaultProviderCommandRunnerAsync(command, options)
+            : defaultProviderCommandRunner(command, options);
+        const pid = result.cleanup!.pid;
+        try {
+            expect(result).toMatchObject({ outputLimitExceeded: true, cleanup: { attempted: true, ok: true } });
+            await vi.waitFor(() => expect(processIsRunning(pid)).toBe(false));
+        } finally {
+            terminateTestProcess(pid);
+        }
+    });
+
+    it.skipIf(process.platform === "win32").each([false, true])("ends it from the parent when the worker does not (%s async)", async asynchronous => {
+        const cleanup = "function terminateForFailure() {";
+        const script = boundedProviderCommandRunnerScript();
+        expect(script).toContain(cleanup);
+        workerFixture.replacement = script.replace(cleanup, `${cleanup} return;`);
+        const command = { mode: "exec" as const, provider: "launched-provider", executable: "/bin/sh", args: launch("/bin/sleep 120") };
+        const options = { timeoutMs: 2000, wrapperTimeoutMs: 3000, cleanupGraceMs: 50, outputLimit: 32 };
+        const result = asynchronous
+            ? await defaultProviderCommandRunnerAsync(command, options)
+            : defaultProviderCommandRunner(command, options);
+        const pid = result.cleanup!.pid;
+        try {
+            expect(result).toMatchObject({ timedOut: true, cleanup: { attempted: true, ok: true } });
+            await vi.waitFor(() => expect(processIsRunning(pid)).toBe(false));
+        } finally {
+            terminateTestProcess(pid);
+        }
+    });
+
+    it.each([false, true])("takes the same start with another command line only for a child that is held (%s async)", async asynchronous => {
+        const expectedIdentity = { pid: 7301, startToken: "linux:100", commandHash: "a".repeat(64) };
+        const kill = vi.fn();
+        const end = (startToken: string, held: boolean) => {
+            const options = {
+                platform: "linux" as const, requireIdentity: true, expectedIdentity, kill, childHeld: () => held,
+                readIdentity: () => ({ pid: 7301, startToken, commandHash: "b".repeat(64) }),
+            };
+            return asynchronous ? terminateBrokerSpawnedProcessTreeAsync(7301, options) : terminateBrokerSpawnedProcessTree(7301, options);
+        };
+        expect(await end("linux:100", false)).toMatchObject({ attempted: false, error: "spawned-process-identity-mismatch" });
+        expect(await end("linux:200", true)).toMatchObject({ attempted: false, error: "spawned-process-identity-mismatch" });
+        expect(kill).not.toHaveBeenCalled();
+        expect(await end("linux:100", true)).toMatchObject({ attempted: true, ok: true });
+        expect(kill).toHaveBeenCalledExactlyOnceWith(-7301, "SIGKILL");
     });
 });

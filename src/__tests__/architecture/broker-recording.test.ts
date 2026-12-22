@@ -145,6 +145,26 @@ describe("broker recording artifact recovery", () => {
         expect(device.recording).toEqual(activeRecording);
     });
 
+    it("says that a recorder is unknown and keeps its recording active", () => {
+        const { ports, device } = fixture();
+        device.recording = activeRecording;
+        ports.observeProcess = () => ({ status: "unavailable" });
+        ports.publish = unexpected;
+        expect(createBrokerRecordingApplication(ports).status(owner, request("device_record_video_status")))
+            .toMatchObject({ kind: "observed", recording: activeRecording, recorder: "unknown" });
+    });
+
+    it("stores the program that a launcher has run, with everything else unchanged", () => {
+        const { ports, device } = fixture();
+        device.recording = activeRecording;
+        const processIdentity = { incarnation: "final program" };
+        ports.observeProcess = () => ({ status: "match", processIdentity });
+        const outcome = createBrokerRecordingApplication(ports).status(owner, request("device_record_video_status"));
+        expect(outcome).toMatchObject({ kind: "observed", recording: { ...activeRecording, processIdentity } });
+        expect(outcome).not.toHaveProperty("recorder");
+        expect(device.recording).toEqual({ ...activeRecording, processIdentity });
+    });
+
     it.each(["pending", "copied"] as const)("stops downstream effects when %s publication throws", async stage => {
         const { ports, device, effects } = stoppedFixture();
         const publish = ports.publish;

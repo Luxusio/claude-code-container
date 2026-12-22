@@ -2,11 +2,13 @@ import type {BrokerRecordingRequest, BrokerRecordingTarget, BrokerRecordingRefus
 export type {BrokerRecordingExecution, BrokerRecordingSignal} from "../domain/broker-recording.js";
 export type BrokerRecordingTransition = {found: boolean; matched: boolean; currentRecording: unknown; device: Record<string, unknown> | null};
 export type BrokerRecordingArtifactContext = {ownerId: string; target: BrokerRecordingTarget; recording: Record<string, unknown>};
+/** `processIdentity` replaces the stored one: the same process now runs another program. */
+export type BrokerRecordingProcess = {status: "match" | "mismatch" | "exited" | "unavailable"; processIdentity?: unknown};
 /** Individual guarded native effects return settled success/refusal facts and opaque receipts. */
 export interface BrokerRecordingPorts {
     findTarget(ownerId: string, request: BrokerRecordingRequest): BrokerRecordingTarget | BrokerRecordingRefusal;
     heartbeat(ownerId: string, target: BrokerRecordingTarget, deviceId: string): BrokerRecordingRefusal | null;
-    observeProcess(identity: unknown, pid: number): {status: "match" | "mismatch" | "exited" | "unavailable"};
+    observeProcess(identity: unknown, pid: number): BrokerRecordingProcess;
     publish(ownerId: string, stateKey: string, deviceId: string, expected: unknown, replacement: Record<string, unknown> | null, target: BrokerRecordingTarget): BrokerRecordingTransition;
     resolveIosTarget(ownerId: string, device: Record<string, unknown>): {ok: true; target: string} | {ok: false; error: string; missing?: unknown};
     localPath(ownerId: string, stateKey: string, deviceId: string, extension: string): string;
