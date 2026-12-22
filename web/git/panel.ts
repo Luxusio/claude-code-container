@@ -77,9 +77,16 @@ class GitPanel implements Panel {
     private readonly graph: GraphView;
     private readonly workTitle = el("strong",{});
     private readonly workHead = el("div",{class:"git-head git-line"},this.workTitle);
-    private readonly detailBox = el("div",{class:"git-detail",hidden:true});
+    /** Numbers of the last look and of the newest one that was answered. */
+    private looks = 0;
+    private seen = 0;
+    private readonly detailTitle = el("strong",{});
+    private readonly detailHead = el("div",{class:"git-head git-line"});
+    private readonly detailBox = el("div",{class:"git-detail"});
+    private readonly fileBody = el("div",{tabIndex:0,role:"listbox","aria-label":"커밋에서 바뀐 파일"});
+    private readonly fileList = new VirtualList(this.fileBody,26,i => this.drawFile(i));
     private readonly workBody = el("div",{tabIndex:0,role:"listbox","aria-label":"변경된 파일","aria-multiselectable":"true"});
-    private readonly workList = new VirtualList(this.workBody,26,i => this.detail ? this.drawFile(i) : this.drawItem(i));
+    private readonly workList = new VirtualList(this.workBody,26,i => this.drawItem(i));
     private readonly message = el("textarea",{placeholder:"커밋 메시지","aria-label":"커밋 메시지",oninput:() => { if (this.checkout) this.drafts.set(this.checkout,this.message.value); this.drawCommit(); }});
     private readonly amend = el("input",{type:"checkbox",onchange:() => void this.fillAmend()});
     private readonly commitButton = button("커밋…",() => this.commit(),{class:"primary"});
@@ -112,11 +119,13 @@ class GitPanel implements Panel {
         this.main.append(
             el("section",{class:"git-refs"},el("div",{class:"git-head git-line"},this.filter),this.refBody),
             el("section",{class:"git-history"},el("div",{class:"git-head git-line"},this.historyModes,scopeButton,this.search),this.historyBody),
-            el("section",{class:"git-work"},this.workHead,this.detailBox,this.workBody,this.commitBox),
+            el("section",{class:"git-work"},this.workHead,this.workBody,this.commitBox),
+            el("section",{class:"git-chosen","aria-label":"커밋 상세"},this.detailHead,this.detailBox,this.fileBody),
             el("section",{class:"git-diff","aria-label":"파일 비교"},this.diffHead,this.diffBody));
         root.append(el("style",{},css),el("div",{class:"git-bar git-line"},this.select,this.branch,this.remoteState,el("span",{class:"git-space"}),this.fetchButton,this.cancelButton,this.pullButton,this.pushButton,this.pointButton),
             this.operation,this.notice,this.tabs,this.main);
         this.workBody.addEventListener("keydown",e => this.workKey(e));
+        this.fileBody.addEventListener("keydown",e => this.fileKey(e));
         this.refBody.addEventListener("keydown",e => this.refKey(e));
         // The user may come from the editor beside it, where a file was just saved.
         root.addEventListener("pointerenter",this.enter);
@@ -204,7 +213,8 @@ class GitPanel implements Panel {
         clearTimeout(this.timer); clearTimeout(this.choice);
         this.root.querySelector(".git-sheet")?.remove();
         this.closeDiff();
-        this.checkout = checkout; this.status = undefined; this.refs = undefined; this.detail = undefined; this.shown = undefined;
+        this.closeDetail();
+        this.checkout = checkout; this.status = undefined; this.refs = undefined; this.shown = undefined;
         this.picked.clear(); this.workAt = this.refAt = 0; this.amend.checked = false; this.notice.hidden = true;
         this.message.value = checkout ? this.drafts.get(checkout) ?? "" : "";
         this.lostBox.replaceChildren(this.lostButton());
@@ -237,11 +247,14 @@ class GitPanel implements Panel {
     private async poll() {
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
-        const mine = this.generation, started = performance.now(), own = this.own;
+        const mine = this.generation, started = performance.now(), own = this.own, turn = ++this.looks;
         try {
             const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
             if (mine !== this.generation) return;
-            if (!("unchanged" in next)) await this.apply(next);
+            // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
+            const late = turn < this.seen;
+            if (!late) this.seen = turn;
+            if (!late && !("unchanged" in next)) await this.apply(next);
         } catch (error) { if (mine === this.generation) this.fail(error); }
         if (own && !this.busy) this.own = false;
         if (mine !== this.generation || !this.visible) return;
@@ -339,14 +352,19 @@ class GitPanel implements Panel {
     /** Git still works in this folder, or may not run here yet. The server refuses every change then. */
     private locked(s = this.status) { return !!s && (!!s.running || !!s.untrusted); }
     private graphSelectChanges() {
+        this.closeDetail();
+        this.tab("work");
+        this.drawCommit();
+    }
+    private closeDetail() {
         this.detail = undefined;
+        this.main.classList.remove("chosen");
         // Lines of a commit would look like changes of the present file.
-        if (this.shown?.kind === "commit") this.closeDiff();
-        this.graph.selected = undefined; this.graph.redraw(); this.tab("work"); this.drawWork(); this.drawCommit();
+        if (this.shown?.kind === "commit") this.closeDiff(); else this.drawWork();
+        this.graph.selected = undefined;
+        this.graph.redraw();
     }
     private drawWork() {
-        this.commitBox.hidden = !!this.detail; this.detailBox.hidden = !this.detail;
-        if (this.detail) return;
         const all = this.status?.changes ?? [];
         this.workHead.replaceChildren(this.workTitle,...(this.picked.size ? [button("선택 해제",() => { this.picked.clear(); this.drawWork(); })] : []));
         this.workTitle.textContent = !this.status ? "" : all.length ? "작업 중인 변경" : "변경된 파일이 없습니다";
@@ -380,17 +398,26 @@ class GitPanel implements Panel {
     }
     private workKey(e: KeyboardEvent) {
         if (e.target !== this.workBody) return;
-        const files = this.detail, at = files ? this.detailAt : this.workAt, next = move(e.key,at,this.workList);
+        const at = this.workAt, next = move(e.key,at,this.workList);
         if (next !== undefined) {
-            if (files) { this.detailAt = next; this.workList.reset(files.files.length); }
-            else if (e.shiftKey) this.range(next);
+            if (e.shiftKey) this.range(next);
             else { this.workAt = next; this.workList.reset(this.items.length); }
             this.workList.show(next);
-        } else if (e.key === "Enter") { if (files) this.openFile(at); else { const item = this.items[at]; if (item && "row" in item) this.openRow(item.row); } }
-        else if (e.key === " " && !files) {
+        } else if (e.key === "Enter") { const item = this.items[at]; if (item && "row" in item) this.openRow(item.row); }
+        else if (e.key === " ") {
             const item = this.items[at], rows = this.picked.size ? this.status!.changes.filter(r => this.picked.has(r.id)) : item && "row" in item ? [item.row] : [];
             void this.stage(rows);
         } else return;
+        e.preventDefault();
+    }
+    private fileKey(e: KeyboardEvent) {
+        const next = move(e.key,this.detailAt,this.fileList);
+        if (next !== undefined) {
+            this.detailAt = next;
+            this.fileList.reset(this.fileList.count);
+            this.fileList.show(next);
+        } else if (e.key === "Enter") this.openFile(this.detailAt);
+        else return;
         e.preventDefault();
     }
     private async stage(rows: Row[]) {
@@ -444,14 +471,15 @@ class GitPanel implements Panel {
     }
 
     // Commits -----------------------------------------------------------------
-    /** Moving with the keys only loads the commit where the user stops, and stays in the list. */
+    /** Moving with the keys only loads the commit where the user stops. */
     private chooseCommit(sha: string | undefined, other: string | undefined, keys: boolean) {
         clearTimeout(this.choice);
-        const go = async () => { await this.selectCommit(sha,other); if (keys) this.tab("graph"); };
+        // Moving over the first line, the working changes, does not leave the list either.
+        const go = async () => { if (!sha && keys) this.closeDetail(); else await this.selectCommit(sha,other); };
         if (keys) this.choice = window.setTimeout(() => void go(),150); else void go();
     }
     private async selectCommit(sha: string | undefined, other?: string, parent?: string) {
-        if (!sha) { this.closeDiff(); this.graphSelectChanges(); return; }
+        if (!sha) return this.graphSelectChanges();
         const mine = this.generation;
         try {
             if (other) {
@@ -468,16 +496,19 @@ class GitPanel implements Panel {
     }
     private drawDetail() {
         const d = this.detail!, c = d.commit;
-        this.drawWork();
-        this.workTitle.textContent = c ? "커밋 " + short(c.sha) : `비교 ${short(d.from)} → ${short(d.to)}`;
-        this.workHead.replaceChildren(this.workTitle,el("span",{class:"note"},`파일 ${d.files.length}${d.truncated ? "+" : ""}`),button("작업 변경 보기",() => this.graphSelectChanges()));
+        this.main.classList.add("chosen");
+        this.detailTitle.textContent = c ? "커밋 " + short(c.sha) : `비교 ${short(d.from)} → ${short(d.to)}`;
+        this.detailHead.replaceChildren(this.detailTitle,el("span",{class:"note"},`파일 ${d.files.length}${d.truncated ? "+" : ""}`),
+            el("span",{class:"git-space"}),button("닫기",() => { this.closeDetail(); this.graph.body.focus(); },{"aria-label":"커밋 상세 닫기"}));
         const parents = el("select",{"aria-label":"비교할 부모",onchange:() => void this.selectCommit(d.to,undefined,parents.value)},...(c?.parents ?? []).map((p,i) => el("option",{value:p},`부모 ${i + 1} · ${short(p)}`)));
         if (d.from) parents.value = d.from;
         this.detailBox.replaceChildren(...(c ? [el("strong",{},c.subject),...(c.body ? [el("pre",{},c.body)] : []),el("p",{class:"note"},`${c.author} <${c.email}> · ${time(c.at)}`),
             ...(c.committer !== c.author ? [el("p",{class:"note"},"커밋한 사람 " + c.committer)] : []),el("code",{},c.sha),el("div",{class:"git-line"},button("여기서 새 브랜치",() => this.createBranch(c.sha)),
                 ...(c.parents.length > 1 && /^(WIP on|On) /.test(c.subject) ? [button("Stash로 적용",() => this.applyStash(c.sha))] : [])),...(c.parents.length > 1 ? [el("label",{class:"git-line"},"비교 기준",parents)] : [])] : [el("p",{class:"note"},"Ctrl 또는 ⌘를 누르고 선택한 두 커밋을 비교합니다.")]));
-        this.workList.reset(d.files.length);
-        this.tab("work");
+        this.fileList.reset(d.files.length);
+        this.tab("graph");
+        // The list may be lower now.
+        this.graph.reveal();
     }
     private drawFile(i: number) {
         const f = this.detail!.files[i], cut = f.path.lastIndexOf("/") + 1, open = this.shown?.kind === "commit" && this.shown.file === f;
@@ -511,18 +542,24 @@ class GitPanel implements Panel {
         const d = this.detail, file = d?.files[i];
         if (!d || !file) return;
         this.keepEdit();
-        this.shown = {kind:"commit",from:d.from,to:d.to,file}; this.workList.reset(d.files.length); void this.showDiff();
+        this.shown = {kind:"commit",from:d.from,to:d.to,file};
+        this.fileList.reset(d.files.length);
+        void this.showDiff();
+        this.fileList.show(i);
+        this.graph.reveal();
     }
     private closeDiff() {
         this.keepEdit();
         this.shown = undefined; this.main.classList.add("nofile"); this.diff.show(undefined); this.conflict.show(undefined);
-        if (this.detail) this.workList.reset(this.detail.files.length); else this.drawWork();
+        if (this.detail) this.fileList.reset(this.detail.files.length);
+        this.drawWork();
     }
     private async showDiff(note = "") {
         const shown = this.shown;
         if (!shown) return;
         const mine = this.generation, current = () => mine === this.generation && this.shown === shown;
         this.main.classList.remove("nofile");
+        this.main.dataset.shown = shown.kind;
         const file = shown.kind === "row" ? shown.row : shown.file, of = shown.kind === "row" ? "" : this.detail?.commit ? "커밋 " + short(shown.to) : `비교 ${short(shown.from)} → ${short(shown.to)}`, conflict = shown.kind === "row" && shown.row.layer === "conflict";
         this.diffTitle.textContent = this.diffTitle.title = (file.from ? file.from + " → " : "") + file.path;
         this.diffNote.textContent = "읽는 중…";
@@ -780,7 +817,7 @@ class GitPanel implements Panel {
         this.generation++;
         this.stopEvents();
         this.root.removeEventListener("pointerenter",this.enter);
-        for (const part of [this.refList,this.workList,this.graph,this.diff]) part.dispose();
+        for (const part of [this.refList,this.workList,this.fileList,this.graph,this.diff]) part.dispose();
         this.root.classList.remove("git-panel2");
         this.root.replaceChildren();
     }
