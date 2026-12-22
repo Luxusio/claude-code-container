@@ -19,12 +19,14 @@ export interface Work {
     sample?: string;
     startIn?: string;
     /** What the server was asked to create, while nobody knows whether it did. It answers the same request again with the rule of the first one. */
-    asked?: Snapshot;
+    asked?: Asked;
     /** Of the webhook. The server says it only once, so it stays until the rule is left. */
     secret?: {text: string; shown: boolean};
 }
 /** What the user had at one moment. */
 export interface Snapshot { value: Pick<Work,"name" | "project" | "draft">; text: string }
+/** The first attempt to create a rule, with the rules that the list had before it. The new one is none of `others`. */
+export interface Asked extends Snapshot { others: string[] }
 export interface Opened { rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[] }
 
 export const blank = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
