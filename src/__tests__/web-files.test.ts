@@ -87,6 +87,18 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("does not re
     expect(readFileSync(file,"utf8")).toBe("\uFEFFconst a = 1;\r\n");
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("names a write-protected folder as the reason, for a save and for a new file", async () => {
+    const {call,at} = setup();
+    const folder = join(home,"a/src"), path = "src/한글.ts", {revision} = await call("fileRead",{...at,path});
+    chmodSync(folder,0o555);
+    try {
+        for (const input of [{path,revision},{path:"src/new.ts",revision:null},{path:"src/deep/new.ts",revision:null}])
+            await expect(call("fileWrite",{...at,text:"mine",...input}),input.path).rejects.toMatchObject({code:"file-readonly"});
+    } finally { chmodSync(folder,0o755); }
+    expect(readdirSync(folder)).toEqual(["한글.ts"]);
+    expect(readFileSync(join(home,"a",path),"utf8")).toBe("\uFEFFconst a = 1;\r\n");
+});
+
 it("creates a deleted file again with its folders, but never over one that came back", async () => {
     const {call,at} = setup();
     const path = "src/한글.ts", file = join(home,"a",path), {revision} = await call("fileRead",{...at,path});

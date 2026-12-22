@@ -139,7 +139,14 @@ function create(root: string, path: string, wanted: Buffer) {
 export function writeText(root: string, path: string, text: string, expected: string | null) {
     const wanted = Buffer.from(text,"utf8"), revision = digest(wanted);
     if (wanted.length > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
-    if (expected === null) create(root,path,wanted); else replace(root,path,wanted,expected);
+    try {
+        if (expected === null) create(root,path,wanted);
+        else replace(root,path,wanted,expected);
+    } catch (error) {
+        const {code} = error as NodeJS.ErrnoException;
+        if (code !== "EACCES" && code !== "EPERM") throw error;
+        throw new ServerError("file-readonly","This folder is write-protected. Nothing was saved.");
+    }
     if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
     return {revision};
 }
