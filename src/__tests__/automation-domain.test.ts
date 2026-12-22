@@ -4,6 +4,7 @@ import { controls } from "../automation/domain/control.js";
 import { check, scope, type Catalog, type Definition, type OperationInfo } from "../automation/domain/rule.js";
 import { subject } from "../automation/domain/run.js";
 import { dueNow, nextDue, schedule } from "../automation/domain/schedule.js";
+import { mismatches } from "../automation/domain/schema.js";
 import { holds, resolve } from "../automation/domain/template.js";
 import { z } from "zod";
 
@@ -54,13 +55,16 @@ it("checks typed connections before anything runs", () => {
     const rule = (steps: Definition["steps"]): Definition => ({trigger:{type:"event",settings:{event:"x"}},limit:3,steps});
     const problems = (...steps: Definition["steps"]) => check(rule(steps),catalog,source => source.includes("bad") ? "나쁜 코드" : undefined).map(p => p.step + " " + p.text);
     expect(problems({id:"a",type:"x/start",input:{runtime:"shell"}},{id:"b",type:"x/start",input:{runtime:"claude",size:"{{steps.a.count}}",prompt:"/go {{key}}"}})).toEqual([]);
-    expect(problems({id:"a",type:"x/start",input:{runtime:"shell",size:"{{key}}"}})[0]).toContain("size: number 형식");
+    expect(problems({id:"a",type:"x/start",input:{runtime:"shell",size:"{{key}}"}})[0]).toContain("size: 필요한 형식은 숫자, 지금 값은 글");
     expect(problems({id:"a",type:"x/start",input:{runtime:"zsh"}})[0]).toContain("선택할 수 없는");
     expect(problems({id:"a",type:"x/start",input:{}})[0]).toContain("runtime: 값이 필요");
+    // The form shows titles, so a problem does too.
+    expect(mismatches({rows:[{}]},{type:"object",properties:{rows:{type:"array",title:"저장소",items:{type:"object",required:["mode"],
+        properties:{mode:{type:"string",title:"방식"}}}}}},() => undefined)).toEqual(["저장소 1 > 방식: 값이 필요합니다."]);
     expect(problems({id:"a",type:"x/start",input:{runtime:"shell",cwd:"/"}})[0]).toContain("받지 않는 값");
     expect(problems({id:"a",type:"x/start",input:{runtime:"claude",prompt:"{{key}}"}})[0]).toContain("고정된 문구");
     expect(problems({id:"a",type:"transform",input:{v:"{{steps.b.session}}"}},{id:"b",type:"x/start",input:{runtime:"shell"}})[0]).toContain("앞 단계");
-    expect(problems({id:"a",type:"transform",input:{v:1}},{id:"b",type:"x/start",input:{runtime:"{{steps.a.v}}"}})[0]).toContain("runtime: string");
+    expect(problems({id:"a",type:"transform",input:{v:1}},{id:"b",type:"x/start",input:{runtime:"{{steps.a.v}}"}})[0]).toContain("runtime: 필요한 형식은 글, 지금 값은 정수");
     expect(problems({id:"a",type:"code",input:{},code:"bad",grants:["y/z"]})).toEqual(["a 나쁜 코드","a 허용한 작업을 찾을 수 없습니다: y/z"]);
     expect(problems({id:"a",type:"gone/step",input:{}})[0]).toContain("Extension");
 });

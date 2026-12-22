@@ -416,6 +416,15 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         await lookAt(places);
         looking = false; lookedAt = now();
     }
+    let unread = "";
+    /** Nobody waits for this. One lasting problem, such as a damaged project list, is reported once. */
+    function lookAround() {
+        void repositories().then(() => { unread = ""; },error => {
+            const {message} = error as Error;
+            if (message !== unread) report(error);
+            unread = message;
+        });
+    }
     function happened(e: ServerEvent) {
         if (e.type.startsWith("automation.")) return;
         // New settings change what a trigger gets, and whether it may run at all.
@@ -457,12 +466,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         // A new limit counts at once, and a rule about Git needs a state to compare with.
         for (const rule of unique(runs.open().filter(r => !r.admitted).map(r => r.rule))) engine.admit(rule);
         lookedAt = 0;
-        void repositories();
+        lookAround();
         events.publish({type:"automation.rules"});
     }
     function round() {
         schedules();
-        void repositories();
+        lookAround();
         for (const id of dropped) if (queued(id) < maxQueued / 2) {
             dropped.delete(id);
             // A trigger that starts again reports everything it finds. Known events find their runs.
@@ -569,7 +578,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             addresses();
             watch();
             schedules();
-            void repositories();
+            lookAround();
             await missedSessions();
         },
         stop() {

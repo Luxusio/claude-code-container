@@ -131,6 +131,11 @@ export function createClean(ports: CleanPorts): (options: CleanOptions) => Promi
                         return undefined;
                     }
                 }
+                const rescued = runtime.rescueWork(c.id);
+                if (rescued.kind === "left") {
+                    ports.capturePublication()({ kind: "container-kept", name: c.name, reason: rescued.reason });
+                    return undefined;
+                }
                 ports.capturePublication()({ kind: "removing-container", name: c.name });
                 const r = runtime.removeContainer(c.id);
                 if (!r.ok) {

@@ -1,3 +1,5 @@
+import type { Blocked } from "../../src/account/domain/index.js";
+import { accountProblem } from "../accounts/parts/blocked";
 import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
 import { extensionRuntimes, type Choice } from "../app/extensions";
@@ -38,7 +40,8 @@ export async function createProject(app: App, back?: Element | null) {
 }
 /** Connects a folder as a project, or finds the project that has it. */
 export async function openProject(app: App, path: string) {
-    const project = await app.request<Project>("projectOpen",{path});
+    const about = path + " 프로젝트 추가";
+    const {value:project} = await app.change({about,done:() => "추가했습니다.",run:send => send<Project>("projectOpen",{path})});
     await page().store.load();
     return project;
 }
@@ -46,13 +49,15 @@ export async function openProject(app: App, path: string) {
 export async function connectFolder(app: App, project: Project, checkout?: string) {
     await chooseFolder(app,{title:checkout ? "폴더의 새 위치 연결" : "폴더 연결",
         note:checkout ? "폴더를 옮긴 뒤 새 위치를 알려줄 때 사용합니다." : "같은 프로젝트에서 함께 쓸 저장소나 작업 사본을 연결합니다.",async submit(path) {
-            await app.request(checkout ? "checkoutRelink" : "checkoutConnect",{project:project.id,path,...(checkout ? {checkout} : {})});
+            const params = {project:project.id,path,...(checkout ? {checkout} : {})};
+            await app.change({about:path + " 폴더 연결",done:() => "연결했습니다.",
+                run:send => send(checkout ? "checkoutRelink" : "checkoutConnect",params)});
             await page().store.load();
         }});
 }
 
 interface Accounts {
-    accounts: {id: string; runtime: string; alias: string; state: "ready" | "changed" | "login"; limit?: {until?: number}}[];
+    accounts: {id: string; runtime: string; alias: string; blocked?: Blocked}[];
     profiles: {name: string; accounts: string[]}[];
 }
 
@@ -128,7 +133,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const profile = select([...profiles.map(p => ({value:p.id,label:p.name})),
         // Another profile in its place would be another login.
         ...(profiles.some(p => p.id === wanted.profile) ? [] : [{value:wanted.profile,label:wanted.profile,blocked:"사용할 수 없음"}])]);
-    const account = select([]), accountRow = field("계정",account,{hint:"자동 선택은 이 프로필에 연결한 계정 중에서 고릅니다. 실행 중에는 바꾸지 않습니다."}).root;
+    const account = select([]), accountField = field("계정",account,{hint:"자동 선택은 이 프로필에 연결한 계정 중에서 고릅니다. 실행 중에는 바꾸지 않습니다."}), accountRow = accountField.root;
     const ready = project.checkouts.filter(c => c.state === "ready");
     const checkout = select(project.checkouts.map(c => ({value:c.id,label:c.path,blocked:c.state === "ready" ? undefined : "폴더 없음"})),
         {value:like?.refs.cwdRef});
@@ -184,14 +189,19 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         || checkout.value !== usualCheckout || [...others.values()].some(o => o.box.checked);
 
     // Looking at logins takes a moment, so only for a choice that needs it. Without an answer the profile chooses.
-    let connected: Accounts | undefined, looking = false;
+    let connected: Accounts | undefined, looking = false, noneLeft = false;
     const agent = () => agents.includes(runtime.value);
     function drawAccounts(docker: boolean) {
         const own = docker ? connected?.profiles.find(p => p.name === profile.value)?.accounts ?? [] : [];
         const usable = own.flatMap(id => connected!.accounts.filter(a => a.id === id && a.runtime === runtime.value));
         accountRow.hidden = !usable.length;
-        setOptions(account,[{value:"",label:"자동 선택"},...usable.map(a => ({value:a.id,label:a.alias + (a.state === "ready" && a.limit ? " (한도 도달)" : ""),
-            blocked:a.state === "ready" ? undefined : "로그인 필요"}))]);
+        const problems = usable.map(a => a.blocked && accountProblem(a.blocked,a.alias + " 계정"));
+        setOptions(account,[{value:"",label:"자동 선택"},...usable.map((a,i) => ({value:a.id,
+            label:a.alias + (problems[i]?.usable ? " (" + problems[i].badge + ")" : ""),
+            blocked:problems[i]?.usable ? undefined : problems[i]?.badge}))]);
+        // Only if none is left. The start decides for itself, because this can have changed since.
+        noneLeft = problems.length > 0 && problems.every(p => p && !p.usable);
+        accountField.error(noneLeft ? problems.map(p => p!.text).join(" ") : "");
     }
     const absent = () => names.get(runtime.value) + "가 이 컴퓨터에 설치되어 있지 않습니다.";
     const lacks = (id: string) => environment.value === "local" && missing.includes(id);
@@ -238,7 +248,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         const path = project.checkouts.find(c => c.id === checkout.value)?.path;
         const login = docker && profile.value !== "default" ? profile.value : "", folder = !checkoutRow.hidden && path ? folderName(path) : "";
         setText(summary,[login,folder].filter(Boolean).join(" · "));
-        if (special()) further.open = true;
+        if (special() || noneLeft) further.open = true;
         note.textContent = notes[local ? "local" : docker ? "docker" : "extension"];
         // Last: it may choose this computer and draw again.
         container.show(docker);

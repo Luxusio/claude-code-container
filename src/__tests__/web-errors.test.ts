@@ -29,7 +29,7 @@ it("takes the kind from the server, and never calls an answer without one an err
 
 it("names the next step, and the time when a limit ends", () => {
     const shown = explain(failure("account-limit",{kind:"outside"},{retryAt:Date.UTC(2026,0,2,3)}));
-    expect(shown).toMatchObject({text:expect.stringMatching(/가장 이른 초기화: .*1월/),next:{panel:"accounts"}});
+    expect(shown).toMatchObject({text:expect.stringMatching(/초기화: .*1월/),next:{panel:"accounts"}});
 });
 
 it("shows a defect with its number, and says when something may have changed", () => {

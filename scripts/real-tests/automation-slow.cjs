@@ -522,6 +522,63 @@ sandbox(async t => {
             await main.getByText("아직 적용하지 않았습니다.").waitFor();
             assert.equal((await server.api("automationList")).rules.filter(r => r.name === "잃은 답").length,1);
         },
+        "a new rule whose first answer was lost can be opened from the list during the second attempt": async () => {
+            await press("새 자동화");
+            await name.fill("두 번째 시도");
+            await page.getByLabel("단계 추가").selectOption("transform");
+            await next("automationCreate",lostAnswer);
+            await press("저장");
+            await page.getByText("처리됐는지 확인하지 못했습니다").first().waitFor();
+            await page.locator(".auto-rule",{hasText:"두 번째 시도"}).waitFor();
+            await page.locator("footer .dot.running").waitFor();
+            await next("automationCreate",late(2500));
+            await next("automationActivate",late(800));
+            await press("적용하고 켜기");
+            await t.delay(300);
+            await page.locator(".auto-rule",{hasText:"두 번째 시도"}).click();
+            await dialog.getByRole("button",{name:"버리기"}).click();
+            await main.getByText("적용한 버전 1",{exact:true}).waitFor();
+            assert.equal(await main.getByLabel("켜짐",{exact:true}).isChecked(),true);
+            await page.locator(".auto-main:not([inert])").waitFor();
+            await limit.fill("7");
+            await press("저장");
+            await t.until(async () => (await byName("두 번째 시도")).definition.limit === 7,"a later save is not refused");
+            assert.equal((await server.api("automationList")).rules.filter(r => r.name === "두 번째 시도").length,1);
+        },
+        "a deleted rule says nothing about its new secret": async () => {
+            await server.api("automationCreate",{requestId:crypto.randomUUID(),name:"지울 비밀",project,
+                draft:{trigger:{type:"webhook",settings:{}},steps:[],limit:3}});
+            await rule("지울 비밀");
+            await next("automationWebhook",lateAnswer(300));
+            await press("비밀 값 만들기");
+            await tab("미리보기");
+            await t.delay(1000);
+            await page.getByLabel("자동화 메뉴").click();
+            await page.getByRole("menuitem",{name:"삭제"}).click();
+            await dialog.getByRole("button",{name:"삭제"}).click();
+            await page.locator(".auto-rule",{hasText:"지울 비밀"}).waitFor({state:"detached"});
+            await t.delay(300);
+            assert.equal(await page.locator(".ui-toast").count(),0);
+        },
+        "a change goes on and is told after the page was left": async () => {
+            await rule("둘째");
+            await limit.fill("14");
+            await next("automationSave",late(1200));
+            await press("저장");
+            await page.locator('[data-key="v:inbox"]').click();
+            await page.locator("#status").getByText("‘둘째’ 자동화: 저장했습니다.").waitFor();
+            assert.equal((await read(second)).definition.limit,14);
+            await page.locator('[data-key="v:automation"]').click();
+            await rule("둘째");
+            await limit.fill("15");
+            await next("automationSave",async route => {
+                await t.delay(1200);
+                await lostAnswer(route);
+            });
+            await press("저장");
+            await page.locator('[data-key="v:inbox"]').click();
+            await page.locator(".ui-toast",{hasText:"‘둘째’ 자동화:"}).waitFor();
+        },
         "a save does not hold up another rule": async () => {
             await rule("둘째");
             await limit.fill("16");
@@ -637,7 +694,7 @@ sandbox(async t => {
             await runs.nth(1).click();
             await press("일시정지");
             await main.getByRole("button",{name:"계속",exact:true}).waitFor({timeout:1500});
-            await page.locator(".ui-toast",{hasText:"‘질문’ 실행의 작업을 끝내지 못했습니다."}).waitFor();
+            await page.locator(".ui-toast",{hasText:"‘질문’ 실행:"}).waitFor();
             await main.getByRole("button",{name:"계속",exact:true}).waitFor();
         },
         "the number of permissions follows the boxes": async () => {

@@ -42,7 +42,9 @@ export function createUsage(app: App) {
             ...usage.accounts.map(a => h("section",{},h("h3",{},a.profile),
                 ...(a.windows.length ? a.windows.map(w => h("div",{class:"window"},h("span",{},w.label),
                     h("meter",{min:0,max:100,value:w.remaining,class:w.remaining < usage.warningPercent ? "low" : ""}),h("b",{},w.remaining + "%"),
-                    h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공"))) : [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")]))),
+                    h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공"))) : []),
+                // Older numbers stay on the screen, so what became of the last lookup stands below them.
+                ...(a.state !== "ready" || !a.windows.length ? [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")] : []))),
             usage.accounts.length || usage.account ? "" : h("p",{},"조회할 계정이 없습니다."),h("small",{class:"ui-quiet"},timeText(usage.at) + " 기준"));
     }
     async function read(project: string, session: string) {

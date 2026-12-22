@@ -32,6 +32,12 @@ Every failure has exactly one kind. The server decides it; the page never guesse
 
 - `web/app/errors.ts` is the only place that turns a failure into words: `explain(error) -> {kind, title, text, action?, incident?}`. Panels contain no table from codes to text and no `(error as Error).message`. Features register their own texts and next steps there, by code, for the requests whose names start with their prefix. That text comes first. A Korean message of the server is shown only where the feature has no text for the code, because an English message can hold a Korean name.
 - Every text says what happened and what to do next, in the words of DESIGN__work-first section 7. A code without text shows a general sentence for its kind plus the code; a test lists such codes.
+- An answer that arrives after its place is gone:
+  - `app.request` is for reading. It is cancelled when the panel closes, and nobody hears about it.
+  - `app.change` is for everything that changes something. It goes on when the panel closes, and its end is told exactly once. If the panel shows the object, the panel tells it (`told: false`). Otherwise the page does: a success in the footer (`about`, the project and the text of `done`), a failure or a longer explanation in a message that stays. `why` gives the reason in the words of the panel, if it knows more about the object than the page. `explain` then has nothing to say about that failure any more, so the panel can go on as usual.
+  - `about` names the object, `of` the project it belongs to. The page compares `of` with what it shows. `shown` is for a choice inside the panel, such as the chosen automation. `run` holds everything that belongs to the change, also what it reads.
+  - Whether a request reads is declared on the server (`reading` or `action`). `web-change.test.ts` compares every use of `app.request` with it. A new change that is sent the wrong way fails there.
+  - An answer that fills a form or a list belongs to the opening of the form that asked (`asker` in `web/repositories/panel.ts`).
 - States that are not errors (a stopped container, a paused rule) are not in this table.
 
 ## 4. Parts
@@ -49,8 +55,10 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 - `web/ui/element.ts` is the only element builder.
 - A domain part gets plain data and callbacks. It makes no request, reads no store and imports no panel. It belongs to exactly one domain, and exists only if two or more panels show the same thing.
 - Panels build from these and bring no own button, dialog, notice or form style. CSS of a panel is only for its layout and for what exists once (graph, diff, terminal, grid).
-- A blocked button stays focusable and says why. A busy one keeps its width and cannot be pressed twice.
+- A blocked button is flat and grey, never dashed and never louder than its neighbours. It stays focusable and says why with the pointer, the focus or a press. A busy one keeps its width and cannot be pressed twice.
 - Parts use the tokens of `web/app/tokens.css`.
+- The settings page gives each section its heading, width and margins. A panel shown there brings none; `frameless` in `web/app/settings.ts` lists the ones that still do.
+- `body` keeps Korean words whole (`word-break:keep-all`). A name is shown before a detail: in `row` the detail gets at most 55% of the line. A select outside of a field is at most 260 px wide.
 - A class name is either a part or a state, never both. A part has rules of its own (`.choices-loading`). A state is a common word that is added to a part or to `body` and is styled only there (`.dot.waiting`, `body.waiting`), with the class of the part first. A test refuses a name that is both.
 - A test refuses outside `web/ui`: `document.createElement` (except SVG drawing, frames and the editor libraries), own functions named like a part, color values, and code-to-text tables. Areas that are not migrated yet are on a list in that test, which may only become shorter. The same test checks the direction of imports and that domain parts have no cycles.
 - `web/ui` imports nothing from features. The SDK for extensions stays as it is; extension frames are not styled by these parts.
@@ -69,6 +77,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | own fields, selects, tabs, menus, switches | `field`, `input`, `textarea`, `select`, `tabs`, `menu`, `toggle` |
 | "불러오는 중", empty lists | `loading`, `empty` with the action that fills it |
 | `app.say((error as Error).message, "error")`, own `explain` | `app.failed(error, {again, check})`. `again` only for reading or for a request that carries its request ID |
+| `app.request` for something that changes, own bookkeeping of a closed panel | `app.change({about, of, shown, done, run})`, see section 3 |
 | a failure that belongs to one place | `notice(explain(error))` there, or `field.error(text)` for `input` |
 | table from codes to text | `register("<start of the request names>", {code: text})` in the panel (example with details: `web/repositories/panel.ts`). Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
@@ -77,7 +86,7 @@ A failure inside a panel or dialog: `failure(app, error, {again, check, scope})`
 
 The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand. `confirm` and `form` follow right after the first view, so that a click opens its question at once and also while the server is away. A part of `web/ui` brings its styles only where it is used.
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationRepositories`, `-Preview`, `-MergeRequests`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 

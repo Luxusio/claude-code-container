@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { isolateGitFixture } from "./helpers/git-fixture.js";
 import { assertWorkspaceRootOwnership, createWorkspace, isValidWorktree, repairWorkspaceRootOwnership } from "../worktree.js";
+import { gitArguments } from "./helpers/git-arguments.js";
 
 describe("existing root worktree branch recovery", () => {
     let home: string;
@@ -101,7 +102,7 @@ describe("existing root worktree branch recovery", () => {
         let replaced = false;
         vi.spyOn(childProcess, "spawnSync").mockImplementation(((command: string, args: string[], options: unknown) => {
             const result = originalSpawn(command, args, options as never);
-            if (command === "git" && args[0] === "rev-parse" && args.includes("refs/heads/actual-selected-branch^{commit}")) {
+            if (command === "git" && gitArguments(args)[0] === "rev-parse" && args.includes("refs/heads/actual-selected-branch^{commit}")) {
                 probes++;
                 if (probes === (phase === "before-publication" ? 1 : 2)) {
                     renameSync(f.head, join(f.management, "preserved-old-HEAD"));

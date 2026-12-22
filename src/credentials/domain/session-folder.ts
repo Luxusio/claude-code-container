@@ -1,8 +1,11 @@
-/** What the folder of one session shares with the profile. A name in no list is shared if the profile has it, and moves there at the end if it does not. */
+/** What the folder of one session shares with the profile. A name in no list is shared if the profile has it. What the session created
+ *  itself moves there at the end, under a second name in `ccc-kept` if its own is taken. */
 export interface SessionFolder {
     /** Created in the profile before the session starts, so that a CLI which writes them for the first time writes there. */
     folders: readonly string[];
     files: readonly string[];
+    /** Files that the CLI itself writes again and again. Of those whose name is taken only the newest version is kept. */
+    rewritten: readonly string[];
     /** Shell patterns of names that belong to one account or one process. They end with the session. */
     ended: readonly string[];
 }
@@ -13,18 +16,21 @@ export const sessionFolders: Record<"claude" | "codex" | "agy", SessionFolder> =
     claude:{
         folders:["projects","plugins","skills","agents","commands","rules","output-styles","plans","file-history","todos","tasks"],
         files:["settings.json","CLAUDE.md","history.jsonl","keybindings.json"],
+        rewritten:["settings.json","history.jsonl"],
         ended:[...ofProcess,...ofAccount,"statsig","telemetry","debug","backups","ide","jobs","sessions","session-env",
             "shell-snapshots","remote-settings.json","policy-limits.json"],
     },
     codex:{
         folders:["sessions","archived_sessions","skills","plugins","prompts","rules","agents","memories"],
         files:["config.toml","AGENTS.md","hooks.json","history.jsonl","session_index.jsonl"],
+        rewritten:["config.toml","history.jsonl","session_index.jsonl"],
         ended:[...ofProcess,...ofAccount,"*.sqlite*","sqlite","log","logs","tmp","shell_snapshots","installation_id","version.json","cloud*"],
     },
     // Conversations are kept per account. How this CLI would treat those of another account was never checked.
     agy:{
         folders:["conversations","brain","media_cas"],
         files:[],
+        rewritten:["settings.json"],
         ended:[...ofProcess,...ofAccount,"*cred*","*account*","log","logs","tmp","history","installation_id",
             "user_id","antigravity-cli","conversations","brain","media_cas"],
     },

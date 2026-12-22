@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { accountProblem } from "../../web/accounts/parts/blocked.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import { forgetProfile } from "../account/adapters/forget.js";
 import { accountFeature } from "../account/presentation/feature.js";
@@ -18,7 +19,7 @@ import { createProfile, removeProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
-import { agentCommand } from "../server/composition/sessions.js";
+import { agentCommand } from "../server/composition/agent-start.js";
 import { sessionApi } from "../server/presentation/api.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { AccountService } from "../server/presentation/services.js";
@@ -88,7 +89,7 @@ it("previews without writing, refuses a stale preview and applies a repeated req
     const requestId = randomUUID();
     await request("accountApply",{change,stamp,requestId});
     expect(await request("accountApply",{change,stamp,requestId})).toEqual({status:200,body:{applied:true}});
-    expect((await list()).accounts).toMatchObject([{alias:"personal",state:"ready",renewal:"host",sessions:0}]);
+    expect((await list()).accounts).toMatchObject([{alias:"personal",renewal:"host",sessions:0}]);
     expect(events.since(0).events.map(e => e.type)).toEqual(["account.changed"]);
     expect(readFileSync(file,"utf8")).toBe(before);
 });
@@ -161,7 +162,7 @@ it("skips used-up and signed-out accounts, waits with a time, and never takes mi
     signOut("work");
     await expect(assign()).rejects.toMatchObject({code:"account-login"});
     expect(await service.capacity("work","codex")).toEqual({available:false,reason:"login"});
-    expect((await list()).accounts.map((x: {state: string}) => x.state)).toEqual(["login","login"]);
+    expect((await list()).accounts.map((x: {blocked: object}) => x.blocked)).toEqual([{reason:"login"},{reason:"login"}]);
 });
 
 it("keeps profiles without connections as they were and reports only what it knows", async () => {
@@ -180,8 +181,8 @@ it("a session keeps its known account after the Mac login changed, but a new one
     await assign({session,account:personal});
     logins.codex("mac","C",Date.now() + hour);
     expect(service.accountOf(session)).toEqual({account:personal,label:"personal",runtime:"codex"});
-    expect((await list()).accounts[0].state).toBe("changed");
-    await expect(assign({account:personal})).rejects.toMatchObject({code:"account-login"});
+    expect((await list()).accounts[0].blocked).toEqual({reason:"changed"});
+    await expect(assign({account:personal})).rejects.toMatchObject({code:"account-changed"});
     serve();
     expect(service.accountOf(session)?.account).toBe(personal);
 });
@@ -237,17 +238,34 @@ it("tells a failed renewal from a missing login, on the page and to those who wa
     logins.codex("mac","A",Date.now() - 1000);
     await expect(assign({account:company})).resolves.toMatchObject({label:"company"});
     const account = async () => (await list()).accounts[0];
-    expect(await account()).toMatchObject({state:"ready",expired:true});
+    expect(await account()).toMatchObject({expired:true});
+    expect(await account()).not.toHaveProperty("blocked");
     expect((await account()).renewalFailedAt).toBeUndefined();
     await apply({kind:"disconnect",profile:"work",account:company});
     await expect(assign()).rejects.toMatchObject({code:"account-renewal"});
-    expect(await account()).toMatchObject({state:"ready",expired:true,renewalFailedAt:expect.any(Number)});
+    expect(await account()).toMatchObject({blocked:{reason:"renewal"},expired:true,renewalFailedAt:expect.any(Number)});
     const room = await service.capacity("work","codex");
-    expect(room).toMatchObject({available:false,reason:"login"});
+    expect(room).toMatchObject({available:false,reason:"renewal"});
     expect("retryAt" in room && room.retryAt).toBeGreaterThan(Date.now());
     rmSync(join(home,".codex/auth.json"));
     await expect(assign()).rejects.toMatchObject({code:"account-login"});
     expect(await service.capacity("work","codex")).toEqual({available:false,reason:"login"});
+});
+
+it("lets the user choose an account whose last renewal failed, because only a start tries again", async () => {
+    const {company} = await two();
+    await apply({kind:"disconnect",profile:"work",account:company});
+    logins.codex("mac","A",Date.now() - 1000);
+    logins.fail(true);
+    await expect(assign()).rejects.toMatchObject({code:"account-renewal"});
+    logins.fail(false);
+    later(60_000);
+    const [{id,blocked}] = (await list()).accounts;
+    // The list tries nothing, so it still tells what happened last.
+    expect(blocked).toEqual({reason:"renewal"});
+    expect(accountProblem(blocked)).toMatchObject({usable:true,loginWorks:false});
+    await expect(assign({account:id})).resolves.toMatchObject({label:"personal"});
+    expect((await list()).accounts[0]).not.toHaveProperty("blocked");
 });
 
 it("keeps a known limit until its reset, also when later lookups fail", async () => {
@@ -258,10 +276,10 @@ it("keeps a known limit until its reset, also when later lookups fail", async ()
     usage = {};
     later(61_000);
     expect((await assign())!.label).toBe("company");
-    expect((await request("accountUsage")).body.accounts[0]).toMatchObject({limit:{until:reset},usage:{state:"failed",windows:[{remaining:0}],measuredAt:expect.any(Number)}});
+    expect((await request("accountUsage")).body.accounts[0]).toMatchObject({blocked:{reason:"limit",retryAt:reset},usage:{state:"failed",windows:[{remaining:0}],measuredAt:expect.any(Number)}});
     expect((await service.usageOf!((await list()).accounts[0].id))).toEqual({state:"failed",windows:[{label:"5시간",remaining:0,reset}]});
     later(hour / 2);
-    expect((await list()).accounts[0].limit).toBeUndefined();
+    expect((await list()).accounts[0]).not.toHaveProperty("blocked");
 });
 
 it("offers the usage of connected accounts by ID and of other logins by place", async () => {
@@ -306,7 +324,7 @@ it("lets the user sign in to the profile again and uses the new login only after
     // Another sign-in while CCC holds a working login: shown, not used.
     logins.codex("work","D",Date.now() + hour);
     const {accounts,logins:places} = await list();
-    expect(accounts[1]).toMatchObject({alias:"company",state:"ready"});
+    expect(accounts[1]).toMatchObject({alias:"company"});
     expect(places.find((l: {source: string}) => l.source === "work")).toMatchObject({connected:false});
     expect((await assign({account:company}))!.account).toBe(company);
     expect(await apply({kind:"connect",profile:"work",runtime:"codex",source:"work",alias:"new"})).toContain("replaces-login");
@@ -489,7 +507,7 @@ it("asks for usage with any copy of an account that works", async () => {
     const url = "http://127.0.0.1:" + (server.address() as {port: number}).port, urls = {claude:url,codex:url};
     try {
         serve((provider,source,expected,sources) => quota(provider,source,logins.host,urls,expected,sources));
-        expect((await request("accountUsage")).body.accounts[0]).toMatchObject({usage:{state:"ready"},limit:{}});
+        expect((await request("accountUsage")).body.accounts[0]).toMatchObject({usage:{state:"ready"},blocked:{reason:"limit"}});
         await expect(assign()).rejects.toMatchObject({code:"account-limit"});
         expect(logins.refreshes).toEqual([]);
         expect(seen).toHaveLength(1);

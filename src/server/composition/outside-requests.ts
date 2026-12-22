@@ -1,0 +1,60 @@
+import { timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { received, reply } from "../../web/presentation/server.js";
+import type { Feature } from "../presentation/feature.js";
+
+const largestHook = 262144;
+interface Ports {
+    /** Of this server, and the key that proves to it that a program of this user asks. */
+    server: {id: string; key: string};
+    features: Feature[];
+    /** Connects a folder. */
+    open(path: string): Promise<void>;
+    /** Puts files of the server back that were deleted. */
+    repair(): void;
+    report(error: unknown): void;
+}
+
+/** Requests that do not come from the page: of another `ccc agent serve`, and hooks of outside services. */
+export function outsideRequests({server:{id,key},features,open,repair,report}: Ports) {
+    const expected = Buffer.from("Bearer " + key);
+    /** Another `ccc agent serve` of this user. */
+    async function control(req: IncomingMessage, res: ServerResponse) {
+        const given = Buffer.from(req.headers.authorization ?? "");
+        const isAllowed = req.headers["content-type"] === "application/json" && given.length === expected.length && timingSafeEqual(given,expected);
+        if (!isAllowed) return void res.writeHead(403).end();
+        try {
+            const {action,path} = JSON.parse((await received(req,131072)).toString("utf8")) as {action?: string; path?: unknown};
+            if (action === "open" && typeof path === "string") await open(path);
+            else if (action === "hello") repair();
+            else throw new Error("Unknown request");
+            reply(res,200,{id});
+        } catch (error) { reply(res,409,{message:(error as Error).message}); }
+    }
+
+    const hooks = new Map(features.flatMap(f => Object.entries(f.hooks ?? {})));
+    /** Undefined if it is too large, or if it did not arrive completely. */
+    async function contentOf(req: IncomingMessage, tooLarge: () => void) {
+        if (Number(req.headers["content-length"] ?? 0) > largestHook) return tooLarge();
+        try { return await received(req,largestHook); }
+        catch (error) { if ((error as {code?: string}).code === "request-large") tooLarge(); }
+    }
+    async function hook(req: IncomingMessage, res: ServerResponse) {
+        const [,name,path] = /^\/hooks\/([a-z-]{1,40})\/([A-Za-z0-9-]{1,100})$/.exec(req.url ?? "") ?? [];
+        const handle = hooks.get(name);
+        if (!handle) return void res.writeHead(403).end();
+        const body = await contentOf(req,() => {
+            for (const {hookTooLarge} of features) try { hookTooLarge?.[name]?.(path); } catch (error) { report(error); }
+        });
+        if (!body) {
+            res.setHeader("Connection","close");
+            return reply(res,413,{code:"too-large"});
+        }
+        const answer = await handle({path,headers:req.headers,body});
+        reply(res,answer.status,answer.body);
+    }
+    return (req: IncomingMessage, res: ServerResponse) => req.url === "/control" ? control(req,res) : hook(req,res).catch(error => {
+        report(error);
+        res.destroy();
+    });
+}

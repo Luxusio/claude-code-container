@@ -9,6 +9,7 @@ import { createAutomations } from "../automation/composition/automations.js";
 import type { Definition, StepDefinition } from "../automation/domain/rule.js";
 import { status } from "../automation/domain/run.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
+import { projectsFile } from "../project/adapters/store.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
@@ -224,15 +225,15 @@ it("shows one notice for a limit, says what kind it is, and announces a finished
     const s = await serve();
     const rule = enable(s,manual([step("go","session.start",{runtime:"claude",environment:"docker"})],{notify:true}));
     const ids = [await start(s,rule),await start(s,rule)];
-    expect(status(s.run(ids[0]))).toMatchObject({status:"limit",wait:{cause:"login",question:"로그인이 필요합니다."}});
-    expect([...notices.values()]).toMatchObject([{kind:"limit",title:"규칙",text:"로그인이 필요합니다.",project}]);
+    expect(status(s.run(ids[0]))).toMatchObject({status:"limit",wait:{cause:"login",account:"login",question:expect.stringContaining("다시 로그인하세요")}});
+    expect([...notices.values()]).toMatchObject([{kind:"limit",title:"규칙",text:expect.stringContaining("다시 로그인하세요"),project}]);
     // Looking again neither repeats the notice nor lets the record grow.
     const facts = s.runs.facts(ids[0]).length;
     for (let i = 0; i < 5; i++) await later(s,900000);
     expect([raised.length,s.runs.facts(ids[0]).length]).toEqual([1,facts]);
     room = {available:false,reason:"limit"};
     await later(s,900000);
-    expect([...notices.values()].map(n => n.text)).toEqual(["계정 한도가 풀리기를 기다립니다."]);
+    expect([...notices.values()].map(n => n.text)).toEqual([expect.stringContaining("한도를 모두 사용했습니다")]);
     s.engine.cancel(ids[1]);
     expect(notices.size).toBe(1);
     room = {available:true};
@@ -722,6 +723,53 @@ it("names a session after the rule that starts it, and a run after its issue",as
     expect(begun.mock.calls.map(([r]) => r.title)).toEqual(["매일 정리","매일 정리 AB-1"]);
     const {actions} = createAutomationFeature(context), {input,run} = actions!.automationRuns;
     expect((await run(input.parse({rule}) as never) as {runs: {subject?: object}[]}).runs.map(r => r.subject)).toEqual([{key:"AB-1",title:"제목"},undefined]);
+});
+
+/** `work` meets a file that cannot be read. Nobody waits for that work, so an unhandled failure would end the server. */
+async function whileDamaged(file: string, work: () => Promise<void>) {
+    const saved = readFileSync(file), lost = vi.fn();
+    process.on("unhandledRejection",lost);
+    writeFileSync(file,"{");
+    try { await work(); } finally {
+        process.off("unhandledRejection",lost);
+        writeFileSync(file,saved);
+    }
+    expect(lost).not.toHaveBeenCalled();
+}
+
+it("goes on when the project list cannot be read while a rule follows a folder, and says so once",async () => {
+    context.services.git = {summary:async () => ({head:"1",branch:"main",dirty:false})};
+    const s = await serve();
+    enable(s,on("git.changed",[step("t","transform",{})]));
+    await settled(s);
+    await whileDamaged(projectsFile(),async () => {
+        for (let i = 0; i < 3; i++) {
+            clock += 30000;
+            s.round();
+            await settled(s);
+        }
+    });
+    expect(report.mock.calls).toEqual([[expect.objectContaining({code:"state-unreadable"})]]);
+    report.mockReset();
+});
+
+it("goes on when the record of a cancelled run cannot be read, and takes its work back later",async () => {
+    const s = await serve(), rule = enable(s,manual([step("a","fake/write")]));
+    let finish: (() => void) | undefined;
+    execute.mockImplementation(() => new Promise(done => { finish = () => done({output:{}}); }));
+    const {run} = s.start(rule,randomUUID(),{});
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    s.engine.cancel(run);
+    await s.engine.idle();
+    await whileDamaged(join(home,".ccc/server/automation-runs",run + ".json"),async () => {
+        finish!();
+        await settled(s);
+    });
+    expect(report.mock.calls).toEqual([[expect.objectContaining({code:"state-unreadable"})]]);
+    report.mockReset();
+    expect(s.run(run).activities.a.withdrawn).toBeUndefined();
+    await later(s,60000);
+    expect(s.run(run).activities.a.withdrawn).toBe(true);
 });
 
 it("keeps the locks of runs out of their folder, removes files of crashed writers and bounds the runs of one hour",async () => {

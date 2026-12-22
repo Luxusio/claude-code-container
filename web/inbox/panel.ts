@@ -1,5 +1,5 @@
 import "./panel.css";
-import type { App, Panel, PanelModule } from "../app/contract";
+import type { App, Panel, PanelModule, Send } from "../app/contract";
 import { createReading } from "../app/reading";
 import { button, empty, h, select, setButton, setOptions, textarea, type Child } from "../ui";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "./parts/notice";
@@ -21,9 +21,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         {value:"attention",label:"표시할 알림",onchange() { touched = true; draw(); }});
     const project = select([everyProject],{label:"프로젝트",onchange:() => draw()});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}}), problem = h("div"), list = h("div",{class:"inbox-list"});
-    const all = button("모두 확인",() => act("",async () => {
+    const all = button("모두 확인",() => act("","모두 확인",async send => {
         const ids = shown().filter(n => !n.read && !n.answerable).map(n => n.id);
-        for (let i = 0; i < ids.length; i += 1000) await app.request("inboxRead",{ids:ids.slice(i,i + 1000)});
+        for (let i = 0; i < ids.length; i += 1000) await send("inboxRead",{ids:ids.slice(i,i + 1000)});
     }));
     all.hidden = true;
     root.replaceChildren(h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),problem,list));
@@ -48,12 +48,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         const wanted = (n: Notice) => show.value === "all" || (show.value === "attention" ? n.attention || drafts.has(n.id) : n.kind === show.value);
         return notices.filter(n => (!project.value || n.project === project.value) && wanted(n));
     }
-    async function act(id: string, run: () => Promise<unknown>) {
+    async function act(id: string, title: string, run: (send: Send) => Promise<unknown>) {
         if (sending.has(id)) return false;
         sending.add(id);
         draw();
         try {
-            await found.during(() => run().finally(() => sending.delete(id)));
+            await app.change({about:"알림 ‘" + title + "’",done:() => "처리했습니다.",
+                run:send => found.during(() => run(send).finally(() => sending.delete(id)))});
             return true;
         } catch (error) {
             app.failed(error,{check:found.refresh});
@@ -66,17 +67,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         const earlier = requests.get(n.id), request = earlier?.meaning === meaning ? earlier : {meaning,id:crypto.randomUUID()};
         requests.set(n.id,request);
         const params = {id:n.id,requestId:request.id,revision:n.revision,...(choice === undefined ? {} : {choice}),...(text && n.reply ? {text} : {})};
-        if (!await act(n.id,() => app.request("inboxAnswer",params))) return;
+        if (!await act(n.id,n.title,send => send("inboxAnswer",params))) return;
         drafts.delete(n.id);
         requests.delete(n.id);
         draw();
     }
     async function again(n: Notice) {
         const sure = await app.confirm({title:"답변을 다시 보낼까요?",text:"이미 전달됐다면 같은 답변을 두 번 받게 됩니다.",action:"다시 보내기"});
-        if (sure) await act(n.id,() => app.request("inboxRedeliver",{id:n.id}));
+        if (sure) await act(n.id,n.title,send => send("inboxRedeliver",{id:n.id}));
     }
     async function dismiss(n: Notice) {
-        if (await act(n.id,() => app.request("inboxDismiss",{id:n.id}))) drafts.delete(n.id);
+        if (await act(n.id,n.title,send => send("inboxDismiss",{id:n.id}))) drafts.delete(n.id);
     }
     /** The actions that answer the notice come first, then the ways to the place it is about. */
     function actions(n: Notice, send: Child, result: HTMLElement): Child[] {
@@ -94,7 +95,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
             n.feature === "integration" && open && button("연동 설정 열기",() => app.open("integrations")),
             n.feature === "automation" && button("자동화 열기",() => app.open("automation")),
             n.feature === "agent" && ["completed","failed","unknown"].includes(n.kind) && button("결과 보기",showResult),
-            n.attention && !n.answerable && n.state !== "unconfirmed" && button("확인",() => act(n.id,() => app.request("inboxRead",{ids:[n.id]})),{busy}),
+            n.attention && !n.answerable && n.state !== "unconfirmed" && button("확인",() => act(n.id,n.title,send => send("inboxRead",{ids:[n.id]})),{busy}),
             (n.answerable || n.state === "unconfirmed") && button("답변하지 않고 닫기",() => dismiss(n),{kind:"quiet",busy}),
         ];
     }

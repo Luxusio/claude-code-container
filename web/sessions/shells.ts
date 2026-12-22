@@ -1,4 +1,5 @@
 import type { PanelModule, Scope } from "../app/contract";
+import { explain } from "../app/errors";
 import { h } from "../app/dom";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
@@ -51,12 +52,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // Pressing again after a lost answer repeats the same request instead of opening another shell.
         wanted ??= startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
         try {
-            const started = await wanted();
+            const {value:started} = await app.change({about:"새 셸",of:{project,session},done:() => "열었습니다.",run:wanted});
             wanted = undefined;
             if (scope.session === session) { chosen = started.id; draw(true); }
         } catch (error) {
             if (!undecided(error)) wanted = undefined;
-            app.say((error as Error).message,"error");
+            if (explain(error)) app.say((error as Error).message,"error");
         } finally { add.disabled = false; }
     };
     end.onclick = () => { const s = shells().find(item => item.id === chosen); if (s) void stopSession(app,s); };

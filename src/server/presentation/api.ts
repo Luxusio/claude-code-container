@@ -31,7 +31,7 @@ const schemas = {
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),evenIfGone:z.boolean().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
@@ -51,6 +51,11 @@ const schemas = {
 };
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
 const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","sessionRead","sessionSeen","folderBrowse"]);
+/** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
+export const requestKinds = (features: Feature[]) => new Map([
+    ...Object.keys(schemas).map(name => [name,reads.has(name) ? "reading" : "action"] as const),
+    ...features.flatMap(f => Object.entries(f.actions ?? {}).map(([name,{reads}]) => [name,reads ? "reading" : "action"] as const)),
+]);
 const isTyped = (issue: z.core.$ZodIssue) => issue.code === "custom" && issue.params?.typed === true;
 /** What does not fit is a mistake of the user only in the fields they fill in. Otherwise the page built the request wrongly. */
 function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): T {
@@ -102,6 +107,7 @@ export function sessionApi(ports: {
         return events.since(after);
     }
     const added = new Map(features.flatMap(f => Object.entries(f.actions ?? {})));
+    const kinds = requestKinds(features);
     for (const name of added.keys()) if (Object.hasOwn(schemas,name)) throw new Error("Duplicate request: " + name);
 
     const actions: { [K in keyof Input]: (input: Input[K]) => unknown } = {
@@ -164,7 +170,7 @@ export function sessionApi(ports: {
             attempt.action = action;
             const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt);
             if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
-            attempt.changes = feature ? !feature.reads : !reads.has(action);
+            attempt.changes = kinds.get(action) === "action";
             const run = (feature ? feature.run : actions[action as keyof Input]) as (value: unknown) => unknown;
             return {status:200,body:await run(input) ?? {}};
         } catch (error) { return failed(error,attempt); }
