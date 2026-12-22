@@ -24,9 +24,20 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    let own=null,standard={environment:"docker",profile:"default"};
    w.app={onEvents(types,handle){const entry={types,handle};handlers.add(entry);return()=>handlers.delete(entry);},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
+     // Carried out, but the answer does not arrive, and for a moment nothing else does either.
+     if(w.lost===action){
+      await w.app.carry(action,params);
+      w.lost=undefined;
+      w.away=true;
+      throw new w.RequestError("unconfirmed","",undefined,{kind:"unsure",action});
+     }
+     return w.app.carry(action,params);
+    },
+    async carry(action,params){
      w.log.push([action,params]);
      if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});
      const s=w.server;
+     if(w.away&&!w.lost)throw new w.RequestError("offline","",undefined,{kind:"outside",action});
      if(w.fail?.[0]===action){const [,code,kind]=w.fail;w.fail=undefined;throw new w.RequestError(code,"",undefined,{kind,action});}
      if(action==="projectList")return{projects:projects.filter(p=>p.id!==w.archived)};
      if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:w.usual?.[params.project]??own??standard};
@@ -314,6 +325,61 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   assert.equal(await profile(),"default");
   assert.deepEqual(await prepared(),Array(2).fill({project:page1.id,profile:"default"}));
   console.log("PASS the profile follows new sessions until the user chooses one");
+
+  // The answer of a change is lost. What the notice offers must not turn the profile of that moment into a choice of the user.
+  const checkedLater=async()=>{
+   await page.waitForFunction(()=>window.away);
+   await page.waitForFunction(()=>window.failures.length===1);
+   await page.evaluate(()=>{window.away=false;window.emit([],true);});
+  };
+  const usualDefault=()=>page.evaluate(()=>window.app.request("environmentChoose",{choice:{environment:"docker",profile:"default"}}));
+  const follows=async()=>{
+   await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="work");
+   await page.evaluate(()=>window.offered.check());
+   await page.waitForTimeout(300);
+   assert.equal(await profile(),"work","the check shows what new sessions use");
+   assert.deepEqual(await prepared(),Array(2).fill({project:page1.id,profile:"work"}));
+  };
+  await usualDefault();
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentChoose";});
+  await standardWork();
+  await checkedLater();
+  await follows();
+  // The same for a container that has no project any more.
+  await usualDefault();
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{
+   window.server.left=[{name:"ccc-old",path:"/work/old",profile:"default",container:{state:"running",id:"c".repeat(64),kept:true},sessions:[],operation:null}];
+   window.emit([],true);
+  });
+  await root.locator('[data-key="left-ccc-old"]').click();
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentStopLeft";});
+  await dialog.getByRole("button",{name:/중지$/}).click();
+  await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>{window.server.left=[];});
+  await checkedLater();
+  await standardWork();
+  await follows();
+  // A notice about one container leads to that one. The choice for one project leads to that project, and to nothing more.
+  await usualDefault();
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentPrepare";});
+  await button("준비").click();
+  await checkedLater();
+  await standardWork();
+  await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="work");
+  await page.evaluate(()=>window.offered.check());
+  await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="default");
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentChoose";});
+  await root.locator('[data-key="own-environment"]').selectOption("local");
+  await checkedLater();
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await button("준비").waitFor();
+  await page.evaluate(()=>window.offered.check());
+  await page.waitForFunction(id=>document.querySelector('[data-key="project"]').value===id,page1.id);
+  console.log("PASS a check after a lost answer keeps apart what the user chose and what was shown");
   await page.evaluate(()=>window.view.dispose());
   assert.equal(await root.innerHTML(),"");
   assert.equal(await page.evaluate(()=>window.listeners()),0);

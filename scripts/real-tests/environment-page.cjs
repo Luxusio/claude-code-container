@@ -19,11 +19,12 @@ sandbox(async t => {
     const sessions = [{key:"3",title:"Antigravity",tool:"antigravity",from:"page",conversation:"lost"},
         {key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
     const files = {total:7,groups:[{path:"/home/ccc/.ccc-mac-" + "d".repeat(64),count:4},{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]};
-    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready, review, broken = false;
+    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready, review, broken = false, unlisted = false;
     await page.route(server.url + "/api",async route => {
         const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
         if (action === "environmentState") return answer(state);
         if (action === "environmentOperation") return answer({operation:state.operation});
+        if (action === "environmentList" && unlisted) return route.fulfill({status:502,json:{code:"unavailable",kind:"outside",message:""}});
         if (action === "environmentReview") await review;
         if (action === "environmentReview" && broken) return route.fulfill({status:502,json:{code:"engine-unavailable",kind:"outside",message:""}});
         if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files});
@@ -72,7 +73,15 @@ sandbox(async t => {
     assert.equal(await second.locator('.environments [data-key="profile"]').inputValue(),"work");
     await second.close();
     ready = {ready:false,reason:"none"};
+    // Without the saved place there is nothing to start from. A default could be another login.
+    unlisted = true;
     await create();
+    await dialog.locator(".choices .ui-notice").waitFor();
+    assert.equal(await pick("environment").count(),0);
+    assert.equal(await dialog.locator("button[type=submit]").isDisabled(),true);
+    unlisted = false;
+    await dialog.getByRole("button",{name:"다시 시도"}).click();
+    await pick("environment").waitFor();
     assert.deepEqual(await chosen(),["docker","work"]);
     await dialog.getByText("처음 한 번 컨테이너를 준비합니다.").waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
@@ -131,7 +140,8 @@ sandbox(async t => {
     await question.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
     assert.equal(await question.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
     await look("replace","dialog");
-    await question.getByText("app · 프로필 work",{exact:true}).waitFor();
+    // Nobody chose a profile here. "work" was the usual one until new sessions were set to this computer.
+    await question.getByText("app · 프로필 default",{exact:true}).waitFor();
     const confirm = answer("세션을 끝내고 교체");
     await confirm.hover();
     await look("replace-hover","dialog");
