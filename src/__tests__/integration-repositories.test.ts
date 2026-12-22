@@ -15,15 +15,15 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
+import { commandLimit, startsManyProcesses, waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
-// Real Git, many times in one test. A busy computer takes long for that without any fault.
-vi.setConfig({testTimeout:120000});
+startsManyProcesses();
 
 const token = "tok-SECRET-1";
 let home: string;
 const cleanup: (() => unknown)[] = [];
-const git = (folder: string, ...args: string[]) => execFileSync("git",args,{cwd:join(home,folder),encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+const git = (folder: string, ...args: string[]) => execFileSync("git",args,{cwd:join(home,folder),timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
@@ -48,7 +48,7 @@ function repository(name: string, branches: string[]) {
     return join(home,name);
 }
 /** The real repository service with real Git. Trackers and sessions are stand-ins. A start answers with its end, however slow Git is. */
-async function world(folders: string[], issues: {key: string; cycle?: string}[], answerMs = 600000) {
+async function world(folders: string[], issues: {key: string; cycle?: string}[], answerMs = 2 * waitLimit) {
     const projects = nativeProjects(), project = projects.open(folders[0]).project.id;
     for (const folder of folders.slice(1)) projects.connect(project,folder);
     const list: {id: string; requestId: string; state: string; refs: {checkouts: string[]}}[] = [], starts: StartSession[] = [];
@@ -262,7 +262,7 @@ it("reads the folder it was asked for, also when Git variables point elsewhere o
 it("finds its own working copy again after automatic start was turned off and on", async () => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]);
     await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
-    const until = async (check: (r: any) => unknown) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise(next => setTimeout(next,20))) { const [r] = (await w.call("integrationState")).records; if (check(r)) return r; } throw new Error("Timed out"); };
+    const until = async (check: (r: any) => unknown) => { for (const end = Date.now() + waitLimit; Date.now() < end; await new Promise(next => setTimeout(next,20))) { const [r] = (await w.call("integrationState")).records; if (check(r)) return r; } throw new Error("Timed out"); };
     const watch = {connection:w.connection,query:"x",everySeconds:30,enabled:true};
     w.refusal.code = "runtime-missing";
     const {id} = await w.call("integrationWatchSave",{...watch,autoStart:true});
@@ -294,7 +294,7 @@ it("answers that a start goes on when it takes longer than a request may, and te
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}],0);
     await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
     expect(await w.start("AB-1")).toEqual({state:"starting"});
-    await vi.waitFor(async () => expect((await w.call("integrationState")).records).toMatchObject([{state:"started"}]),{timeout:60000,interval:50});
+    await vi.waitFor(async () => expect((await w.call("integrationState")).records).toMatchObject([{state:"started"}]),{timeout:waitLimit,interval:50});
     expect(w.starts).toHaveLength(1);
 });
 it("waits when the repository service needs the user first", async () => {

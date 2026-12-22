@@ -142,11 +142,10 @@ sandbox(async t => {
 
     // Another theme changes the terminal while it is open.
     const colors = () => page.evaluate(where => getComputedStyle(document.querySelector(where + " .term-screen:not([hidden]) .xterm-rows")).color,center);
-    const dark = await colors();
-    await page.evaluate(() => { const {style} = document.documentElement; style.setProperty("--terminal","#ffffff"); style.setProperty("--terminal-text","#112233"); });
-    await t.until(async () => await colors() === "rgb(17, 34, 51)","the colors of the other theme");
-    await page.evaluate(() => document.documentElement.removeAttribute("style"));
-    await t.until(async () => await colors() === dark,"the colors of before");
+    for (const [colorScheme,color] of [["dark","rgb(222, 222, 227)"],["light","rgb(38, 38, 43)"]]) {
+        await page.emulateMedia({colorScheme});
+        await t.until(async () => await colors() === color,"the colors of the theme: " + colorScheme);
+    }
     console.log("PASS an open terminal follows the theme");
 
     // 5. Without the server, then without the terminal owner.

@@ -47,19 +47,21 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
             return terminal(error,"owner-incompatible") || terminal(error,"restart-needed") ? "incompatible" as const : "silent" as const;
         }
     }
-    async function held(): Promise<HeldSessions> {
-        let ended = 0;
+    async function held(): Promise<HeldSessions | undefined> {
+        let ended = 0, known = true;
         const lists = await Promise.all(projects.list(true).map(async project => {
-            // Without an owner nothing can be lost by replacing it. A silent one is reported by ownerFacts.
+            // Without an owner there are no sessions. Any other failure says nothing about them.
             const {sessions} = await owner.call("list",{project:project.id}).catch(error => {
                 if (terminal(error,"closing")) throw error;
+                known &&= terminal(error,"owner-absent");
                 return {sessions:[]};
             });
             ended += sessions.filter(s => s.state === "exited").length;
             return sessions.filter(s => s.state === "running").map(s => ({id:s.id,project:project.id,projectName:project.name,title:s.title}));
         }));
-        return {live:lists.flat(),ended};
+        return known ? {live:lists.flat(),ended} : undefined;
     }
+    const loginState = async () => login ? await login.state().catch(() => "unknown" as const) : "unsupported" as const;
     const update = createUpdate({
         installed:() => installation(entry),
         ready:options.ready ?? (() => readiness(serverProcess(entry))),
@@ -97,9 +99,11 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
             systemState:reading(z.strictObject({}),async () => {
                 update.look();
                 const pending = update.pending();
-                const [facts,{live:sessions,ended},start] = await Promise.all([ownerFacts(),held(),login ? login.state().catch(() => "unknown" as const) : "unsupported" as const]);
+                const [facts,holds,start] = await Promise.all([ownerFacts(),held(),loginState()]);
+                // An owner that greets but does not list its sessions leaves the page as much in the dark as a silent one.
+                const owner = typeof facts === "string" ? {state:facts} : holds ? {state:"running" as const,...facts} : {state:"silent" as const};
                 return {id:server.id,release:running.version,startedAt:server.startedAt,now:Date.now(),pid:process.pid,node:process.versions.node,
-                    system:process.platform + " " + systemRelease(),owner:typeof facts === "string" ? {state:facts} : {state:"running",...facts},sessions,ended,
+                    system:process.platform + " " + systemRelease(),owner,sessions:holds?.live ?? [],ended:holds?.ended ?? 0,
                     ...(pending ? {update:{version:pending.version}} : {}),login:start};
             }),
             /** The same request ID answers the same way, also from the next server. */
@@ -109,7 +113,7 @@ export const systemFeature = (options: SystemOptions = {}): FeatureFactory => co
             systemLogin:action(z.strictObject({on:z.boolean()}),async ({on}) => {
                 if (!login) throw new ServerError("unsupported","이 운영체제에서는 아직 지원하지 않습니다.");
                 await login.set(on);
-                return {login:await login.state()};
+                return {login:await loginState()};
             }),
         },
         start() {

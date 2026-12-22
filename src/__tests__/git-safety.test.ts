@@ -249,7 +249,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
     const sockets: Socket[] = [], server = createServer(s => { s.on("error",() => {}); sockets.push(s); }).listen(0,"127.0.0.1"); await new Promise(r => server.once("listening",r));
     try {
         save("a","1\n"); box.git("remote","add","origin",`git://127.0.0.1:${(server.address() as AddressInfo).port}/x`);
-        const id = randomUUID(), fetching = f.run({kind:"fetch",remote:"origin"},{},id).catch(e => e); await expect.poll(() => sockets.length,{timeout:10000}).toBe(1);
+        const id = randomUUID(), fetching = f.run({kind:"fetch",remote:"origin"},{},id).catch(e => e); await expect.poll(() => sockets.length).toBe(1);
         await f.go({kind:"branch-create",name:"x",from:box.git("rev-parse","HEAD"),switch:true}); box.put("a","2\n"); await f.stage(await f.rows("a")); await f.go({kind:"commit",message:"meanwhile"});
         expect(box.git("log","-1","--format=%s","x")).toBe("meanwhile");
         expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true}); expect((await fetching).code).toBe("cancelled"); expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:false});
@@ -260,7 +260,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
-},30000);
+});
 
 it("waits for Git that a killed server left behind", async () => {
     const head = save("a","1\n"), common = join(box.root,".git"); await f.go({kind:"branch-create",name:"x",from:head}); expect(surviving(common)).toBeUndefined();

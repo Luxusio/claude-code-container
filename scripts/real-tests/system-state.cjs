@@ -8,15 +8,15 @@ const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
 const shots = process.env.CCC_WEB_TEST_ARTIFACTS;
-/** Whether any setting takes the focus or a click. Fails if they are only partly blocked. */
-const usable = async general => {
-    const found = await general.locator(".controls").evaluate(root => [...root.querySelectorAll("input,select")].map(control => {
+/** Whether the settings take the focus or a click, by default those that the server keeps. Fails if they are only partly blocked. */
+const usable = async (general, which = ".controls :is(input,select:not([name=theme]))") => {
+    const found = await general.evaluate((root, selector) => [...root.querySelectorAll(selector)].map(control => {
         control.scrollIntoView({block:"center"});
         const {x,y,width,height} = control.getBoundingClientRect(), hit = document.elementFromPoint(x + width / 2,y + height / 2);
         control.focus();
-        return [document.activeElement === control,!!hit && root.contains(hit)];
-    }).flat());
-    assert(found.length >= 10 && new Set(found).size === 1,"all settings alike: " + found);
+        return [document.activeElement === control,!!hit && (hit === control || !!hit.closest("label")?.contains(control))];
+    }).flat(),which);
+    assert(found.length >= (which.includes("input") ? 10 : 2) && new Set(found).size === 1,"all settings alike: " + found);
     return found[0];
 };
 
@@ -81,13 +81,16 @@ void sandbox(async t => {
     await page.locator("#settings").click();
     const general = page.locator(".general");
     await general.getByText("저장된 설정을 읽을 수 없어 기본값을 보여 줍니다.").waitFor();
-    assert.equal(await usable(general),false,"nothing can be changed, neither with the pointer nor with the keyboard");
+    // The theme belongs to this browser and can still be changed.
+    const tool = general.locator("select:not([name=theme])").first();
+    assert.equal(await usable(general),false,"nothing that the server keeps can be changed, neither with the pointer nor with the keyboard");
+    assert.equal(await usable(general,".controls [name=theme]"),true,"the theme can still be changed");
     if (shots) await page.screenshot({path:join(shots,"settings.png")});
     writeFileSync(config,'{"defaultTool":"codex"}');
     await page.locator('[data-key="v:inbox"]').click();
     await page.locator("#settings").click();
     await t.until(() => usable(general),"settings can be changed again");
-    assert.equal(await general.locator("select").first().inputValue(),"codex");
+    assert.equal(await tool.inputValue(),"codex");
     assert.equal(await general.getByText("저장된 설정을 읽을 수 없어").count(),0);
 
     // Readable, but one value is not allowed. The page names it, keeps the saved tool and exports no defaults.
@@ -95,7 +98,7 @@ void sandbox(async t => {
     await page.locator('[data-key="v:inbox"]').click();
     await page.locator("#settings").click();
     await general.getByText("기본값을 보여 줍니다: inbox.refreshSeconds. ~/.ccc/config.json").waitFor();
-    assert.equal(await general.locator("select").first().inputValue(),"codex");
+    assert.equal(await tool.inputValue(),"codex");
     if (shots) await page.screenshot({path:join(shots,"wrong-value.png")});
     await general.getByRole("button",{name:"설정 파일",exact:true}).click();
     await page.getByRole("button",{name:"파일로 내보내기"}).click();

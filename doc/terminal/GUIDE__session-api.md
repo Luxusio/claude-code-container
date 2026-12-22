@@ -34,6 +34,6 @@ An owner of an earlier version refuses `open`. The page then keeps the button.
 ## In the server
 
 - `listSessions(owner, project)` is the one list. It includes what an owner that is gone left behind.
-- `mayHaveHappened(error)` says whether a failed request may have taken effect: its answer was lost (`unconfirmed`), or this server closed meanwhile (`closing`). Then release nothing and repeat nothing. The next server settles it from the list.
+- `mayHaveHappened(error)` says whether a failed request may have taken effect: its answer was lost (`unconfirmed`), or this server closed meanwhile (`closing`). Then release nothing and repeat nothing. `openTerminal` settles it with the terminal owner (`opened`), and the next server does if this one ends before that.
 - `prepareAgent` in `src/server/composition/agent-start.ts` is the one way to start an agent, for terminals and jobs. It checks, finds the container, takes the account, builds the command and undoes all of it.
 - `readPrivateJson` in `src/private-json.ts` is the one checked read of a private JSON file: missing, unsafe, damaged or a value.

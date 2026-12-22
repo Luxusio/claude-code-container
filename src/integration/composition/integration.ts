@@ -14,12 +14,7 @@ import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationE
     type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
 
-export interface IntegrationOptions extends HttpOptions {
-    tickMs?: number;
-    watchUnitMs?: number;
-    /** A request of the page must not hang while a repository is cloned. Progress arrives as an event. */
-    answerMs?: number;
-}
+export interface IntegrationOptions extends HttpOptions { tickMs?: number; watchUnitMs?: number }
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
 
 /** What is watched. The page names a connection by its ID, a rule also by its name or not at all. */
