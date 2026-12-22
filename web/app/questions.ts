@@ -4,7 +4,7 @@ import { field } from "../ui/molecules/field";
 import type { App } from "./contract";
 import { failure } from "./failure";
 
-/** Loaded after the first screen, before the user can ask for a question. See `loadQuestions`. */
+/** Part of the page itself, so that a click opens its question at once and also while the server is away. */
 export { confirm } from "../ui/molecules/dialog";
 
 /** Asks for the name of something that has one already. `hint` says what an empty name means. Without it there has to be one. */
