@@ -133,6 +133,21 @@ it("knows a full disk and a busy lock, and that the failure of an extension is n
     expect(answer(new ExtensionError("unconfirmed","x"))).toMatchObject({kind:"unsure"});
 });
 
+it("calls a folder that the user may not change no error of CCC", () => {
+    const home = mkdtempSync(join(tmpdir(),"ccc-failure-"));
+    const caught = (run: () => unknown) => { try { run(); } catch (error) { return failed(error,{action:"fileWrite",changes:true}); } };
+    try {
+        mkdirSync(join(home,"closed"),{mode:0o555});
+        const answer = caught(() => writeFileSync(join(home,"closed/a"),"x"));
+        expect(answer).toMatchObject({status:502,body:{code:"disk",kind:"outside"}});
+        expect(answer!.body).not.toHaveProperty("uncertain");
+        expect(JSON.stringify(answer) + printed.join()).not.toContain(home);
+    } finally { rmSync(home,{recursive:true,force:true}); }
+    // A process or port that is refused says nothing about a file.
+    for (const more of [{syscall:"kill"},{syscall:"spawn git",path:"git"},{syscall:"listen",address:"127.0.0.1"}])
+        expect(failed(Object.assign(new Error("x"),{code:"EACCES"},more),{action:"x"}).body.kind).toBe("defect");
+});
+
 it("tells a mistake in a field that the user fills in, however deep it lies, from a request that is wrong otherwise", async () => {
     const name = typed(z.string().trim().min(1).max(5),"다섯 자까지 쓸 수 있습니다."), run = vi.fn();
     const call = api({save:action(z.strictObject({change:z.discriminatedUnion("kind",

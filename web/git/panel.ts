@@ -326,7 +326,7 @@ class GitPanel implements Panel {
         const s = this.status, o = s?.operation;
         this.operation.hidden = !o && !s?.conflicts && !s?.running && !s?.untrusted;
         if (!s || this.operation.hidden) return;
-        if (s.untrusted) return this.operation.replaceChildren(el("b",{},"확인 필요"),el("span",{},"이 저장소의 설정이 이 컴퓨터에서 명령을 실행하려고 합니다. 허용하기 전에는 보기만 할 수 있고, 변경 표시가 실제와 다를 수 있습니다."),button("명령 보기…",() => void this.trust()));
+        if (s.untrusted) return this.operation.replaceChildren(el("b",{},"확인 필요"),el("span",{},"이 저장소의 설정이 이 컴퓨터에서 명령을 실행하거나 Git이 연결하는 곳과 방식을 바꾸려고 합니다. 허용하기 전에는 보기만 할 수 있고, 변경 표시가 실제와 다를 수 있습니다."),button("설정 보기…",() => void this.trust()));
         // Going on or back while Git still works would start a second one on the same files.
         if (s.running) return this.operation.replaceChildren(el("b",{},"Git 실행 중"),el("span",{},(o ? kinds[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다."));
         const text = !o ? "" : [o.branch,o.kind === "rebase" ? "→ " + short(o.other) + " 위로" : o.other ? "← " + short(o.other) : "",o.steps ? `${o.step}/${o.steps}` : "",o.waiting ? o.unsure ? "적용했는지 확인할 수 없는 커밋" : o.current ? "다음 커밋" : "남은 커밋 없음" : "",o.current ? `${short(o.current.sha)} ${o.current.subject}` : ""].filter(Boolean).join(" · ");
@@ -336,7 +336,7 @@ class GitPanel implements Panel {
     }
     private async trust() {
         const wanted = this.status?.untrusted;
-        if (!wanted || !await this.app.confirm({title:"저장소 설정의 명령 허용",text:"컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 명령입니다. 허용하면 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. 직접 설정한 것이 맞을 때만 허용하세요.\n\n" + wanted.commands.join("\n"),action:"허용",danger:true})) return;
+        if (!wanted || !await this.app.confirm({title:"저장소 설정 허용",text:"컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 내용입니다. 허용하면 명령은 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. 프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, Git 로그인이 다른 서버로 전달될 수 있습니다. 직접 설정한 것이 맞을 때만 허용하세요. •••는 숨긴 로그인 정보입니다.\n\n" + wanted.commands.join("\n"),action:"허용",danger:true})) return;
         try { await this.read("gitTrust",{id:wanted.id}); } catch (error) { this.fail(error); }
         await this.poll();
     }

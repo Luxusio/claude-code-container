@@ -29,10 +29,11 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
     /** A session works without its name as well. */
     const safely = <T>(run: () => T, otherwise: T): T => { try { return run(); } catch (error) { report(error); return otherwise; } };
     const enabled = () => safely(options.enabled,false);
-    function expect(project: string, session: string, earlier?: string) {
+    function expect(project: string, session: string, earlier?: string, titled = false) {
         safely(() => store.update(names => {
             const {auto,own} = (earlier && names[earlier]) || {};
             const known = auto !== undefined || own !== undefined;
+            if (titled && !known) return;
             names[session] = {
                 project,at:now(),
                 ...(auto !== undefined ? {auto} : {}),
@@ -62,8 +63,9 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
             wanted:session => enabled() && safely(() => store.read()[session]?.wanted === true,false),
             offer(session,line) { if (enabled() && offer(session,line)) changed(session); },
         }),
-        /** `earlier`: the session whose conversation this one continues. It hands on its name. */
-        expect(project: string, session: string, earlier?: string) { if (enabled() || earlier) expect(project,session,earlier); },
+        /** `earlier`: the session whose conversation this one continues. It hands on its name.
+         *  `titled`: its title says already what it is about, so no prompt names it. */
+        expect(project: string, session: string, earlier?: string, titled?: boolean) { if (enabled() || earlier) expect(project,session,earlier,titled); },
         /** The first prompt is known already, because CCC gives it. */
         given(project: string, session: string, prompt: string) {
             if (!enabled()) return;

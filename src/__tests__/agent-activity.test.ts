@@ -129,6 +129,12 @@ it("waits for the user while a question is open, whatever the CLI does meanwhile
         // The user answered in the terminal instead.
         registry.heard(id,"UserPromptSubmit");
         expect(state()).toBe("working");
+        // The same words after that are a new question, and the old one is over. Repeated at once they are the same one.
+        const old = registry.notifications().find(n => n.status === "new")!.id, again = registry.attention(id,"conflict","둘 중 무엇을 고를까요?");
+        expect([again === old,registry.attention(id,"conflict","둘 중 무엇을 고를까요?") === again]).toEqual([false,true]);
+        registry.heard(id,"Stop");
+        expect(state()).toBe("waiting");
+        expect(registry.notifications().filter(n => n.status === "new").map(n => n.id)).toEqual([again]);
         const job = await registry.adopt(undefined,{provider:"claude",task:"work"});
         registry.heard(job,"Stop");
         expect(registry.list().find(s => s.id === job)?.activity).toBeUndefined();
