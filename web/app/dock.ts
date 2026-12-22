@@ -94,10 +94,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         });
     }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.
-     *  Leaving the field before that completes the syllable. */
+     *  Leaving the field before that completes the syllable. A frame moves with the focus inside it, and leaving it would
+     *  drop that for good: the page can give the focus back to the frame, but not to the field in it. */
     function rearrange(run: () => void) {
         const field = document.activeElement, own = field instanceof HTMLElement && root.contains(field) ? field : undefined;
-        own?.blur();
+        if (!(own instanceof HTMLIFrameElement)) own?.blur();
         run();
         if (own?.isConnected && document.activeElement === document.body) own.focus({preventScroll:true});
     }
@@ -202,7 +203,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const next = root.clientWidth < 680;
         if (!narrow) noticed();
         if (narrow !== next) {
-            const ids = dock.panels.map(p => p.id), selected = dock.activePanel?.id;
+            const ids = dock.panels.map(p => p.id);
+            // Dockview does not notice a click in a frame. Where the user types stays in front all the same.
+            const typing = [...parts].find(([,{root}]) => root.contains(document.activeElement))?.[0];
+            const selected = typing ?? dock.activePanel?.id;
             if (!next && selected) { const front = frontPanel(desktop,selected); if (shape(front) !== shape(desktop)) edited(front); }
             narrow = next;
             rebuild(() => {

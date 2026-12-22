@@ -85,6 +85,37 @@ sandbox(async t => {
     await server.api("dashboardSave",{kind:"layout",doc:{...doc,root:{split:"row",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[.5,.5]}},id:doc.id,base:revision});
     await t.until(async () => await l(".dv-groupview").count() === 2,"the arrangement of the other window");
     await kept("arranged elsewhere");
+    // The user types in the page while that happens again, also in the middle of a syllable, and while the window changes.
+    const note = frame.locator("#note");
+    const goesOn = async (key, wanted, what) => {
+        await t.delay(500);
+        await page.keyboard.press(key);
+        await t.delay(100);
+        assert.equal(await note.inputValue(),wanted,what);
+    };
+    const share = async first => {
+        const now = await saved();
+        const root = {split:"row",children:[{tabs:["session"]},{tabs:["test.kit/board"]}],sizes:[first,1 - first]};
+        const width = (await panel.boundingBox()).width;
+        await server.api("dashboardSave",{kind:"layout",id:doc.id,base:now.revision,doc:{...now.doc,root}});
+        await t.until(async () => Math.abs((await panel.boundingBox()).width - width) > 50,"the other sizes");
+    };
+    await note.fill("");
+    await note.click();
+    await goesOn("A","A","before");
+    await share(.3);
+    await goesOn("B","AB","typing goes on in the page");
+    await t.compose(page,["ㅎ","하","한"]);
+    await share(.6);
+    // Nothing completes it here, so the input method goes on with it.
+    await t.commit(page,"한");
+    await goesOn("C","AB한C","a syllable in the page");
+    for (const width of [600,1360]) {
+        await page.setViewportSize({width,height:860});
+        await t.until(async () => (await l(".dv-groupview").count() === 1) === (width < 680),"the arrangement for " + width);
+        await goesOn("D","AB한C" + (width === 600 ? "D" : "DD"),"typing in the page in a window of " + width);
+    }
+    await note.fill("typed");
     console.log("PASS a page of an extension stays while the page moves its panel");
 
     // A browser that cannot move elements loads the page anew. It works again, and the user hears about the lost text.
