@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import { codes } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import { explain, hasText, register, setBuild } from "../../web/app/errors.js";
+// They register the texts of their area.
+import "../../web/extensions/words.js";
 
 const secret = "ghp_VerySecretToken1234567890";
 const failure = (code: string, more: ConstructorParameters<typeof RequestError>[3] = {}, details?: unknown) => new RequestError(code,"",details,more);
@@ -59,7 +61,7 @@ const withoutText = `
     abort-failed account-unidentified activation-failed activation-timeout base-ambiguous base-missing branch-exists branch-failed branch-in-use
     branch-invalid cancel-ignored cancelled changing code commit-failed confirm conflicts container container-unverified contribution-refused
     conversation-account conversation-open conversation-unknown crashed default-missing delivery-missing different-repository dirty disabled diverged
-    duplicate ended events-dropped exists extension-error extension-missing extension-stopped failed fetch-failed fetch-first files-changed filter-local
+    duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first files-changed filter-local
     flood folder-in-way git-failed git-missing git-refused git-slow gone hang held here hidden host-unknown id-changed inbox-full incompatible input
     integrity interrupted invalid-name job-failed last-folder limited links-broken locked login login-renewing login-required lost-commits main
     manifest-invalid merge-commit missing name-taken nested no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote no-shared
@@ -74,5 +76,5 @@ const withoutText = `
 `.trim().split(/\s+/);
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => code !== "aborted" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(164);
+    expect(withoutText.length).toBeLessThanOrEqual(163);
 });

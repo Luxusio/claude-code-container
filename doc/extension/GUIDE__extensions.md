@@ -1,6 +1,6 @@
 # CCC extensions
 
-For authors of extensions. This guide is shipped as `README.md` of the kit, a folder in every CCC installation. CCC shows its path under **계정 및 설정 → Extension → Extension 추가**. In the source tree the kit is `dist/packages/extension-sdk` after a build. It holds:
+For authors of extensions. This guide is shipped as `README.md` of the kit, a folder in every CCC installation. CCC shows its path under **계정 및 설정 → 확장 → 확장 추가 → 직접 만들려면**. In the source tree the kit is `dist/packages/extension-sdk` after a build. It holds:
 
 | Name | Content |
 | --- | --- |
@@ -29,7 +29,7 @@ npm install --save-dev typescript @types/node "$KIT"
 npx tsc --noEmit --allowJs --checkJs --strict --target es2022 --module nodenext --types node extension/main.mjs
 ```
 
-To install it, enter the full path of `extension` at **Extension 추가 → 폴더 연결** and confirm. Each saved change is loaded from then on. To pass it on, use **파일로 저장** in the list of versions, or a Git repository with `ccc-extension.json` at its top.
+To install it, enter the full path of `extension` at **확장 추가 → 폴더** and confirm. Each saved change is loaded from then on. To pass it on, use **파일로 저장** in the list of versions, or a Git repository with `ccc-extension.json` at its top.
 
 ## Manifest
 
@@ -73,6 +73,7 @@ A page is one self-contained HTML file of up to 1 MB. It has no network and no a
 - `ccc.onRefresh(listener)` calls when the page is shown, when its scope or settings change, and when a session starts or ends. Read `ccc.scope` and `ccc.settings` there: they are empty before the first call.
 - `ccc.scope` is `{project?, checkout?, session?}`, what the user looks at. A field is missing if nothing is selected.
 - `ccc.settings` are the settings of this widget with their defaults. For a panel it is empty.
+- The page gets the light or dark colors of CCC and follows a change without loading again. Use them as CSS variables: `--ccc-bg`, `--ccc-bg-raised`, `--ccc-text`, `--ccc-muted`, `--ccc-border`, `--ccc-border-strong`, `--ccc-main`, `--ccc-on-main`, `--ccc-focus`, `--ccc-green`, `--ccc-yellow` and `--ccc-red`. The text color and `color-scheme` are set already.
 - A query knows its project only if the page passes it: `ccc.query("items", {project: ccc.scope.project})` sets `context.project` in `run(parameters, context)`.
 
 A widget shows a page (`source: {page}`) or the answer of a query (`source: {query}`). Such a query gets `{project?, settings}` as parameters. Its answer is a list, or an object with a list in `rows`. Up to 100 rows are shown: the first text, number or boolean of a row is its title, the others stand beside it. Any other answer is shown as text.
