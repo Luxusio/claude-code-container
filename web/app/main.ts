@@ -204,10 +204,11 @@ function draw() {
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && p.entry === "page");
     const pageName = starting ? "시작하기" : page !== undefined ? entry?.title ?? "" : undefined;
     const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
+    const state = session && sessionState(session);
     const heading = pageName ?? sessionName ?? project?.name ?? "";
     setText(title,heading);
     setText(place,session && project ? project.name : "");
-    attend("CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : ""));
+    attend("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";

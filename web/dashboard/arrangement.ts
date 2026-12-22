@@ -1,5 +1,5 @@
 import { adopt, panelsOf, sameDocument, type LayoutDocument, type LayoutNode } from "../../src/dashboard/domain/index.js";
-import { RequestError, type App } from "../app/contract";
+import { RequestError, type App, type ServerEvent } from "../app/contract";
 
 /** The part of the dock this module needs. */
 export interface DockPort {
@@ -14,6 +14,8 @@ interface Item { id: string; revision: number; doc: LayoutDocument }
 /** Connects the dock with the saved layouts, so dragging a tab and editing the code change the same document. */
 export function connectArrangement(app: App, dock: DockPort) {
     let current: Item | undefined, timer = 0, running: Promise<void> | undefined, again = false, missed = false, gone = false;
+    /** A change that was not sent, because there was no connection. */
+    let waiting = false;
     /** Panels of the saved arrangement that the screen could not show, because their extension was off or not known yet. */
     let absent = new Set<string>();
     const away = () => panelsOf(current!.doc.root).filter(id => !dock.titles().has(id));
@@ -70,6 +72,11 @@ export function connectArrangement(app: App, dock: DockPort) {
     }
     /** The user did not ask for a save, so the text names what could not be saved. */
     function failed(error: unknown) {
+        // Nothing was sent and the page says already that the server is away. It is saved when the server is back.
+        if (error instanceof RequestError && error.code === "offline") {
+            waiting = true;
+            return;
+        }
         const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain);
         const what = open ? "화면 배치가 저장됐는지 확인하지 못했습니다." : "화면 배치를 저장하지 못했습니다.";
         app.failed(error,{again:save,check:load,about:what + " 다음에 배치를 바꿀 때 다시 저장합니다."});
@@ -77,6 +84,7 @@ export function connectArrangement(app: App, dock: DockPort) {
     function save() {
         clearTimeout(timer);
         timer = 0;
+        waiting = false;
         if (running) { again = true; return; }
         running = write().catch(failed).finally(() => {
             running = undefined;
@@ -86,7 +94,15 @@ export function connectArrangement(app: App, dock: DockPort) {
     // A reload ends the page before the delay is over.
     const leave = () => { if (timer) save(); };
     window.addEventListener("pagehide",leave);
-    const unwatch = app.onEvents(["dashboard.changed"],(events,gap) => { if (gap || events.some(e => e.data?.kind === "layout" && !(e.data.id === current?.id && e.data.revision === current?.revision))) void load().catch(() => {}); });
+    const foreign = ({data}: ServerEvent) => data?.kind === "layout" && !(data.id === current?.id && data.revision === current?.revision);
+    const unwatch = app.onEvents(["dashboard.changed"],(events,gap) => {
+        if (!gap && !events.some(foreign)) return;
+        if (gap && waiting) {
+            // Saving tells whether somebody else changed it too. What else was missed is read afterwards.
+            missed = true;
+            save();
+        } else void load().catch(() => {});
+    });
     return {
         load,
         /** The user moved, resized, opened or closed something. */

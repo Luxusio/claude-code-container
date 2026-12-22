@@ -11,7 +11,6 @@ import { relations } from "../app/tree";
 import { button } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
 import { pathBack } from "./parts/session";
-import { withoutTerminal } from "./parts/state";
 import { stopLabel, stopSession } from "./stop";
 import { createWork } from "./work";
 import "./view.css";
@@ -125,7 +124,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (s.source === "external") {
             surface.show(undefined);
             if (changed) body.replaceChildren(h("div",{class:"empty"},h("h2",{},runtimes[s.refs.runtime] ?? s.refs.runtime),
-                h("p",{},withoutTerminal(s.state)),
+                h("p",{},sessionState(s).text),
                 h("p",{class:"quiet"},"세션 ID " + s.id)));
         } else surface.show(s,chosen);
     }
