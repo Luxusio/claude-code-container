@@ -343,6 +343,8 @@ it("says where a hook moved the new copy", async () => {
 it("keeps a new copy without files if a filter of the user fails", async () => {
     save("a","1\n");
     const head = save(".gitattributes","a filter=broken\n");
+    // Git reads a file again that is as new as its index.
+    box.git("config","--global","filter.broken.clean","cat");
     box.git("config","--global","filter.broken.smudge","false");
     box.git("config","--global","filter.broken.required","true");
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
