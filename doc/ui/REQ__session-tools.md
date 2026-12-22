@@ -68,6 +68,7 @@ Docker 세션은 그 작업 사본과 프로필의 컨테이너가 이미 실행
 - `scripts/real-tests/web-local.cjs`: 세션 3개, 한글 조합, 창 두 개, 서버 교체, 브라우저 강제 종료, 이미지 두 장, 터미널 소유자 유실
 - `scripts/real-tests/web-panels.cjs`: 파일, 외부 변경, 늦은 응답, 배치, 좁은 화면, 전송량·메모리·요청 수
 - `scripts/real-tests/web-faults.cjs`: 포트를 차지한 다른 프로그램, 새로고침과 복제한 탭, 늦은 응답, 가려진 터미널, 위험한 붙여넣기, 두 프로그램이 바꾼 파일
+- `scripts/real-tests/web-ending.cjs`: 긴 한글 붙여넣기, 종료한 세션의 출력과 자리, 확인을 거친 완전한 제거
 - `scripts/real-tests/web-room.cjs`: 세션 기록이 가득 찬 동안 자동화가 기다리고 목록에 아무것도 남기지 않음, 세션 제거 후 시작 (3분)
 - `scripts/real-tests/web-terminal.cjs`: 가려진 동안 작아진 터미널, 가려진 페이지에서 돌아온 뒤의 입력, 조합 중인 글자를 떠나는 12가지 방법, 읽기 전용 창의 마지막 줄, 쉬지 않고 출력하는 세션을 새로고침한 뒤 Ctrl+C, 그림이 함께 있는 글 붙여넣기, 응답하지 않는 터미널 소유자, 서버와 터미널 소유자 유실
 - `scripts/real-tests/web-files.cjs`: 셸이나 다른 프로그램이 바꾼 파일 목록, 열어 둔 폴더와 포커스 유지, 외부에서 바꾸거나 지운 파일의 편집, 덮어쓰기와 다시 만들기를 거부한 이유

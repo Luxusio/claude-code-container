@@ -1,0 +1,48 @@
+// 종료 keeps the output and the conversation of a session, 제거 deletes it, and a long text arrives whole.
+// Real server, page, terminal owner and shells of a built checkout. The Codex CLI is a stand-in.
+// PW=/path/to/playwright-core BIN=/path/to/chromium node scripts/real-tests/web-ending.cjs
+const assert = require("node:assert/strict");
+const { sandbox, center } = require("./web-support.cjs");
+
+sandbox(async t => {
+    const server = await t.serve(t.folder("app"));
+    const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
+    const page = await t.page(context,server.url), dialog = page.locator("dialog"), stop = page.locator(center + " [data-action=stop]");
+    const [project] = (await server.api("projectList")).projects;
+    const list = async () => (await server.api("sessionList",{project:project.id})).sessions;
+
+    await t.start(page,"app");
+    await page.locator(center + " .term-screen:not([hidden])").click();
+    // A long text of multi-byte characters, pasted as a user does, in several inputs.
+    const text = "가나다라마바사🙂".repeat(6000);
+    await t.line(page,"stty raw -echo; head -c " + Buffer.byteLength(text) + " > pasted; stty sane; echo all-$((40+2))");
+    await t.delay(500);
+    await page.evaluate(value => {
+        const data = new DataTransfer();
+        data.setData("text/plain",value);
+        document.activeElement.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
+    },text);
+    await t.sees(page,"all-42");
+    assert.equal(t.content("app/pasted"),text);
+    console.log("PASS " + text.length + " pasted characters arrive whole");
+
+    await stop.click();
+    await dialog.getByText(/목록에 남아 출력을 다시 볼 수 있습니다/).waitFor();
+    await dialog.getByRole("button",{name:"종료",exact:true}).click();
+    await t.until(async () => await stop.textContent() === "제거","the button removes now");
+    await t.sees(page,"all-42");
+    await page.reload();
+    await t.sees(page,"all-42");
+    assert.deepEqual((await list()).map(s => s.state),["exited"]);
+    console.log("PASS an ended session keeps its place and output, also after a reload");
+
+    await stop.click();
+    await dialog.getByText(/되돌릴 수 없습니다/).waitFor();
+    if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/remove.png"});
+    await dialog.getByRole("button",{name:"취소"}).click();
+    assert.equal((await list()).length,1);
+    await stop.click();
+    await dialog.getByRole("button",{name:"제거",exact:true}).click();
+    await t.until(async () => !(await list()).length,"the session is removed");
+    console.log("PASS only a second, confirmed action removes it");
+});
