@@ -18,6 +18,8 @@ try {
     await page.goto(url);
     const part = name => page.locator('[data-part="' + name + '"]'),
         focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.ariaLabel);
+    // The dialog gives the focus back when it is taken off the page, a moment after Escape.
+    const closed = () => page.locator("dialog").waitFor({state:"detached"});
     await part("inbox/notice").waitFor();
     await shot(page,"gallery-1440");
 
@@ -62,11 +64,14 @@ try {
     assert.equal(await name.getAttribute("aria-invalid"),"true");
     await shot(page,"dialog-open");
     await page.keyboard.press("Escape");
+    await closed();
     assert.equal(await focused(),"입력 대화상자");
     await part("dialog").getByRole("button",{name:"확인"}).click();
     assert.equal(await focused(),"취소","the safe answer has the focus");
     await shot(page,"confirm-open");
     await page.keyboard.press("Escape");
+    await closed();
+    assert.equal(await focused(),"확인");
     pass("dialogs take and return the focus, stay open after a failure and keep a blocked form");
 
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
