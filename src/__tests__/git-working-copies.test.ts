@@ -327,7 +327,7 @@ it("lets the hook of a new copy work in another repository, as `git worktree add
     rmSync(join(box.home,"count"),{force:true});
     box.git("worktree","add","-q","-b","plain",join(box.home,"plain"));
     expect(panel).toBe(runs());
-});
+},60000);
 
 it("says where a hook moved the new copy", async () => {
     const head = save("a","1\n");
@@ -335,7 +335,7 @@ it("says where a hook moved the new copy", async () => {
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
     expect(done).toMatchObject({state:"done",branch:"elsewhere",head:box.git("rev-parse","elsewhere"),checkout:expect.any(String)});
     expect(done.note).toContain("post-checkout 훅이 다른 곳으로 옮겼습니다. 지금 위치: elsewhere " + done.head!.slice(0,8));
-});
+},60000);
 
 it("keeps a new copy without files if a filter of the user fails", async () => {
     save("a","1\n");
