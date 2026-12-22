@@ -70,7 +70,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
     function running(extension: string, expected?: string) {
         const installed = lifecycle.need(extension), current = versionOf(installed,installed.active);
         if (!current || !lifecycle.isRunning(extension)) throw new ExtensionError("extension-stopped","이 Extension은 꺼져 있습니다. 설정에서 켜세요.");
-        if (expected && expected !== current.revision) throw new ExtensionError(replaced,"Extension이 업데이트되었습니다. 화면을 다시 불러옵니다.");
+        if (expected && expected !== current.revision) throw new ExtensionError("extension-replaced","Extension이 업데이트되었습니다. 화면을 다시 불러옵니다.");
         return current;
     }
 
