@@ -50,7 +50,7 @@ beforeEach(() => {
 });
 afterEach(() => box.close());
 
-const start = (checkout: string, folder?: string, of = project) => sessions.start({project:of,checkout,folder,environment:"local",runtime:"shell",
+const start = (checkout: string, folder?: string, of = project, checkouts?: string[]) => sessions.start({project:of,checkout,checkouts,folder,environment:"local",runtime:"shell",
     client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
 const context = () => ({projects,sessions,events:createEvents(Date.now,vi.fn()),operations:nativeOperations(),services:{},origin:() => "",report() {},
     holdFolder:sessions.holdFolder}) as unknown as FeatureContext;
@@ -551,7 +551,7 @@ it("asks about such a session also before it forgets a worktree whose folder is 
     renameSync(path,join(box.home,"far/one"));
     projects.relink(around.project.id,around.checkout.id,join(box.home,"far"));
     const asked = await question(path);
-    expect(asked).toMatchObject({field:"missing",message:expect.stringContaining("시작한 폴더를 찾을 수 없는 세션")});
+    expect(asked).toMatchObject({field:"missing",message:expect.stringContaining("작업 폴더를 찾을 수 없는 세션")});
 });
 
 it("asks about such a session in the repositories panel, and removes nothing before the answer", async () => {
@@ -568,4 +568,30 @@ it("asks about such a session in the repositories panel, and removes nothing bef
     expect(existsSync(path)).toBe(true);
     expect(await code(clean({contents}))).toBe("done");
     expect(existsSync(path)).toBe(false);
+});
+
+it.each(["was connected at its new place","leads to another folder now","leads to another worktree at the old path","is connected no more"])(
+    "keeps a moved worktree that a session has as a further folder if its connection %s", async state => {
+        const {path,checkout} = copyOf("one"), moved = join(box.home,"moved"), other = worktree("other");
+        await start(main,undefined,project,[checkout]);
+        expect(await look(path)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+        move(path,moved);
+        if (state === "was connected at its new place") projects.connect(project,moved);
+        if (state === "leads to another folder now") projects.relink(project,checkout,worktree("own"));
+        if (state === "leads to another worktree at the old path") projects.connect(project,worktree("two",path));
+        if (state === "is connected no more") projects.disconnect(project,checkout);
+        expect(await look(moved)).toEqual({sessions:1,blocked:"sessions",answer:"sessions"});
+        // Every folder of the session is known, so the others are not asked about.
+        expect(await question(other)).toBeUndefined();
+        running = [];
+        expect(await look(moved)).toEqual({sessions:0,blocked:undefined,answer:"possible"});
+    });
+
+it.each(["is gone","was not recorded by an earlier version"])("asks about a session in every worktree if a further folder of it %s", async state => {
+    const {path,checkout} = copyOf("one"), other = worktree("other");
+    await start(main,undefined,project,[checkout]);
+    expect(await question(other)).toBeUndefined();
+    if (state === "is gone") rmSync(path,{recursive:true});
+    else delete running[0].refs.otherFolders;
+    expect(await question(other)).toMatchObject({field:"ignored",message:expect.stringContaining("Shell (프로젝트 ")});
 });

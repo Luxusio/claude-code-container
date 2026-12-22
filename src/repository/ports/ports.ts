@@ -108,7 +108,7 @@ export interface Ports {
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
     /** `here`: sessions that may still run in this folder or below it, wherever they were started from, or that name this connection.
-     *  `unlocated`: others that may work here too, because their start folder cannot be found.
+     *  `unlocated`: others that may work here too, because a folder they were started with cannot be found.
      *  `known`: folders where a connected one may be now, if it was moved. */
     sessionsIn(path: string, known: readonly string[], checkout?: {project: string; id: string}): Promise<{here: SessionView[]; unlocated: SessionView[]}>;
     /** Sessions of the ccc command and running containers that use this folder. */

@@ -403,7 +403,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
         if (tags.length) items.push({tone:"bad",text:"다른 곳에 없는 다음 커밋도 함께 지워지고 되찾을 수 없습니다: " + tags.join(", ")});
-        if (unlocated.length) items.push({tone:"bad",text:"시작한 폴더를 찾을 수 없는 세션이 이 폴더에서 작업하고 있을 수 있습니다: "
+        if (unlocated.length) items.push({tone:"bad",text:"작업 폴더를 찾을 수 없는 세션이 이 폴더에서 작업하고 있을 수 있습니다: "
             + some(unlocated.map(({title,project}) => title + " (프로젝트 " + project + ")")) + ". 그렇다면 정리하지 말고 먼저 그 세션을 끝내세요."});
         return effects(items);
     }

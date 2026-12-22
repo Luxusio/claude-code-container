@@ -30,8 +30,8 @@ export interface WorkingSession {
     checkouts: readonly string[];
     /** Where it works, as far as CCC knows. */
     folders: string[];
-    /** The directory it was started in cannot be recognised any more, or an earlier version did not record it.
-     *  It may have gone anywhere with a folder around it, so the session can also work in any other folder. */
+    /** One of the directories it was given at its start cannot be recognised any more, or an earlier version did not record it.
+     *  That one may have gone anywhere with a folder around it, so the session can also work in any other folder. */
     unlocated: boolean;
 }
 type Located = Pick<Projects,"located" | "whereIs">;
@@ -52,8 +52,12 @@ export async function runningSessions(projects: Located, sessions: Pick<Sessions
                 const first = checkouts.slice(0,1).map(c => c.id);
                 return {...about,checkouts:first,folders:foldersOf(checkouts,{checkouts:first}),unlocated:false};
             }
-            const startedIn = refs.startFolder && projects.whereIs(refs.startFolder,known);
-            return {...about,checkouts:refs.checkouts,folders:foldersOf(checkouts,refs,startedIn),unlocated:startedIn === undefined};
+            const {startFolder,otherFolders = []} = refs;
+            const startedIn = startFolder && projects.whereIs(startFolder,known);
+            const others = otherFolders.map(folder => projects.whereIs(folder,known)).filter(path => path !== undefined);
+            // Connections can lead elsewhere by now, so only a found directory for each of them says where it works.
+            const isLocated = startedIn !== undefined && others.length === refs.checkouts.length - 1;
+            return {...about,checkouts:refs.checkouts,folders:[...foldersOf(checkouts,refs,startedIn),...others],unlocated:!isLocated};
         });
     }));
     return found.flat();

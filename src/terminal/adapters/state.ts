@@ -25,7 +25,8 @@ export type OwnerDescriptor = z.infer<typeof descriptor>;
 const record = z.object({
     id:z.uuid(), project:z.string().min(1), title:z.string(), mode:z.enum(["pty","pipe"]),
     refs:z.object({checkouts:z.array(z.string()), cwdRef:z.string(), folder:z.string().optional(), environment:z.string(), profile:z.string(), runtime:z.string(), parent:z.string().optional(),
-        origin:z.enum(origins).optional(), forkOf:z.string().optional(), startFolder:knownFolder.optional()}),
+        origin:z.enum(origins).optional(), forkOf:z.string().optional(), startFolder:knownFolder.optional(),
+        otherFolders:z.array(knownFolder).optional()}),
     cwd:z.string(), cols:z.int(), rows:z.int(), pid:z.int().positive(), started:z.string().optional(), createdAt:z.number(),
     state:z.enum(["running","exited","lost","unknown"]), endedAt:z.number().optional(), exitCode:z.int().optional(), completed:z.boolean(), requestId:z.uuid().optional(),
     cleanup:z.object({file:z.string(), args:z.array(z.string()), remains:z.array(z.string()).optional()}).optional(),

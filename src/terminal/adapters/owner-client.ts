@@ -226,9 +226,9 @@ async function sendStart(owner: Pick<Connection,"call">, request: OwnerRequests[
     try { return await owner.call("start",request,true); }
     catch (error) {
         if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
-        const {refs} = request, {origin,forkOf,startFolder} = refs;
-        if (origin === undefined && forkOf === undefined && startFolder === undefined) throw error;
-        without?.({origin,forkOf,startFolder});
+        const {refs} = request, {origin,forkOf,startFolder,otherFolders} = refs;
+        if (origin === undefined && forkOf === undefined && startFolder === undefined && otherFolders === undefined) throw error;
+        without?.({origin,forkOf,startFolder,otherFolders});
         return owner.call("start",{...request,refs:earlierReferences(refs)},true);
     }
 }

@@ -92,7 +92,11 @@ export function sessionList({projects,owner,agentsOf,conversations,names}: Ports
             const agent = about.get(s.id), related = relations(s.id,s.refs);
             return {
                 ...s,
-                refs:{...s.refs,startFolder:s.refs.startFolder ?? beginnings.get(s.id)?.startFolder},
+                refs:{
+                    ...s.refs,
+                    startFolder:s.refs.startFolder ?? beginnings.get(s.id)?.startFolder,
+                    otherFolders:s.refs.otherFolders ?? beginnings.get(s.id)?.otherFolders,
+                },
                 ...wording(s.id,s.title,s.state === "running"),
                 source:"ccc" as const,
                 parent:s.refs.parent,

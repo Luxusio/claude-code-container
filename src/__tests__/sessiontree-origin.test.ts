@@ -37,7 +37,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: Start) => 
     if (method !== "start") throw new Error("Unexpected " + method);
     asked.push(params);
     // What the schema of an owner of the version before origins answers, before it starts anything.
-    if (earlier && ["origin","forkOf","startFolder"].some(name => name in params.refs)) throw new TerminalError("bad-request","unrecognized key");
+    if (earlier && ["origin","forkOf","startFolder","otherFolders"].some(name => name in params.refs)) throw new TerminalError("bad-request","unrecognized key");
     const {id,refs,requestId,command,label} = params;
     const session = {id,project:params.project,requestId,refs,title:label + " 1",mode:command.mode ?? "pty",state:"running",pid:process.pid,args:command.args};
     open.push(session);
@@ -195,7 +195,9 @@ it("keeps what a terminal owner of an earlier version refuses, also for a shell 
     earlier = true;
     const first = await serve(), parent = await first.start("claude");
     talks.set(parent.id,randomUUID());
-    const shell = await first.start("shell",{parent:parent.id}), copy = await first.start("claude",{forkOf:parent.id});
+    mkdirSync(join(home,"lib"));
+    const lib = nativeProjects().connect(project,join(home,"lib")).checkouts[1].id;
+    const shell = await first.start("shell",{parent:parent.id,checkouts:[lib]}), copy = await first.start("claude",{forkOf:parent.id});
     expect(open.map(o => o.id)).toEqual([parent.id,shell.id,copy.id]);
     for (const {refs} of open) expect(Object.keys(refs)).not.toEqual(expect.arrayContaining(["origin"]));
     // Also for a job, which starts in another way.
@@ -205,6 +207,7 @@ it("keeps what a terminal owner of an earlier version refuses, also for a shell 
     const second = await serve();
     const app = nativeProjects().resolve(project).startFolder;
     for (const {id} of [parent,shell,job]) expect((await second.listed(id)).refs.startFolder).toEqual(app);
+    expect((await second.listed(shell.id)).refs.otherFolders).toEqual([nativeProjects().resolve(project,lib).startFolder]);
     expect(await second.listed(shell.id)).toMatchObject({origin:"user",parent:parent.id});
     expect(await second.listed(copy.id)).toMatchObject({origin:"user",forkOf:parent.id});
 });

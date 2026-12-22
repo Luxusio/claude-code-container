@@ -58,17 +58,17 @@ afterEach(async () => {
 
 local("replaces a dead owner whose address is unreadable", async () => {
     const client = connect();
-    // The next owner still knows which directory it was started in.
-    const startFolder = {path:home,identity:{device:"1",inode:"2",born:"3"}};
-    const {id,pid} = await start(client,"a",{refs:{...refs,startFolder}});
+    // The next owner still knows which directories it was started with.
+    const startFolder = {path:home,identity:{device:"1",inode:"2",born:"3"}}, otherFolders = [{...startFolder,path:"/other"}];
+    const {id,pid} = await start(client,"a",{refs:{...refs,startFolder,otherFolders}});
     const owner = ownerPid(home)!;
     process.kill(owner,"SIGKILL");
     await gone(owner);
     expect(await gone(pid)).toBe(true); // its shell ends a moment later
     writeFileSync(join(directory,"owner.json"),"",{mode:0o600});
     const next = await start(connect());
-    expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state,s.refs.startFolder]))
-        .toEqual([[id,"lost",startFolder],[next.id,"running",undefined]]);
+    expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state,s.refs.startFolder,s.refs.otherFolders]))
+        .toEqual([[id,"lost",startFolder,otherFolders],[next.id,"running",undefined,undefined]]);
 });
 
 local("shows a session until its end is confirmed, also if the owner dies meanwhile", async () => {

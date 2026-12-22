@@ -190,7 +190,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
 }
 const lostText = "어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요: ";
 const tagText = ({tags}: Seen) => `다른 곳에 없는 커밋이 함께 지워지고 되찾을 수 없습니다(${tags.length}건).`;
-const unlocatedText = ({unlocated}: Seen) => unlocated.length ? ["시작한 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: "
+const unlocatedText = ({unlocated}: Seen) => unlocated.length ? ["작업 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: "
     + names(unlocated.map(({title,projectName}) => `${title} (프로젝트 ${projectName})`)) + ". 그렇다면 제거하지 말고 먼저 그 세션을 끝내세요."] : [];
 /** The words of this panel for what the shared check found. */
 function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {

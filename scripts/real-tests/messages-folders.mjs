@@ -190,7 +190,7 @@ await sandbox(async ({home,root,env,serve}) => {
         await page.locator('[data-tool="git"]').click();
         await panel.getByRole("tab",{name:"브랜치"}).click();
         await ask(roamed);
-        await sheet.getByText("시작한 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: " + sixth.title).waitFor();
+        await sheet.getByText("작업 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: " + sixth.title).waitFor();
         assert(await remove.isDisabled());
         await shot("folders-roamed");
         await sheet.getByRole("checkbox").check();
