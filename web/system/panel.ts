@@ -58,7 +58,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 row.remove();
                 entries.delete(id);
             }
-            for (const {id,project,projectName,title} of sessions) {
+            for (const {id,project,projectName,title:started} of sessions) {
+                // The name that the user reads everywhere else. The server only knows the one from the start.
+                const title = app.sessionName?.(project,id) ?? started;
                 const text = JSON.stringify([projectName,title]), old = entries.get(id);
                 if (old?.text === text) continue;
                 const made = row({title,detail:projectName,tone:"good",state:sessionWords({state:"running"}).label,open:() => app.select({project,session:id})});

@@ -1,8 +1,10 @@
-.ui-field{display:grid;gap:4px;margin:10px 0}.ui-field>label{font-weight:500}.ui-field>.ui-input{width:100%}
+.ui-field{display:grid;gap:4px;margin:10px 0}.ui-field>label{font-weight:500}.ui-field>.ui-input{width:100%;max-width:none}
 .ui-problem{color:var(--text);font-size:var(--size-small);font-weight:550}.ui-problem:empty{display:none}
 .ui-stack{display:grid;gap:10px}.ui-stack:empty{display:none}
 .ui-stack+.ui-stack{margin-top:10px}
 .ui-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}.ui-actions.end{justify-content:flex-end;margin-top:18px}
+/* Its text, not its unseen edge, stands below the text above. */
+.ui-actions:not(.end)>.ui-button.quiet:first-child{margin-left:-12px}
 .ui-notice{padding:10px 13px;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--bg-raised);color:var(--text);overflow-wrap:anywhere}
 .ui-notice strong{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-weight:600}.ui-notice code{color:inherit;font:var(--size-small) var(--mono);user-select:all}
 .ui-notice p{margin:2px 0 0;white-space:pre-wrap}
