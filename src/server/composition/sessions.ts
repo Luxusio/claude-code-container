@@ -238,14 +238,6 @@ export function createSessions(ports: SessionPorts) {
         reserve,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,
-        /** Refuses to take a folder away while a session works in it or is about to. */
-        async checkUnused(project: string, checkout: string) {
-            // A start can appear in the list while that is on its way, so both are asked twice.
-            const before = isStarting(project,checkout);
-            const {sessions:open} = await list(project);
-            const runs = open.some(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs && s.refs.checkouts.includes(checkout));
-            if (before || runs || isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
-        },
         /** Safe to repeat with the same request ID, also after a server change. */
         async start(request: StartSession) {
             const {client:_client,cols:_cols,rows:_rows,title:_title,...choice} = request;
