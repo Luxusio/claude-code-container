@@ -67,7 +67,7 @@ it("installs from a Git server without running anything of the repository, updat
     expect(await who(s)).toBe("git 1");
     const offered = await s.find("test.one");
     expect(offered).toMatchObject({state:"running",source:{commit:commits[1]},
-        waiting:{version:"1.1.0",from:"1.0.0",commit:commits[0],added:[],files:[{path:"ccc-extension.json",change:"changed"},{path:"main.mjs",change:"changed"}]}});
+        waiting:{version:"1.1.0",from:"1.0.0",base:expect.stringMatching(/^[a-f0-9]{64}$/),commit:commits[0],added:[],files:[{path:"ccc-extension.json",change:"changed"},{path:"main.mjs",change:"changed"}]}});
     await s.call("extensionApprove",{extension:"test.one",revision:offered.waiting!.revision,permissions:[]});
     expect(await who(s)).toBe("git 2");
     expect(await s.find("test.one")).toMatchObject({source:{commit:commits[0]}});

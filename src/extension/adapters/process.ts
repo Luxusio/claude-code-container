@@ -185,8 +185,8 @@ export function extensionProcess(options: ProcessOptions) {
         /** Rejects as soon as it is cancelled. Code that ignores the cancellation is ended, or with `lenient` only its late answer is dropped. */
         invoke(kind: string, id: string, method: string, args: unknown[], cancelled: AbortSignal, lenient = false) {
             return new Promise<unknown>((resolve,reject) => {
-                if (closed || reason) return reject(new ExtensionError("extension-stopped","Extension이 실행 중이 아닙니다."));
-                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","Extension이 처리 중인 요청이 너무 많습니다."));
+                if (closed || reason) return reject(new ExtensionError("extension-stopped","확장이 실행 중이 아닙니다."));
+                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","확장이 처리 중인 요청이 너무 많습니다."));
                 const n = ++next;
                 send({t:"invoke",n,kind,id,method,args}); // Nothing is pending yet if this refuses the size.
                 const cancel = () => {

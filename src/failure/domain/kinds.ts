@@ -16,7 +16,7 @@ export const codes = {
     state:["aborted","account-unidentified","agents-unavailable","archived","branch-in-use","busy","cancelled","changed","changing","confirm",
         "conflict","conflicts",
         "container","container-unverified","conversation-account","conversation-open","conversation-unknown","dirty","disabled","diverged","ended",
-        "environment-not-ready","environment-running","exists","exited","extension-missing","extension-stopped","fetch-first","file-missing",
+        "environment-not-ready","environment-running","exists","exited","extension-missing","extension-replaced","extension-stopped","fetch-first","file-missing",
             "file-readonly","file-shared",
         "files-changed","filter-local","folder-in-way","folder-missing","folder-replaced","gone","held","here","hidden","history-full","in-use",
             "inbox-full","input-order",

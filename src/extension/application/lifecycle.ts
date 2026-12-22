@@ -43,7 +43,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     }
     const find = (id: string) => store.read().extensions.find(e => e.id === id);
     function need(id: string): Installed {
-        return find(id) ?? (() => { throw new ExtensionError("not-found","설치되지 않은 Extension입니다. 목록을 새로고침하세요."); })();
+        return find(id) ?? (() => { throw new ExtensionError("not-found","설치되지 않은 확장입니다. 목록을 새로고침하세요."); })();
     }
     function needVersion(extension: Installed, revision: string): Version {
         return versionOf(extension,revision) ?? (() => { throw new ExtensionError("not-found","이 버전의 사본이 없습니다. 목록을 새로고침하세요."); })();
@@ -196,13 +196,13 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     /** Stores a candidate. `needsReview` says whether the user has to see it before it runs. */
     async function offer({source,files,omitted}: Content, expected?: string) {
         const manifest = ports.parse(files), {id} = manifest;
-        if (expected !== undefined && expected !== id) throw new ExtensionError("id-changed","Extension ID가 " + expected + "에서 " + id + "로 바뀌었습니다. 제거한 뒤 다시 연결하세요.");
+        if (expected !== undefined && expected !== id) throw new ExtensionError("id-changed","확장 ID가 " + expected + "에서 " + id + "로 바뀌었습니다. 제거한 뒤 다시 연결하세요.");
         const task = async () => {
             const existing = find(id);
             if (registry.reserved(id)) throw reserved(id);
             const same = !existing || existing.source.type === source.type && (source.type === "file"
                 || (source.type === "folder" ? source.path === (existing.source as {path: string}).path : source.url === (existing.source as {url: string}).url));
-            if (!same) throw new ExtensionError("duplicate","같은 ID의 Extension이 다른 위치에서 설치되어 있습니다. 먼저 제거하세요: " + id);
+            if (!same) throw new ExtensionError("duplicate","같은 ID의 확장이 다른 위치에서 설치되어 있습니다. 먼저 제거하세요: " + id);
             const revision = await copies.save(id,files), doubtful = files.map(f => f.path).filter(isDoubtfulPath);
             seen.set(id,revision);
             store.update(state => {
@@ -234,7 +234,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         const extension = find(id);
         ports.follow(id,extension?.enabled && extension.follow && extension.source.type === "folder" ? extension.source.path : undefined);
     }
-    const cancelRead = (id: string) => reads.get(id)?.abort(new ExtensionError("cancelled","Extension 상태가 바뀌어 새 버전 확인을 중단했습니다."));
+    const cancelRead = (id: string) => reads.get(id)?.abort(new ExtensionError("cancelled","확장 상태가 바뀌어 새 버전 확인을 중단했습니다."));
     /** The state must already say that it is off, so that nothing opens a process again. */
     async function quiet(id: string) {
         cancelRead(id);
@@ -254,7 +254,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
         renew:(id: string, read: (extension: Installed, signal: AbortSignal) => Promise<Content>, automatic?: {revision(files: SourceFile[]): string}) => serial("read " + id,async () => {
             const extension = need(id);
             if (automatic && !(extension.enabled && extension.follow)) return;
-            if (!extension.enabled) throw new ExtensionError("disabled","먼저 Extension을 켜세요.");
+            if (!extension.enabled) throw new ExtensionError("disabled","먼저 확장을 켜세요.");
             const reading = new AbortController(), {signal} = reading;
             reads.set(id,reading);
             try {
