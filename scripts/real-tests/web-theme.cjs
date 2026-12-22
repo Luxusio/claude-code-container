@@ -344,6 +344,44 @@ sandbox(async t => {
         }
     }
     console.log("PASS every page is readable in both themes:",seen.join(", "));
+
+    // A quiet box of the session relations is still a box: a click anywhere inside of it counts. The relations are a stand-in.
+    await page.setViewportSize({width:1440,height:900});
+    const [ended] = (await server.api("sessionList",{project})).sessions, made = (id, title) => ({...ended,id,title,project,state:"running",completed:false,external:false});
+    const relations = {checkouts:[],edges:[{kind:"created",from:ended.id,to:"child"}],
+        sessions:[{...made(ended.id,"끝난 부모"),state:"exited"},made("child","자식"),made("other","다른 세션")]};
+    await page.route("**/api",route => {
+        const asked = route.request().postDataJSON();
+        return asked?.action === "dashboardQuery" && asked.query === "graph" ? route.fulfill({json:relations}) : route.fallback();
+    });
+    const node = id => l(`.graph-canvas:visible .node[data-id="${id}"]`);
+    /** Beside the text and the dot, away from the edge. With the mouse, which hits what a user would hit. */
+    const inside = async id => {
+        await node(id).scrollIntoViewIfNeeded();
+        const {x,y,width,height} = await node(id).locator("rect").boundingBox();
+        return [x + width - 12,y + height - 6];
+    };
+    const chosen = () => l(".graph-canvas:visible .node.selected").evaluateAll(all => all.map(n => n.dataset.id));
+    const opened = () => l(center + " .stage").waitFor();
+    for (const value of ["light","dark"]) {
+        await hash("v/graph");
+        await set(value);
+        await node(ended.id).waitFor();
+        assert.match(await node(ended.id).getAttribute("class"),/faint/);
+        for (const id of [ended.id,"other","child"]) {
+            await page.mouse.click(...await inside(id));
+            assert.deepEqual(await chosen(),[id],`one click chooses ${id} in the ${value} theme`);
+        }
+        await page.mouse.click(...await inside("other"));
+        await page.mouse.dblclick(...await inside(ended.id));
+        await opened();
+        await hash("v/dashboard");
+        await node(ended.id).waitFor();
+        await page.mouse.click(...await inside(ended.id));
+        await opened();
+    }
+    await page.unroute("**/api");
+    console.log("PASS quiet boxes of the session relations take clicks, on their page and in the dashboard");
     await context.close();
     await server.end("SIGTERM");
 });

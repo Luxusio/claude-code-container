@@ -7,8 +7,8 @@
 .graph-canvas .node.checkout rect{fill:var(--bg);stroke:var(--uses);stroke-dasharray:4 3}
 .graph-canvas .node:hover rect{stroke:var(--muted)}
 .graph-canvas .node:is(:focus-visible,.selected) rect{stroke:var(--focus);stroke-width:2}
-/* Less important, but still to be read: without a ground and in a quiet color. */
-.graph-canvas :is(.node.faint,.picked .node:not(.near)) rect{fill:none}.graph-canvas :is(.node.faint,.picked .node:not(.near)) text{fill:var(--muted)}
+/* Less important, but still to be read: on the ground of the drawing and in a quiet color. Without any fill the box would take no clicks. */
+.graph-canvas :is(.node.faint,.picked .node:not(.near)) rect{fill:var(--group)}.graph-canvas :is(.node.faint,.picked .node:not(.near)) text{fill:var(--muted)}
 .graph-canvas .state{fill:var(--off)}.graph-canvas .state.good{fill:var(--green)}.graph-canvas .state.wait{fill:var(--yellow)}
 .graph-canvas .state.new{fill:var(--blue)}.graph-canvas .state.bad{fill:var(--red)}
 .graph-canvas .edge{fill:none;stroke:var(--muted);stroke-width:1.4}

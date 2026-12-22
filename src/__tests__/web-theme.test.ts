@@ -161,6 +161,12 @@ it("nothing that is to be read or that says something is faded", () => {
     expect(faded).toEqual([]);
 });
 
+it("a box of the session relations always has a fill, as it takes no clicks without one", () => {
+    const boxes = rules.filter(r => r.file === "graph/draw.css" && / rect$/.test(r.selector));
+    expect(boxes.length).toBeGreaterThan(3);
+    expect(boxes.filter(r => /(?:^|;)fill:(?:none|transparent)/.test(r.rule)).map(r => r.selector)).toEqual([]);
+});
+
 it("the editor names the colors of the search itself", () => {
     // Otherwise the library draws edges of its own there, which no check here sees.
     const text = files.get("editor.ts")!;
