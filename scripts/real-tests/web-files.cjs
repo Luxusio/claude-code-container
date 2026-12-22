@@ -201,7 +201,71 @@ sandbox(async t => {
     await page.unroute("**/api");
     assert.match(readFileSync(join(one,"c.txt"),"utf8"),/mine /);
     assert.equal(await save.getAttribute("aria-disabled"),"true");
+    // The same while the user types on. What the disk has is the text that was sent, not the present one.
+    const type = async words => { await text.click(); await page.keyboard.insertText(words); };
+    const further = "저장 후 추가 변경이 있습니다.", confirmed = "저장하고 디스크 내용을 확인했습니다.";
+    await type("sent ");
+    await page.route("**/api",async route => {
+        if (route.request().postDataJSON().action !== "fileWrite") return route.continue();
+        await route.fetch();
+        await route.abort("connectionreset");
+    });
+    await save.click();
+    await t.until(() => readFileSync(join(one,"c.txt"),"utf8").includes("sent "),"the save on the disk");
+    await status.getByRole("button").first().waitFor();
+    await page.unroute("**/api");
+    await type("later ");
+    await t.until(async () => (await status.textContent()) === further,"the own save with further text",12000);
+    assert.doesNotMatch(readFileSync(join(one,"c.txt"),"utf8"),/later /);
+    assert.match(await text.innerText(),/later /,"what was typed since stays");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/later /);
     console.log("PASS a save whose answer was lost is recognised and not called a change of somebody else");
+
+    // The pointer is still on the button that the save has blocked. Its look is that of any blocked button.
+    assert.equal(await save.getAttribute("aria-disabled"),"true");
+    assert.equal(await save.evaluate(b => b.matches(":hover")),true);
+    assert.equal(await save.evaluate(b => getComputedStyle(b).backgroundColor),"rgba(0, 0, 0, 0)");
+
+    // A look at the disk is on its way while the user saves. Its late answer says nothing about the time after the save.
+    const overlap = async (words, {answer, after}) => {
+        let hold, release;
+        const held = new Promise(done => { hold = done; }), released = new Promise(done => { release = done; });
+        let first = true;
+        await type(words);
+        await page.route("**/api",async route => {
+            const {action,known} = route.request().postDataJSON();
+            if (action !== "fileRead" || !known || !first) return route.continue();
+            first = false;
+            hold();
+            await released;
+            await answer(route);
+        });
+        await held;
+        await save.click();
+        await status.getByText(confirmed).waitFor();
+        if (after) await type(after);
+        const wanted = await status.textContent();
+        // Every text that appears from now on, also one that the next look replaces.
+        await status.evaluate(e => {
+            window.seen = [];
+            new MutationObserver(() => window.seen.push(e.textContent)).observe(e,{childList:true,subtree:true,characterData:true});
+        });
+        const looks = page.calls.filter(c => c === "fileRead").length;
+        release();
+        await t.delay(500);
+        assert.deepEqual(await page.evaluate(() => window.seen),[]);
+        assert.equal(await status.textContent(),wanted);
+        assert.ok(page.calls.filter(c => c === "fileRead").length > looks,"another look follows at once");
+        await page.unroute("**/api");
+    };
+    const forward = route => route.continue();
+    await overlap("first ",{answer:forward});
+    await overlap("second ",{answer:forward,after:"third "});
+    await overlap("fourth ",{answer:route => route.fulfill({status:409,contentType:"application/json",
+        body:JSON.stringify({code:"file-unreadable",message:"",kind:"state"})})});
+    console.log("PASS a look at the disk that overlaps a save does not replace its result");
 
     // A long list stays where the user scrolled to while the focus is on a row in it.
     for (let n = 10; n < 100; n++) write(`long-${n}`);
