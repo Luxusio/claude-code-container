@@ -91,3 +91,14 @@ it.skipIf(process.platform === "win32")("takes variables away that name a place 
     const code = `tell([process.env.CODEX_HOME ?? "gone",process.env.CCC_TEST_OTHER])`;
     expect(withoutHome(code,{CODEX_HOME:join(userInfo().homedir,".codex/ccc-test-no-such-entry"),CCC_TEST_OTHER:"/tmp/x"})).toEqual(["gone","/tmp/x"]);
 });
+it.skipIf(process.platform === "win32")("lets a test find and link a program whose folder is in the real home, without touching it", () => {
+    const programs = join(userInfo().homedir,".claude/ccc-test-no-such-entry");
+    expect(withoutHome(`
+        const own = fs.mkdtempSync("/tmp/ccc-own-home-"), link = join(own,"tool");
+        fs.symlinkSync(${JSON.stringify(join(programs,"tool"))},link);
+        const target = fs.readlinkSync(link);
+        fs.rmSync(own,{recursive:true});
+        tell([target,process.env.PATH,refused(() => fs.symlinkSync("/tmp/x",${JSON.stringify(join(programs,"link"))})),
+            refused(() => fs.linkSync(${JSON.stringify(join(programs,"tool"))},"/nonexistent/x"))]);`,{PATH:programs + ":/usr/bin:/bin"}))
+        .toEqual([join(programs,"tool"),programs + ":/usr/bin:/bin","REAL_HOME","REAL_HOME"]);
+});

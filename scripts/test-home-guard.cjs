@@ -11,7 +11,8 @@ const { fileURLToPath } = require("node:url");
 
 const marker = Symbol.for("ccc.testHomeGuard");
 const kept = /^\.(?:(?:ccc|claude(?:\.json[^/]*)?|codex|gemini|antigravity[^/]*|ssh|gitconfig|git-credentials|netrc)(?:\/|$)|config\/(?:gh|git|opencode)(?:\/|$))/;
-const twoPaths = /^(?:rename|copyFile|cp|link|symlink)(?:Sync)?$/;
+const twoPaths = /^(?:rename|copyFile|cp|link)(?:Sync)?$/;
+const linkOnly = /^symlink(?:Sync)?$/; // The target is only a text in the link: making the link does not touch it.
 
 function privatePath(value, homes, repository) {
     let path;
@@ -44,8 +45,8 @@ function installHomeGuard() {
             if (typeof original !== "function" || /^[A-Z_]/.test(name)) continue;
             const guarded = function(...args) {
                 try {
-                    check(name, args[0]);
-                    if (twoPaths.test(name)) check(name, args[1]);
+                    if (!linkOnly.test(name)) check(name, args[0]);
+                    if (twoPaths.test(name) || linkOnly.test(name)) check(name, args[1]);
                 } catch (error) {
                     if (promised) return Promise.reject(error);
                     throw error;
@@ -62,7 +63,10 @@ function installHomeGuard() {
     Object.defineProperty(fs, marker, { value: true });
     syncBuiltinESMExports();
 
-    for (const [name, value] of Object.entries(process.env)) if (value && privatePath(value, homes, repository)) delete process.env[name];
+    // PATH is a list of folders with programs. A test needs it, and its first folder can be in the real home.
+    for (const [name, value] of Object.entries(process.env)) {
+        if (name !== "PATH" && value && privatePath(value, homes, repository)) delete process.env[name];
+    }
     // Code that treats every failed read as a missing file would hide it.
     if (typeof globalThis.afterEach === "function") globalThis.afterEach(() => {
         const [first] = touched.splice(0);
