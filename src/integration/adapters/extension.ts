@@ -1,4 +1,5 @@
 import type { Contributed, IssueTracker, RepositoryProvider, Setting } from "@ccc/extension-sdk";
+import { leadsElsewhere } from "../../automation/domain/index.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
 import { IntegrationError, issueKey, type Connection, type ExtensionKind, type IntegrationCode, type Issue, type MergeRequest } from "../domain/index.js";
 import { plain, readable, values, type HttpOptions } from "./http.js";
@@ -49,6 +50,13 @@ export function placeValues({settings: own = {}}: Connection, kind: AddedKind, e
     return {...shared,...given(kind.settings.filter(names),own,shared)};
 }
 
+/** What was saved for the whole extension. Its secrets belong to its own address, so a connection with another one needs its own. */
+function sharedWith({settings: own = {}}: Connection, kind: AddedKind, shared: Values): Values {
+    if (!leadsElsewhere(kind.settings,shared,own)) return shared;
+    const secrets = kind.settings.filter(s => s.type === "secret").map(s => s.key);
+    return Object.fromEntries(Object.entries(shared).filter(([key]) => !secrets.includes(key)));
+}
+
 /** Only a web address, without a login. It is shown as a link and may become part of a start command. */
 function address(value: unknown) {
     try {
@@ -73,7 +81,8 @@ export function addedService(connection: Connection, ports: AddedPorts, {timeout
     async function ask<T>(work: (kind: AddedKind, settings: Values, signal: AbortSignal) => Promise<T>, signal?: AbortSignal, limit = timeoutMs): Promise<T> {
         const kind = ports.kind();
         if (!kind) throw new IntegrationError("not-configured",connection.name + " 연결의 Extension이 꺼져 있습니다. 설정의 Extension에서 확인하세요.");
-        const secrets = ports.secrets(), settings = given(kind.settings,{...connection.settings,...secrets},ports.shared(kind.extension));
+        const secrets = ports.secrets();
+        const settings = given(kind.settings,{...connection.settings,...secrets},sharedWith(connection,kind,ports.shared(kind.extension)));
         try { return await work(kind,settings,AbortSignal.any([signal,life,AbortSignal.timeout(limit)].filter(s => s !== undefined))); }
         catch (error) {
             if (error instanceof IntegrationError) throw error;

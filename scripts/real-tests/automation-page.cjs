@@ -179,6 +179,28 @@ sandbox(async t => {
     await main.getByText("최대 시간 1분이 지나 맡긴 작업을 끝냈습니다.",{exact:false}).first().waitFor({timeout:80000});
     await shot("job-late"); await fits("job over its time");
 
+    // A rule about issues before the connection exists: the list, the rule and the Inbox say it, and all three follow the new connection.
+    const {jira} = await import("./integration-standins.mjs"), tracker = await jira("tok-1",[{key:"AB-1",versions:["1"],cycle:"정기"}]);
+    try {
+        const assigned = await make("이슈 받기",{trigger:{type:"issue.assigned",settings:{query:"x",everySeconds:86400}},limit:3,steps:[step("note","transform",{key:"{{issue.key}}"})]});
+        await server.api("automationActivate",{rule:assigned.id,revision:assigned.revision});
+        const marked = page.locator(".auto-rule",{hasText:"이슈 받기"}).getByText("시작하지 못함"), reason = main.getByText("연동 설정에서 먼저 연결하세요",{exact:false});
+        await rule("이슈 받기");
+        await reason.waitFor();
+        await marked.waitFor();
+        await shot("trouble"); await fits("trouble");
+        const notice = async () => (await server.api("inboxList")).notices.filter(n => n.state === "open" && n.text?.includes("먼저 연결하세요")).length;
+        assert.equal(await notice(),1);
+        const {id:connection} = await server.api("integrationConnectionSave",{kind:"jira-server",name:"Jira",baseUrl:tracker.url});
+        await server.api("integrationTokenSet",{id:connection,token:"tok-1",baseUrl:tracker.url});
+        await reason.waitFor({state:"hidden"});
+        await marked.waitFor({state:"detached"});
+        await t.until(async () => (await server.api("automationRuns",{rule:assigned.id})).runs.length === 1,"a run for the assigned issue");
+        assert.equal(await notice(),0);
+        await tab("전체 코드"); await page.locator(".auto-code .cm-content").waitFor();
+        await shot("trouble-over");
+    } finally { tracker.close(); }
+
     for (const [name,width,height] of [["narrow",420,800],["middle",860,700]]) {
         await page.setViewportSize({width,height});
         await rule("배포 확인");

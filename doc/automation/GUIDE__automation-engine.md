@@ -6,9 +6,21 @@ A rule is one JSON document. The form and the code view edit the same document, 
 
 - A draft can change. Applying it adds an immutable version and turns the rule on. A run keeps the definition it started with.
 - Code runs only after its source and its granted operations were reviewed. Any change to either needs a new review. Imported rules start as drafts without a review.
-- `{{issue.key}}` reads the event data, `{{steps.<id>.<name>}}` an earlier result, `{{event.id}}` the event. Values are inserted once. In a text that starts with `/`, a value must be a single word.
+- `{{issue.key}}` reads the event data, `{{steps.<id>.<name>}}` an earlier result, `{{event.id}}` the event. Values are inserted once. In a text that starts with `/`, a value must be a single word, and the whole name of the command must be written before the first value.
 - A step that works in a project cannot be used in a rule for every project if its trigger names none (schedule, webhook, issues). A start by hand asks for the project.
 - An event that no part of this CCC publishes gives a warning, not an error, because outside programs may send their own.
+
+## Triggers
+
+- A rule fills in only settings that its trigger declares. An unknown setting, a value of another type or a secret in the rule is a problem, and the rule does not start.
+- Saved secrets of an extension belong to the address in its settings. While a rule names another address, its trigger does not run at all.
+- A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing extension after one minute. The notice closes when the trigger works again or the rule is turned off.
+- The trigger `issue.assigned` looks its connection up in every round. A new, corrected or replaced connection counts at once.
+- An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule.
+
+## Refused starts
+
+[refusal.ts](../../src/automation/domain/refusal.ts) lists every code with which the start of a session or the preparation of a folder can be refused, for automations and for issues: wait for an event, try again, wait for the user, or final. Automations wait with the reason in all cases but the last one. Issues also wait after a final one that the mapping can correct. A code that is not in the table is a failure.
 
 ## Agents
 
@@ -54,6 +66,8 @@ A rule is one JSON document. The form and the code view edit the same document, 
 | `git.changed` | the Git feature for its own actions. Other changes of commit, branch, clean or dirty state and unfinished merges are read every 30 seconds, in folders of projects with such a rule |
 | `repository.changed` | the repository feature |
 
+After a restart, sessions that ended meanwhile get their `session.ended`. A session whose state nobody knows may still run, so CCC looks again every 30 seconds.
+
 Changes in Git while no server runs start nothing. `integration.issue` (`{id, issue, state}`) says that the start of an issue succeeded, failed or was given up, that the issue has another key now (`moved`, sent for the old ID), or that it waits for something else than before (`waiting`). It wakes runs that wait for that issue.
 
 A wait ends early when an event comes whose type is its `key`, optionally followed by `:` and the session, the project or the `id` in the data of the event.
@@ -82,7 +96,7 @@ This is not a virtual machine:
 
 ## Webhook
 
-`POST <server>/hooks/automation/<rule>` on the loopback address, at most 256 KB. Send a delivery ID in `X-CCC-Delivery` and either `Authorization: Bearer <secret>` or `X-CCC-Signature: sha256=<HMAC of "<delivery>.<body>">`. The headers of GitHub and GitLab work too. GitHub signs only the body, not the delivery ID. The secret is shown once and kept in `~/.ccc/server/automation/webhooks.json` (0600), because a signature cannot be checked against a hash. The server keeps its port in `~/.ccc/server/state/page.json`, so the address stays the same after a restart. If another program has the port then, the address changes: the panel shows the old and the new one, and the Inbox says so once, until the user confirms the new address or makes a new secret.
+`POST <server>/hooks/automation/<rule>` on the loopback address, at most 256 KB. Send a delivery ID in `X-CCC-Delivery` and either `Authorization: Bearer <secret>` or `X-CCC-Signature: sha256=<HMAC of "<delivery>.<body>">`. The headers of GitHub and GitLab work too. For GitLab, `Idempotency-Key` counts before `X-Gitlab-Event-UUID`, because events that one event caused share the latter. GitHub signs only the body, not the delivery ID. The secret is shown once and kept in `~/.ccc/server/automation/webhooks.json` (0600), because a signature cannot be checked against a hash. The server keeps its port in `~/.ccc/server/state/page.json`, so the address stays the same after a restart. If another program has the port then, the address changes: the panel shows the old and the new one, and the Inbox says so once, until the user confirms the new address or makes a new secret.
 
 ## Tests
 

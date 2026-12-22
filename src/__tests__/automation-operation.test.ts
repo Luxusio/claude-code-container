@@ -247,7 +247,7 @@ it("shows one notice for a limit, says what kind it is, and announces a finished
 
 it("waits for room when no further session can be kept or opened, and then starts exactly one",async () => {
     const s = await serve(), rule = enable(s,manual([shell()])), {start:begin} = context.sessions;
-    for (const code of ["history-full","limit","restart-needed"]) {
+    for (const code of ["history-full","limit","restart-needed","busy","owner-not-started","undelivered","older-server","owner-unresponsive"]) {
         const before = sessions.length;
         context.sessions.start = async () => { throw Object.assign(new Error("Remove sessions first."),{code}); };
         const run = await start(s,rule);

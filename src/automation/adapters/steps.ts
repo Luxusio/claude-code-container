@@ -5,6 +5,7 @@ import { exhausted } from "../../credentials/domain/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ExtensionService } from "../../server/presentation/services.js";
+import { refusal, retryPause } from "../domain/refusal.js";
 import type { Operation, StepOutcome } from "../ports/engine.js";
 
 export const builtin = "automation";
@@ -47,22 +48,15 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         busy:"작업 폴더의 Docker 컨테이너를 준비하거나 바꾸는 중입니다. 끝나면 이어서 진행합니다.",
         unavailable:"Docker가 응답하지 않습니다. Docker를 켜면 이어서 진행합니다.",
         unverified:"작업 폴더의 Docker 컨테이너를 확인하지 못했습니다. 실행 환경 화면에서 확인하세요.",
-        "engine-missing":"Docker가 설치되어 있지 않습니다. 설치하고 실행하면 이어서 진행합니다.",
-        "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. 실행하면 이어서 진행합니다.",
-        "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. CCC_RUNTIME=docker로 CCC 서버를 다시 시작하면 이어서 진행합니다.",
         "profile-missing":"기본으로 저장한 프로필이 없습니다. 실행 환경 화면에서 다시 고르세요.",
     };
-    const container = (project: string, reason: string) => limited({cause:"container",key:"environment.changed:" + project,question:containers[reason] ?? containers.none,
+    const goesOn = " 해결되면 이어서 진행합니다.";
+    const container = (project: string, reason: string) => limited({cause:"container",key:"environment.changed:" + project,
+        question:containers[reason] ?? (reason.startsWith("engine-") ? (refusal(reason) ?? refusal("engine-unavailable")!).text + goesOn : containers.none),
         // The event tells what CCC did. A container or Docker can also be started elsewhere.
         until:now() + 300000});
-    /** Nothing was started, and the user can change it at any time. No event tells, so it is tried again. */
-    const later: Record<string,string | undefined> = {
-        limit:"동시에 열 수 있는 터미널이나 작업이 가득 찼습니다. 다른 세션이 끝나면 이어서 진행합니다.",
-        "history-full":"세션 기록이 가득 찼습니다. 필요 없는 보관한 세션을 제거하면 이어서 진행합니다.",
-        "restart-needed":"새로 설치한 CCC를 쓰려면 설정의 서버에서 서버를 다시 시작하세요. 그 뒤 이어서 진행합니다.",
-    };
     const account = (runtime: string, reason: string, retryAt: unknown) => limited({cause:reason === "limit" ? "account" : "login",key:"account:" + runtime,
-        question:reason === "limit" ? "계정 한도가 풀리기를 기다립니다." : reason === "renewal" ? "계정 로그인을 갱신하지 못했습니다. 잠시 뒤 다시 시도합니다." : "로그인이 필요합니다.",...(typeof retryAt === "number" ? {until:retryAt} : {})});
+        question:refusal("account-" + reason)!.text,...(typeof retryAt === "number" ? {until:retryAt} : {})});
     /** In Docker the saved choice of the user counts, like in the page. */
     function placed<T extends Start>(project: string, input: T): T {
         if (input.environment === "local" || input.profile) return input;
@@ -85,14 +79,13 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         return full && account(runtime,"limit",full.until);
     }
     /** The same for a refused start. `freed`: the event after which there may be room again. */
-    function refused(project: string, {runtime}: Start, freed: string, error: unknown): Waiting {
-        const {code,details} = error as {code?: string; details?: {retryAt?: unknown}};
-        if (code === "account-limit" || code === "account-login" || code === "account-renewal") return account(runtime,code.slice(8),details?.retryAt);
-        if (code === "environment-not-ready") return container(project,"none");
-        if (code?.startsWith("engine-") && containers[code]) return container(project,code);
-        const question = later[code ?? ""];
-        if (question) return limited({key:freed + ":" + project,question,until:now() + 60000});
-        throw error;
+    function refused(project: string, runtime: string, freed: string, error: unknown): Waiting {
+        const {code = "",details} = error as {code?: string; details?: {retryAt?: unknown}}, known = refusal(code);
+        // The input belongs to the version of the rule, so waiting would not change it.
+        if (!known || known.means === "final") throw error;
+        if (known.about === "account") return account(runtime,code.slice("account-".length),details?.retryAt);
+        if (known.about === "container") return container(project,code === "environment-not-ready" ? "none" : code);
+        return limited({key:freed + ":" + project,question:known.text + goesOn,until:now() + retryPause(known)});
     }
     const shown = (given: Start, context: Pick<StepContext,"project">) => {
         const input = placed(projectOf(context),given), {checkout} = projects.resolve(projectOf(context),input.checkout);
@@ -117,7 +110,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
             context.signal.throwIfAborted();
             const {prompt,...choice} = input;
             try { return {output:result(await sessions.start({...choice,project,client,cols:120,rows:32,requestId:context.requestId,title:nameOf(context.run),...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}),input)}; }
-            catch (error) { return refused(project,input,"session.ended",error); }
+            catch (error) { return refused(project,input.runtime,"session.ended",error); }
         },
         /** The terminal owner keeps the request ID with the session, also when the server or its answer was lost. */
         async reconcile(value,context) {
@@ -180,7 +173,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
                 context.signal.throwIfAborted();
                 const {minutes:_minutes,...work} = input;
                 try { ({session} = await jobs().start({...work,project,requestId,title:nameOf(context.run)})); }
-                catch (error) { return refused(project,input,"delegate.changed",error); }
+                catch (error) { return refused(project,input.runtime,"delegate.changed",error); }
             }
             return progress(project,session,input,context.late);
         },
@@ -213,7 +206,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
             return {output:{session,state:found.state,..."exitCode" in found && found.exitCode !== undefined ? {exitCode:found.exitCode} : {}}};
         },
     };
-    const prepare: AutomationStep = {
+    const prepare: OwnStep = {
         id:"repository.prepare",title:"작업 사본 준비",effect:"write",
         input:{type:"object",additionalProperties:false,required:["repositories"],properties:{repositories:{type:"array",title:"저장소",minItems:1,maxItems:50,items:{type:"object",additionalProperties:false,
             required:["repository","mode"],properties:{repository:{type:"string",title:"저장소","x-ccc-choices":"repositories"},mode:{type:"string",title:"방식",enum:["shared","fork"]},base:{type:"string",title:"기준 브랜치",description:"fork에서만 쓸 수 있습니다.",maxLength:250},branch:{type:"string",title:"새 브랜치",description:"fork에서만 쓸 수 있습니다.",maxLength:250}}}}}},
@@ -227,8 +220,11 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         },
         async execute(value,context) {
             const {repositories:wanted} = value as {repositories: Parameters<ReturnType<typeof repositories>["prepare"]>[0]["repositories"]};
-            const {checkouts} = await repositories().prepare({requestId:context.requestId,project:projectOf(context),repositories:wanted});
-            return {output:{checkouts,folders:checkouts.map(c => c.checkout)}};
+            const service = repositories(), project = projectOf(context);
+            try {
+                const {checkouts} = await service.prepare({requestId:context.requestId,project,repositories:wanted});
+                return {output:{checkouts,folders:checkouts.map(c => c.checkout)}};
+            } catch (error) { return refused(project,"","repository.changed",error); }
         },
         /** The service itself recognises a repeated request ID. */
         reconcile:async () => services.repositories ? "not-done" : undefined,
