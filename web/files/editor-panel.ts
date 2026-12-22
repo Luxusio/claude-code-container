@@ -49,7 +49,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const status = h("div",{class:"file-status",attrs:{"aria-live":"polite"}});
     const coming = loading("파일을 여는 중");
     let told = "";
-    /** The user chose this file, and its content has not arrived. */
+    /** The user chose this file last, and its content has not arrived. */
     let opening: FileTarget | undefined;
     root.append(h("div",{class:"editor"},bar,none,coming,buffer,status));
 
@@ -108,7 +108,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const d = current(), own = d && folder(d.target);
         for (const other of documents.values()) other.root.hidden = other !== d;
         bar.hidden = !d;
-        const arriving = !d && opening !== undefined && place(opening) === place(scope);
+        // It may be in another folder than the one the editor showed last.
+        const arriving = !d && opening !== undefined && same(opening.from,page().store.scope());
         none.hidden = !!d || arriving;
         coming.hidden = !arriving;
         buffer.hidden = !d;
@@ -146,16 +147,20 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         draw();
     }
     async function open(target: FileTarget) {
+        const elsewhere = () => !same(target.from,page().store.scope());
+        // After a change of the session nothing opens. What the user chose since goes on loading.
+        if (elsewhere()) return taken();
         const request = ++wanted, key = place(target);
-        // A later choice wins, whatever order the answers arrive in. After a change of the session nothing opens.
+        // The earlier choice counts no more, also if this file needs no reading.
+        opening = undefined;
+        // A later choice wins, whatever order the answers arrive in.
         const late = () => {
             if (request !== wanted) return true;
-            if (same(target.from,page().store.scope())) return false;
+            if (!elsewhere()) return false;
             taken();
             return true;
         };
         const show = () => { taken(); scope = {...target.from,checkout:target.checkout}; draw(); };
-        if (late()) return;
         if (documents.get(key)?.target.path === target.path) return show();
         opening = target;
         draw();

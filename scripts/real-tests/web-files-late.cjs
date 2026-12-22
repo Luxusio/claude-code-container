@@ -13,7 +13,12 @@ sandbox(async t => {
     mkdirSync(at("locked"));
     const server = await t.serve(one);
     await server.api("projectOpen",{path:two});
+    await server.api("projectOpen",{path:t.folder("three")});
+    const project = async name => (await server.api("projectList")).projects.find(p => p.name === name);
     const {projects} = await server.api("projectList"), id = name => projects.find(p => p.name === name).id;
+    // A project with two folders.
+    const copy = t.folder("three-copy");
+    await server.api("checkoutConnect",{project:id("three"),path:copy});
     const {browser} = await t.browser();
     const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url);
     const editor = page.locator('[data-panel="editor"]'), status = editor.locator(".file-status"), dialog = page.locator("dialog");
@@ -55,6 +60,8 @@ sandbox(async t => {
         return {arrived,release};
     }
     const writing = ({action}) => action === "fileWrite";
+    /** Opening a file, not the regular look at the open one. */
+    const reading = ({action,known}) => action === "fileRead" && !known;
     /** Leaves the file that is being saved for another one. */
     async function leave(path) {
         await choose(path);
@@ -172,7 +179,7 @@ sandbox(async t => {
             await t.until(async () => /다른 프로그램|theirs/.test(await editor.textContent()),"what became of the file");
         },
         "a file that is still being read is not called missing": async () => {
-            const {arrived,release} = await hold(({action}) => action === "fileRead");
+            const {arrived,release} = await hold(reading);
             await choose("a.txt");
             await arrived;
             await editor.getByText("파일을 여는 중").waitFor();
@@ -180,6 +187,33 @@ sandbox(async t => {
             await shot("opening");
             release();
             await opened("a.txt");
+            assert.equal(await editor.getByText("파일을 여는 중").isVisible(),false);
+        },
+        "a file of another folder that is still being read is not called missing": async () => {
+            writeFileSync(at("y.txt",copy),"y\n");
+            await select("three");
+            if (!await page.locator(".file-list").isVisible()) await page.locator('[data-tool="files"]').click();
+            const copies = page.locator('[data-panel="files"]').getByLabel("작업 사본"), {checkouts} = await project("three");
+            await copies.selectOption(checkouts.find(c => c.path === copy).id);
+            await page.locator('.file-list [data-path="y.txt"]').waitFor();
+            const {arrived,release} = await hold(reading);
+            await choose("y.txt");
+            await arrived;
+            await editor.getByText("파일을 여는 중").waitFor({timeout:3000});
+            assert.equal(await editor.getByText("열린 파일이 없습니다").isVisible(),false);
+            release();
+            await opened("y.txt");
+        },
+        "going back to the open file ends the wait for another one": async () => {
+            await open("a.txt");
+            const {arrived,release} = await hold(reading);
+            await choose("b.txt");
+            await arrived;
+            await choose("a.txt");
+            await select("two");
+            await back();
+            release();
+            await editor.getByText("열린 파일이 없습니다").waitFor({timeout:3000});
             assert.equal(await editor.getByText("파일을 여는 중").isVisible(),false);
         },
         "a slow save does not hold up a file of another project": async () => {
@@ -206,7 +240,7 @@ sandbox(async t => {
             writeFileSync(at("a.txt"),"theirs\n");
             const reread = status.locator('[data-action="reread"]');
             await reread.waitFor();
-            const {arrived,release} = await hold(({action,known}) => action === "fileRead" && !known);
+            const {arrived,release} = await hold(reading);
             await reread.click();
             await arrived;
             await type("later ");
