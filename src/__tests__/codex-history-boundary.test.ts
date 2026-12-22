@@ -48,7 +48,7 @@ it("package assembly removes stale executable history repair artifacts and prese
         ...(process.platform === "win32" ? [npmCli] : []),
         "pack", "--dry-run", "--json", "--ignore-scripts", "--cache", join(root, "npm-cache"),
     ], {
-        cwd: root, encoding: "utf8", timeout: 30_000,
+        cwd: root, encoding: "utf8", timeout: 120000,
         env: { ...process.env, HOME: root, USERPROFILE: root },
     });
     expect(packed.error).toBeUndefined();

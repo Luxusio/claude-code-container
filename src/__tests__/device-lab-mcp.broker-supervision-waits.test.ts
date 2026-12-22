@@ -795,7 +795,7 @@ describe("native owned broker launch", () => {
         } finally { f.dispose(); }
     });
 
-    it("allows the actual owned child to write after the parent has released its output descriptor", { timeout: 20000 }, async () => {
+    it("allows the actual owned child to write after the parent has released its output descriptor", async () => {
         vi.useRealTimers();
         const f = await fixture({ realChild: true });
         let owned: childProcess.ChildProcess | undefined;

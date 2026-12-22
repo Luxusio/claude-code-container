@@ -189,7 +189,7 @@ it.each([false, true])("actual native Socket forwarding is bidirectional with fa
     expect((await response)[0].toString()).toBe("reply:raw"); expect(Buffer.concat(received).toString()).toBe("raw");
     const unsolicited = once(client, "data"); remote.write(Buffer.from("from-upstream"));
     expect((await unsolicited)[0].toString()).toBe("from-upstream");
-}, 5000);
+});
 
 it.each(["close-delivered", "destroyed-before-close"] as const)("a native client terminated with %s sends no buffered bytes to a late connected upstream", async termination => {
     const owned = new Set<net.Socket>(); const observedClosures: Promise<void>[] = [];
@@ -250,7 +250,7 @@ it.each(["close-delivered", "destroyed-before-close"] as const)("a native client
         for (const socket of owned) socket.destroy();
         await Promise.allSettled([...(forwarding ? [forwarding] : []), ...observedClosures]);
     }
-}, 5000);
+});
 
 it.each(["docker","podman"])("actual setup selects %s and exact 5000ms proc inspection without any TCP probe", runtime => {
     probe.runtime=runtime; preloadNativeRuntimeFixture(runtimeFacade, {runtime: runtime as RuntimeName});
@@ -290,7 +290,7 @@ it("both failed private allocated dials close the actual native client", async (
     const proxy = await listen(socket => { void proxyConnection(socket, local, fixtureHost, fixtureHost, host); });
     const client = track(net.createConnection({ host: fixtureHost, port: proxy.port })); const closed = once(client, "close");
     await closed; expect(client.destroyed).toBe(true);
-}, 10000);
+});
 it("actual native dial returns the same connected Socket and preserves the native failed-dial outcome", async () => {
     const upstream = await listen(() => {}); const socket = track(await tryConnect(fixtureHost, upstream.port));
     expect(socket).toBeInstanceOf(net.Socket); expect(socket.remotePort).toBe(upstream.port);
@@ -307,4 +307,4 @@ it("public start/stop binds an allocated loopback port and refuses missing origi
     expect(address.address).toBe("127.0.0.1"); expect(address.port).toBeGreaterThan(0);
     const client = track(net.createConnection({ host: "127.0.0.1", port: address.port })); await once(client, "close");
     expect(stopProxy(server)).toBeUndefined(); expect(server.listening).toBe(false);
-}, 5000);
+});

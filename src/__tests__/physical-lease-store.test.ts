@@ -684,7 +684,7 @@ describe("device-lab MCP direct physical lease store", () => {
         expect(stopPhysicalLeaseHeartbeat("android-device", "USB-HEARTBEAT", "android-heartbeat")).toBe(true);
     });
 
-    it("preserves cross-owner aggregate entries and permits one winner per hardware across processes", { timeout: 30000 }, async () => {
+    it("preserves cross-owner aggregate entries and permits one winner per hardware across processes", async () => {
         const distinctClaims = await Promise.all(Array.from({ length: 16 }, (_, index) => runLeaseChild(`aggregate-${index}`, `USB-${index}`)));
         expect(distinctClaims.every((claim) => claim.ok === true)).toBe(true);
         const aggregate = JSON.parse(readFileSync(join(homedir(), ".ccc/devices/physical-leases/android-device.json"), "utf8")) as { leases: Array<{ hardwareId: string; claimId?: string }> };

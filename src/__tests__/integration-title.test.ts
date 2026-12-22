@@ -27,7 +27,7 @@ it("shows what a session is about in one short line, whatever an outside service
     expect([long.length < 130,long.endsWith("… · Shell 4")]).toEqual([true,true]);
     // The title of the issue has changed before the start is repeated.
     expect((await start("AB-1 다른 제목",requestId)).id).toBe(first.id);
-}, 30000);
+});
 it("takes no title from the page", async () => {
     mkdirSync(join(home,"app"));
     const start = vi.fn(async () => ({})), events = createEvents(Date.now,vi.fn()), projects = nativeProjects();

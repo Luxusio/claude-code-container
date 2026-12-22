@@ -42,7 +42,7 @@ require('node:module').syncBuiltinESMExports();`);
     return {
         homeDir, guard, nativeCalls, env, entry, version,
         run: (args: string[], overrides: NodeJS.ProcessEnv = {}) => execFileSync(process.execPath, ["--require", guard, ...args], {
-            cwd: homeDir, env: { ...env, ...overrides }, encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"],
+            cwd: homeDir, env: { ...env, ...overrides }, encoding: "utf8", timeout: 120000, stdio: ["ignore", "pipe", "pipe"],
         }),
         dispose: () => rmSync(homeDir, { recursive: true, force: true }),
     };
@@ -127,7 +127,7 @@ describe("npm package contents", () => {
                 expect(existsSync(join(packageRoot, developmentPath)), developmentPath).toBe(false);
             }
             // The server runs from this copy alone, so the packages it imports come along.
-            const server = execFileSync(process.execPath, [join(packageRoot, "dist", "system", "composition", "server-process.js"), "check"], { cwd: fixture.homeDir, env: fixture.env, encoding: "utf8", timeout: 20000 });
+            const server = execFileSync(process.execPath, [join(packageRoot, "dist", "system", "composition", "server-process.js"), "check"], { cwd: fixture.homeDir, env: fixture.env, encoding: "utf8", timeout: 120000 });
             expect(JSON.parse(server)).toEqual({ release: fixture.version, owner: "absent", state: "readable" });
             expect(existsSync(join(packageRoot, "dist", "packages", "device-lab", "providers", "display", "x11.mjs"))).toBe(true);
             expect(existsSync(join(packageRoot, "x11-mcp"))).toBe(false);
@@ -141,7 +141,7 @@ describe("npm package contents", () => {
                 const output = execFileSync(wrapper, ["--version"], {
                     cwd: fixture.homeDir,
                     env: { ...fixture.env, VITEST: "1", NODE_OPTIONS: [fixture.env.NODE_OPTIONS, `--require ${JSON.stringify(fixture.guard)}`].filter(Boolean).join(" ") },
-                    encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"],
+                    encoding: "utf8", timeout: 120000, stdio: ["ignore", "pipe", "pipe"],
                 });
                 expect(output.trim().split(/\r?\n/)).toEqual([fixture.version]);
             }
@@ -275,13 +275,13 @@ describe("npm package contents", () => {
                 cwd: homeDir,
                 encoding: "utf-8",
                 env,
-                timeout: 10000,
+                timeout: 120000,
             });
             const help = execFileSync(process.execPath, [join(repoRoot, "dist", "index.js"), "@feature", "--help"], {
                 cwd: homeDir,
                 encoding: "utf-8",
                 env,
-                timeout: 10000,
+                timeout: 120000,
             });
 
             expect(version.trim()).toBe(JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf-8")).version);
@@ -551,7 +551,7 @@ describe("npm package contents", () => {
         expect(realProviderTempRoot({ brokerOnly: false })).toBe(join(repoRoot, "results", ".tmp"));
     });
 
-    it("runs the bundled device-lab MCP server with the advertised tool surface", { timeout: 30000 }, async () => {
+    it("runs the bundled device-lab MCP server with the advertised tool surface", async () => {
         const { TOOLS } = await import("../../device-lab-mcp/src/tools.mjs") as {
             TOOLS: Array<{ name: string; inputSchema?: unknown }>;
         };
@@ -683,7 +683,7 @@ describe("npm package contents", () => {
         }
     });
 
-    it("runs the Level 0 entrypoint against the bundled MCP server", { timeout: 30000 }, async () => {
+    it("runs the Level 0 entrypoint against the bundled MCP server", async () => {
         const { run } = await import("../../scripts/real-tests/level0-package-smoke.ts");
         const homeDir = mkdtempSync(join(tmpdir(), "ccc-level0-package-smoke-"));
         try {

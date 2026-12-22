@@ -30,7 +30,7 @@ const invalid: Array<[string, Record<string, unknown>, RegExp]> = [
 ];
 
 describe("mobile input preflight over public MCP", () => {
-    it.each(["direct", "explicit", "implicit"])("rejects invalid %s actions and flow steps before any subprocess or network work", { timeout: 30000 }, async (route) => {
+    it.each(["direct", "explicit", "implicit"])("rejects invalid %s actions and flow steps before any subprocess or network work", async (route) => {
         const env: Record<string, string> = {};
         let log = "";
         const context = await createDeviceLabMcpTestContext({ env, setupHome(home) {
@@ -104,7 +104,7 @@ require('module').syncBuiltinESMExports();`);
         } finally { await cleanupDeviceLabMcpTestContext(context); }
     });
 
-    it("preserves zero and whitespace while rejecting ambiguous Android key inputs", { timeout: 30000 }, async () => {
+    it("preserves zero and whitespace while rejecting ambiguous Android key inputs", async () => {
         const context = await createFakeAndroidMcpContext();
         try {
             const created = await context.client.callTool({ name: "create_android_emulator", arguments: {
@@ -132,7 +132,7 @@ require('module').syncBuiltinESMExports();`);
         } finally { await cleanupFakeAndroidMcpContext(context); }
     });
 
-    it.skipIf(process.platform === "win32")("rejects Android keyCode on iOS and preserves supported keys (POSIX fixture)", { timeout: 30000 }, async () => {
+    it.skipIf(process.platform === "win32")("rejects Android keyCode on iOS and preserves supported keys (POSIX fixture)", async () => {
         const context = await createFakeIosMcpContext();
         try {
             const created = await context.client.callTool({ name: "create_ios_simulator", arguments: {

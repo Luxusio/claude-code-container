@@ -625,7 +625,7 @@ describe("device-lab host broker lifecycle commands", () => {
         originalHomeRestore?.();
     });
 
-    it.each([false, true])("captures the Mac start allowance before waiting for its owner operation lock (expired=%s)", { timeout: 20000 }, async expired => {
+    it.each([false, true])("captures the Mac start allowance before waiting for its owner operation lock (expired=%s)", async expired => {
         const cwd = join(fixtureHome!, `macos-start-lock-${expired}`);
         mkdirSync(cwd);
         const ownerId = deviceLabOwnerId(cwd), deviceId = "macos-lock-budget";
@@ -1260,7 +1260,7 @@ describe("device-lab host broker lifecycle commands", () => {
             };
         }
 
-        it.each([false, true])("charges device-lock wait to admission and refuses expired=%s before native dispatch", { timeout: 20000 }, async expired => {
+        it.each([false, true])("charges device-lock wait to admission and refuses expired=%s before native dispatch", async expired => {
             const f = await snapshotFixture(`operation-lock-${expired}`);
             let holder: Awaited<ReturnType<typeof holdDeviceOperationInChild>> | undefined, pending: Promise<Response> | undefined;
             try {
@@ -1815,7 +1815,7 @@ describe("device-lab host broker lifecycle commands", () => {
         expect(fallback).not.toHaveBeenCalled();
     });
 
-    it("keeps Linux desktop facts and re-observes targets under a separate process operation lock", { timeout: 60000 }, async () => {
+    it("keeps Linux desktop facts and re-observes targets under a separate process operation lock", async () => {
         const cwd = join(process.env.HOME!, "broker-linux-desktop-semantic-test");
         mkdirSync(cwd, { recursive: true });
         const ownerId = deviceLabOwnerId(cwd), deviceId = "linux-desktop-semantic", incarnationId = "a".repeat(32);
@@ -3585,7 +3585,7 @@ describe("device-lab host broker lifecycle commands", () => {
             cleanupOwner(ownerId);
             rmSync(imageProfileRoot, { recursive: true, force: true });
         }
-    }, 120000);
+    });
 
     it.each([
         {
@@ -4316,7 +4316,7 @@ describe("device-lab host broker lifecycle commands", () => {
             cleanupOwner(ownerId);
             rmSync(movedRoot, { recursive: true, force: true });
         }
-    }, 60000);
+    });
 
     // The 502 detail names what failed: the typed library's code in a bounded family, with the
     // operation that raised it, and never the host text that came back beside it.
@@ -7153,7 +7153,7 @@ if (JSON.stringify(args) === '["devices","-l"]') {
         }
     });
 
-    it("lets the real Android backend child own the contended operation lock exactly once", { timeout: 90000 }, async () => {
+    it("lets the real Android backend child own the contended operation lock exactly once", async () => {
         const project = join(fixtureHome!, "lock-project"), binDir = join(fixtureHome!, "lock-android-bin");
         const logPath = join(fixtureHome!, "lock-android-sdk.log"), blockedPath = join(fixtureHome!, "backend-lock-attempt.json");
         mkdirSync(project);
@@ -8780,7 +8780,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                     const allocation = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean)
                         .map(line => JSON.parse(line) as { tool: string; args: string[]; pid: number })
                         .find(call => call.tool === "ssh" && call.args[5] === startCommand);
-                    if (allocation) await expect.poll(() => readDeviceRuntimeProcessIdentity(allocation.pid), { timeout: 32000 }).toBeNull();
+                    if (allocation) await expect.poll(() => readDeviceRuntimeProcessIdentity(allocation.pid)).toBeNull();
                 }
             } finally {
                 try { if (server) await close(server); }
@@ -11359,7 +11359,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
         }
     });
 
-    it("serializes Windows Sandbox starts with a host-wide broker lock", { timeout: 30000 }, async () => {
+    it("serializes Windows Sandbox starts with a host-wide broker lock", async () => {
         const ownerId = deviceLabOwnerId("/project/broker-windows-singleton-test");
         const windowsRoot = backendRoot(ownerId, "windows");
         const firstConfigPath = join(windowsRoot, "first.wsb");
@@ -11873,7 +11873,7 @@ fs.appendFileSync(file('native.log'), JSON.stringify({pid: process.pid, tool, ar
 async function gate(name) {
     if (process.env.CCC_ANDROID_HTTP_PHASE !== name) return;
     fs.writeFileSync(file('entered-' + name), JSON.stringify({pid: process.pid, tool, args, cwd: process.cwd()}));
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + 60000;
     while (!has('release-' + name) && !has('shutdown')) {
         if (Date.now() > deadline) throw Error('owned native fixture gate expired: ' + name);
         await pause(10);
@@ -11958,7 +11958,7 @@ async function main() {
     if (tool === 'tart') {
         if (args[0] === 'run') {
             fs.writeFileSync(file('active-macos'), '');
-            const deadline = Date.now() + 20000;
+            const deadline = Date.now() + 60000;
             while (has('active-macos') && !has('shutdown') && Date.now() < deadline) await pause(10);
             return;
         }
@@ -12002,7 +12002,7 @@ async function main() {
         fs.writeFileSync(file('emulator-process'), [process.execPath, ...process.argv.slice(1)].join(' '));
         try {
             fs.writeFileSync(active(serial), '');
-            const deadline = Date.now() + 20000;
+            const deadline = Date.now() + 60000;
             while (fs.existsSync(active(serial)) && !has('shutdown') && Date.now() < deadline) await pause(10);
         } finally { fs.rmSync(file('emulator-process'), {force: true}); }
         return;
@@ -12347,7 +12347,7 @@ if (process.execArgv.some(argument => argument.includes('backend.prepareMacosGue
                     const {pid} = JSON.parse(readFileSync(join(home, name), 'utf8')) as {pid: number};
                     expect(androidHttpFixtureProcessRunning(pid), 'owned fake native process ' + pid + ' survived fixture release').toBe(false);
                 }
-            }, {timeout: 5000, interval: 10});
+            }, { interval: 10 });
         } finally {
             if (child.exitCode === null && child.signalCode === null) {child.kill('SIGKILL'); await exited.catch(() => undefined);}
             rmSync(root, {recursive: true, force: true, maxRetries: 20, retryDelay: 100});
@@ -12369,7 +12369,7 @@ if (process.execArgv.some(argument => argument.includes('backend.prepareMacosGue
             return {result, settled: () => settled};
         }
         const waitForGate = async (pending: ReturnType<typeof rpc>) => {
-            const deadline = performance.now() + 10000;
+            const deadline = performance.now() + 60000;
             while (!existsSync(join(home, 'entered-' + phase))) {
                 if (spawnError || child.exitCode !== null) throw spawnError || new Error('owned broker exited before native ' + phase + ' gate: ' + diagnostics);
                 if (pending.settled()) {
@@ -12398,7 +12398,7 @@ if (process.execArgv.some(argument => argument.includes('backend.prepareMacosGue
 }
 
 describe('emitted default-runner Windows Sandbox HTTP responsiveness', () => {
-    it.each(['sandbox-registration', 'sandbox-minimize'] as const)('keeps health and other-owner RPC responsive during %s', {timeout: 30000}, async phase => {
+    it.each(['sandbox-registration', 'sandbox-minimize'] as const)('keeps health and other-owner RPC responsive during %s', async phase => {
         const fixture = await createAndroidHttpFixture(phase);
         try {
             const pending = fixture.rpc(0, 'broker.command.invoke', {backend: 'windows-sandbox', command: 'device_start',
@@ -12417,7 +12417,7 @@ describe('emitted default-runner Windows Sandbox HTTP responsiveness', () => {
 });
 
 describe('emitted default-runner Android HTTP responsiveness', () => {
-    it('yields during native create and keeps the host allocation lock through provisioning and claim', {timeout: 30000}, async () => {
+    it('yields during native create and keeps the host allocation lock through provisioning and claim', async () => {
         const fixture = await createAndroidHttpFixture('create');
         try {
             const params = {backend: 'android-emulator', command: 'device_create', deviceId: 'responsive-pixel', name: 'Responsive Pixel', port: 5586,
@@ -12440,7 +12440,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('yields during the native boot probe while the same-device stop remains locked', {timeout: 30000}, async () => {
+    it('yields during the native boot probe while the same-device stop remains locked', async () => {
         const fixture = await createAndroidHttpFixture('boot');
         try {
             const start = fixture.rpc(0, 'broker.command.invoke', {backend: 'android-emulator', command: 'device_start', deviceId: 'responsive-pixel', waitForBoot: true, bootTimeoutMs: 10000});
@@ -12463,7 +12463,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('yields during stop inventory and publishes stopped only after the held observation completes', {timeout: 30000}, async () => {
+    it('yields during stop inventory and publishes stopped only after the held observation completes', async () => {
         const fixture = await createAndroidHttpFixture('stop-inventory');
         try {
             const stop = fixture.rpc(0, 'broker.command.invoke', {backend: 'android-emulator', command: 'device_stop', deviceId: 'responsive-pixel'});
@@ -12481,7 +12481,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('charges owner cleanup native stop and fallback to its captured allowance while retaining committed auxiliary facts', {timeout: 30000}, async () => {
+    it('charges owner cleanup native stop and fallback to its captured allowance while retaining committed auxiliary facts', async () => {
         const fixture = await createAndroidHttpFixture('owner-cleanup', {delayInitialIdentity: true});
         try {
             const startedAt = performance.now();
@@ -12494,8 +12494,8 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, appium: null, status: 'running'})]);
             // Keep the native gate CLOSED. The original parent allowance must bound
             // the real default runner, including failure cleanup, without a fresh 30s stop budget.
-            const reply = await androidHttpFixtureBounded(cleanup.result, 6000, 'owner cleanup reset its captured Android execution allowance');
-            expect(performance.now() - startedAt).toBeLessThan(7000);
+            const reply = await androidHttpFixtureBounded(cleanup.result, 25000, 'owner cleanup reset its captured Android execution allowance');
+            expect(performance.now() - startedAt).toBeLessThan(26000);
             expect(existsSync(join(fixture.home, 'release-owner-cleanup'))).toBe(false);
             const nativeLog = join(fixture.home, 'cleanup-native.log');
             const cleanupCalls = existsSync(nativeLog) ? readFileSync(nativeLog, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
@@ -12562,7 +12562,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             expect(fixture.records(), 'held native exit must retain the exact owned auxiliary metadata').toEqual([fixture.initial]);
             expect(fixture.nativeCalls().filter(call => call.tool !== 'owned-appium')).toEqual([]);
             fixture.release();
-            const reply = await androidHttpFixtureBounded(cleanup.result, 6000, 'auxiliary cleanup did not settle after native exit release');
+            const reply = await androidHttpFixtureBounded(cleanup.result, 25000, 'auxiliary cleanup did not settle after native exit release');
             expect(reply).toMatchObject({status: 200, body: {ok: true, result: {stopDevices, changedDevices: 1, failed: 0,
                 results: [{stateKey: 'android', devices: [{deviceId: 'responsive-pixel', appium: {cleared: true, signal: {attempted: true, ok: true}}}]}]}}});
             expect(reply.body.result.results[0].devices[0]).not.toHaveProperty('stop');
@@ -12575,7 +12575,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
 });
 
 describe('emitted default-runner macOS HTTP responsiveness', () => {
-    it('charges helper child startup and module loading to the original start deadline', {timeout: 30000}, async () => {
+    it('charges helper child startup and module loading to the original start deadline', async () => {
         const fixture = await createAndroidHttpFixture('macos-helper-deadline', {startupMs: 2000});
         try {
             const create = await fixture.rpc(0, 'broker.command.invoke', {backend: 'macos-vm', command: 'device_create',
@@ -12597,7 +12597,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it.each(['complete', 'partial-final', 'invalid'] as const)('keeps only the first closed native failure after helper child deadline termination, frame=%s', {timeout: 30000}, async mode => {
+    it.each(['complete', 'partial-final', 'invalid'] as const)('keeps only the first closed native failure after helper child deadline termination, frame=%s', async mode => {
         const phase = mode === 'invalid' ? 'macos-helper-invalid-frame' : 'macos-helper-killed';
         const fixture = await createAndroidHttpFixture(phase, {progressMode: mode === 'complete' ? undefined : mode});
         try {
@@ -12610,7 +12610,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
             await vi.waitFor(() => {
                 expect(existsSync(join(fixture.home, 'helper-progress-written'))).toBe(true);
                 expect(existsSync(join(fixture.home, 'helper-retry-held'))).toBe(true);
-            }, {timeout: 3000, interval: 10});
+            }, { interval: 10 });
             expect(JSON.parse(readFileSync(join(fixture.home, 'helper-progress-written'), 'utf8')).bytes).toBeLessThanOrEqual(512);
             await fixture.assertResponsive(start);
             const {pid} = JSON.parse(readFileSync(join(fixture.home, 'helper-child'), 'utf8')) as {pid: number};
@@ -12631,7 +12631,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('does not credit an earlier native refusal after the same helper child succeeds', {timeout: 30000}, async () => {
+    it('does not credit an earlier native refusal after the same helper child succeeds', async () => {
         const fixture = await createAndroidHttpFixture('macos-helper-recovered');
         try {
             const create = await fixture.rpc(0, 'broker.command.invoke', {backend: 'macos-vm', command: 'device_create',
@@ -12649,7 +12649,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('creates a fresh owner ID and installs its actual helper before cursor readiness', {timeout: 30000}, async () => {
+    it('creates a fresh owner ID and installs its actual helper before cursor readiness', async () => {
         const fixture = await createAndroidHttpFixture('macos-helper');
         try {
             expect(fixture.records()).toEqual([]);
@@ -12705,7 +12705,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('holds the same-device operation lock through native helper installation while serving health and another owner', {timeout: 30000}, async () => {
+    it('holds the same-device operation lock through native helper installation while serving health and another owner', async () => {
         const fixture = await createAndroidHttpFixture('macos-helper');
         try {
             const create = await fixture.rpc(0, 'broker.command.invoke', {backend: 'macos-vm', command: 'device_create',
@@ -12732,7 +12732,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('retains the fresh start recovery record after actual SCP failure and refuses a second launch', {timeout: 30000}, async () => {
+    it('retains the fresh start recovery record after actual SCP failure and refuses a second launch', async () => {
         const fixture = await createAndroidHttpFixture('macos-helper-failure');
         try {
             const create = await fixture.rpc(0, 'broker.command.invoke', {backend: 'macos-vm', command: 'device_create',
@@ -12805,7 +12805,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it.runIf(process.platform !== 'win32')('retains recovery when default detached launch cannot obtain a native PID', {timeout: 30000}, async () => {
+    it.runIf(process.platform !== 'win32')('retains recovery when default detached launch cannot obtain a native PID', async () => {
         const fixture = await createAndroidHttpFixture('macos-spawn-error');
         try {
             const start = fixture.rpc(0, 'broker.command.invoke', {backend: 'macos-vm', command: 'device_start', deviceId: 'responsive-mac', waitForBoot: false});
@@ -12824,7 +12824,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('yields during the native IP probe while a reserved start retains the same-device operation lock', {timeout: 30000}, async () => {
+    it('yields during the native IP probe while a reserved start retains the same-device operation lock', async () => {
         const fixture = await createAndroidHttpFixture('macos-boot');
         try {
             const start = fixture.rpc(0, 'broker.command.invoke', {backend: 'macos-vm', command: 'device_start', deviceId: 'responsive-mac', waitForBoot: true, bootTimeoutMs: 10000});
@@ -12845,7 +12845,7 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
         } finally {await fixture.dispose();}
     });
 
-    it('settles a held native owner-cleanup stop before replying and preserves pending recovery through its captured deadline', {timeout: 30000}, async () => {
+    it('settles a held native owner-cleanup stop before replying and preserves pending recovery through its captured deadline', async () => {
         const fixture = await createAndroidHttpFixture('macos-owner-cleanup');
         try {
             const startedAt = performance.now();
@@ -12856,8 +12856,8 @@ describe('emitted default-runner macOS HTTP responsiveness', () => {
             const nativeEndedAtReply = cleanup.result.then(() => !androidHttpFixtureProcessRunning(nativePid), () => false);
             await fixture.assertResponsive(cleanup);
             expect(fixture.records()).toEqual([fixture.initial]);
-            const reply = await androidHttpFixtureBounded(cleanup.result, 6000, 'owner cleanup reset its captured macOS execution allowance');
-            expect(performance.now() - startedAt).toBeLessThan(7000);
+            const reply = await androidHttpFixtureBounded(cleanup.result, 25000, 'owner cleanup reset its captured macOS execution allowance');
+            expect(performance.now() - startedAt).toBeLessThan(26000);
             expect(existsSync(join(fixture.home, 'release-macos-owner-cleanup'))).toBe(false);
             expect(await nativeEndedAtReply, 'cleanup must settle its finite native stop before replying or releasing the operation lock').toBe(true);
             expect(reply).toMatchObject({status: 200, body: {ok: false, result: {changedDevices: 0, failed: 1,

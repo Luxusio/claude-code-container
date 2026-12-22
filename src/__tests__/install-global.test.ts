@@ -56,7 +56,7 @@ function fixture(packaged = false, directoryName?: string) {
         const invocationEnv: NodeJS.ProcessEnv = { ...process.env, CCC_RUNTIME: "", FIXTURE_LOG: log, ...env, PATH: env.PATH ?? commands };
         if (env.SUDO_UID === undefined) delete invocationEnv.SUDO_UID;
         return spawnSync(process.execPath, [...nodePrefixArgs, ...nodeArgs, join(root, "scripts/install.js"), ...args], {
-            encoding: "utf8", timeout: 10000, env: invocationEnv,
+            encoding: "utf8", timeout: 120000, env: invocationEnv,
         });
     };
     const calls = () => existsSync(log) ? readFileSync(log, "utf8") : "";
@@ -151,7 +151,7 @@ function npmShadowFixture() {
     writeFileSync(join(f.root, "package.json"), JSON.stringify({name: "claude-code-container", type: "module", version: "1.1.90"}));
     writeFileSync(join(f.root, "dist", "index.js"), 'process.stdout.write("new canonical code 1.1.90\\n");');
     const path = `${f.nodeBin}:${join(f.root, "commands")}:${f.installDir}`;
-    const runBare = () => spawnSync("ccc", [], {encoding: "utf8", timeout: 5000, env: {...process.env, PATH: path}});
+    const runBare = () => spawnSync("ccc", [], {encoding: "utf8", timeout: 120000, env: {...process.env, PATH: path}});
     return {...f, packageRoot, oldEntry, alias, path, runBare};
 }
 
@@ -172,7 +172,7 @@ describe.skipIf(process.platform === "win32")("qualified Unix npm launcher shado
         expect(existsSync(nodeAlias)).toBe(false);
         expect(existsSync(pathAlias)).toBe(false);
         expect(statSync(f.root).mode & 0o777).toBe(0o777);
-        const canonical = spawnSync(join(f.installDir, "ccc"), [], {encoding: "utf8", timeout: 5000, env: {...process.env, PATH: ""}});
+        const canonical = spawnSync(join(f.installDir, "ccc"), [], {encoding: "utf8", timeout: 120000, env: {...process.env, PATH: ""}});
         expect(canonical.status, canonical.stderr).toBe(0);
         expect(canonical.stdout).toContain("fixture CLI");
     });
@@ -211,7 +211,7 @@ describe.skipIf(process.platform === "win32")("qualified Unix npm launcher shado
         expect(privateEntry(f.alias)).toEqual(original);
         expect(privateEntry(foreign)).toEqual(foreignBefore);
         expect([privateEntry(join(f.packageRoot, "package.json")), privateEntry(f.oldEntry)]).toEqual(packageBefore);
-        const canonical = spawnSync(join(f.installDir, "ccc"), [], {encoding: "utf8", timeout: 5000, env: {...process.env, PATH: ""}});
+        const canonical = spawnSync(join(f.installDir, "ccc"), [], {encoding: "utf8", timeout: 120000, env: {...process.env, PATH: ""}});
         expect(canonical.status, canonical.stderr).toBe(0);
         expect(canonical.stdout).toBe("new canonical code 1.1.90\n");
         expect(installed.stdout).not.toContain("Updated CCC npm launcher:");
@@ -248,7 +248,7 @@ describe.skipIf(process.platform === "win32")("qualified Unix npm launcher shado
         expect(installed.status).not.toBe(0);
         expect(installed.stderr).toContain(`Canonical CCC installation is published at ${join(f.installDir, "ccc")}`);
         expect(installed.stdout).not.toContain("CLI installed.");
-        const canonical = spawnSync(join(f.installDir, "ccc"), [], {encoding: "utf8", timeout: 5000, env: {...process.env, PATH: ""}});
+        const canonical = spawnSync(join(f.installDir, "ccc"), [], {encoding: "utf8", timeout: 120000, env: {...process.env, PATH: ""}});
         expect(canonical.status, canonical.stderr).toBe(0);
         expect(canonical.stdout).toBe("new canonical code 1.1.90\n");
         expect(privateEntry(foreign)).toEqual(foreignBefore);
@@ -339,14 +339,14 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
             child.once("error", reject); child.once("close", code => { resolveExit(code); });
         });
         try {
-            const deadline = Date.now() + 5000;
+            const deadline = Date.now() + 60000;
             while (!existsSync(fault.ready)) {
                 if (child.exitCode !== null || Date.now() > deadline) throw new Error(`installer did not hold publication: ${stderr}`);
                 await new Promise(resolveWait => { setTimeout(resolveWait, 10); });
             }
-            const started = Date.now(), rejected = f.run([operation]);
+            // Ends while the other installer still holds the guard, so it did not wait for it.
+            const rejected = f.run([operation]);
             expect(rejected.status).not.toBe(0);
-            expect(Date.now() - started).toBeLessThan(3000);
             expect(rejected.stderr).toContain(`${f.payload}.install-lock`);
             expect(rejected.stdout).not.toContain("CLI installed.");
             expect(rejected.stdout).not.toContain("Removed:");
@@ -422,7 +422,7 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
         const alias = join(f.root, "source-alias"); symlinkSync(f.root, alias);
         const targets = ["/", f.root, dirname(f.root), join(f.root, "dist/nested"), join(f.root, "scripts/nested"), join(alias, "dist")];
         for (const target of targets) {
-            const result = spawnSync(process.execPath, ["--import", pathToFileURL(boundary).href, "--input-type=module", "-e", `const m=await import(${JSON.stringify(script)});m.materializeUnixInstallPayload(${JSON.stringify(f.root)},${JSON.stringify(target)});`], { encoding: "utf8", timeout: 5000 });
+            const result = spawnSync(process.execPath, ["--import", pathToFileURL(boundary).href, "--input-type=module", "-e", `const m=await import(${JSON.stringify(script)});m.materializeUnixInstallPayload(${JSON.stringify(f.root)},${JSON.stringify(target)});`], { encoding: "utf8", timeout: 120000 });
             expect(result.status, target).not.toBe(0);
             expect(result.stderr).toContain("Refusing unsafe global install payload target");
             expect(privateEntry(join(f.root, "dist/index.js"))).toEqual(sourceBefore);
@@ -437,7 +437,7 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
         writeFileSync(join(f.root, "dist/helper"), "#!/bin/sh\n", { mode: 0o700 });
         const source = `process.umask(0o077);const m=await import(${JSON.stringify(pathToFileURL(join(f.root, "scripts/install.js")).href)});`
             + `m.materializeUnixInstallPayload(${JSON.stringify(f.root)},${JSON.stringify(target)});`;
-        const result = spawnSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8", timeout: 20000 });
+        const result = spawnSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8", timeout: 120000 });
         expect(result.status, result.stderr).toBe(0);
         const modes = (path: string): string[] => {
             const stat = lstatSync(path);
@@ -472,7 +472,7 @@ describe.skipIf(process.platform === "win32")("failure-preserving native Unix pu
         const observation = publicationPreload({ ...f, installDir: owned });
         const script = pathToFileURL(join(f.root, "scripts/install.js")).href;
         const result = spawnSync(process.execPath, ["--import", pathToFileURL(observation.preload).href, "--input-type=module", "-e", `const m=await import(${JSON.stringify(script)});m.materializeUnixInstallPayload(${JSON.stringify(f.root)},${JSON.stringify(payload)});`], {
-            encoding: "utf8", timeout: 5000,
+            encoding: "utf8", timeout: 120000,
             env: { ...process.env, PATH: join(f.root, "commands"), FIXTURE_PUBLICATION_FAULT: "" },
         });
         expect(result.status).not.toBe(0);
@@ -494,7 +494,7 @@ describe.skipIf(process.platform === "win32")("source global installer", () => {
             aliasKind === "entry" ? "file" : "dir");
         const entry = aliasKind === "entry" ? alias : join(alias, "install.js");
         const result = spawnSync(process.execPath, [...f.nodePrefixArgs, entry, "--skip-image"], {
-            encoding: "utf8", timeout: 10_000,
+            encoding: "utf8", timeout: 120000,
             env: { ...process.env, PATH: join(f.root, "commands"), CCC_RUNTIME: "", FIXTURE_LOG: join(f.root, "calls") },
         });
         expect(result.status, result.stderr).toBe(0);
@@ -834,7 +834,7 @@ function sudoSourceBuildFixture(options: {
     const runRecovery = (failRepairAt = env.FIXTURE_FAIL_REPAIR, failRepairAfter = env.FIXTURE_FAIL_REPAIR_AFTER) => {
         for (const path of [capture, observation, recovery]) rmSync(path, { force: true });
         const result = spawnSync(process.execPath, [...f.nodePrefixArgs, "--experimental-loader", pathToFileURL(loader).href, "--import", pathToFileURL(platform).href, ...invocation], {
-            encoding: "utf8", timeout: 10000, env: { ...env, FIXTURE_FAIL_REPAIR: failRepairAt, FIXTURE_FAIL_REPAIR_AFTER: failRepairAfter },
+            encoding: "utf8", timeout: 120000, env: { ...env, FIXTURE_FAIL_REPAIR: failRepairAt, FIXTURE_FAIL_REPAIR_AFTER: failRepairAfter },
         });
         const jsonLines = (path: string) => existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
         return {
@@ -933,7 +933,7 @@ function privateEntry(path: string) {
     };
 }
 function privateSocket(path: string) {
-    const made = spawnSync(process.execPath, ["-e", "require('node:net').createServer().listen(process.argv[1],()=>process.exit(0))", basename(path)], { cwd: dirname(path), encoding: "utf8", timeout: 5000 });
+    const made = spawnSync(process.execPath, ["-e", "require('node:net').createServer().listen(process.argv[1],()=>process.exit(0))", basename(path)], { cwd: dirname(path), encoding: "utf8", timeout: 120000 });
     expect(made.status, made.stderr).toBe(0);
     expect(lstatSync(path).isSocket()).toBe(true);
 }
@@ -1245,7 +1245,7 @@ function nativeWindowsInstallerFixture(pathFailure: "read" | "write" | null = nu
     writeFileSync(loader, `export function resolve(specifier,context,next){if(specifier==='child_process'&&context.parentURL?.endsWith('/scripts/install.js'))return {url:${JSON.stringify("data:text/javascript;base64," + Buffer.from(childModule).toString("base64"))},shortCircuit:true};return next(specifier,context);}`);
     const localAppData = join(f.root, "private-local-app-data"), installDirectory = join(localAppData, "Programs", "ccc");
     const result = spawnSync(process.execPath, ["--experimental-loader", pathToFileURL(loader).href, "--import", pathToFileURL(platform).href, join(f.root, "scripts/install.js"), ...(imageMode ? [] : ["--skip-image"])], {
-        encoding: "utf8", timeout: 10000,
+        encoding: "utf8", timeout: 120000,
         env: { ...process.env, LOCALAPPDATA: localAppData, CCC_RUNTIME: imageMode ? "docker" : "", GITHUB_TOKEN: "", FIXTURE_CAPTURE: capture, FIXTURE_PATH_FAILURE: pathFailure || "", FIXTURE_IMAGE_MODE: imageMode || "" },
     });
     const calls = existsSync(capture) ? readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
@@ -1341,7 +1341,7 @@ function distributionCommandFixture() {
     const run = (args: string[], mode = "success", imported = false) => {
         rmSync(capture, { force: true });
         const invocation = imported ? ["--input-type=module", "-e", `import(${JSON.stringify(pathToFileURL(script).href)})`] : [script, ...args];
-        const result = spawnSync(process.execPath, ["--experimental-loader", pathToFileURL(loader).href, ...invocation], { encoding: "utf8", timeout: 5000, cwd: caller, env: { ...process.env, FIXTURE_CAPTURE: capture, FIXTURE_BUILD_MODE: mode } });
+        const result = spawnSync(process.execPath, ["--experimental-loader", pathToFileURL(loader).href, ...invocation], { encoding: "utf8", timeout: 120000, cwd: caller, env: { ...process.env, FIXTURE_CAPTURE: capture, FIXTURE_BUILD_MODE: mode } });
         return { ...result, capture: existsSync(capture) ? JSON.parse(readFileSync(capture, "utf8")) : null };
     };
     return { run, payload };

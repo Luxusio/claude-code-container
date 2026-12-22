@@ -219,7 +219,7 @@ it("connects a service of an extension like a built-in one, with its own setting
     await until(async () => (await status())?.count === 1,"watch after the extension came back");
     expect(w.report.mock.calls).toEqual([]);
 });
-it("keeps the issues of two tenants at one address apart, also of connections that an update of the extension marks later", {timeout:60000}, async () => {
+it("keeps the issues of two tenants at one address apart, also of connections that an update of the extension marks later", async () => {
     const w = await serve([]), folder = join(home,"tenants"), id = {id:"test.tenants",name:"Tenants",capabilities:["issueTrackers"]};
     const tenants = (mark: string) => `const settings = [{key:"address",title:"주소",type:"text"},{key:"tenant",title:"테넌트",type:"number"${mark}},{key:"user",title:"사용자",type:"text"}];
         const issue = s => ({key:"P-1",title:"tenant " + s.tenant,url:"",status:"open",fields:{product:["TMF 1"],cycle:["정기"],assignee:["me"]}});
@@ -286,7 +286,7 @@ function marks() {
     const rounds = () => new Promise(next => setTimeout(next,500));
     return {list,approve,draft,events,rounds};
 }
-it("runs a rule for no assignment again when an update marks a setting, but for those of another tenant", {timeout:60000}, async () => {
+it("runs a rule for no assignment again when an update marks a setting, but for those of another tenant", async () => {
     const {list,approve,draft,events,rounds} = marks();
     list("P-1","P-2");
     let w = await serve([]);
@@ -336,7 +336,7 @@ it("runs a rule for no assignment again when an update marks a setting, but for 
     await until(async () => (await counts()).join() === "7,5","events of the third tenant");
     expect(w.report.mock.calls).toEqual([]);
 });
-it("runs a rule for no assignment again after an update, however the user changes the connection", {timeout:60000}, async () => {
+it("runs a rule for no assignment again after an update, however the user changes the connection", async () => {
     const {list,approve,draft,events,rounds} = marks();
     list("P-1","P-2");
     let w = await serve([]);

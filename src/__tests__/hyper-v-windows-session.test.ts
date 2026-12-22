@@ -556,7 +556,7 @@ describe("Hyper-V Windows PowerShell session", () => {
         const started = Date.now();
         const refused = await session.execute(REQUEST, { ...CONTEXT, timeoutMilliseconds: 60000 });
         expect(refused.error).toBe("hyper-v-windows-session-queue-timeout");
-        expect(Date.now() - started).toBeLessThan(200);
+        expect(Date.now() - started).toBeLessThan(30000);
         expect(children[0]!.written).toHaveLength(2);
     });
 

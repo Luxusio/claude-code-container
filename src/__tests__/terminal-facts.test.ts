@@ -42,7 +42,7 @@ local("an owner that ends neither deletes nor replaces a journal that it cannot 
     } finally { client.close(); }
 });
 
-local("a job that does not take a signal is not gone", {timeout:20000}, async () => {
+local("a job that does not take a signal is not gone", async () => {
     mkdirSync(directory,{recursive:true,mode:0o700});
     const host = nativeTerminalHost(() => {},directory);
     let output = "";
@@ -62,7 +62,7 @@ local("a job that does not take a signal is not gone", {timeout:20000}, async ()
     }
 });
 
-local("confirms the end of a shell with its job, and of one that ended before", {timeout:20000}, async () => {
+local("confirms the end of a shell with its job, and of one that ended before", async () => {
     mkdirSync(directory,{recursive:true,mode:0o700});
     const host = nativeTerminalHost(() => {},directory);
     let output = "", ended = false;

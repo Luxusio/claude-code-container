@@ -58,13 +58,13 @@ posix("a renewal is stopped by its own clock only, never by another process that
         expect(alive(run.pid)).toBe(true);
     } finally { process.kill(-run.pid,"SIGKILL"); }
     const hanging = (await startRenewal(join(home,"hanging"),1,["/bin/sleep","60"],{...options,limit:1}))!;
-    await vi.waitFor(() => expect(alive(hanging.pid)).toBe(false),{timeout:20000,interval:50});
+    await vi.waitFor(() => expect(alive(hanging.pid)).toBe(false),{interval:50});
     // The ended process stays in the list of the system until its parent takes note of it.
-    await vi.waitFor(() => expect(isRunning(readRenewal(hanging.file)!)).toBe(false),{timeout:20000,interval:50});
+    await vi.waitFor(() => expect(isRunning(readRenewal(hanging.file)!)).toBe(false),{interval:50});
     // The clock of a run that ended goes with it.
     const quick = (await startRenewal(join(home,"quick"),1,["/usr/bin/true"],options))!;
-    await vi.waitFor(() => expect(readRenewal(quick.file)!.endedAt).toBeDefined(),{timeout:20000});
-    await vi.waitFor(() => expect(alive(quick.pid)).toBe(false),{timeout:20000,interval:50});
+    await vi.waitFor(() => expect(readRenewal(quick.file)!.endedAt).toBeDefined());
+    await vi.waitFor(() => expect(alive(quick.pid)).toBe(false),{interval:50});
 });
 
 it("keeps the login that was issued later, not the one that lies in the profile", () => {

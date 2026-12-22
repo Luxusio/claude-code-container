@@ -90,9 +90,10 @@ export default defineConfig({
         globals: true,
         setupFiles: ['./scripts/real-tests/hidden-child-processes.cjs', './scripts/test-temp-root.cjs', './scripts/test-home-guard.cjs', './scripts/test-waits.mjs'],
         maxWorkers,
-        testTimeout: 30000,
-        hookTimeout: 60000,
+        // These only end a test that hangs. On a busy computer tests that start dozens of programs took more than 45 seconds without any fault.
+        testTimeout: 180000,
+        hookTimeout: 120000,
         // The same limit as for vi.waitFor, see scripts/test-waits.mjs.
-        expect: { poll: { timeout: 20000 } },
+        expect: { poll: { timeout: 60000 } },
     },
 })

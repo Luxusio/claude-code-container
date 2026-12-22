@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "pat
 import { ownerId as canonicalOwnerId } from "../context.mjs";
 import { textResult } from "../responses.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { readProcessIdentity, inspectProcessIdentity, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { readProcessIdentity, rememberOwnChild, inspectProcessIdentity, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
 import { waitForExpectedRuntimeExitSync } from "@ccc/device-lab/device-lab/adapters/process/runtime-exit.js";
 
 export const DEFAULT_LAB_STATE_DIR = join(homedir(), ".ccc/labs");
@@ -821,6 +821,7 @@ function defaultCommandRunner(command, args, runOptions) {
         try { process.kill(-child.pid, "SIGKILL"); } catch { /* process already exited */ }
         return { ok: false, error: "runtime-process-identity-unavailable", command, args };
     }
+    rememberOwnChild(child, processIdentity);
     child.unref();
     return { ok: true, pid: child.pid, processIdentity, command, args };
 }

@@ -17,7 +17,7 @@ describe.skipIf(process.platform === "win32")("SSH snapshot authoritative and le
         keyRoot = mkdtempSync(join(tmpdir(), "ccc-hostkeys-"));
         for (let index = 0; index < 3; index += 1) {
             const file = join(keyRoot, `key${index}`);
-            const result = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", file], { encoding: "utf8", timeout: 10000 });
+            const result = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", file], { encoding: "utf8", timeout: 120000 });
             expect(result.status, result.stderr).toBe(0);
             keys.push(readFileSync(`${file}.pub`, "utf8").trim().split(" ").slice(0, 2).join(" "));
         }
@@ -32,7 +32,7 @@ describe.skipIf(process.platform === "win32")("SSH snapshot authoritative and le
         const copied = join(root, "copied");
         mkdirSync(source);
         writeFileSync(join(source, "id_ed25519"), readFileSync(join(keyRoot, "key0")), { mode: 0o600 });
-        const run = () => spawnSync("sh", ["-c", sshCredentialCopyShell(), "ccc-ssh-copy", source, copied], { encoding: "utf8", timeout: 5000 });
+        const run = () => spawnSync("sh", ["-c", sshCredentialCopyShell(), "ccc-ssh-copy", source, copied], { encoding: "utf8", timeout: 120000 });
         const refresh = () => {
             const result = run();
             expect(result.status, result.stderr).toBe(0);
@@ -47,14 +47,14 @@ describe.skipIf(process.platform === "win32")("SSH snapshot authoritative and le
         if (!hashed) return text;
         const file = join(root, "hash-input");
         writeFileSync(file, text);
-        const result = spawnSync("ssh-keygen", ["-H", "-f", file], { encoding: "utf8", timeout: 5000 });
+        const result = spawnSync("ssh-keygen", ["-H", "-f", file], { encoding: "utf8", timeout: 120000 });
         expect(result.status, result.stderr).toBe(0);
         return readFileSync(file, "utf8");
     }
     function trusted(copied: string, host: string, key: number): boolean {
         const file = join(copied, "known_hosts");
         if (!existsSync(file)) return false;
-        const result = spawnSync("ssh-keygen", ["-F", host, "-f", file], { encoding: "utf8", timeout: 5000 });
+        const result = spawnSync("ssh-keygen", ["-F", host, "-f", file], { encoding: "utf8", timeout: 120000 });
         return result.status === 0 && result.stdout.includes(keys[key]);
     }
 

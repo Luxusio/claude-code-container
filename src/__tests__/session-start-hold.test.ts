@@ -73,22 +73,22 @@ function world(mode: Outcome) {
     return {resumeOwner() { suspended = false; },project:project.id,sessions,started,never,start,resume,agents,host,isStarting:() => sessions.isStarting(project.id,checkout)};
 }
 
-it("announces a session whose start was confirmed late, and keeps its folder reserved until then", {timeout:15000}, async () => {
+it("announces a session whose start was confirmed late, and keeps its folder reserved until then", async () => {
     const w = world("late");
     await expect(w.start("shell")).rejects.toMatchObject({code:"unconfirmed"});
     expect(w.isStarting()).toBe(true);
     expect(w.started).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(w.started).toHaveBeenCalledTimes(1),{timeout:6000});
+    await vi.waitFor(() => expect(w.started).toHaveBeenCalledTimes(1));
     expect(w.isStarting()).toBe(false);
     w.agents.shutdown();
 });
 
-it("gives back what an extension session held once it is certain that nothing was opened", {timeout:15000}, async () => {
+it("gives back what an extension session held once it is certain that nothing was opened", async () => {
     const w = world("never");
     await expect(w.start("test.one/x")).rejects.toMatchObject({code:"unconfirmed"});
     expect(w.never).not.toHaveBeenCalled();
     w.resumeOwner();
-    await vi.waitFor(() => expect(w.never).toHaveBeenCalledTimes(1),{timeout:9000});
+    await vi.waitFor(() => expect(w.never).toHaveBeenCalledTimes(1));
     expect(w.isStarting()).toBe(false);
     expect(w.started).not.toHaveBeenCalled();
     w.agents.shutdown();
@@ -102,7 +102,7 @@ it("gives it back at once if the owner refused", async () => {
     w.agents.shutdown();
 });
 
-it("lets no other request open a conversation while nobody knows whether the first one did", {timeout:15000}, async () => {
+it("lets no other request open a conversation while nobody knows whether the first one did", async () => {
     const w = world("never"), requestId = randomUUID();
     await expect(w.resume(requestId)).rejects.toMatchObject({code:"unconfirmed"});
     await expect(w.resume()).rejects.toMatchObject({code:"conversation-open"});
@@ -111,28 +111,28 @@ it("lets no other request open a conversation while nobody knows whether the fir
     await expect(w.start("claude")).rejects.toMatchObject({code:"unconfirmed"});
     w.resumeOwner();
     // Certain now, so nothing of it stays in the lists and another request may try.
-    await vi.waitFor(() => expect(w.agents.registry.list()).toEqual([]),{timeout:9000});
+    await vi.waitFor(() => expect(w.agents.registry.list()).toEqual([]));
     expect(w.host.watch).not.toHaveBeenCalled();
     await expect(w.resume()).rejects.toMatchObject({code:"unconfirmed"});
     w.agents.shutdown();
 });
 
-it("keeps what it cannot settle for certain, and says so", {timeout:20000}, async () => {
+it("keeps what it cannot settle for certain, and says so", async () => {
     const w = world("replaced"), requestId = randomUUID();
     await expect(w.start("claude",{requestId})).rejects.toMatchObject({code:"unconfirmed"});
     // The owner that got it may have run it. Nobody has the terminal now, so nothing is held or watched any more.
-    await vi.waitFor(() => expect(w.agents.registry.saved()).toMatchObject([{phase:"unknown",over:true}]),{timeout:5000});
+    await vi.waitFor(() => expect(w.agents.registry.saved()).toMatchObject([{phase:"unknown",over:true}]));
     expect([w.isStarting(),w.host.watch.mock.calls.length]).toEqual([false,0]);
     w.agents.shutdown();
 });
 
-it("waits for an owner of an earlier version until its list shows the session, unless the user removes it", {timeout:30000}, async () => {
+it("waits for an owner of an earlier version until its list shows the session, unless the user removes it", async () => {
     const w = world("older"), state = async () => (await w.sessions.list(w.project)).sessions.filter(s => s.refs.runtime === "claude").map(s => s.state);
     await expect(w.start("claude")).rejects.toMatchObject({code:"unconfirmed"});
     expect(await state()).toEqual(["unknown"]);
     expect(w.isStarting()).toBe(true);
-    await vi.waitFor(async () => expect(await state()).toEqual(["running"]),{timeout:5000});
-    await vi.waitFor(() => expect(w.started).toHaveBeenCalledTimes(1),{timeout:15000});
+    await vi.waitFor(async () => expect(await state()).toEqual(["running"]));
+    await vi.waitFor(() => expect(w.started).toHaveBeenCalledTimes(1));
     expect(w.isStarting()).toBe(false);
     const other = w.agents.registry.open("claude",undefined,"local");
     w.agents.registry.doubt(other);

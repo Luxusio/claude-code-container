@@ -21,7 +21,7 @@ describe("actual public Sandbox create bindings", () => {
             const duplicate = await context.client.callTool({ name: "create_windows_sandbox", arguments: args }); expect(duplicate.isError).toBe(true);
             expect(JSON.stringify(duplicate)).toContain("Device already exists for this owner");
         } finally { await cleanupDeviceLabMcpTestContext(context); }
-    }, 30000);
+    });
     it("requires authenticated RPC, creates config atomically and keeps duplicate 409 separate from dry-run", async () => {
         const home = mkdtempSync(join(tmpdir(), "ccc-sandbox-create-rpc-")); const restore = isolateDeviceLabTestEnvironment(home);
         const cwd = join(home, "project"); mkdirSync(cwd); const ownerId = deviceLabOwnerId(cwd);
@@ -46,7 +46,7 @@ describe("actual public Sandbox create bindings", () => {
             const invalid = await invoke({ ...params, deviceId: "../invalid" }); expect(invalid.status).toBeGreaterThanOrEqual(400);
             expect(existsSync(join(backendRoot(ownerId, "windows"), "..", "invalid"))).toBe(false);
         } finally { await close(server); restore(); rmSync(home, { recursive: true, force: true }); }
-    }, 30000);
+    });
     it("compensates an actual RPC config publication fault while preserving generated helper files", async () => {
         const home = mkdtempSync(join(tmpdir(), "ccc-sandbox-create-config-fault-")); const restore = isolateDeviceLabTestEnvironment(home);
         const cwd = join(home, "project"); mkdirSync(cwd); const ownerId = deviceLabOwnerId(cwd);
@@ -61,5 +61,5 @@ describe("actual public Sandbox create bindings", () => {
             for (const name of ["ccc-guest-helper.ps1", "ccc-guest-helper-bootstrap.ps1", "ccc-guest-helper-bootstrap.vbs"]) expect(readFileSync(join(deviceRoot, "tools", name), "utf8")).not.toBe("");
             for (const name of ["inbox", "outbox", "uploads", "downloads"]) expect(existsSync(join(deviceRoot, name))).toBe(true);
         } finally { await close(server); restore(); rmSync(home, { recursive: true, force: true }); }
-    }, 30000);
+    });
 });

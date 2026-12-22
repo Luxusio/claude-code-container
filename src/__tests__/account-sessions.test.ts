@@ -29,7 +29,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { owner.close(); await stopOwner(home); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
-it.skipIf(process.platform === "win32")("runs two accounts of one profile and another profile at the same time in one project", {timeout:60000}, async () => {
+it.skipIf(process.platform === "win32")("runs two accounts of one profile and another profile at the same time in one project", async () => {
     const entry = join(home,"ccc.mjs"), hour = Date.now() + 3600_000, client = randomUUID();
     writeFileSync(entry,"console.log('ACCOUNT=' + process.env.CCC_PROFILE + '|' + (process.env.CCC_SESSION_ACCOUNT ?? 'own') + '|');setInterval(()=>{},1000);");
     mkdirSync(join(home,"app"));
@@ -55,7 +55,7 @@ it.skipIf(process.platform === "win32")("runs two accounts of one profile and an
     const start = (profile: string, extra: object = {}) => call("sessionStart",{project,environment:"docker",runtime:"codex",profile,client,requestId:randomUUID(),cols:200,rows:24,...extra}) as Promise<{id: string; pid: number}>;
     const says = async (id: string) => {
         let text = "";
-        await vi.waitFor(async () => { text = (await owner.call("read",{project,id,client,after:0,wait:200})).data; expect(text).toMatch(/ACCOUNT=.*\|.*\|/s); },{timeout:10000});
+        await vi.waitFor(async () => { text = (await owner.call("read",{project,id,client,after:0,wait:200})).data; expect(text).toMatch(/ACCOUNT=.*\|.*\|/s); });
         return /ACCOUNT=([^|]*)\|([^|]*)\|/s.exec(text.replace(/\s/g,""))!.slice(1);
     };
     const [one,two,three] = await Promise.all([start("company"),start("company"),start("personal")]);
@@ -78,7 +78,7 @@ it.skipIf(process.platform === "win32")("runs two accounts of one profile and an
     expect(accountsInUse("codex")).toHaveLength(3);
     await owner.call("claim",{project,id:pinned.id,client});
     await owner.call("stop",{project,id:pinned.id,client});
-    await vi.waitFor(() => expect(accountsInUse("codex")).not.toContain(loginIdentity("A","A")),{timeout:10000});
+    await vi.waitFor(() => expect(accountsInUse("codex")).not.toContain(loginIdentity("A","A")));
     await expect(start("company",{environment:"local",account:randomUUID()})).rejects.toMatchObject({code:"unsupported"});
     const requestId = randomUUID(), chosen = service.accountOf([one,two].find(s => s !== pinned)!.id)!;
     const explicit = await start("company",{account:chosen.account,requestId});

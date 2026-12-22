@@ -61,7 +61,7 @@ it.runIf(process.platform === "darwin")("keeps no terminal of an ended session o
         }
         await vi.waitFor(() => expect(open()).toBe(before),{timeout:10000,interval:500});
     } finally { client.close(); }
-},90000);
+});
 
 it.skipIf(process.platform === "win32")("says that the computer has no free terminal, and hides no other failure behind that", () => {
     const directory = join(home,"pty"), load = createRequire(createRequire(import.meta.url).resolve("node-pty"));

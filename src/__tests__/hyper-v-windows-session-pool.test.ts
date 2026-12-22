@@ -218,7 +218,7 @@ describe("broker Hyper-V session pool", () => {
         }
     });
 
-    it("reports a binary that cannot be spawned as never having run", { timeout: 20000 }, async () => {
+    it("reports a binary that cannot be spawned as never having run", async () => {
         // The `spawned` input is derived from `child.pid !== undefined` rather than latched from a
         // "spawn" event, and it is the highest-consequence input in the classifier: !spawned returns
         // spawn-failed, which IS in the adapter's never-ran set and IS re-issued. QA measured that no
@@ -250,7 +250,7 @@ describe("broker Hyper-V session pool", () => {
         }
     });
 
-    it.skipIf(process.platform === "win32")("reaps the real child process when the last holder releases", { timeout: 20000 }, async () => {
+    it.skipIf(process.platform === "win32")("reaps the real child process when the last holder releases", async () => {
         // AC-004 requires proof that the PROCESS IS GONE, not that a close method was called. The
         // session-level test can only pin the wiring — its `killed()` reads a boolean the fake sets —
         // and its comment used to claim otherwise. This is the missing half: a genuinely spawned
@@ -303,7 +303,7 @@ describe("broker Hyper-V session pool", () => {
 
     describe.skipIf(process.platform === "win32")("readiness latch", () => {
 
-    it("classifies a child that never announced itself as never having run anything", { timeout: 20000 }, async () => {
+    it("classifies a child that never announced itself as never having run anything", async () => {
         // `sleep 0.2` before exiting, not an instant exit. An instantly-dead child resolves on the
         // write path — both write callbacks EPIPE — so the test passes with the latch deleted
         // entirely and guards nothing. Living long enough for the writes to be accepted forces the

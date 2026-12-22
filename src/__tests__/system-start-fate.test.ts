@@ -39,7 +39,7 @@ const request = (id: string = randomUUID(), requestId: string = randomUUID()) =>
 const open = (client: OwnerClient, asked = request()) => Hold.during(hold => openTerminal(client,asked,hold));
 const listed = async (client: OwnerClient) => (await client.call("list",{project})).sessions.map(s => s.id);
 
-local("lets no start happen any more once it said that it never happened", {timeout:30000}, async () => {
+local("lets no start happen any more once it said that it never happened", async () => {
     const client = connect(), {id} = await open(client), owner = (await client.current())!.id, late = request();
     expect(await fateOfStart(client,{project,id},owner)).toMatchObject({kind:"opened",session:{id,state:"running"}});
     expect(await fateOfStart(client,late,owner)).toEqual({kind:"never"});
@@ -55,7 +55,7 @@ local("lets no start happen any more once it said that it never happened", {time
     await expect(open(client,request(randomUUID(),late.requestId))).rejects.toMatchObject({code:"exited"});
 });
 
-local("speaks only for itself about a start that another owner may have carried out", {timeout:30000}, async () => {
+local("speaks only for itself about a start that another owner may have carried out", async () => {
     const client = connect(), {id} = await open(client), before = (await client.current())!.id;
     await stopOwner(home);
     // No owner runs. What the last one left behind counts.
@@ -65,7 +65,7 @@ local("speaks only for itself about a start that another owner may have carried 
     expect(await fateOfStart(client,request(),before)).toEqual({kind:"gone"});
 });
 
-local("agrees with what a suspended owner does after all", {timeout:90000}, async () => {
+local("agrees with what a suspended owner does after all", async () => {
     const client = connect();
     await open(client);
     const pid = ownerPid(home)!, asked = request(), opened = vi.fn(), never = vi.fn(), gone = vi.fn();
@@ -96,7 +96,7 @@ it("asks an owner of an earlier version once, and concludes nothing from its lis
     expect(await fateOfStart(owner,{project,id},"o")).toEqual({kind:"opened",session:{id}});
 });
 
-it("hears at once that the owner has a terminal, also after a question that failed", {timeout:10000}, async () => {
+it("hears at once that the owner has a terminal, also after a question that failed", async () => {
     // A stand-in for an owner that answers a question about a running terminal when its time is over.
     const waits: number[] = [], call = async (_method: string, {wait}: {wait: number}) => {
         waits.push(wait);
@@ -106,11 +106,11 @@ it("hears at once that the owner has a terminal, also after a question that fail
     };
     const runs = vi.fn();
     void sessionEnd({leftovers:() => [],call} as unknown as OwnerClient,project,randomUUID(),runs);
-    await vi.waitFor(() => expect(waits).toEqual([0,0,20000]),{timeout:3000});
+    await vi.waitFor(() => expect(waits).toEqual([0,0,20000]));
     expect(runs).toHaveBeenCalledOnce();
 });
 
-local("prints only the reason of a refused agent command", {timeout:60000}, () => {
+local("prints only the reason of a refused agent command", () => {
     const entry = fileURLToPath(new URL("../index.ts",import.meta.url)), folder = join(home,"app"), bin = join(home,"bin");
     mkdirSync(folder);
     mkdirSync(bin);

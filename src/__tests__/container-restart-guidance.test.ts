@@ -33,7 +33,7 @@ fs.appendFileSync(process.env.CCC_RESTART_TEST_CALLS, JSON.stringify({
     writeFileSync(join(bin, "ccc"), '#!/bin/sh\nexec "$CCC_RESTART_TEST_NODE" "$CCC_RESTART_TEST_RECORDER" ccc "$@"\n', { mode: 0o700 });
     const run = (command: string, profile: string | undefined) => {
         const result = spawnSync("/bin/sh", ["-s"], {
-            cwd: wrongCwd, encoding: "utf8", timeout: 5000,
+            cwd: wrongCwd, encoding: "utf8", timeout: 120000,
             env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, CCC_PROFILE: profile,
                 CCC_RESTART_TEST_NODE: process.execPath, CCC_RESTART_TEST_RECORDER: recorder, CCC_RESTART_TEST_CALLS: calls },
             input: `${command}\nccc_restart_status=$?\n"$CCC_RESTART_TEST_NODE" "$CCC_RESTART_TEST_RECORDER" caller\nexit "$ccc_restart_status"\n`,

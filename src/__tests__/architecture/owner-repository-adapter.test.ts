@@ -19,7 +19,7 @@ function isolatedEnv(): NodeJS.ProcessEnv {
     return { ...env, HOME: root, USERPROFILE: root, NODE_ENV: "test" };
 }
 
-function runNode(script: string, timeout = 15000) {
+function runNode(script: string, timeout = 120000) {
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
         cwd: repository, env: isolatedEnv(), encoding: "utf8", timeout, windowsHide: true,
     });
@@ -185,7 +185,7 @@ describe("bound file owner-device repository", () => {
                 assert.equal(fs.existsSync(mutationLockFile),false);
             } finally {for(const child of children) if(child.exitCode===null) child.kill();}
         `, 20000);
-    }, 25000);
+    });
 
     it.each(["packages/device-lab", "dist/packages/device-lab"])("routes %s facade and backend wrappers through the shipped Node resolver with refreshed owner context", packagePath => {
         const facade = new URL(`../../../${packagePath}/providers/state/device-store.mjs`, import.meta.url).href;

@@ -17,7 +17,7 @@ const children: ChildProcess[] = [];
 const originalMarkers = new Map<FakeIosMcpContext, Map<string, string>>();
 const originalJournals = new Map<FakeIosMcpContext, { path: string; bytes: string; backup?: string }>();
 async function until(test: () => boolean): Promise<void> {
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + 60000;
     while (!test()) { if (Date.now() >= deadline) throw new Error("fixture control readiness10s"); await new Promise(resolve => setTimeout(resolve, 20)); }
 }
 async function context(): Promise<FakeIosMcpContext> {

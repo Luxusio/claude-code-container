@@ -302,5 +302,5 @@ process.stdout.write('facade behavior passed');
             expect(child.error).toBeUndefined(); expect(child.status, child.stderr).toBe(0);
             expect(child.stderr).toBe(""); expect(child.stdout).toBe("facade behavior passed");
         } finally { rmSync(root, { recursive: true, force: true }); }
-    }, 30000);
+    });
 });

@@ -775,7 +775,7 @@ describe("test level runner", () => {
                 delete queryEnv.CCC_E2E_SKIP_BUILD;
                 const listed = spawnSync(process.execPath, [join(repoRoot, "scripts", "run-vitest.mjs"), "list", "--filesOnly", "--json", "--config", config], {
                     cwd: repoRoot, env: queryEnv,
-                    encoding: "utf8", windowsHide: true, timeout: 10000,
+                    encoding: "utf8", windowsHide: true, timeout: 120000,
                 });
                 expect(listed.status, listed.stderr).toBe(0);
                 expect(listed.stdout).toContain("fixture.test.mjs");
@@ -784,7 +784,7 @@ describe("test level runner", () => {
                 expect(existsSync(ready)).toBe(false);
                 expect(child!.exitCode).toBeNull();
             }, { home: root });
-            const deadline = Date.now() + 20000;
+            const deadline = Date.now() + 60000;
             while (!existsSync(ready) && Date.now() < deadline && child!.exitCode === null) await new Promise(resolve => setTimeout(resolve, 20));
             expect(existsSync(ready), child!.exitCode === null ? "child did not reach its test" : (await completion!)?.output).toBe(true);
             let competitorRan = false;
@@ -802,7 +802,7 @@ describe("test level runner", () => {
             await completion?.catch(() => {});
             rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
-    }, 60000);
+    });
 
     it("prints usage for invalid levels without running vitest", () => {
         const result = spawnSync(process.execPath, [runner, "9"], {
@@ -1022,7 +1022,7 @@ describe("test level runner", () => {
             ], {
                 cwd: repoRoot,
                 encoding: "utf-8",
-                timeout: 60_000,
+                timeout: 120000,
             });
             expect(result.status, result.stderr || result.stdout).toBe(0);
             const summary = JSON.parse(readFileSync(summaryFile, "utf-8")) as {
@@ -1045,7 +1045,7 @@ describe("test level runner", () => {
         } finally {
             rmSync(tempDir, { recursive: true, force: true });
         }
-    }, 70_000);
+    });
 
     it("collects a provider worker exception as a failed real-test record", () => {
         const tempDir = mkdtempSync(join(tmpdir(), "ccc-provider-worker-failure-"));
@@ -1071,7 +1071,7 @@ describe("test level runner", () => {
             ], {
                 cwd: repoRoot,
                 encoding: "utf-8",
-                timeout: 30_000,
+                timeout: 120000,
             });
             expect(result.status).toBe(1);
             const summary = JSON.parse(readFileSync(summaryFile, "utf-8")) as {
@@ -1087,7 +1087,7 @@ describe("test level runner", () => {
         } finally {
             rmSync(tempDir, { recursive: true, force: true });
         }
-    }, 40_000);
+    });
 
     it.each([
         { mode: "sequential", fileName: "failed-evidence.mjs", args: [] },
@@ -1154,7 +1154,7 @@ describe("test level runner", () => {
                 "--json-summary",
                 "--json-summary-file", summaryFile,
                 fixtureFile,
-            ], { cwd: repoRoot, encoding: "utf-8", timeout: 30_000 });
+            ], { cwd: repoRoot, encoding: "utf-8", timeout: 120000 });
             expect(result.status, result.stderr || result.stdout).toBe(1);
             expect(result.error).toBeUndefined();
             const summary = JSON.parse(readFileSync(summaryFile, "utf-8"));
@@ -1247,7 +1247,7 @@ describe("test level runner", () => {
             windowsHide: true,
         });
         try {
-            const deadline = Date.now() + 30_000;
+            const deadline = Date.now() + 60000;
             while ((!existsSync(workerPidFile) || !existsSync(grandchildPidFile)) && Date.now() < deadline) {
                 await new Promise((resolvePromise) => setTimeout(resolvePromise, 25));
             }
@@ -1291,7 +1291,7 @@ describe("test level runner", () => {
             if (collector.exitCode === null) collector.kill("SIGKILL");
             rmSync(tempDir, { recursive: true, force: true });
         }
-    }, 40_000);
+    });
 
     it("always uses the current checkout CLI for real broker autolaunch", async () => {
         const { localCccPathEnv } = await import("../../scripts/real-tests/helpers.ts") as {
@@ -2291,7 +2291,7 @@ describe("test level runner", () => {
         expect(uncovered).toEqual([]);
     });
 
-    it("fails the self-contained node runner when any step fails", { timeout: 60000 }, () => {
+    it("fails the self-contained node runner when any step fails", () => {
         const tempDir = mkdtempSync(join(tmpdir(), "ccc-real-test-runner-"));
         try {
             const passFile = join(tempDir, "pass.mjs");
@@ -2370,7 +2370,7 @@ describe("test level runner", () => {
         }
     });
 
-    it("can fail the self-contained node runner when any result or step skips", { timeout: 60000 }, () => {
+    it("can fail the self-contained node runner when any result or step skips", () => {
         const tempDir = mkdtempSync(join(tmpdir(), "ccc-real-test-runner-"));
         try {
             const skipFile = join(tempDir, "skip.mjs");
@@ -2440,7 +2440,7 @@ describe("test level runner", () => {
         }
     });
 
-    it("can fail the self-contained node runner on strict MCP tool coverage gaps", { timeout: 60000 }, () => {
+    it("can fail the self-contained node runner on strict MCP tool coverage gaps", () => {
         const tempDir = mkdtempSync(join(tmpdir(), "ccc-real-test-coverage-"));
         try {
             const scriptedButUncalledFile = join(tempDir, "scripted-gap.mjs");
@@ -3840,7 +3840,7 @@ describe("canonical real-runner argument interpretation", () => {
                 { name: "create_android_emulator", arguments: {  name: "missing-image" } },
             );
             writeFileSync(fixture, `export const name='input-clarity'; export async function run(){globalThis[Symbol.for('ccc.deviceLabRealTests.toolCalls')]=${JSON.stringify([...valid, ...invalid].map(call => ({ ...call, outcome: "ok", isError: false })))};return {status:'PASS'};}`);
-            const result = spawnSync(process.execPath, ["--import", repoLoader, join(repoRoot, "scripts/real-tests/run.ts"), "--json-summary-file", summaryPath, fixture], { cwd: repoRoot, encoding: "utf8", timeout: 30000 });
+            const result = spawnSync(process.execPath, ["--import", repoLoader, join(repoRoot, "scripts/real-tests/run.ts"), "--json-summary-file", summaryPath, fixture], { cwd: repoRoot, encoding: "utf8", timeout: 120000 });
             expect(result.status, result.stderr).toBe(0);
             const coverage = JSON.parse(readFileSync(summaryPath, "utf8")).toolCoverage;
             expect(coverage.calls.slice(0, valid.length).map((call: any) => call.schemaValid)).toEqual(valid.map(() => true));
@@ -3875,7 +3875,7 @@ describe("canonical real-runner argument interpretation", () => {
                 { name: "run_flow", arguments: { deviceId: "vm-a", steps: [{ tool: "click", name: "click", arguments: { x: 1, y: 2 } }] } },
             ];
             writeFileSync(fixture, `export const name='canonical-arguments'; export async function run(){globalThis[Symbol.for('ccc.deviceLabRealTests.toolCalls')]=${JSON.stringify([...valid, ...invalid].map((call) => ({ ...call, outcome: "ok", isError: false })))}; return {status:'PASS'};}`);
-            const result = spawnSync(process.execPath, ["--import", repoLoader, join(repoRoot, "scripts/real-tests/run.ts"), "--json-summary-file", summaryPath, fixture], { cwd: repoRoot, encoding: "utf8", timeout: 30000 });
+            const result = spawnSync(process.execPath, ["--import", repoLoader, join(repoRoot, "scripts/real-tests/run.ts"), "--json-summary-file", summaryPath, fixture], { cwd: repoRoot, encoding: "utf8", timeout: 120000 });
             expect(result.status, result.stderr).toBe(0);
             const coverage = JSON.parse(readFileSync(summaryPath, "utf8")).toolCoverage;
             expect(coverage.unadvertisedTools).toEqual([...removed].sort());

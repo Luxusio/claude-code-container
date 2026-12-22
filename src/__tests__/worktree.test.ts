@@ -1823,7 +1823,7 @@ describe("assertWorkspaceBranch", () => {
                 `@${branch}`, "profile", "list",
             ], {
                 cwd: repoPath, input: "y\n", env: cliEnvironment,
-                encoding: "utf-8", stdio: "pipe", timeout: 20_000,
+                encoding: "utf-8", stdio: "pipe", timeout: 120000,
             });
             const output = `${cli.stdout ?? ""}${cli.stderr ?? ""}`;
             expect(cli.status, output).toBe(1);
@@ -1884,7 +1884,7 @@ describe("assertWorkspaceBranch", () => {
                 `@${branch}`, "profile", "list",
             ], {
                 cwd: repoPath, input: "y\n", env: cliEnvironment,
-                encoding: "utf-8", stdio: "pipe", timeout: 20_000,
+                encoding: "utf-8", stdio: "pipe", timeout: 120000,
             });
             const output = `${cli.stdout ?? ""}${cli.stderr ?? ""}`;
             expect(cli.status, output).toBe(0);
@@ -5775,7 +5775,7 @@ describe("isValidWorktree", () => {
             env: cliEnvironment,
             encoding: "utf-8",
             stdio: "pipe",
-            timeout: 20_000,
+            timeout: 120000,
         });
         const output = `${cli.stdout ?? ""}${cli.stderr ?? ""}`;
         expect(cli.status, output).toBe(0);
@@ -6675,7 +6675,7 @@ describe("isValidWorktree", () => {
                     env: cliEnvironment,
                     encoding: "utf-8",
                     stdio: "pipe",
-                    timeout: 20_000,
+                    timeout: 120000,
                 });
                 const cliOutput = `${cli.stdout ?? ""}${cli.stderr ?? ""}`;
                 expect(cli.status, cliOutput).toBe(1);
@@ -8767,7 +8767,7 @@ describe("getWorktreeGitMounts", () => {
             delete env.VITEST;
             const cli = spawnSync(process.execPath, [
                 resolve("dist/index.js"), `@${branch}`, "profile", "list",
-            ], { cwd: sourcePath, input: "n\n", env, encoding: "utf-8", stdio: "pipe", timeout: 20_000 });
+            ], { cwd: sourcePath, input: "n\n", env, encoding: "utf-8", stdio: "pipe", timeout: 120000 });
             const output = `${cli.stdout ?? ""}${cli.stderr ?? ""}`;
             expect(cli.status, output).toBe(0);
             expect(output).not.toMatch(/unowned Git repository|not owned by its source|Stash content and recreate/);
@@ -10585,7 +10585,7 @@ require("node:module").syncBuiltinESMExports();
             encoding: "utf-8",
             stdio: ["pipe", "pipe", "pipe"],
             env: childEnvironment,
-            timeout: 20000,
+            timeout: 120000,
         });
         const output = `${ran.stdout ?? ""}${ran.stderr ?? ""}`;
         expect(ran.error, "the CLI must actually run").toBeUndefined();

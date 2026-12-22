@@ -46,7 +46,7 @@ it("gives permission to remove only for what the user saw", async () => {
     const {removal} = folders.clear(common,await folders.look(copy,options),agreed,{deletion});
     expect(await folders.remove(removal!)).toBe("deleted");
     expect([nativePlaces.exists(copy),branches(folder)]).toEqual([false,["main"]]);
-},120000);
+});
 
 it("takes back only what the same call has made, and only once", async () => {
     const {folder,copy,common,head} = second(), folders = service();
@@ -67,4 +67,4 @@ it("takes back only what the same call has made, and only once", async () => {
     git(folder,"worktree","add","--quiet","-b","y",at("mine"));
     await own.takeBack(true);
     expect([nativePlaces.exists(at("mine")),branches(folder)]).toEqual([true,["main","x","y"]]);
-},120000);
+});

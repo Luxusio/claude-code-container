@@ -22,7 +22,7 @@ function execute(body: string) {
         `function Claim($run='${runId}',$boot='${boot}',$op='acquire') { Invoke-NestedClaim -Root $root -RunId $run -BootId $boot -Operation $op -MutexName 'Local\\${root.split(/[\\/]/).pop()}' }\n` +
         `function Refused([scriptblock]$action) { $failed=$false; try { & $action | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'expected-refusal' } }\n` + body;
     try {
-        const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", timeout: 45_000 });
+        const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", timeout: 120000 });
         expect(result.error).toBeUndefined();
         expect(result.stderr, result.stdout).toBe("");
         expect(result.status, result.stderr).toBe(0);

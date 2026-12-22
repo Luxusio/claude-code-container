@@ -8,7 +8,7 @@ export function modernPythonFixture(spawn: typeof spawnSync, configured = proces
     const candidates = configured !== undefined ? [configured] : ["python3.12", "python3.13", "python3.11", "python3"];
     for (const candidate of candidates) {
         const result = spawn(candidate, ["-c", "import json,sys,tomllib; assert sys.version_info >= (3,11); print(json.dumps(sys.executable))"], {
-            encoding: "utf8", timeout: 5000, windowsHide: true, shell: false,
+            encoding: "utf8", timeout: 120000, windowsHide: true, shell: false,
         });
         if (result.error || result.status !== 0 || result.signal) continue;
         try {

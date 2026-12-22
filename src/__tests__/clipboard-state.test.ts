@@ -120,7 +120,7 @@ else if(action==='policy'){
             const completed = await latestStartup;
             if (completed.code !== 0) throw new Error(`Owned clipboard startup failed: ${completed.code}; stderr=${completed.stderr.slice(-2048) || "empty"}`);
         }
-        const deadline = performance.now() + 10_000;
+        const deadline = performance.now() + 60000;
         while (performance.now() < deadline) {
             try {
                 const value = readRecord();
@@ -138,7 +138,7 @@ else if(action==='policy'){
     it("publishes private metadata for a genuinely missing port file", async () => {
         start("serve"); await published(); const after = statSync(portFile);
         if (process.platform !== "win32") expect(after.mode & 0o777).toBe(0o600);
-    }, 15_000);
+    });
 
     it.each(["empty", "permissive"] as const)("refuses an existing %s unqualified publication without repairing its bytes or mode", async state => {
         writeFileSync(portFile, "", {mode: state === "permissive" ? 0o644 : 0o600}); const before = statSync(portFile);
@@ -146,7 +146,7 @@ else if(action==='policy'){
         expect(readFileSync(portFile, "utf8")).toBe("");
         expect(statSync(portFile)).toMatchObject({ino: before.ino, mode: before.mode, uid: before.uid, size: before.size});
         expect(daemons).toEqual([]);
-    }, 15_000);
+    });
 
     it("terminal retirement and republishing keep a held descriptor on the original inode", async () => {
         start("serve"); const old = await published(), descriptor = openSync(portFile, "r"); descriptors.push(descriptor);
@@ -155,14 +155,14 @@ else if(action==='policy'){
         expect(readFileSync(portFile, "utf8")).toBe(`retired-v1:${old.bytes}`); expect(statSync(portFile).ino).toBe(inode);
         start("serve"); const next = await published(old.bytes);
         expect(next.token).not.toBe(old.token); expect(statSync(portFile).ino).toBe(inode); expect(readFileSync(descriptor, "utf8")).toBe(next.bytes);
-    }, 15_000);
+    });
 
     it("explicit retirement records settled writer state without unlinking the shared bind source", async () => {
         start("serve"); const old = await published(), inode = statSync(portFile).ino;
         const stopped = await start("retire").exited; expect(stopped.code, stopped.stderr).toBe(0);
         expect(statSync(portFile).ino).toBe(inode);
         expect(readFileSync(portFile, "utf8")).toBe(`retired-v1:${old.bytes}`);
-    }, 15_000);
+    });
 
     it("an old daemon cannot unlink or overwrite its successor after acknowledged listener settlement", async () => {
         start("serve"); const old = await published();
@@ -192,14 +192,14 @@ else if(action==='policy'){
             try {process.kill(originalDaemon.pid, 0); return false;}
             catch (error) {return (error as NodeJS.ErrnoException).code === "ESRCH";}
         };
-        const deadline = performance.now() + 10_000;
+        const deadline = performance.now() + 60000;
         while (!exactDaemonCeased()) {
             if (performance.now() >= deadline) throw new Error("Exact old clipboard daemon did not cease");
             await new Promise(resolve => setTimeout(resolve, 15));
         }
         expect(readFileSync(portFile, "utf8")).toBe(successor.bytes); expect(statSync(portFile).ino).toBe(inode);
         expect(JSON.parse(await send(successor, "/health")).valid).toBe(true);
-    }, 15_000);
+    });
 
     it("another live or unreadable session keeps the current daemon and exact publication intact", async () => {
         start("serve"); const old = await published(), inode = statSync(portFile).ino;
@@ -207,7 +207,7 @@ else if(action==='policy'){
         const stopped = await start("stop").exited; expect(stopped.code, stopped.stderr).toBe(0);
         expect(readFileSync(portFile, "utf8")).toBe(old.bytes); expect(statSync(portFile).ino).toBe(inode);
         expect(JSON.parse(await send(old, "/health")).valid).toBe(true);
-    }, 15_000);
+    });
 
     for (const kind of ["symlink", "hardlink", "directory"] as const) {
         it.skipIf(kind === "symlink" && process.platform === "win32")(`refuses a ${kind} target without modifying its sentinel`, async () => {
@@ -221,16 +221,16 @@ else if(action==='policy'){
             expect(statSync(sentinel)).toMatchObject({ino: before.ino, mode: before.mode, uid: before.uid, size: before.size});
             expect(lstatSync(portFile)).toMatchObject({ino: named.ino, mode: named.mode});
             if (kind === "directory") expect(readFileSync(join(portFile, "sentinel"), "utf8")).toBe("directory-sentinel");
-        }, 15_000);
+        });
     }
     it.skipIf(process.platform === "win32")("refuses a dangling symlink without creating its target", async () => {
         const target = join(root, "must-remain-missing"); symlinkSync(target, portFile); const before = lstatSync(portFile);
         const result = await start("serve").exited; expect(result.code).toBe(1); expect(existsSync(target)).toBe(false);
         expect(lstatSync(portFile)).toMatchObject({ino: before.ino, mode: before.mode});
-    }, 15_000);
+    });
     it.skipIf(process.getuid?.() !== 0)("refuses foreign ownership without rewriting bytes or permissions", async () => {
         writeFileSync(portFile, "foreign-owner-sentinel", {mode: 0o666}); chownSync(portFile, 65534, 65534); const before = statSync(portFile);
         expect((await start("serve").exited).code).toBe(1); expect(readFileSync(portFile, "utf8")).toBe("foreign-owner-sentinel");
         expect(statSync(portFile)).toMatchObject({ino: before.ino, mode: before.mode, uid: before.uid, size: before.size});
-    }, 15_000);
+    });
 });

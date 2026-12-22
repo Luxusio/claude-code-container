@@ -27,7 +27,7 @@ describe("literal action success proof", () => {
                     ] },
             ].map(call => ({ ...call, outcome: "ok", isError: false }));
             writeFileSync(file, `export async function run(){globalThis[Symbol.for('ccc.deviceLabRealTests.toolCalls')]=${JSON.stringify(calls)};return {status:'PASS'}}`);
-            const result = spawnSync(process.execPath, [join(process.cwd(), "scripts/real-tests/run.ts"), "--json-summary-file", summary, file], { encoding: "utf8", timeout: 30000 });
+            const result = spawnSync(process.execPath, [join(process.cwd(), "scripts/real-tests/run.ts"), "--json-summary-file", summary, file], { encoding: "utf8", timeout: 120000 });
             expect(result.status, result.stderr).toBe(0);
             const coverage = JSON.parse(readFileSync(summary, "utf8")).toolCoverage;
             expect(coverage.argumentSchemaFailureRecords).toEqual([]);

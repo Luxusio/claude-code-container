@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,8 @@ import test from "node:test";
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 test("published files resolve independently and reject a modified operation asset", () => {
-    const temporaryRoot = mkdtempSync(join(tmpdir(), "ccc-hyper-v-package-"));
+    // Node reports real paths, and the temporary folder of macOS is a link.
+    const temporaryRoot = realpathSync(mkdtempSync(join(tmpdir(), "ccc-hyper-v-package-")));
     try {
         const installedRoot = join(temporaryRoot, "node_modules", "@ccc", "hyper-v");
         for (const name of ["package.json", "dist", "powershell"]) {

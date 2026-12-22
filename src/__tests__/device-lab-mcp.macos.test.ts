@@ -367,7 +367,7 @@ describe("macOS VM backend with fake Tart provider", () => {
         }
     });
 
-    it.each([false, true])("preserves the restore candidate after activation timeout, cleanup failure=%s", { timeout: 20000 }, async (cleanupFails) => {
+    it.each([false, true])("preserves the restore candidate after activation timeout, cleanup failure=%s", async (cleanupFails) => {
         const tartPath = join(context.binDir, "tart");
         const originalTart = readFileSync(tartPath, "utf-8");
         const oldCloneTimeout = process.env.CCC_MACOS_VM_CLONE_TIMEOUT_MS;

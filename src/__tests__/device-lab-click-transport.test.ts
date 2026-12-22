@@ -9,7 +9,7 @@ import { DEVICE_BROKER_PROTOCOL_VERSION } from "@ccc/device-lab/providers/contra
 import { createDeviceLabMcpTestContext, cleanupDeviceLabMcpTestContext, repoRoot } from "./helpers/device-lab-mcp-fixture.js";
 
 describe("actual MCP click transport", () => {
-    it.each(["device-lab-mcp/server.mjs", "dist/device-lab-mcp/server.mjs"])("preserves selectors over %s stdio and broker HTTP", { timeout: 30000 }, async entry => {
+    it.each(["device-lab-mcp/server.mjs", "dist/device-lab-mcp/server.mjs"])("preserves selectors over %s stdio and broker HTTP", async entry => {
         const context = await createDeviceLabMcpTestContext({ serverPath: join(repoRoot, entry), defaultImplicitBroker: true });
         const owner = deviceLabOwnerId(repoRoot);
         const secret = "c".repeat(64);

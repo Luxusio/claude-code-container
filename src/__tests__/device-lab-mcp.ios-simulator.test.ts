@@ -29,6 +29,11 @@ function parseToolJson(result: { content?: unknown }) {
     return JSON.parse((((result.content as Array<{ text?: string }> | undefined) ?? [])[0]?.text ?? "{}")) as Record<string, unknown>;
 }
 
+/** The product reports a start as soon as the recorder has run for a moment. Its file can come later. */
+async function recorderWrote(path: string) {
+    await vi.waitFor(() => expect(readFileSync(path, "utf8")).toBe("fakevideo"));
+}
+
 describe("direct iOS Appium HTTP transport", () => {
     it("caps direct Appium HTTP deadlines", () => {
         expect(normalizeIosAppiumHttpTimeoutMs(Number.MAX_SAFE_INTEGER)).toBe(IOS_APPIUM_HTTP_MAX_TIMEOUT_MS);
@@ -602,6 +607,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         };
         expect(activeRecordPayload.recording).toEqual(expect.objectContaining({ active: true, provider: "simctl-recordVideo" }));
 
+        await recorderWrote(recordStartPayload.recording.stagingPath);
         writeFileSync(recordStartPayload.recording.stagingPath, "");
         const rejectedRecordStop = await client.callTool({
             name: "record_video",
@@ -662,7 +668,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         await vi.waitFor(async () => {
             const status = await client.callTool({ name: "record_video", arguments: { action: "status", deviceId: ownedDeviceId } });
             expect(parseToolJson(status).recording).toEqual(expect.objectContaining({ active: false, localPath: naturalExitRecordingPath }));
-        }, { timeout: 10_000, interval: 100 });
+        }, { interval: 100 });
         const naturalExitStop = await client.callTool({
             name: "record_video",
             arguments: { action: "stop", deviceId: ownedDeviceId },
@@ -699,6 +705,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         });
         expect(stopCleanupRecordStart.isError, JSON.stringify(stopCleanupRecordStart)).not.toBe(true);
         const stopCleanupRecording = parseToolJson(stopCleanupRecordStart).recording as { runtimeId: string; stagingPath: string };
+        await recorderWrote(stopCleanupRecording.stagingPath);
 
         const session = await client.callTool({
             name: "status",
@@ -936,7 +943,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         });
         expect(deleteCleanupRecordStart.isError, JSON.stringify(deleteCleanupRecordStart)).not.toBe(true);
         const deleteCleanupRecording = parseToolJson(deleteCleanupRecordStart).recording as { pid: number; stagingPath: string };
-        expect(existsSync(deleteCleanupRecording.stagingPath)).toBe(true);
+        await recorderWrote(deleteCleanupRecording.stagingPath);
 
         const deleteWithRecording = await client.callTool({
             name: "delete",
@@ -1215,6 +1222,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         });
         expect(recordStart.isError).not.toBe(true);
         const recording = parseToolJson(recordStart).recording as { runtimeId: string; stagingPath: string };
+        await recorderWrote(recording.stagingPath);
 
         const statePath = iosStatePath();
         const originalState = readFileSync(statePath, "utf8");
@@ -1265,6 +1273,7 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
         const statePath = iosStatePath();
         const state = JSON.parse(readFileSync(statePath, "utf8")) as { devices: Array<Record<string, any>> };
         const before = state.devices.find((device) => device.id === deviceId)!;
+        await recorderWrote(before.recording.stagingPath);
         const originalAppium = structuredClone(before.appium);
         const forgedAppium = structuredClone(originalAppium);
         forgedAppium.processIdentity.commandHash = "0".repeat(64);
@@ -1381,7 +1390,8 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
             arguments: { action: "start", deviceId, localPath: join(homeDir, "delete-partial-simctl.mp4") },
         });
         expect(recordStart.isError).not.toBe(true);
-        const recording = parseToolJson(recordStart).recording as { runtimeId: string };
+        const recording = parseToolJson(recordStart).recording as { runtimeId: string; stagingPath: string };
+        await recorderWrote(recording.stagingPath);
 
         writeFileSync(join(homeDir, "fake-ios-delete-fail-once"), "1");
         const failedDelete = await client.callTool({

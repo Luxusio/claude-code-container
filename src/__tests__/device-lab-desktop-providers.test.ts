@@ -26,7 +26,7 @@ case "$1" in
 esac
 `, { mode: 0o755 });
         try {
-            const result = spawnSync('bash', ['-c', X11_DRAG_COMMAND, 'test', '10', '10', outside ? '100' : '30', '30', '1'], { encoding: 'utf8', timeout: 5000, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, LOG: log, FAIL_MOVE: fail ? 'yes' : 'no' } });
+            const result = spawnSync('bash', ['-c', X11_DRAG_COMMAND, 'test', '10', '10', outside ? '100' : '30', '30', '1'], { encoding: 'utf8', timeout: 120000, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, LOG: log, FAIL_MOVE: fail ? 'yes' : 'no' } });
             return { result, calls: readFileSync(log, 'utf8').trim().split('\n') };
         } finally { rmSync(dir, { recursive: true, force: true }); }
     }
@@ -102,7 +102,7 @@ else
 fi
 `, { mode: 0o755 });
         try {
-            const result = spawnSync('sh', ['-c', macosScreenshotCommand(join(dir, "screen ' special.png"))], { encoding: 'utf8', timeout: 5000, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ROOT: dir, MODE: mode } });
+            const result = spawnSync('sh', ['-c', macosScreenshotCommand(join(dir, "screen ' special.png"))], { encoding: 'utf8', timeout: 120000, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ROOT: dir, MODE: mode } });
             return { result, capture: readFileSync(join(dir, 'capture-args'), 'utf8'), resize: readFileSync(join(dir, 'resample-args'), 'utf8') };
         } finally { rmSync(dir, { recursive: true, force: true }); }
     }

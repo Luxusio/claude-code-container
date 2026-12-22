@@ -204,9 +204,10 @@ it("finished jobs and lost sessions become one notice each, and a helper is show
     const other = randomUUID();
     s.events.publish({type:"session.ended",project,session:other,data:{known:false}});
     s.events.publish({type:"session.ended",project,session:randomUUID(),data:{known:true,exitCode:1}});
+    await vi.waitFor(async () => expect((await s.list()).map(r => r.kind)).toEqual(["unknown","failed"]));
+    // The next look at the jobs, one second later, adds nothing.
     await new Promise(next => setTimeout(next,1200));
-    const rows = await s.list();
-    expect(rows.map(r => r.kind)).toEqual(["unknown","failed"]);
+    expect((await s.list()).map(r => r.kind)).toEqual(["unknown","failed"]);
     expect(file()).not.toContain("SECRET");
     const agent = host.registry.open("claude");
     expect(host.registry.list().find(x => x.id === agent)).not.toHaveProperty("subagents");

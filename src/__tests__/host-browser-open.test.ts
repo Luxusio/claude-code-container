@@ -203,5 +203,5 @@ describe.skipIf(process.platform === "win32")("actual container host-browser she
     it("returns nonzero when the private HTTP endpoint never responds", async () => {
         neverRespond = true; const result = await run([literalUrl]);
         expect(result.code).not.toBe(0); expect(requests).toHaveLength(1); expect(result.stderr).not.toContain(token);
-    }, 15_000);
+    });
 });

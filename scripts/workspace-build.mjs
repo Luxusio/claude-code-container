@@ -6,7 +6,7 @@ import ts from "typescript";
 import { isWindowsLxWorkspaceLink, removeWindowsLxWorkspaceLink } from "./windows-lx-workspace-link.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const runtimePackages = ["hyper-v", "device-lab", "extension-sdk", "environment-local", "runtime-shell"];
+export const runtimePackages = ["hyper-v", "device-lab", "extension-sdk", "environment-local", "runtime-shell"];
 const sourceLockModule = new URL("../packages/device-lab/providers/state/shared-mutation-lock.mjs", import.meta.url);
 const embeddedLockModule = new URL("../dist/packages/device-lab/providers/state/shared-mutation-lock.mjs", import.meta.url);
 const { withSharedMutationLock } = await import(

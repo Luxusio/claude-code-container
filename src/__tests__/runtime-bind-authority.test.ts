@@ -478,7 +478,7 @@ describe("retained runtime bind authority on private native files", () => {
         const original = join(fixture, "saved-history");
         renameSync(history(), original);
         const before = readFileSync(original);
-        const fifo = spawnSync("mkfifo", ["-m", "600", history()], { encoding: "utf8", timeout: 2_000, windowsHide: true });
+        const fifo = spawnSync("mkfifo", ["-m", "600", history()], { encoding: "utf8", timeout: 120000, windowsHide: true });
         expect(fifo.error).toBeUndefined();
         expect(fifo.status, fifo.stderr).toBe(0);
         const script = `
@@ -493,7 +493,7 @@ describe("retained runtime bind authority on private native files", () => {
             console.log(JSON.stringify({ rejected }));
         `;
         const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, home.root], {
-            cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", timeout: 5_000, windowsHide: true,
+            cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8", timeout: 120000, windowsHide: true,
         });
         expect(child.error, child.stderr).toBeUndefined();
         expect(child.status, child.stderr).toBe(0);

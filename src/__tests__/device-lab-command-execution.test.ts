@@ -4,11 +4,11 @@ import { run } from "@ccc/device-lab/providers/commands.mjs";
 describe("device-lab provider command execution bounds", () => {
     it("terminates a provider command at its configured deadline", () => {
         const startedAt = Date.now();
-        const result = run(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], { timeout: 50 });
+        const result = run(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { timeout: 50 });
 
         expect(result.status).toBeNull();
         expect((result.error as NodeJS.ErrnoException | undefined)?.code).toBe("ETIMEDOUT");
-        expect(Date.now() - startedAt).toBeLessThan(2000);
+        expect(Date.now() - startedAt).toBeLessThan(60000);
     });
 
     it("terminates a provider command that exceeds its output budget", () => {

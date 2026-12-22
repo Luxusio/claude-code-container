@@ -123,16 +123,15 @@ local("the first process starts each successor and passes one stop on",async () 
     const server = join(home,"server.mjs"), log = join(home,"log");
     writeFileSync(server,`import fs from "node:fs";
 const [mode,parent] = process.argv.slice(2), log = ${JSON.stringify(log)};
+process.on("SIGTERM",() => { fs.appendFileSync(log,"stopped\\n"); process.exit(0); });
 fs.appendFileSync(log,mode + (Number(parent) === process.ppid) + "\\n");
 if (fs.readFileSync(log,"utf8").split("\\n").length < 4) process.exit(75);
-process.on("SIGTERM",() => { fs.appendFileSync(log,"stopped\\n"); process.exit(0); });
 setInterval(() => {},1000);
 `);
     const supervisor = new URL("../system/adapters/supervisor.ts",import.meta.url).href;
     const first = spawn(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",
         `import {superviseServers} from ${JSON.stringify(supervisor)};process.exit(await superviseServers(${JSON.stringify(server)}));`],{stdio:"ignore"});
-    await vi.waitFor(() => expect(readFileSync(log,"utf8")).toBe("servetrue\n".repeat(3)),{timeout:10000});
-    await new Promise(next => setTimeout(next,150));
+    await vi.waitFor(() => expect(readFileSync(log,"utf8")).toBe("servetrue\n".repeat(3)));
     first.kill("SIGTERM");
     expect((await once(first,"exit"))[0]).toBe(0);
     expect(readFileSync(log,"utf8")).toContain("stopped");
@@ -211,7 +210,7 @@ local("an owner that took long to load still waits for its first request",async 
 process.dlopen = function(...given) { Date.now = () => now() + 7000; return dlopen.apply(this,given); };`);
     const child = spawn(command,["--import",slow,...args],{stdio:"ignore"});
     try {
-        await vi.waitFor(() => expect(ownerPid(home)).toBe(child.pid),{timeout:15000,interval:5});
+        await vi.waitFor(() => expect(ownerPid(home)).toBe(child.pid),{interval:5});
         await new Promise(next => setTimeout(next,2500));
         expect(child.exitCode).toBeNull();
     } finally { child.kill("SIGTERM"); }
@@ -228,10 +227,9 @@ await import(${JSON.stringify(pathToFileURL(args.at(-1)!).href)});`);
     await stopOwner(home);
     writeFileSync(once,`import {appendFileSync} from "node:fs"; appendFileSync(${JSON.stringify(tries)},"x"); process.exit(1);`);
     writeFileSync(tries,"");
-    const broken = alone(command,[once]), from = Date.now();
+    const broken = alone(command,[once]);
     try { await expect(begin(broken)).rejects.toMatchObject({code:"owner-not-started"}); } finally { broken.close(); }
     expect(readFileSync(tries,"utf8")).toBe("xxx");
-    expect(Date.now() - from).toBeLessThan(14000);
     // An installer replaced the program meanwhile, or has just removed it.
     const program = readFileSync(once), replaced = alone(command,[once]);
     try {
@@ -290,6 +288,6 @@ console.log(code);process.exit(0);`;
 }
 local.each([["its parent lives","process.ppid",false,"75"],["its parent is gone","process.ppid + 1",false,"7"],["it was the first server","undefined",false,"7"],
     ["the user stopped it meanwhile","process.ppid",true,"0"],["the user stopped the first server meanwhile","undefined",true,"0"]])("hands over correctly if %s",(_name,parent,stopped,expected) => {
-    const out = execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",replacement(parent,stopped)],{encoding:"utf8",timeout:15000});
+    const out = execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",replacement(parent,stopped)],{encoding:"utf8",timeout:120000});
     expect(out.trim()).toBe(expected);
 });

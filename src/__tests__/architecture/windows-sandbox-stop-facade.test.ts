@@ -67,7 +67,7 @@ if(mode==='seed'){
 }
 `);
     const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData/Roaming"), LOCALAPPDATA: join(home, "AppData/Local"), TMPDIR: home, TMP: home, TEMP: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR };
-    const execute = (mode: string) => spawnSync(process.execPath, [script, mode], { cwd: home, env, encoding: "utf8", timeout: 20000, windowsHide: true });
+    const execute = (mode: string) => spawnSync(process.execPath, [script, mode], { cwd: home, env, encoding: "utf8", timeout: 120000, windowsHide: true });
     const seed = execute("seed"); if (seed.status !== 0) { rmSync(home, { recursive: true, force: true }); throw new Error(seed.stderr); }
     return { home, script, log, env, execute };
 }
@@ -114,7 +114,7 @@ describe("actual public Sandbox facade with private native/state adapters", () =
                 writeFileSync(join(captureDirectory, "two-process-native-lock-trace.json"), JSON.stringify({ nativeStopCount: 1, actualNativeLongLockTrace: trace }, null, 2) + "\n");
             }
         } finally { for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill(); rmSync(f.home, { recursive: true, force: true }); }
-    }, 30000);
+    });
 });
 
 function lifecycleFacade(mode: string) {
@@ -198,7 +198,7 @@ if(mode==='missing'){
 `);
     const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData/Roaming"), LOCALAPPDATA: join(home, "AppData/Local"), TMPDIR: home, TMP: home, TEMP: home, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR };
     try {
-        const execution = spawnSync(process.execPath, [script, mode], { cwd: home, env, encoding: "utf8", timeout: 20000, windowsHide: true });
+        const execution = spawnSync(process.execPath, [script, mode], { cwd: home, env, encoding: "utf8", timeout: 120000, windowsHide: true });
         expect(execution.status, execution.stderr).toBe(0);
         return JSON.parse(execution.stdout.trim().split(/\r?\n/).at(-1)!);
     } finally { rmSync(home, { recursive: true, force: true }); }

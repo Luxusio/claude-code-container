@@ -12,6 +12,7 @@ import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { client } from "./helpers/repository-client.js";
 import { at, clones, git, home, id, other, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { gone } from "./helpers/terminal-owner.js";
 
 useRepositoryHome();
 type Repositories = ReturnType<typeof client>["repositories"];
@@ -290,11 +291,13 @@ it("sets the upstream also when the first attempt ended right after creating the
     const slow = at("slow---set-upstream-to");
     writeFileSync(slow,"");
     const {child,answer} = other(["prepare",request]);
-    await until(() => existsSync(at("reached")));
+    // The number of the process that is slow. It becomes Git itself afterwards and survives CCC.
+    const reached = () => existsSync(at("reached")) ? Number(readFileSync(at("reached"),"utf8")) : 0;
+    await until(() => reached() > 0);
     child.kill("SIGKILL");await answer;
     rmSync(slow);
     const original = dirname(readdirSync(at(".ccc/repositories")).map(n => at(".ccc/repositories",n,"one/.git/HEAD"))[0]);
-    await until(() => !execFileSync("/bin/ps",["-axo","command"],{encoding:"utf8",maxBuffer:64 * 1024 * 1024}).includes(at("bin/git")));
+    expect(await gone(reached())).toBe(true);
     git(home,"--git-dir=" + original,"config","--unset","branch.develop.merge");
     const {checkouts:[copy]} = await repositories.prepare(request);
     expect(git(copy.path,"rev-parse","--abbrev-ref","develop@{upstream}")).toBe("origin/develop");
@@ -583,7 +586,7 @@ describe("settings and files that a session in a container can write", () => {
         const {folders} = await repositories.overview(p);
         expect(folders.map(f => [f.links,"unreadable" in f])).toEqual([["source-missing",false],["source-missing",false],[undefined,true],["path-mismatch",false]]);
         expect(folders[3].checkout).toBe(copy.checkout);
-    },20000);
+    });
 });
 
 it("never takes a worktree of the user for its own after a new connection", async () => {
@@ -675,7 +678,7 @@ describe("work below a copy", () => {
         git(join(job.path,"vendor/deep/library"),"push","-q");
         await remove(repositories,p,copy);
         expect(existsSync(job.path)).toBe(false);
-    },30000);
+    });
     it("finds commits of a deinitialised submodule, its ignored files and edits that Git was told to skip", async () => {
         const one = repository("one"), two = repository("two"), work = repository("work");
         writeFileSync(join(one,".gitignore"),".env\n");commit(one,"x");
@@ -726,7 +729,7 @@ describe("work below a copy", () => {
         rmSync(join(job.path,"sub/note.txt"));
         await remove(repositories,p,copy);
         expect(existsSync(job.path)).toBe(false);
-    },30000);
+    });
 });
 
 it("leaves nothing in the temporary directory", async () => {
@@ -759,7 +762,7 @@ it("does not call a removal failed whose time ran out, and goes on with it later
     await remove(repositories,p,copy);
     slow.mockRestore();
     expect(existsSync(job.path)).toBe(false);
-},120000);
+});
 
 it("keeps a copy whose folder was restored at the same path, but takes no other folder there for one", async () => {
     const {projects,repositories} = client(), p = projects.open(repository("app")).project.id;

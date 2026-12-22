@@ -33,4 +33,4 @@ it("what the page loads as soon as it opens shares one file, whatever other pane
     const atOnce = main.imports.filter(i => i.kind === "import-statement").map(i => metafile.outputs[i.path]);
     expect(atOnce).toEqual(holding("list"));
     expect(holding("shell")).toEqual(holding("list"));
-},30000);
+});

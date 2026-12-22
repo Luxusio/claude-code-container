@@ -189,7 +189,7 @@ describe("imported Hyper-V image transaction", () => {
         expect(test.operations.at(-1)).toEqual(expect.objectContaining({ operation: "Get-VHD", path: test.imagePath }));
         expect(existsSync(test.imagePath)).toBe(false);
         expect(existsSync(test.manifestPath)).toBe(false);
-    }, 10_000);
+    });
 
     it("refuses late import publication despite a backward wall jump during final VHD inspection", async () => {
         let wallNow = 1000;

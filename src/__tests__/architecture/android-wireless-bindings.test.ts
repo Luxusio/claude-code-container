@@ -64,7 +64,7 @@ require('node:module').syncBuiltinESMExports();
         try {
             const result = spawnSync(process.execPath, ["--input-type=module"], { input: runner, cwd: root,
                 env: { ...process.env, ...deviceLabTestHomeEnvironment(home), PATH: bin, NODE_OPTIONS: `--require=${JSON.stringify(preload)}`, WIRELESS_REPO_ROOT: root, WIRELESS_TIMEOUT_LOG: timeoutLog },
-                encoding: "utf8", timeout: 60000, maxBuffer: 1024*1024, windowsHide: true });
+                encoding: "utf8", timeout: 120000, maxBuffer: 1024*1024, windowsHide: true });
             expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
             expect(JSON.parse(result.stdout)).toMatchObject({ status: { ok: true }, connected: { target: "192.0.2.1:5555" }, failed: { error: "android-wireless-pair-failed" }, followup: { error: "android-wireless-connect-failed" } });
         } finally { rmSync(owned, { recursive: true, force: true }); }

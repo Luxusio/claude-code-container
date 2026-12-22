@@ -1,4 +1,8 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as nativeProcess from "child_process";
 import * as nativeFs from "fs";
 import * as runtimeExit from "@ccc/device-lab/device-lab/adapters/process/runtime-exit.js";
@@ -9,11 +13,13 @@ import {
     readProcessIdentity,
     readProcessIdentityAsync,
     refreshOwnedRuntimeProcessIdentity,
+    rememberOwnChild,
     signalOwnedRuntimeProcess,
     terminateOwnedRuntimeProcess,
     terminateOwnedRuntimeProcessTree,
     waitForProcessIdentity,
 } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { heldLauncher } from "./helpers/held-launcher.js";
 
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>() }));
 vi.mock("child_process", async original => ({ ...await original<typeof import("child_process")>() }));
@@ -52,6 +58,31 @@ function windowsExecutableFixture() {
 }
 
 describe("device runtime process identity", () => {
+    it.skipIf(process.platform === "win32")("recognises its own child after a launcher ran the final program in its place", async () => {
+        const directory = mkdtempSync(join(tmpdir(), "ccc-launcher-"));
+        const launcher = heldLauncher(directory, "launcher", "setInterval(() => {}, 1000);");
+        const child = spawn(launcher.executable, [], { stdio: "ignore" });
+        const exited = once(child, "exit");
+        try {
+            const recorded = readProcessIdentity(child.pid)!;
+            rememberOwnChild(child, recorded);
+            await launcher.release();
+            const current = readProcessIdentity(child.pid)!;
+            expect(current.commandHash).not.toBe(recorded.commandHash);
+            expect(inspectProcessIdentity(recorded, child.pid)).toMatchObject({ status: "match", current });
+            expect(inspectProcessIdentity({ ...recorded, startToken: "another start" }, child.pid).status).toBe("mismatch");
+            expect(inspectProcessIdentity({ ...recorded, commandHash: "0".repeat(64) }, child.pid).status).toBe("mismatch");
+            child.kill("SIGKILL");
+            await exited;
+            // The PID may now belong to any process. Only a complete match counts again.
+            expect(inspectProcessIdentity(recorded, child.pid, { readIdentity: () => current }).status).toBe("mismatch");
+        } finally {
+            child.kill("SIGKILL");
+            await exited;
+            rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
     it("reads the current process with a stable start token and hashed command", () => {
         const first = readProcessIdentity(process.pid);
         const second = readProcessIdentity(process.pid);
@@ -71,7 +102,7 @@ describe("device runtime process identity", () => {
             identity = await waitForProcessIdentity(child.pid, 2000);
             expect(identity).toBeTruthy();
             expect(signalOwnedRuntimeProcess({ runtimeId: "owned-test-child", pid: child.pid, processIdentity: identity }, "SIGKILL").signaled).toBe(true);
-            const waiter = new Int32Array(new SharedArrayBuffer(4)), deadline = performance.now() + 2000;
+            const waiter = new Int32Array(new SharedArrayBuffer(4)), deadline = performance.now() + 60000;
             let dead = false;
             do {
                 const stat = nativeFs.readFileSync(`/proc/${child.pid}/stat`, "utf8");

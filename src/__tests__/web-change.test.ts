@@ -140,7 +140,7 @@ describe("App.request", () => {
             get:(_target,key) => key === Symbol.toPrimitive ? () => "" : key === "then" ? undefined : nothing});
         kinds = requestKinds([createPageFeature(),createFileFeature,...features].map(create => create(nothing as never)));
         return () => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); };
-    },60000);
+    });
 
     /** Every use in the pages that is not proven to be a reading. */
     function unproven() {
@@ -198,5 +198,5 @@ describe("App.request", () => {
         const found = unproven(), left = (path: string) => waiting.some(w => path.startsWith(w));
         expect(found.filter(f => !left(f))).toEqual([]);
         for (const w of waiting) expect(found.some(f => f.startsWith(w)),w + " has nothing left to move, so take it off the list").toBe(true);
-    },60000);
+    });
 });
