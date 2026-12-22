@@ -63,8 +63,8 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
-    failed(error,{again,check,about} = {}) {
-        const shown = explain(error,about);
+    failed(error,{again,check,about,why} = {}) {
+        const shown = explain(error,about,why);
         if (!shown) return;
         const {next} = shown;
         // The same failure does not pile up.

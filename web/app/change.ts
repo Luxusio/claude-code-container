@@ -12,7 +12,7 @@ export interface ChangePorts extends Pick<App,"failed" | "say"> {
 /** Carries out what the user asked for, and tells the end wherever they are by then. Panels get there through their host,
  *  which knows whether they are still there. */
 export function createChange({send,failed,say,tell,projectName}: ChangePorts): App["change"] {
-    return async <T>({about,of,shown = () => true,visible = () => true,done,run}: Change<T>) => {
+    return async <T>({about,of,shown = () => true,visible = () => true,done,why,run}: Change<T>) => {
         const unseen = () => !shown() || !visible();
         const named = () => {
             const project = of?.project && projectName(of.project);
@@ -22,7 +22,7 @@ export function createChange({send,failed,say,tell,projectName}: ChangePorts): A
         try { value = await run(send); }
         catch (error) {
             if (unseen()) {
-                failed(error,{about:named().trimEnd()});
+                failed(error,{about:named().trimEnd(),why:why?.(error)});
                 markTold(error);
             }
             throw error;

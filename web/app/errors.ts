@@ -73,10 +73,10 @@ const wasTold = (error: unknown) => typeof error === "object" && error !== null 
 const cancelled = (error: unknown) => error instanceof RequestError ? error.code === "aborted" : error instanceof DOMException && error.name === "AbortError";
 
 /** The only place that turns a failure into words. Nothing for what the user cancelled or was told already.
- *  `about` comes before the text of every kind. */
-export function explain(error: unknown, about = ""): Explained | undefined {
+ *  `about` comes before the text of every kind. `why` replaces that text, for a place that knows more about the object. */
+export function explain(error: unknown, about = "", why?: string): Explained | undefined {
     const shown = describe(error);
-    return shown && about ? {...shown,text:about + " " + shown.text} : shown;
+    return shown && {...shown,text:(about && about + " ") + (why ?? shown.text)};
 }
 function describe(error: unknown): Explained | undefined {
     if (cancelled(error) || wasTold(error)) return undefined;

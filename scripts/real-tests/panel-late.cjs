@@ -85,6 +85,7 @@ sandbox(async t => {
         await press("만들기");
     }
     const folder = text => panel.locator(".repos-folder").filter({hasText:text});
+    const anySession = async () => (await api("sessionList",{project:id("one")})).sessions.find(s => s.source === "ccc");
     const parts = {
         "a slow clone is told in the other project, with its address and its project": async () => {
             await repositories("one");
@@ -196,6 +197,63 @@ sandbox(async t => {
             held.release("cut");
             await told("‘" + title + "’ 세션의 입력권");
             await shot("claim");
+        },
+        "a conversation that stays closed says why, also in the other project": async () => {
+            await t.start(page,"one");
+            const reason = "이 대화는 다른 세션에서 이미 열려 있습니다. 그 세션을 사용하거나 먼저 종료하세요.";
+            const refusal = {code:"conversation-open",message:"This conversation is still open in a running session.",kind:"state"};
+            // A shell has no conversation, so the list and the refusal of the server are made up here.
+            let refuse;
+            await page.route("**/api",async route => {
+                const {action} = route.request().postDataJSON() ?? {};
+                if (action === "sessionList") {
+                    const response = await route.fetch(), list = await response.json();
+                    return route.fulfill({response,json:{...list,sessions:list.sessions.map(s => ({...s,resumable:true}))}});
+                }
+                if (action !== "sessionStart") return route.fallback();
+                await new Promise(done => { refuse = done; });
+                return route.fulfill({status:409,json:refusal});
+            });
+            await page.reload();
+            const {title,id:session} = await anySession(), row = page.locator(`.tree [data-key="s:${session}"]`);
+            const resume = async () => {
+                refuse = undefined;
+                await row.click();
+                await page.locator(center + " [data-action=resume]").click();
+                await t.until(() => refuse,"the request");
+            };
+            await resume();
+            refuse();
+            await page.locator("#alert").getByText(reason).waitFor();
+            await resume();
+            await select("two");
+            refuse();
+            await told("‘" + title + "’ 세션의 대화 이어가기 (프로젝트 one): " + reason);
+            await shot("resume");
+        },
+        "a folder that is disconnected in the overview is named to who opened a session of the project": async () => {
+            await t.start(page,"one");
+            const session = await anySession();
+            const connect = async name => {
+                const path = t.folder(name);
+                await api("checkoutConnect",{project:id("one"),path});
+                return path;
+            };
+            for (const [name,how] of [["extra-lost","lost"],["extra-done",undefined]]) {
+                const path = await connect(name);
+                await select("one");
+                const line = page.locator(".overview .checkout").filter({hasText:path});
+                const {arrived,release} = await hold("checkoutDisconnect");
+                await line.getByRole("button",{name:"연결 해제"}).click();
+                await dialog.getByRole("button",{name:"연결 해제"}).click();
+                await arrived;
+                await page.locator(`.tree [data-key="s:${session.id}"]`).click();
+                await page.locator(center + " .stage").waitFor();
+                release(how);
+                const about = path + " 폴더 (프로젝트 one):";
+                await (how ? told(about) : said(about + " 연결을 해제했습니다."));
+            }
+            await shot("overview");
         },
         "a page that was left tells what became of its change": async () => {
             await go("settings");

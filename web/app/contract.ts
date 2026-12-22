@@ -50,6 +50,8 @@ export interface Change<T> {
     shown?(): boolean;
     /** How it ended, for a user who looks at something else by then. A notice stays until it is closed. Nothing if they need not know. */
     done(value: T): string | NoticeContent | undefined;
+    /** Says better than the page why it failed, because it knows the object. Without an answer the page uses its own text. */
+    why?(error: unknown): string | undefined;
     /** Everything that belongs to it, also what it has to read. `send` is not cancelled with the panel. */
     run(send: Send): Promise<T>;
     /** Only the page sets it: whether the panel is on screen. */
@@ -74,8 +76,8 @@ export interface App {
     sessionName?(project: string, session: string): string | undefined;
     /** Shows any failure, also an exception, the way its kind is shown everywhere. Nothing for what was cancelled.
      *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state.
-     *  `about` says first what failed, for something the user did not ask for. */
-    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string}): void;
+     *  `about` says first what failed, for something the user did not ask for. `why` replaces the text of the failure. */
+    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string}): void;
     say(text: string, kind?: "info" | "error"): void;
     /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
     confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;

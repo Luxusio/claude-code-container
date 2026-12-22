@@ -25,13 +25,14 @@ const absent = {
     failed:"세션 목록을 읽지 못했습니다. 세션은 아직 실행 중일 수 있습니다. 목록을 자동으로 다시 읽습니다.",
 };
 
-function overview(app: App, project: Project) {
+/** `shown`: whether the overview of this project is on screen. A session of the project is shown in the same panel. */
+function overview(app: App, project: Project, shown: () => boolean) {
     const {store} = page();
     /** `about` is what changes in the project, and `done` how it ended. */
     const run = async (about: string, done: string, action: string, params: object) => {
         const of = {project:project.id};
         try {
-            await app.change({about,of,done:() => done,run:send => send(action,{...of,...params})});
+            await app.change({about,of,shown,done:() => done,run:send => send(action,{...of,...params})});
             await store.load();
         } catch (error) { app.failed(error); }
     };
@@ -116,7 +117,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         project.hidden = !!scope.session;
         if (!scope.session) {
             surface.show(undefined);
-            if (changed) project.replaceChildren(p ? overview(app,p) : h("p",{class:"empty"},"이 프로젝트를 찾을 수 없습니다."));
+            const onScreen = (id: string) => scope.project === id && !scope.session;
+            if (changed) project.replaceChildren(p ? overview(app,p,() => onScreen(p.id)) : h("p",{class:"empty"},"이 프로젝트를 찾을 수 없습니다."));
             return;
         }
         if (!s) {
