@@ -231,3 +231,27 @@ it("knows what every refusal of a start means", () => {
         .toEqual(["again","again","again","user","final","event"]);
     expect([refusal("toString"),refusal(undefined),refusal("unconfirmed")]).toEqual([undefined,undefined,undefined]);
 });
+
+it("names an unknown time zone instead of a missing start condition", () => {
+    const s = create(), problems = (settings: Definition["trigger"]["settings"]) => s.rules.check(draft("schedule",settings),undefined).map(p => p.text);
+    expect(problems({zone:"Asia/Soul",time:"09:00",days:[1]})).toEqual([expect.stringContaining("시간대를 찾을 수 없습니다: Asia/Soul")]);
+    expect(problems({zone:"Asia/Seoul",time:"09:00",days:[1]})).toEqual([]);
+    expect(s.rules.check(draft("nothing/here"),undefined).map(p => p.text)).toEqual([expect.stringContaining("nothing/here")]);
+});
+
+it("tells once per rule about an event that the server refused unread, and only where a webhook works", async () => {
+    const s = create();
+    await s.open();
+    const rule = enable(s,draft("webhook")), other = enable(s,draft("event",{event:"session.ended"}));
+    notices.clear();
+    for (const path of [rule,other,randomUUID()]) s.webhook.refused(path);
+    expect(texts()).toEqual([]);
+    s.webhook.renew(rule);
+    notices.clear();
+    for (let i = 0; i < 3; i++) s.webhook.refused(rule);
+    expect(texts()).toEqual([expect.stringContaining("누가 보냈는지는 확인하지 못했습니다")]);
+    s.rules.enable(rule,false);
+    notices.clear();
+    s.webhook.refused(rule);
+    expect(texts()).toEqual([]);
+});

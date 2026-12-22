@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
@@ -79,20 +79,34 @@ export function withdrawServer(id: string) {
     endLife("server",process.pid);
 }
 
-/** Relations and key hashes of a project. A damaged file only costs messaging, never a process. */
+/** Grows when an earlier version could not read the file any more. Files without a number are of version 1. */
+const linksVersion = 1;
+const linksHead = z.object({version:z.number().default(1)});
+/** Relations and key hashes of a project. Throws `state-newer` or `state-unreadable`, so that nobody takes such a file for a missing one
+ *  and writes over the only copy. */
 export function readCoordinator(project: string): SavedCoordinator | undefined {
+    const file = savedFile(project), found = stored(file);
+    if (found.kind === "missing") return undefined;
+    if (found.kind === "unsafe") throw unsafe(file);
+    const head = found.kind === "value" ? linksHead.safeParse(found.value).data : undefined;
+    if (head && head.version > linksVersion) throw new ServerError("state-newer","A newer CCC wrote the agent links of this project. Install it again to use agents here.");
+    if (head && found.kind === "value") try { return parseCoordinator(found.value); } catch { /* damaged */ }
+    throw new ServerError("state-unreadable","The agent links of this project are damaged: " + file);
+}
+/** Keeps an unreadable file under another name. Returns the port that running agents know, if it can still be read. */
+export function setCoordinatorAside(project: string): number | undefined {
+    const file = savedFile(project);
+    let port: number | undefined;
     try {
-        const found = stored(savedFile(project));
-        if (found.kind === "missing") return undefined;
-        if (found.kind !== "value") throw new Error("The file is " + found.kind + ": " + savedFile(project));
-        return parseCoordinator(found.value);
-    } catch (error) {
-        console.error("Agent links of one project could not be restored: " + (error as Error).message.split("\n")[0]);
-        return undefined;
-    }
+        const {size} = lstatSync(file), text = size <= 4 * 1024 * 1024 ? readFileSync(file,"utf8") : "";
+        const found = Number(/"port"\s*:\s*(\d{1,5})\s*,/.exec(text)?.[1]);
+        if (found >= 1 && found <= 65535) port = found;
+    } catch { /* only a convenience */ }
+    renameSync(file,file + "." + Date.now() + ".unreadable");
+    return port;
 }
 export const coordinatorIsSaved = (project: string) => existsSync(savedFile(project));
-export const saveCoordinator = (project: string, value: SavedCoordinator) => writeJsonFileAtomically(savedFile(project),value);
+export const saveCoordinator = (project: string, value: SavedCoordinator) => writeJsonFileAtomically(savedFile(project),{version:linksVersion,...value});
 
 type Published = ReturnType<typeof endpoint>;
 /** A coordinator of an earlier version may still serve this folder. PIDs alone cannot tell. */
