@@ -2,6 +2,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
+import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
 import { h } from "../app/dom";
 import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputProblem } from "./input";
@@ -24,6 +25,8 @@ const problems: Record<InputProblem,string> = {
     offline:"연결이 끊겨 입력을 보내지 않았습니다.",
     image:"이미지를 전달하지 못했습니다.",
 };
+/** How often a window asks for an input that another one may have left. */
+const askEvery = 4000;
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 
 /** One terminal on screen. It can be hidden, moved and removed without touching the process. */
@@ -37,6 +40,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const listeners = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,trouble:"",note:""};
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
+    let asked = 0, asking = false;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
@@ -129,6 +133,21 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         clearTimeout(timer);
         if (shown() && !drained) timer = window.setTimeout(() => void read(),delay);
     }
+    /** Takes the input if the window that had it is gone. It moves no focus: the user may be typing somewhere else. */
+    async function inherit() {
+        if (!interactive || asking || Date.now() - asked < askEvery) return;
+        if (status.owner || status.state !== "running" || !status.connected || !document.hasFocus()) return;
+        asking = true;
+        asked = Date.now();
+        try {
+            const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
+            if (disposed) return;
+            input.claimed(lease);
+            tell({owner:true,note:""});
+            void resize();
+        } catch { /* Somebody has it. The button stays. */ }
+        finally { asking = false; }
+    }
     const write = (data: string) => new Promise<void>(done => term.write(data,done));
     async function read() {
         if (reading || drained || !shown()) return;
@@ -167,6 +186,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 return;
             }
             void resize();
+            void inherit();
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
         } catch (error) {

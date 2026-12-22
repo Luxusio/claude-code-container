@@ -5,6 +5,8 @@ import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.j
 const maxRunning = 8;
 const maxRetained = 16;
 const maxTotal = 64;
+/** A holder that was silent for longer is taken for a closed window, unless it is known to be open. */
+const silence = 20000;
 
 export interface StartRequest {
     project: string;
@@ -21,6 +23,8 @@ export interface StartRequest {
 interface Session {
     record: SessionRecord;
     owner: string;
+    /** When the owner last asked for anything. */
+    heard: number;
     lease: number;
     sequence: number;
     replay: TerminalReplay;
@@ -35,6 +39,9 @@ function wake(s: Session) {
 function describe(s: Session) {
     const {cleanup: _cleanup, started: _started, ...record} = s.record;
     return {...record, exited:record.state !== "running", ...(s.ending ? {ending:true} : {})};
+}
+function hear(s: Session, client: string, now: number) {
+    if (s.owner === client) s.heard = now;
 }
 function writable(s: Session, client: string, lease?: number) {
     if (s.owner !== client) throw new TerminalError("not-owner","Claim terminal input first.");
@@ -56,7 +63,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     const closing = new Set<Promise<unknown>>();
     let disposed = false;
 
-    for (const record of earlier) sessions.set(record.id,{record, owner:"", lease:0, sequence:0,
+    for (const record of earlier) sessions.set(record.id,{record, owner:"", heard:0, lease:0, sequence:0,
         replay:new TerminalReplay(), readers:new Set()});
 
     function remove({record}: Session) {
@@ -144,7 +151,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             const evicted = own.length >= maxRetained ? own.find(s => !s.shell && s.record.state !== "unknown" && !s.record.completed) : undefined;
             if (own.length >= maxRetained && !evicted) throw new TerminalError("history-full","Remove archived or unconfirmed sessions first. CCC keeps " + maxRetained + " per project.");
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
-            const s: Session = {owner:client, lease:1, sequence:0, replay:new TerminalReplay(), readers:new Set(),
+            const s: Session = {owner:client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(), readers:new Set(),
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,
                     cwd:command.cwd, cols:size.cols, rows:size.rows, pid:0, createdAt:host.now(), state:"running", completed:false,
                     ...(request.requestId ? {requestId:request.requestId} : {}), ...(command.cleanup ? {cleanup:command.cleanup} : {})}};
@@ -171,9 +178,11 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         },
         async read(project: string, id: string, after: number, client: string, wait = 250) {
             const s = get(project,id);
+            hear(s,client,host.now());
             let snapshot = s.replay.read(after);
             if (s.shell && !snapshot.gap && !snapshot.data && snapshot.caughtUp) {
                 await pause(s,wait);
+                hear(s,client,host.now());
                 snapshot = s.replay.read(after);
             }
             const {data, cursor, gap, missing, caughtUp} = snapshot;
@@ -190,8 +199,12 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             finally { cancel(); }
             return {state:s.record.state, ...(s.record.exitCode === undefined ? {} : {exitCode:s.record.exitCode})};
         },
-        claim(project: string, id: string, client: string) {
+        /** `open`: a window asks by itself and names the windows it knows to be open. It gets the input only if the holder is gone. */
+        claim(project: string, id: string, client: string, open?: string[]) {
             const s = get(project,id);
+            const held = s.owner !== "" && s.owner !== client && (open?.includes(s.owner) || host.now() - s.heard < silence);
+            if (open && held) throw new TerminalError("not-owner","Another window holds the input.");
+            s.heard = host.now();
             s.owner = client;
             s.lease++;
             s.sequence = 0;
@@ -201,6 +214,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         input(project: string, id: string, client: string, data: string, lease?: number, sequence?: number) {
             const s = get(project,id);
             writable(s,client,lease);
+            hear(s,client,host.now());
             const shell = active(s);
             if (sequence !== undefined) {
                 // A retry of something already written is acknowledged, never typed twice.
@@ -214,6 +228,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         resize(project: string, id: string, client: string, size: TerminalSize, lease?: number) {
             const s = get(project,id);
             writable(s,client,lease);
+            hear(s,client,host.now());
             active(s).resize(size.cols,size.rows);
             if (s.record.cols === size.cols && s.record.rows === size.rows) return;
             s.record.cols = size.cols;
