@@ -40,13 +40,14 @@ A failure should mean a defect. These rules keep it that way:
 - **A limit only ends a hang.** One test may take 180 s and one hook 120 s (`vitest.config.ts`), a `vi.waitFor` at least 60 s (`scripts/test-waits.mjs`). Give a test no shorter limit of its own. A program that a test starts gets 120 s.
 - **Do not measure the clock to show that something is fast.** `work()` in `src/__tests__/helpers/limits.ts` measures the computing time of this process. To show that a limit was used, let the other side wait far longer than the limit, and compare with that.
 - **A limit that the test is about must begin at the right step.** If a child has to write something before it is stopped, check that it did, and try again with twice the limit if it was stopped before (`device-lab-ios-wait-budget.test.ts`).
+- **Give a test of a short limit its own clock.** With fake timers and a stand-in for `fetch`, as `delayedBrokerStatusFixture` in `device-lab-broker.test.ts` has them, a limit of 100 ms ends after exactly 100 ms on every computer.
 - **A pause is right** where a test shows that nothing more happens. It cannot fail falsely.
 
 If a test needs something that not every computer has, skip it by a check of that fact, for example `it.skipIf(!canBindMount)`, so that it appears in `skipped.txt`.
 
 ## State on 2026-12-22
 
-The run of commit `ad357eae` with 6 workers and a load of 65 to 90 on 32 cores: 18563 passed, 0 failed, 689 skipped, 52 minutes. The skipped tests need Linux, Windows, bind mounts, an X11 server, a container image or a real virtual machine or device.
+The run of commit `f0efbfa3` with 6 workers and a load of 11 to 29 on 32 cores: 18869 passed, 0 failed, 689 skipped, 32 minutes. An earlier one of `ad357eae` at a load of 65 to 90 also had no failure. The skipped tests need Linux, Windows, bind mounts, an X11 server, a container image or a real virtual machine or device.
 
 No known failure is left. These tests already failed at `d3587b7c`, before this work, on the same busy Mac, and were repaired here:
 
