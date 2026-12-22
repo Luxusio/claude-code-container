@@ -1,5 +1,7 @@
-/** Problems the user has to know about. Input is never sent a second time. */
-export type InputProblem = "undelivered" | "unknown" | "too-large" | "offline" | "image";
+import { kindOf } from "../../src/failure/domain/index.js";
+
+/** Problems the user has to know about. Input is never sent a second time. `unknown`: it is being checked. `undecided`: nobody can tell. */
+export type InputProblem = "undelivered" | "unknown" | "undecided" | "too-large" | "offline" | "image";
 export interface InputPorts {
     send(data: string, lease: number, sequence: number): Promise<{duplicate?: boolean}>;
     /** Stores an image where the program can read it, and returns what to paste for it. */
@@ -7,16 +9,18 @@ export interface InputPorts {
     /** Time for the program to take one image before the next one arrives. */
     settle(): Promise<void>;
     problem(kind: InputProblem, error?: unknown): void;
-    /** The last request may or may not have arrived. A read now tells which. */
+    /** Nothing is typed until the terminal was asked: about `doubt`, if there is one, and then who has the input right. */
     ask(): void;
 }
+/** The last request may or may not have arrived. `dropped`: something typed after it was not sent. */
+export interface Doubt { sequence: number; lease: number; dropped: boolean }
 const maxPending = 131072, chunk = 4096;
 
 /** Keeps typed text, pasted text and pasted images of one terminal in the order of the user. */
 export function createInput(ports: InputPorts) {
     let items: (string | Blob)[] = [];
     let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
-    let doubt: {sequence: number; lease: number} | undefined;
+    let doubt: Doubt | undefined;
     let ready = true;
     /** The newest claim that this window knows of. */
     let newest = 0;
@@ -41,9 +45,9 @@ export function createInput(ports: InputPorts) {
             // An earlier request that looked lost arrived first and used this number.
             ports.problem("undelivered");
         } catch (error) {
-            const {code} = error as {code?: string};
-            if (code === "unconfirmed") {
-                doubt = now;
+            const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
+            if (uncertain || kindOf(code) === "unsure") {
+                doubt = {...now,dropped:items.length > 0};
                 ports.problem("unknown");
             } else ports.problem(code === "offline" ? "offline" : "undelivered",error);
         }
@@ -74,6 +78,17 @@ export function createInput(ports: InputPorts) {
         } finally { running = false; }
         if (lease !== undefined && items.length) void flush();
     }
+    function claimed(current: number) {
+        // A read was faster and input may have been counted since, or a later claim is known.
+        if (current <= newest) return;
+        newest = current;
+        since = ++clock;
+        lease = current;
+        sequence = 0;
+        doubt = undefined;
+        ready = true;
+        void flush();
+    }
     return {
         push(item: string | Blob) {
             if (!ready) return ports.problem("offline");
@@ -86,9 +101,8 @@ export function createInput(ports: InputPorts) {
         mark: () => clock,
         /** The server's view of the input right. */
         accept(mark: number, current: number, seen: number) {
-            if (mark < since || running || (lease === current && !doubt)) return;
-            if (doubt && doubt.lease === current && seen < doubt.sequence) ports.problem("undelivered");
-            doubt = undefined;
+            // A read cannot settle a doubt: the request may still arrive after it.
+            if (mark < since || running || doubt || lease === current) return;
             ready = true;
             lease = current;
             newest = Math.max(newest,current);
@@ -105,16 +119,21 @@ export function createInput(ports: InputPorts) {
             ready = false;
             since = ++clock;
         },
-        claimed(current: number) {
-            // A read was faster and input may have been counted since, or a later claim is known.
-            if (current <= newest) return;
-            newest = current;
-            since = ++clock;
-            lease = current;
-            sequence = 0;
+        claimed,
+        doubt: () => doubt,
+        /** What the terminal says about a doubt. With a lease it has begun a new claim, so the doubted request can no longer arrive.
+         *  True: everything typed has arrived. */
+        settle(about: Doubt, {lease:next,arrived}: {lease?: number; arrived?: boolean}) {
+            if (doubt !== about) return false;
             doubt = undefined;
-            ready = true;
-            void flush();
+            if (next === undefined) {
+                ports.problem("undecided");
+                return false;
+            }
+            const all = arrived === true && !about.dropped;
+            if (!all) ports.problem("undelivered");
+            claimed(next);
+            return all;
         },
         lease: () => lease,
         busy: () => running || items.length > 0,

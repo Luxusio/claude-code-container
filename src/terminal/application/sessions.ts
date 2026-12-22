@@ -130,6 +130,15 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             s.readers.add(notify);
         });
     }
+    /** Every input of an earlier claim is refused from now on, also one that is still on its way. */
+    function take(s: Session, client: string) {
+        s.heard = host.now();
+        s.owner = client;
+        s.lease++;
+        s.sequence = 0;
+        wake(s);
+        return {lease:s.lease};
+    }
     return {
         list: (project: string) => { recheck(project); return {sessions: [...sessions.values()].filter(s => s.record.project === project).map(describe)}; },
         records: () => Array.from(sessions.values(), s => s.record),
@@ -220,12 +229,15 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             const s = get(project,id);
             const held = s.owner !== "" && s.owner !== client && (open?.includes(s.owner) || host.now() - s.heard < silence);
             if (open && held) throw new TerminalError("not-owner","Another window holds the input.");
-            s.heard = host.now();
-            s.owner = client;
-            s.lease++;
-            s.sequence = 0;
-            wake(s);
-            return {lease:s.lease};
+            return take(s,client);
+        },
+        /** A window got no answer to its input. Tells whether that has arrived, and makes sure that it no longer can.
+         *  Empty if the claim of that input is not the current one: nobody knows it any more, and nothing is taken from anyone. */
+        fence(project: string, id: string, client: string, lease: number, sequence: number): {lease?: number; arrived?: boolean} {
+            const s = get(project,id);
+            if (s.owner !== client || s.lease !== lease) return {};
+            const arrived = s.sequence >= sequence;
+            return {...take(s,client),arrived};
         },
         input(project: string, id: string, client: string, data: string, lease?: number, sequence?: number) {
             const s = get(project,id);

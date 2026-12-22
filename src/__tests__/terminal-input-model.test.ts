@@ -15,16 +15,16 @@ describe("every order of typed input, lost answers, replaced servers and claims"
     it("keeps every promise if a tab types before its claim was answered", () => {
         expect(rulesOf({late:false},claiming)).toEqual([]);
     });
-    // Not kept yet. Remove `.fails` together with the change.
-    it.fails("keeps every promise if a request of an ended server arrives late", () => {
-        expect(rulesOf({late:true},twoTabs,twoFaults)).toEqual([]);
+    it("keeps every promise if a request of an ended server arrives late", () => {
+        expect(rulesOf({late:true},twoTabs,twoFaults,claiming)).toEqual([]);
     });
-    it("would keep all of them if the page claimed again after a lost answer", () => {
-        expect(rulesOf({late:true,fence:true},twoTabs,twoFaults,claiming)).toEqual([]);
+    it("keeps every promise with a terminal owner of an earlier version, which cannot tell what arrived", () => {
+        expect(rulesOf({late:true,older:true},twoTabs,twoFaults,claiming)).toEqual([]);
     });
     it.each([
-        ["reads-from-before",{late:false},twoFaults,"A text that was called undelivered is not written."],
-        ["no-sequence",{late:true},twoFaults,"The texts of a tab are written in the order in which they were typed."],
+        // Behind a fence the claim alone keeps the order. An owner without one still needs the count.
+        ["no-sequence",{late:true,older:true},twoFaults,"The texts of a tab are written in the order in which they were typed."],
+        ["no-fence",{late:true},twoFaults,"A text that was called undelivered is not written."],
         ["no-lease",{late:false},twoTabs,"Only the tab with the current claim writes."],
         ["sent-again",{late:false},twoFaults,"A text is written at most once."],
         ["lost-is-undelivered",{late:false},twoFaults,"A text that was called undelivered is not written."],
@@ -66,8 +66,15 @@ it("tells that a text was not written, also after a claim that a read reported f
     release();
     await settled();
     expect(problem.mock.calls.map(([kind]) => kind)).toEqual(["unknown"]);
-    (await read())();
-    expect(input.lease()).toBe(lease);
-    expect(written).toEqual(["one"]);
+    (await read())(); // says nothing about the doubt: the request may still be on its way
+    expect(input.lease()).toBeUndefined();
+    const doubt = input.doubt()!;
+    input.settle(doubt,sessions.fence("p",id,"tab",doubt.lease,doubt.sequence));
     expect(problem.mock.calls.map(([kind]) => kind)).toEqual(["unknown","undelivered"]);
+    // Now it arrives after all.
+    expect(() => sessions.input("p",id,"tab","two",doubt.lease,doubt.sequence)).toThrow(expect.objectContaining({code:"stale-lease"}));
+    lose = false;
+    input.push("three");
+    await settled();
+    expect(written).toEqual(["one","three"]);
 });

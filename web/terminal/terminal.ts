@@ -163,6 +163,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         let delay = 0;
         const mark = input.mark(), own = abort = new AbortController();
         try {
+            const doubt = input.doubt();
+            if (doubt) {
+                const {lease,sequence} = doubt;
+                const answer = await ports.request<{lease?: number; arrived?: boolean}>("sessionFence",{...holder,lease,sequence},own.signal);
+                if (!disposed && input.settle(doubt,answer)) tell({note:undefined});
+                return;
+            }
             const focused = document.hasFocus();
             // Ask again at once while it is not known who may type.
             const settled = status.state !== "connecting" && status.connected && (!status.owner || input.lease() !== undefined);

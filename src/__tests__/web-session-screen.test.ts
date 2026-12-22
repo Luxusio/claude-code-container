@@ -146,23 +146,52 @@ it("never repeats input whose answer was lost, and finds out whether it arrived"
     input.accept(old,1,0); // answer of a read that began before the failure
     expect(input.lease()).toBeUndefined();
     problem.mockClear();
-    input.accept(input.mark(),1,1); // it did arrive
+    input.accept(input.mark(),1,1); // it may still arrive after this read
+    expect(input.lease()).toBeUndefined();
+    expect(input.settle(input.doubt()!,{lease:2,arrived:true})).toBe(true);
     expect(problem).not.toHaveBeenCalled();
     input.push("a");
     await idle();
-    expect(send).toHaveBeenLastCalledWith("a",1,2);
+    expect(send).toHaveBeenLastCalledWith("a",2,1);
 
     send.mockRejectedValueOnce(lost);
     input.push("b");
     await idle();
-    input.accept(input.mark(),1,2); // it did not
+    const doubt = input.doubt()!;
+    expect(input.settle(doubt,{lease:3,arrived:false})).toBe(false);
     expect(problem).toHaveBeenLastCalledWith("undelivered");
-    // The lost request arrives late after all and takes the next number.
+    problem.mockClear();
+    expect(input.settle(doubt,{lease:4,arrived:false})).toBe(false); // a late answer about the same
+    expect([problem.mock.calls,input.lease()]).toEqual([[],3]);
+    expect(send.mock.calls.map(([d]) => d)).toEqual(["rm x\r","a","b"]);
+});
+
+it("says so when nobody can tell what arrived, and types on only with the present input right", async () => {
+    const send = vi.fn<InputPorts["send"]>(async () => ({})), {input,problem} = terminal(send);
+    input.accept(0,1,0);
+    // The server closed while the request was on its way.
+    send.mockRejectedValueOnce(Object.assign(new Error(),{code:"closing"}));
+    input.push("a");
+    await idle();
+    input.settle(input.doubt()!,{});
+    expect(problem.mock.calls).toEqual([["unknown"],["undecided"]]);
+    expect(input.lease()).toBeUndefined();
+    // An owner of an earlier version goes on counting. The lost request arrives late and takes the next number.
+    input.accept(input.mark(),1,0);
     send.mockResolvedValueOnce({duplicate:true});
-    input.push("c");
+    input.push("b");
     await idle();
     expect(problem).toHaveBeenLastCalledWith("undelivered");
-    expect(send.mock.calls.map(([d]) => d)).toEqual(["rm x\r","a","b","c"]);
+});
+
+it("does not call input delivered if something behind it was dropped", async () => {
+    const lost = Object.assign(new Error(),{code:"unconfirmed"}), {input,problem} = terminal(async () => { throw lost; });
+    input.accept(0,1,0);
+    input.push("first");
+    input.push("second");
+    await idle();
+    expect(input.settle(input.doubt()!,{lease:2,arrived:true})).toBe(false);
+    expect(problem).toHaveBeenLastCalledWith("undelivered");
 });
 
 it("drops input when another window takes over, and starts anew after a claim", async () => {

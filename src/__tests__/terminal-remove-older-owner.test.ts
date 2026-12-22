@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { removeSession } from "../terminal/adapters/owner-client.js";
+import { fenceInput, removeSession } from "../terminal/adapters/owner-client.js";
 import { TerminalError } from "../terminal/domain/session.js";
 
 /** An owner of an earlier version, which outlives an update. It forgets only what it cannot confirm, and removes an ended session when it is stopped. */
@@ -19,4 +19,11 @@ it("removes an ended session that an earlier owner still holds, and never ends a
     const running = earlier("running");
     await expect(removeSession(running.owner,{project:"p",id:"s"})).rejects.toMatchObject({code:"invalid"});
     expect(running.calls).not.toContain("stop");
+});
+
+it("does not guess what became of an input that an earlier owner cannot tell", async () => {
+    const about = {project:"p",id:"s",client:"c",lease:1,sequence:1};
+    const refusing = (code: "bad-request" | "owner-absent") => ({call:async () => { throw new TerminalError(code,""); }}) as unknown as Parameters<typeof fenceInput>[0];
+    expect(await fenceInput(refusing("bad-request"),about)).toEqual({});
+    await expect(fenceInput(refusing("owner-absent"),about)).rejects.toMatchObject({code:"owner-absent"});
 });

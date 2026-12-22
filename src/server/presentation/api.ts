@@ -4,7 +4,7 @@ import type { Registry } from "../../agent/application/registry.js";
 import { browseFolders } from "../../project/adapters/browse.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { callAboutListed, type OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { callAboutListed, fenceInput, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { size } from "../../terminal/adapters/protocol.js";
 import { ServerError } from "../adapters/errors.js";
 import type { Events } from "../application/events.js";
@@ -36,6 +36,7 @@ const schemas = {
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
     sessionClaim:z.strictObject({...holder,open:z.array(z.uuid()).max(1000).optional()}),
+    sessionFence:z.strictObject({...holder,lease:z.int().positive(),sequence:z.int().positive()}),
     sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
@@ -125,6 +126,7 @@ export function sessionApi(ports: {
         sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),
         sessionClaim:input => input.open ? owner.call("claim",input) : callAboutListed(owner,"claim",input),
+        sessionFence:input => fenceInput(owner,input),
         sessionInput:input => owner.call("input",input),
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
