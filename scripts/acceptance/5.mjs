@@ -307,8 +307,9 @@ await sandbox(async t => {
         await t.delay(20000 - (Date.now() - at));
         const took = Date.now() - at, calls = tally(page.calls.slice(from)), {gitStatus = 0,...others} = calls;
         const perMinute = Math.round(Object.values(others).reduce((sum,n) => sum + n,0) * 60000 / took);
-        // The Git panel waits 3 s after each answer, and longer after a slow one. So its rate follows the load, but one panel has a highest one.
-        assert(gitStatus <= Math.ceil(took / 3000),"gitStatus " + gitStatus + " times in " + took + " ms");
+        // The Git panel waits 3 s after each answer, the number of changes at its button 10 s, and both longer after a slow one.
+        // So their rate follows the load, but one of each has a highest one.
+        assert(gitStatus <= Math.ceil(took / 3000) + Math.ceil(took / 10000),"gitStatus " + gitStatus + " times in " + took + " ms");
         await page.cdp.send("HeapProfiler.collectGarbage");
         return {contributions:await contributed(),processes:processes(),beats:beats.map(b => b.pid),asked,calls,perMinute,listeners:(await page.cdp.send("Memory.getDOMCounters")).jsEventListeners,
             connections:run("/usr/sbin/lsof","-nP","-a","-p",String(serverPid),"-iTCP","-sTCP:ESTABLISHED","-Fn").split("\n").filter(line => line.startsWith("n")).length};
