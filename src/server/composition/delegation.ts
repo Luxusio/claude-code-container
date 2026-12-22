@@ -72,7 +72,9 @@ export function delegation(ports: DelegationPorts) {
                     observe(project,session,provider);
                     beginning?.done();
                 },never(reason) {
-                    if (!beginning || reason === undefined) return;
+                    // Without a reason: nobody confirmed the start, and the owner does not list it.
+                    if (reason === undefined) return agents.registry.over(session);
+                    if (!beginning) return;
                     // Nothing was started, so nothing is recorded and the same request may try again.
                     agents.close(session,"never");
                     beginning.fail(reason as Error);
@@ -86,6 +88,8 @@ export function delegation(ports: DelegationPorts) {
                 const {refs} = prepared;
                 if (!work?.title) ports.names?.given(project,session,task);
                 agents.registry.placed(session,placeOf(refs));
+                // This start can make the owner forget an ended job. The list notes its end before that.
+                await ports.sessions().list(project).catch(report);
                 const command = await prepared.begin({session,key,port:port(),...(work ? {} : {task})},hold);
                 return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),
                     refs,command};

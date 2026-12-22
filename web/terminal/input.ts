@@ -18,6 +18,8 @@ export function createInput(ports: InputPorts) {
     let lease: number | undefined, sequence = 0, running = false, clock = 0, since = 0;
     let doubt: {sequence: number; lease: number} | undefined;
     let ready = true;
+    /** The newest claim that this window knows of. */
+    let newest = 0;
 
     function next(): string | Blob | undefined {
         const first = items[0];
@@ -89,6 +91,7 @@ export function createInput(ports: InputPorts) {
             doubt = undefined;
             ready = true;
             lease = current;
+            newest = Math.max(newest,current);
             sequence = seen;
             void flush();
         },
@@ -102,7 +105,17 @@ export function createInput(ports: InputPorts) {
             ready = false;
             since = ++clock;
         },
-        claimed(current: number) { since = ++clock; lease = current; sequence = 0; doubt = undefined; ready = true; void flush(); },
+        claimed(current: number) {
+            // A read was faster and input may have been counted since, or a later claim is known.
+            if (current <= newest) return;
+            newest = current;
+            since = ++clock;
+            lease = current;
+            sequence = 0;
+            doubt = undefined;
+            ready = true;
+            void flush();
+        },
         lease: () => lease,
         busy: () => running || items.length > 0,
     };

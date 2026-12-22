@@ -387,6 +387,20 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
         },
+        /** The terminal owner showed that its process is gone. Kept, because the owner forgets the session some time later. */
+        over(id: string) {
+            const session = find(id);
+            if (!session || session.over) return;
+            session.over = true;
+            changed(id);
+        },
+        /** The user removed its session. A session that no agent runs in is not known here. */
+        remove(id: string) {
+            const session = find(id);
+            if (!session) return;
+            session.removed = true;
+            changed(id);
+        },
         /** A new link that cannot be stored is refused. A removed one is gone at once, and `not-saved` says that a crash could bring it back. */
         link(id: string, other: string, enabled: boolean) {
             const a = lookup(undefined, id), b = lookup(undefined, other);
@@ -443,6 +457,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 ...(!caller && s.origin ? {origin: s.origin} : {}),
                 ...(!caller && s.forkOf ? {forkOf: s.forkOf} : {}),
                 ...(s.lost ? {lost: s.lost} : {}),
+                ...(!caller && s.removed ? {removed: true} : {}),
+                ...(!caller && s.over ? {over: true} : {}),
                 ...(!caller && activityOf(s) ? {activity: activityOf(s)} : {}),
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
             }));

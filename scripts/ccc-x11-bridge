@@ -179,6 +179,45 @@ bridge_connection_signature() {
     printf '%s\0%s\0%s' "$generation" "$url" "$token" | sha256sum | cut -d' ' -f1
 }
 
+# A session can have its own clipboard server, which ends with it. The container has one bridge, so the bridge knows the
+# servers of all sessions and moves to another one when its own ends. The file is private, like the environment it comes from.
+bridge_remember_endpoint() {
+    {
+        if [ -f "$LOCK_DIR/endpoints" ]; then grep -v "^$1 " "$LOCK_DIR/endpoints" | tail -n 63; fi
+        printf '%s %s %s\n' "$1" "$CCC_CLIPBOARD_URL" "${CCC_CLIPBOARD_TOKEN:-}"
+    } > "$LOCK_DIR/endpoints.new" && mv -f "$LOCK_DIR/endpoints.new" "$LOCK_DIR/endpoints"
+}
+
+bridge_knows_endpoint() {
+    bridge_generation_pinned && [ -f "$LOCK_DIR/endpoints" ] && grep -q "^$1 " "$LOCK_DIR/endpoints"
+}
+
+bridge_endpoint_answers() {
+    curl -fs --connect-timeout 1 --max-time 2 -H "Authorization: Bearer $2" "$1/health" 2>/dev/null </dev/null | grep -q '"valid":true'
+}
+
+# Prints the address and token of the first known server that still answers.
+bridge_living_endpoint() {
+    local connection url token
+    [ -f "$LOCK_DIR/endpoints" ] || return 1
+    while read -r connection url token; do
+        if bridge_endpoint_answers "$url" "$token"; then
+            printf '%s %s' "$url" "$token"
+            return 0
+        fi
+    done < "$LOCK_DIR/endpoints"
+    return 1
+}
+
+bridge_leave_ended_endpoint() {
+    local next
+    bridge_generation_pinned || return 0
+    ! bridge_endpoint_answers "$CCC_CLIPBOARD_URL" "$CCC_CLIPBOARD_TOKEN" || return 0
+    next=$(bridge_living_endpoint) || return 0
+    CCC_CLIPBOARD_URL=${next% *}
+    CCC_CLIPBOARD_TOKEN=${next##* }
+}
+
 bridge_code_signature() {
     printf '%s:%s' "$(bridge_signature "$BRIDGE_SCRIPT")" "$(bridge_signature "$BRIDGE_POLICY")"
 }
@@ -226,6 +265,8 @@ sync_loop() {
         if bridge_cycle; then
             bridge_mark_ready || true
             bridge_wait_for_change && continue
+        else
+            bridge_leave_ended_endpoint
         fi
         sleep 0.4
     done
@@ -270,7 +311,8 @@ bridge_wait_ready() {
         if [ -f "$LOCK_DIR/running" ] && [ ! -L "$LOCK_DIR/running" ] &&
             [ -f "$LOCK_DIR/ready" ] && [ ! -L "$LOCK_DIR/ready" ]; then
             mapfile -t state < "$LOCK_DIR/running"
-            if [ "${#state[@]}" = 4 ] && [ "${state[2]}" = "$generation" ] && [ "${state[3]}" = "$connection" ] &&
+            if [ "${#state[@]}" = 4 ] && [ "${state[2]}" = "$generation" ] &&
+                { [ "${state[3]}" = "$connection" ] || bridge_knows_endpoint "$connection"; } &&
                 observed=$(bridge_process_start "${state[0]}") && [ "$observed" = "${state[1]}" ] &&
                 cmp -s "$LOCK_DIR/running" "$LOCK_DIR/ready"; then
                 return 0
@@ -302,6 +344,12 @@ bridge_main() {
                     exec 9>&-
                     return 0
                 fi
+                # The bridge serves another session whose server still answers. It takes this server when that one ends.
+                if [ "${state[2]:-}" = "$generation" ] && bridge_generation_pinned && bridge_living_endpoint >/dev/null; then
+                    bridge_remember_endpoint "$connection" || return 1
+                    exec 9>&-
+                    return 0
+                fi
                 # Recheck identity immediately before signaling, never just kill
                 # an arbitrary live PID found in a stale lock file.
                 [ "$(bridge_process_start "$pid")" = "$start" ] || return 1
@@ -315,6 +363,7 @@ bridge_main() {
         fi
     fi
     start=$(bridge_process_start "$$") || return 1
+    if bridge_generation_pinned; then bridge_remember_endpoint "$connection" || return 1; fi
     printf '%s\n' "$$" "$start" "$generation" "$connection" > "$LOCK_DIR/running.new"
     mv -f "$LOCK_DIR/running.new" "$LOCK_DIR/running"
     trap bridge_exit EXIT

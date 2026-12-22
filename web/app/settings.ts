@@ -5,11 +5,11 @@ import { failure } from "./failure";
 import { createHost, type Host } from "./host";
 import { page } from "./page";
 import { panels } from "./panels";
-import { changeSetting, fields, ranges, tools, type Field, type Name, type Settings, type Value } from "./setting";
+import { changeSetting, commandOnly, fields, ranges, tools, type Field, type Name, type Settings, type Value } from "./setting";
 import "./settings.css";
 
-/** The ccc command knows it, the page cannot start it. Offered only if it is chosen already, so nothing changes unasked. */
-const opencode = {value:"opencode",label:"OpenCode (터미널 전용, 웹에서는 Shell)"};
+/** The ccc command knows them, the page cannot start them. Offered only if one is chosen already, so nothing changes unasked. */
+const terminalOnly = commandOnly.map(({value,label}) => ({value,label:label + " (터미널 전용, 웹에서는 Shell)"}));
 
 /** Every change applies at once and can be taken back. */
 function general(root: HTMLElement, app: App): Panel {
@@ -45,7 +45,7 @@ function general(root: HTMLElement, app: App): Panel {
     function fill(s: Settings, keep = true) {
         for (const [name,control] of inputs) {
             const value = fields[name].get(s);
-            if (control instanceof HTMLSelectElement) setOptions(control,[...tools,...(value === opencode.value ? [opencode] : [])],String(value));
+            if (control instanceof HTMLSelectElement) setOptions(control,[...tools,...terminalOnly.filter(o => o.value === value)],String(value));
             else if (control.type === "checkbox") control.checked = Boolean(value);
             else if (!keep || document.activeElement !== control) {
                 control.value = String(value);

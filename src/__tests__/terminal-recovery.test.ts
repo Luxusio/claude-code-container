@@ -129,6 +129,8 @@ local("refuses to repeat a start whose session was stopped, also after the owner
     const first = await sessions.start(request);
     expect((await sessions.start(request)).id).toBe(first.id);
     await call("sessionStop",{project,id:first.id,client});
+    expect(await sessions.start(request)).toMatchObject({id:first.id,state:"exited"});
+    await call("sessionForget",{project,id:first.id});
     // The next server asks an owner that still remembers.
     await expect(sessionsWith().start(request)).rejects.toMatchObject({code:"exited"});
     await endOwner();
