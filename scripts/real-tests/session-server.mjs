@@ -111,10 +111,9 @@ const replacement = () => sandbox("two same-named projects, three shells, server
         const seen = await read(server,target,"한글 " + n);
         assert(seen.output.includes(root),"opened in its own folder");
         await server.api("sessionInput",{...target,data:`i=0; while :; do i=$((i+1)); echo "s${n}-$i;"; sleep 0.1; done\r`});
-        const {cursor} = await read(server,target,`s${n}-3;`,seen.cursor);
-        shells.push({n,request,target,pid:session.pid,cursor});
+        shells.push({n,request,target,pid:session.pid,...await read(server,target,`s${n}-3;`,seen.cursor)});
     }
-    const [a,,c] = shells;
+    const [a,,c] = shells, numbersOf = s => [...s.output.matchAll(/-(\d+);/g)].map(m => Number(m[1]));
     const wrong = {...a.target,project:c.target.project};
     for (const action of ["sessionRead","sessionInput","sessionStop"]) {
         const extra = action === "sessionRead" ? {after:0} : action === "sessionInput" ? {data:"x"} : {};
@@ -128,7 +127,6 @@ const replacement = () => sandbox("two same-named projects, three shells, server
     assert.equal(await control({Authorization:"Bearer " + "0".repeat(64),Origin:base}),403);
 
     const pid = owner();
-    let output = new Map(shells.map(s => [s.n,""]));
     for (const [signal,root] of [["SIGTERM",roots[1]],["SIGKILL",roots[0]]]) {
         const before = server.child.pid;
         await server.end(signal);
@@ -141,14 +139,14 @@ const replacement = () => sandbox("two same-named projects, three shells, server
             const {sessions} = await server.api("sessionList",{project:s.target.project});
             const found = sessions.find(item => item.id === s.target.id);
             assert.deepEqual([found.pid,found.state,found.cols,found.rows],[s.pid,"running",90 + s.n,30]);
-            const next = Number(/-(\d+);\r\n$/.exec(output.get(s.n))?.[1] ?? 3) + 8;
-            const seen = await read(server,s.target,`s${s.n}-${next};`,s.cursor);
+            // On a slow computer the last read may have brought more than it waited for.
+            const seen = await read(server,s.target,`s${s.n}-${numbersOf(s).at(-1) + 8};`,s.cursor);
             s.cursor = seen.cursor;
-            output.set(s.n,output.get(s.n) + seen.output);
+            s.output += seen.output;
         }
     }
     for (const s of shells) {
-        const numbers = [...output.get(s.n).matchAll(/-(\d+);/g)].map(m => Number(m[1]));
+        const numbers = numbersOf(s);
         assert(numbers.length > 15);
         assert.deepEqual(numbers,numbers.map((_,i) => numbers[0] + i),"no output lost or repeated");
     }
@@ -162,9 +160,19 @@ const replacement = () => sandbox("two same-named projects, three shells, server
     await server.api("sessionClaim",claimed);
     assert.equal((await server.post("/api","sessionInput",{...a.target,data:"x"})).value.code,"not-owner");
     await server.api("sessionResize",{...claimed,cols:120,rows:40});
-    await server.api("sessionInput",{...claimed,data:"\x03"});
-    await server.api("sessionInput",{...claimed,data:"echo pid=$$ $(stty size); pwd\r"});
-    assert((await read(server,a.target,`pid=${a.pid} 40 120`)).output.includes(roots[0]));
+    // sh itself ignores a Ctrl+C that arrives while it starts a program. The answer to the command shows that the loop has ended.
+    let answer = "", {cursor} = a;
+    await until(async () => {
+        await server.api("sessionInput",{...claimed,data:"\x03"});
+        await server.api("sessionInput",{...claimed,data:"echo pid=$$ $(stty size); pwd\r"});
+        for (const end = Date.now() + 2000; Date.now() < end;) {
+            const part = await server.api("sessionRead",{...a.target,after:cursor,wait:200});
+            answer += part.data;
+            cursor = part.cursor;
+            if (/pid=\d+ \d+ \d+\r\n.+\r\n/.test(answer)) return true;
+        }
+    },"the shell after Ctrl+C",30000);
+    assert(answer.includes(`pid=${a.pid} 40 120\r\n${roots[0]}\r\n`),answer.slice(-300));
 
     // Ending one session, archiving a project and stopping the server are separate things.
     await server.api("sessionStop",{...claimed});
@@ -240,6 +248,7 @@ const terminal = () => sandbox("ccc agent open keeps its identity across a serve
     const entry = join(home,"entry.mjs");
     writeFileSync(entry,`import {existsSync} from "node:fs";
 const ask=()=>fetch(process.env.CCC_AGENT_URL.replace("host.docker.internal","127.0.0.1")+"/inbox",{method:"POST",headers:{Authorization:"Bearer "+process.env.CCC_AGENT_KEY},body:"{}"});
+console.log("cli started");
 const timer=setInterval(async()=>{try{const r=await ask();const m=await r.json();if(m.length){console.log("got:"+m[0].text);clearInterval(timer)}}catch{}},100);`);
     const runner = join(home,"runner.mjs");
     writeFileSync(runner,`import {agentCli} from ${JSON.stringify(pathToFileURL(join(dist,"agent/presentation/cli.js")).href)};await agentCli(process.argv.slice(2),${JSON.stringify(entry)});`);
@@ -249,6 +258,8 @@ const timer=setInterval(async()=>{try{const r=await ask();const m=await r.json()
     let text = "";
     open.stdout.on("data",c => { text += c; }); open.stderr.on("data",c => { text += c; });
     const id = await until(() => /CCC session ([a-f0-9-]{36})/.exec(text)?.[1],"agent terminal");
+    // The ID is shown first. Without a server in the moment before the CLI starts, the command ends with an error.
+    await until(() => text.includes("cli started"),"agent CLI");
     await server.end("SIGKILL");
     server = await serve(root);
     await delay(1300);
