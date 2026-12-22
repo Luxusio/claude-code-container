@@ -303,6 +303,48 @@ sandbox(async t => {
     assert.match(readFileSync(join(one,"c.txt"),"utf8"),/more /);
     console.log("PASS a save whose answer was lost is recognised and not called a change of somebody else");
 
+    // While the page looks at the disk before a second save, `meanwhile` happens. What was in the editor at the save counts.
+    const during = async (words, more, meanwhile) => {
+        let arrive, release;
+        const arrived = new Promise(done => { arrive = done; }), released = new Promise(done => { release = done; });
+        await loseSave(words,async route => {
+            arrive();
+            await released;
+            await route.continue();
+        });
+        await type(more);
+        await page.keyboard.press("ControlOrMeta+s");
+        await arrived;
+        await meanwhile();
+        release();
+    };
+    const disk = () => readFileSync(join(one,"c.txt"),"utf8");
+    const before = disk();
+    await during("undone ","other ",async () => {
+        // Back to what the page takes for saved.
+        await page.keyboard.press("ControlOrMeta+a");
+        await page.keyboard.insertText(before);
+        writeFileSync(join(one,"c.txt"),"foreign\n");
+    });
+    await status.getByText(conflict).waitFor();
+    assert.equal(disk(),"foreign\n","a save never replaces what another program wrote meanwhile");
+    await page.unroute("**/api");
+    await action("reread").click();
+    await status.getByText("디스크 내용을 다시 읽었습니다.").waitFor();
+    await during("kept ","wanted ",async () => {
+        await page.keyboard.insertText("junk ");
+        await at("a.txt").click();
+        await page.locator("dialog").getByRole("button",{name:"변경을 버리고 열기"}).click();
+        await page.locator('[data-panel="editor"] .file-bar').getByText("a.txt").waitFor();
+    });
+    await t.until(() => disk().includes("wanted "),"the text that the user saved");
+    await t.delay(500);
+    assert.doesNotMatch(disk(),/junk /);
+    await page.unroute("**/api");
+    await at("c.txt").click();
+    await page.locator('[data-panel="editor"] .file-bar').getByText("c.txt").waitFor();
+    console.log("PASS a save writes what the editor had then, not what is typed until the disk was asked");
+
     await type("pointer ");
     await save.click();
     await status.getByText(confirmed).waitFor();
