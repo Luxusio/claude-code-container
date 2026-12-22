@@ -116,6 +116,26 @@ try {
     await page.keyboard.press("Space");
     await shows("다음 로그인부터 CCC 서버가 자동으로 시작됩니다.");
     assert(await focused(),"the switch keeps the keyboard focus");
+    // The write and the reading after it fail for one reason, which is said once and goes when the server answers again.
+    const free = () => panel.locator("button[aria-disabled=true]").first().waitFor({state:"detached"});
+    await free();
+    const nobody = route => route.abort("connectionrefused");
+    await page.route("**/api",nobody);
+    await page.route("**/probe",nobody);
+    // The open request for events ends with the next one, and the page notices that nobody answers.
+    await api("projectRename",{project:id,name:"renamed"});
+    await page.getByText("서버 연결 끊김").waitFor({timeout:40000});
+    await panel.locator("input[type=checkbox]").focus();
+    await page.keyboard.press("Space");
+    await shows("CCC 서버에 연결되어 있지 않습니다");
+    await free();
+    assert.equal(await panel.locator(".ui-notice").count(),1);
+    assert.equal(await panel.locator("input[type=checkbox]").isChecked(),true,"the switch shows what is saved");
+    await page.unroute("**/api",nobody);
+    await page.unroute("**/probe",nobody);
+    await page.getByText("서버 연결 끊김").waitFor({state:"detached"});
+    await panel.locator(".ui-notice").getByRole("button",{name:"다시 시도"}).click();
+    await panel.locator(".ui-notice").waitFor({state:"detached"});
     const line = await panel.locator(".sys-status").elementHandle();
     await keep(panel.getByRole("button",{name:"서버 끄기"}));
     const other = await api("sessionStart",{project:id,environment:"local",runtime:"shell",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});

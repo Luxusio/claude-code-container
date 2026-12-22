@@ -56,6 +56,21 @@ sandbox(async t => {
     await settings();
     await save("own-environment","docker");
     await save("own-profile","work");
+    // The settings page names no project, so the first one is chosen there. Its container is the one that a new session would use.
+    const second = await t.page(context,server.url), sent = [];
+    await second.route(server.url + "/api",route => {
+        const {action,project,profile} = route.request().postDataJSON();
+        if (["environmentState","environmentPrepare"].includes(action)) sent.push([action,project,profile]);
+        if (action === "environmentState") return route.fulfill({json:state});
+        return action === "environmentPrepare" ? route.fulfill({json:{operation:"x"}}) : route.continue();
+    });
+    await second.locator("#settings").click();
+    await second.locator('.sections [data-section="environments"]').click();
+    await second.locator(".environments").getByRole("button",{name:"준비",exact:true}).click();
+    await t.until(() => sent.some(([action]) => action === "environmentPrepare"),"the preparation");
+    assert.deepEqual([...new Set(sent.map(s => s.join(" ")))],[`environmentState ${project} work`,`environmentPrepare ${project} work`]);
+    assert.equal(await second.locator('.environments [data-key="profile"]').inputValue(),"work");
+    await second.close();
     ready = {ready:false,reason:"none"};
     await create();
     assert.deepEqual(await chosen(),["docker","work"]);

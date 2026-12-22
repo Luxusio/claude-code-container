@@ -171,6 +171,60 @@ it("lets an answer choose the project, and tells the other readers", async () =>
     expect(read).toEqual(["first"]);
 });
 
+it("knows the answer while it is drawn, also when the drawing settles what it is about", async () => {
+    const at: {project?: string} = {}, seen: unknown[] = [], place = new StandInElement("div") as unknown as HTMLElement;
+    const reading = createReading({onEvents:() => () => undefined} as unknown as App);
+    const list: Reader<string> = reading.reader<string,string>({of:() => at.project ?? "",place,read:async () => "first",draw(value) {
+        if (!value) return;
+        at.project = value;
+        // The panel tells it as after a choice of the user. The answer is about that choice, so nothing goes.
+        reading.moved();
+        seen.push(list.value(),state.value());
+    }});
+    const state: Reader<string> = reading.reader<string,string>({of:() => list.value() && at.project,place,read:async of => "state of " + of,draw(value) { if (value) seen.push(value); }});
+    reading.panel({}).setVisible(true);
+    await rest();
+    expect(seen).toEqual(["first",undefined,"state of first"]);
+    expect([list.value(),state.value()]).toEqual(["first","state of first"]);
+    at.project = "other";
+    expect(list.value()).toBeUndefined();
+});
+
+it("reads another project while a write in the first one runs, and the first one again when the user returns", async () => {
+    const p = panelOf({every:1000});
+    await p.show();
+    await p.asked[0].answer("of a");
+    let written = () => { /* replaced */ };
+    const write = p.reader.during(() => new Promise<void>(done => { written = done; }));
+    await p.turn("b");
+    expect(p.asked[1]?.of).toBe("b");
+    await p.asked[1].answer("of b");
+    await pass(1000);
+    await p.asked[2].answer("of b, later");
+    expect(p.drawn.at(-1)).toBe("of b, later");
+    await p.turn("a");
+    await p.asked[3].answer("of a");
+    expect(p.drawn.at(-1),"what is known counts until the write ends").toBe("of a");
+    await p.signal();
+    await pass(5000);
+    expect(p.asked).toHaveLength(4);
+    written();
+    await rest();
+    await p.asked[4].answer("written");
+    await write;
+    expect(p.drawn.at(-1)).toBe("written");
+});
+
+it("tells whether the failed reading says the same as a failed write", async () => {
+    const p = panelOf();
+    await p.show();
+    expect(p.reader.says(away())).toBe(false);
+    await p.asked[0].fail();
+    expect(p.reader.says(away())).toBe(true);
+    expect(p.reader.says(new RequestError("busy","",undefined,{kind:"state"}))).toBe(false);
+    expect(p.reader.says(new RequestError("aborted",""))).toBe(false);
+});
+
 it("keeps what was read when a later reading fails, and takes the failure away when one works", async () => {
     const p = panelOf();
     await p.show();
@@ -293,12 +347,13 @@ it("refuses a reader that no panel would stop", () => {
     expect(() => reading.panel({})).toThrow();
 });
 
-/** Every order of what can happen around a panel. The server has one number per project, which only grows. */
+/** Every order of what can happen around a panel. The server has one number per project, which only grows. Without a choice
+ *  ("") it answers for the first project, and the panel takes that as its choice while it draws. */
 function world(): World {
     vi.clearAllTimers();
-    const projects = ["a","b"], server: Record<string,number> = {a:1,b:1};
-    let visible = false, gone = false, writes: (() => void)[] = [], least: Record<string,number> = {a:0,b:0}, shown: {of: string; n: number} | undefined;
-    let lastFailed = false, signalled = true;
+    const projects = ["a","b"], server: Record<string,number> = {a:1,b:1}, meant = (of: string) => of || "a";
+    let visible = false, gone = false, writes: {of: string; end(): void}[] = [], least: Record<string,number> = {a:0,b:0}, shown: {of: string; n: number} | undefined;
+    let lastFailed = false, signalled = true, broken = "";
     const open: {of: string; signal: AbortSignal; n?: number; done(value: number): void; refuse(error: unknown): void}[] = [];
     const place = new StandInElement("div");
     const listeners = new Set<(events: ServerEvent[], gap: boolean) => void>();
@@ -313,19 +368,23 @@ function world(): World {
             if (!visible) throw new Error("A hidden panel asked.");
             const request = Promise.withResolvers<number>();
             open.push({of,signal,done:request.resolve,refuse:request.reject});
-            return {of,n:await request.promise};
+            return {of:meant(of),n:await request.promise};
         },
         draw(value) {
-            if (value && !visible) throw new Error("A hidden panel drew.");
-            if (value && shown && value.n < shown.n) throw new Error("An earlier answer replaced a later one.");
+            // An error of a drawing is shown to the user, so it would not end the walk.
+            if (value && !visible) broken ||= "A hidden panel drew.";
+            if (value && shown && value.n < shown.n) broken ||= "An earlier answer replaced a later one.";
             shown = value;
+            if (!value) return;
+            project = value.of;
+            if (reader.value() !== value) broken ||= "The answer is not known while it is drawn.";
         }});
     const panel = reading.panel({setVisible(next) { visible = next; }});
     const live = () => open.filter(r => !r.signal.aborted);
     const finish = (r: typeof open[number], ok: boolean) => {
         open.splice(open.indexOf(r),1);
         if (!r.signal.aborted) lastFailed = !ok;
-        if (ok) r.done(r.n ?? server[r.of]); else r.refuse(away());
+        if (ok) r.done(r.n ?? server[meant(r.of)]); else r.refuse(away());
     };
     const signal = (gap = false) => { for (const l of listeners) l([{sequence:1,at:1,type:"x"}],gap); };
     const move = (next: string) => {
@@ -338,7 +397,7 @@ function world(): World {
         refused:() => false,
         steps:[
             () => gone ? undefined : step(visible ? "hide" : "show",() => panel.setVisible(!visible)),
-            (draw: Draw) => { const next = one(draw,projects)!; return step("turn to " + next,() => move(next)); },
+            (draw: Draw) => { const next = one(draw,[...projects,""])!; return step("turn to " + (next || "no choice"),() => move(next)); },
             (draw: Draw) => {
                 const of = one(draw,projects)!, told = draw(4) > 0;
                 return step(of + " changes" + (told ? "" : ", and the signal is lost for a while"),() => {
@@ -349,19 +408,19 @@ function world(): World {
             () => signalled ? undefined : step("the page tells about lost signals",() => { signalled = true; signal(true); }),
             (draw: Draw) => {
                 const r = one(draw,open.filter(v => v.n === undefined));
-                return r && step("the server answers for " + r.of,() => { r.n = server[r.of]; });
+                return r && step("the server answers for " + r.of,() => { r.n = server[meant(r.of)]; });
             },
             (draw: Draw) => { const r = one(draw,open); return r && step("an answer for " + r.of + " arrives",() => finish(r,true)); },
             (draw: Draw) => { const r = one(draw,open); return r && step("a reading of " + r.of + " fails",() => finish(r,false)); },
             (draw: Draw) => { const ms = one(draw,[50,200,5000])!; return step(ms + " ms pass",() => { vi.advanceTimersByTime(ms); }); },
             () => step("the user reads again",() => { void reader.refresh(); }),
             () => writes.length > 1 ? undefined : step("a write starts",() => {
-                const of = project;
-                void reader.during(() => new Promise<void>(done => writes.push(() => { server[of]++; least[of] = server[of]; done(); })));
+                const of = meant(project);
+                void reader.during(() => new Promise<void>(done => writes.push({of,end() { server[of]++; least[of] = server[of]; done(); }})));
             }),
-            () => writes.length ? step("a write ends",() => writes.shift()!()) : undefined,
+            () => writes.length ? step("a write ends",() => writes.shift()!.end()) : undefined,
             () => step("everything comes to rest",async () => {
-                while (writes.length) writes.shift()!();
+                while (writes.length) writes.shift()!.end();
                 signalled = true;
                 signal(true);
                 for (let i = 0; i < 4; i++) {
@@ -376,6 +435,7 @@ function world(): World {
             (draw: Draw) => draw(8) ? undefined : step("the page removes the panel",() => { gone = true; visible = false; panel.dispose(); }),
         ],
         check() {
+            if (broken) throw new Error(broken);
             if (!visible && live().length) throw new Error("A hidden panel reads.");
             if (!visible && vi.getTimerCount()) throw new Error("A hidden panel waits for something.");
             if (gone && listeners.size) throw new Error("A removed panel listens.");
@@ -383,11 +443,12 @@ function world(): World {
             if (shown && shown.of !== project) throw new Error("Drawn for another project.");
             if (reader.value() !== undefined && reader.value()?.of !== project) throw new Error("The value is about another project.");
             if (live().length > 1) throw new Error("Two readings at a time.");
-            if (visible && live().length === 0 && !writes.length && !shown && !lastFailed) throw new Error("Nothing is drawn and nobody reads.");
+            if (visible && live().length === 0 && !shown && !lastFailed) throw new Error("Nothing is drawn and nobody reads.");
             const told = place.textContent.includes("다시 시도");
             if (told !== lastFailed) throw new Error(lastFailed ? "A failure is not shown." : "A failure is still shown.");
             // As soon as the reading after a write is done, its effect is on the screen.
-            if (visible && !writes.length && !live().length && !lastFailed && shown && shown.n < least[project]) throw new Error("The own write is not drawn.");
+            const writing = writes.some(w => w.of === project);
+            if (visible && !writing && !live().length && !lastFailed && shown && shown.n < least[project]) throw new Error("The own write is not drawn.");
         },
     };
 }

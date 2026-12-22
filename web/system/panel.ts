@@ -162,7 +162,10 @@ export const mount: PanelModule["mount"] = (root, app) => {
         try {
             await server.during(() => app.request("systemLogin",{on}));
             clear();
-        } catch (error) { failed(error); }
+        } catch (error) {
+            // One cause that also stops the reading is said once.
+            if (server.says(error)) clear(); else failed(error);
+        }
         busy = false;
         draw();
     }

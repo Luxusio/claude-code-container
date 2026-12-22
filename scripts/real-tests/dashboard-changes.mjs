@@ -92,6 +92,21 @@ await sandbox(async t => {
         await t.until(async () => (await at(page)).join() === "0,0","the start of the other drawing");
     });
 
+    await check("the relations go on with all projects when theirs is gone",async ({page,l,fakes,open}) => {
+        const own = projects.find(p => p.name === "app").id, session = (id, project) => ({id,project,title:id,runtime:"claude",state:"running",completed:false,external:false});
+        const all = [session("s-own",own),session("s-other",other)];
+        fakes.set("dashboardQuery",({query,project}) => query === "graph" ? {checkouts:[],edges:[],sessions:all.filter(s => !project || s.project === project)} : undefined);
+        const shows = async () => [await l(".graph-bar select").inputValue(),await l(".graph-bar [role=status]").textContent(),await l(".graph-canvas .node").count()];
+        await open("graph");
+        await l(".graph-bar select").selectOption(other);
+        await t.until(async () => (await shows()).join() === [other,"세션 1개",1].join(),"the drawing of one project");
+        await server.api("projectArchive",{project:other,archived:true});
+        try {
+            await t.until(async () => (await shows())[0] === "","the choice of all projects");
+            assert.deepEqual(await shows(),["","세션 2개",2]);
+        } finally { await server.api("projectArchive",{project:other,archived:false}); }
+    });
+
     await check("the relations in a widget stay where the user scrolled",async ({page,l,fakes,open}) => {
         fakes.set("dashboardQuery",drawn);
         await open("dashboard");

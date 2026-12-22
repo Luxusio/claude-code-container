@@ -31,7 +31,8 @@ sandbox(async t => {
     await t.delay(300);
     const first = await t.transfer(page), firstHeap = await t.heap(page);
     assert(!(await files()).some(n => /^(dock|view|editor|surface|terminal)/.test(n)));
-    assert(first < 32653,first + " bytes, smaller than the inline page before");
+    // Room for the shared parts, but not for one more library: the smallest of them, the arrangement, has 46 KB.
+    assert(first < 65536,first + " bytes for the first screen");
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
 

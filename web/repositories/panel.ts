@@ -151,8 +151,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             place.root.querySelector("input")?.focus();
         }
         // One cause that also stops the reading is said once.
-        const unread = failed ? overview.failure() : undefined;
-        const known = unread !== undefined && explain(unread)?.text === explain(error)?.text;
+        const known = failed && overview.says(error);
         show(place || known ? "" : failed ? failure(error,{again:repeat ? () => work(text,run,{repeat,at}) : undefined}) : result ?? "");
     }
     /** A lost answer or an unknown outcome keeps the ID, so pressing again asks for the same thing and not for a second one.

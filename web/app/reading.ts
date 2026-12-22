@@ -29,7 +29,10 @@ export interface Reader<T> {
     failure(): unknown;
     /** Reads now, and never takes an answer that was asked for earlier. Tells whether the present state is drawn. */
     refresh(): Promise<boolean>;
-    /** For a write of the panel itself. Nothing is read by itself while it runs. Ends when its effect was read as well. */
+    /** Whether the notice of the failed reading already says what this error would say. */
+    says(error: unknown): boolean;
+    /** For a write of the panel itself. While it runs, what is known about the thing it was started for stays, and nothing is
+     *  read by itself. Something else is read as always. Ends when its effect was read as well. */
     during<R>(run: () => Promise<R>): Promise<R>;
 }
 interface Life { sync(): void; show(): void; hide(): void; listen(): () => void }
@@ -50,7 +53,9 @@ export function createReading(app: App) {
     function reader<K, T>({of,read,draw,place,waiting,events = [],about,every}: Source<K,T>): Reader<T> {
         if (state !== "building") throw new Error("A reader has to exist before the panel.");
         let key: string | null | undefined = null, known: {value: T; text: string} | undefined, failure: {error: unknown} | undefined;
-        let running: AbortController | undefined, due = true, queued = false, held = 0;
+        let running: AbortController | undefined, due = true, queued = false, drawing = false;
+        /** What the running writes of the panel are about. */
+        const held: (string | null | undefined)[] = [];
         let timer: ReturnType<typeof setTimeout> | undefined, at = 0;
         let asking: ((current: boolean) => void)[] = [];
         const board = boards.get(place) ?? createBoard(place,app), say = board(() => refresh());
@@ -85,7 +90,10 @@ export function createReading(app: App) {
                 go();
             },milliseconds);
         }
+        /** The answer that is being drawn is also about what the drawing chooses. */
+        const value = () => known && (drawing || keyNow() === key) ? known.value : undefined;
         function sync() {
+            if (drawing) return;
             const next = keyNow();
             if (next === key) return;
             key = next;
@@ -102,24 +110,26 @@ export function createReading(app: App) {
             queued = true;
             queueMicrotask(() => {
                 queued = false;
-                const free = !held || asking.length > 0;
-                if (!visible || running || !due || !free) return;
+                const writing = known !== undefined && held.includes(key) && !asking.length;
+                if (!visible || running || !due || writing) return;
                 due = false;
                 wait();
                 const wanted = of();
                 if (wanted === undefined) answer(true); else void load(wanted);
             });
         }
-        function accept(value: T) {
-            const text = JSON.stringify(value), same = known !== undefined && known.text === text;
-            known = {value,text};
+        function accept(answer: T) {
+            const text = JSON.stringify(answer), same = known !== undefined && known.text === text;
+            known = {value:answer,text};
             failure = undefined;
             if (same) return;
-            try { draw(value); }
+            drawing = true;
+            try { draw(answer); }
             catch (error) {
                 known = undefined;
                 failure = {error};
             }
+            drawing = false;
             key = keyNow();
         }
         async function load(wanted: K) {
@@ -150,10 +160,11 @@ export function createReading(app: App) {
             });
         }
         async function during<R>(run: () => Promise<R>): Promise<R> {
-            held++;
+            const about = keyNow();
+            held.push(about);
             try { return await run(); }
             finally {
-                held--;
+                held.splice(held.indexOf(about),1);
                 await refresh();
             }
         }
@@ -172,7 +183,10 @@ export function createReading(app: App) {
                 if (visible && (gap || !about || list.some(about))) later(gather);
             }),
         });
-        return {refresh,during,value:() => known && keyNow() === key ? known.value : undefined,failure:() => failure?.error};
+        return {refresh,during,value,failure:() => failure?.error,says(error) {
+            const own = failure && explain(failure.error), other = explain(error);
+            return own !== undefined && other !== undefined && wordsOf(own) === wordsOf(other);
+        }};
     }
 
     return {
@@ -210,7 +224,8 @@ export function createReading(app: App) {
 }
 
 interface Told { shown?: Explained; waiting?: string; again(): unknown }
-const keyOf = ({shown,waiting = ""}: Told) => shown ? JSON.stringify([shown.kind,shown.title,shown.text,shown.incident]) : waiting;
+const wordsOf = ({kind,title,text,incident}: Explained) => JSON.stringify([kind,title,text,incident]);
+const keyOf = ({shown,waiting = ""}: Told) => shown ? wordsOf(shown) : waiting;
 
 /** Says in `place` why something could not be read, or that it loads. Reading again is always safe. */
 function createBoard(place: HTMLElement, app: App) {
