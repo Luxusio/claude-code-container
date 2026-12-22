@@ -14,7 +14,7 @@ import { createSessions, type HostedProject } from "../server/composition/sessio
 import type { AccountService, Work } from "../server/presentation/services.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { preparePrivateDirectory } from "../terminal/adapters/state.js";
-import { TerminalError } from "../terminal/domain/session.js";
+import { TerminalError, UnansweredRequest } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 // A real terminal owner, real processes and the real coordinator. The CLI is a stand-in, and so are the container and the accounts.
@@ -157,8 +157,21 @@ it.skipIf(process.platform === "win32")("records nothing when nothing was starte
     // Neither does a session that still runs there start anything.
     const parent = s.coordinator.registry.open("claude",undefined,"local"), before = runs().length;
     s.coordinator.registry.placed(parent,{checkout});
-    const id = await s.coordinator.registry.adopt(parent,{provider:"codex",task:"/do more",mode:"job",environment:"local",request:randomUUID()});
-    await vi.waitFor(() => expect(s.coordinator.registry.outcome(id)).toMatchObject({state:"failed",reason:expect.stringContaining("Restore the project")}));
+    // A terminal and a job are refused alike, for the user and for the agent itself, and nothing stays in the lists.
+    const known = s.coordinator.registry.list().length, notices = s.coordinator.registry.notifications().length;
+    for (const mode of ["job","terminal"] as const) {
+        const child = () => ({provider:"codex",task:"/do more",mode,environment:"local",request:randomUUID()});
+        await expect(s.coordinator.registry.adopt(parent,child()),mode).rejects.toMatchObject({code:"archived"});
+        await expect(s.coordinator.registry.delegate(parent,child()),mode).rejects.toMatchObject({code:"archived"});
+    }
+    // `ccc agent spawn` prints the reason as well.
+    const refused = await fetch("http://127.0.0.1:" + (s.coordinator.server.address() as {port: number}).port + "/spawn",{method:"POST",
+        headers:{Authorization:"Bearer " + s.coordinator.admin},body:JSON.stringify({provider:"codex",text:"/do more"})});
+    expect([refused.status,await refused.text()]).toEqual([400,"Restore the project before starting a session."]);
+    expect(s.coordinator.registry.list()).toHaveLength(known);
+    expect(s.coordinator.registry.notifications()).toHaveLength(notices);
+    // What was started before is still found by its request.
+    expect(await s.service.start(request)).toEqual({session});
     expect(runs()).toHaveLength(before);
 });
 
@@ -299,8 +312,9 @@ it.skipIf(process.platform === "win32")("forgets agents that were lost with the 
 });
 
 it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until the user removes it, and no start that never happened", {timeout:40000}, async () => {
-    let unanswered = false;
+    let unanswered = false, readable = false;
     const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
+        if (method === "opened" && !readable) throw new TerminalError("owner-unresponsive","no answer");
         if (method === "start" && unanswered) throw new TerminalError("unconfirmed","no answer");
         return owner.call(method as "start",params,launch);
     }}) as unknown as OwnerClient);
@@ -316,7 +330,8 @@ it.skipIf(process.platform === "win32")("keeps an agent of unknown fate until th
     unanswered = true;
     const start = s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID()});
     await expect(start).rejects.toMatchObject({code:"unconfirmed"});
-    expect(await listed()).toHaveLength(1);
+    expect(await listed()).toEqual([[expect.any(String),"unknown"]]);
+    readable = true;
     await vi.waitFor(async () => expect(await listed()).toEqual([]),{timeout:15000,interval:200});
     const {session} = await s.service.start(work());
     expect(await s.service.wait(project,session)).toMatchObject({state:"unknown"});
@@ -395,6 +410,54 @@ it.skipIf(process.platform === "win32")("follows and cancels work whose start wa
     await next.service.cancel(project,third.session); // over: its answer stays readable
     next.stop();
     expect(await (await server()).service.wait(project,third.session)).toEqual({state:"completed",answer:"answer: hold c"});
+});
+
+it.skipIf(process.platform === "win32")("claims no success for a delegated terminal until it is certain that it opened", {timeout:60000}, async () => {
+    let answer: "before" | "after" | "given" = "before", readable = true;
+    const s = await server(undefined,owner => ({...owner,call:async (method: string, params: never, launch?: boolean) => {
+        if ((method === "list" && answer === "after" || method === "opened") && !readable) throw new TerminalError("unconfirmed","no answer");
+        if (method === "start" && answer === "before") {
+            await owner.call("list",{project},true);
+            readable = false;
+            throw new UnansweredRequest((await owner.current())!.id);
+        }
+        const value = await owner.call(method as "start",params,launch);
+        if (method === "start" && answer === "after") {
+            readable = false;
+            throw new TerminalError("unconfirmed","no answer");
+        }
+        return value;
+    }}) as unknown as OwnerClient);
+    const {registry} = s.coordinator, parent = registry.open("claude",undefined,"local");
+    registry.placed(parent,{checkout});
+    const child = () => registry.list().find(x => x.parent === parent);
+    const ask = (task: string, request: string = randomUUID()) => ({provider:"codex",task,mode:"terminal" as const,request});
+    // Nothing was opened, and only the terminal owner can tell.
+    const first = ask("hold a");
+    await expect(registry.delegate(parent,first)).rejects.toMatchObject({code:"unconfirmed"});
+    await expect(registry.delegate(parent,first)).rejects.toMatchObject({code:"uncertain"});
+    expect(child()).toMatchObject({unconfirmed:true});
+    expect((await s.sessions.list(project)).sessions.find(x => x.id === child()!.id)).toMatchObject({source:"external",state:"unknown"});
+    readable = true;
+    // Certain now, so the same request may try again.
+    await vi.waitFor(() => expect(child()).toBeUndefined(),{timeout:9000});
+    expect(runs()).toHaveLength(0);
+    answer = "given";
+    const opened = await registry.delegate(parent,first);
+    expect(await registry.delegate(parent,first)).toBe(opened);
+    // It was opened, but from then on the list cannot be read for a while.
+    answer = "after";
+    const second = ask("hold b"), late = () => registry.list().find(x => x.parent === parent && x.id !== opened)!;
+    await expect(registry.delegate(parent,second)).rejects.toMatchObject({code:"unconfirmed"});
+    await vi.waitFor(() => expect(runs()).toHaveLength(2),{timeout:10000});
+    await expect(registry.delegate(parent,second)).rejects.toMatchObject({code:"uncertain"});
+    // It runs already, so what it does meanwhile counts.
+    expect(registry.send(late().id,parent,"hello").state).toBe("queued");
+    readable = true;
+    await vi.waitFor(() => expect(late()).not.toHaveProperty("unconfirmed"),{timeout:9000});
+    expect(await registry.delegate(parent,second)).toBe(late().id);
+    expect(runs()).toHaveLength(2);
+    writeFileSync(join(home,"go"),"");
 });
 
 it.skipIf(process.platform === "win32")("uses the login of this computer for local agents without a profile, whatever profile the server has", {timeout:30000}, async () => {
