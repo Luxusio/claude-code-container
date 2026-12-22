@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { Socket } from "node:net";
+import { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ExtensionError, type Described } from "../domain/index.js";
 import type { Stored } from "../ports/index.js";
@@ -57,7 +57,9 @@ const told = new Set(["activation-failed","crashed"]);
 export function extensionProcess(options: ProcessOptions) {
     const {limits} = options, {command,args} = options.launcher ?? defaultLauncher();
     const child = spawn(command,args,{cwd:options.data,env:environment(),stdio:["ignore","pipe","pipe","pipe"],detached:process.platform !== "win32",windowsHide:true});
-    const pipe = child.stdio[3] as Socket;
+    // Without a free file descriptor Node.js returns a process without streams. Its "error" event follows and says why.
+    const streams = (child.stdio ?? []) as (Socket | null)[];
+    const pipe = streams[3] ?? new Socket().destroy();
     const pending = new Map<number,{resolve(value: unknown): void; reject(error: Error): void; late?: NodeJS.Timeout; given?: boolean}>();
     const emitters = new Map<number,(event: {id: string; data: unknown}) => void>();
     let next = 0, reason: {code: string; message: string} | undefined, stopping = false, closed = false, answering = 0, missed = 0, waiting = false;
@@ -157,7 +159,7 @@ export function extensionProcess(options: ProcessOptions) {
     },() => kill("protocol","잘못되었거나 너무 큰 메시지를 보내 종료했습니다."));
     pipe.on("data",(chunk: Buffer) => count(chunk.length));
     pipe.on("error",() => undefined);
-    for (const stream of [child.stdout!,child.stderr!]) stream.on("data",(chunk: Buffer) => {
+    for (const stream of streams.slice(1,3)) stream?.on("data",(chunk: Buffer) => {
         count(chunk.length);
         if (!reason || told.has(reason.code)) options.printed(chunk.toString("utf8"));
     });

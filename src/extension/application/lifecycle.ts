@@ -17,12 +17,15 @@ const failureOf = (error: unknown) => error instanceof CccError && !error.code ?
 const own: Record<string,string> = {
     disk:"CCC가 자기 파일을 읽거나 쓰지 못했습니다. 남은 공간과 권한을 확인한 뒤 다시 시도하세요.",
     busy:"다른 CCC 프로세스가 아직 상태를 바꾸고 있습니다. 잠시 뒤 다시 시도하세요.",
+    "state-unreadable":"CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. Extension의 잘못이 아닙니다.",
+    "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
     internal:"CCC 내부 오류로 끝내지 못했습니다. Extension의 잘못이 아닙니다.",
 };
 /** The same as the extension card keeps and shows it. */
 export function problemOf(error: unknown, foreseen: LifecyclePorts["foreseen"]): {code: string; message: string} {
     const failure = failureOf(error);
-    if (failure instanceof CccError) return failure;
+    // The second one is written for this card too.
+    if (failure instanceof ExtensionError || (failure instanceof CccError && failure.code === "restart-needed")) return failure;
     const known = foreseen(error)?.code ?? "";
     const code = Object.hasOwn(own,known) ? known : "internal";
     return {code,message:own[code]};

@@ -35,9 +35,11 @@ export function createExtensions(context: Pick<FeatureContext,"projects" | "sess
     const limits = {...defaultLimits,...options.limits};
 
     const failure = (error: unknown) => problemOf(error,foreseen);
-    /** An extension hears about an error in CCC only what the user would. */
+    /** An extension hears about an error in CCC only what its card would show. The state of CCC is no business of an extension,
+     *  and the original message names the file. */
     const refused = (error: unknown): never => {
-        if (error instanceof CccError) throw error;
+        const ofState = error instanceof CccError && ["state-unreadable","state-newer"].includes(error.code);
+        if (error instanceof CccError && !ofState) throw error;
         report(error);
         const {code,message} = failure(error);
         throw new ExtensionError(code,message);

@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { copies } from "../extension/adapters/copies.js";
 import { readRepository } from "../extension/adapters/git-source.js";
@@ -11,6 +12,7 @@ import { extensionHost } from "../extension/adapters/host.js";
 import { defaultLimits } from "../extension/adapters/process.js";
 import { extendedCommand } from "../extension/composition/session-command.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { ServerError } from "../server/adapters/errors.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { requests } from "../terminal/adapters/protocol.js";
 import { serverWith, until, writeExtension } from "./helpers/extensions.js";
@@ -665,6 +667,57 @@ it("does not call a copy changed that it cannot read, and blames no extension fo
     finally { chmodSync(copy,0o700); }
     rmSync(join(copy,"main.mjs"));
     expect(await s.call("extensionEnable",{extension:id,enabled:true})).toMatchObject({code:"integrity"});
+});
+
+it("shows damaged, closed or newer secrets of CCC in Korean and without a path on the card", async () => {
+    vi.spyOn(console,"error").mockImplementation(() => undefined);
+    cleanup.push(() => vi.restoreAllMocks());
+    const s = server(), id = "test.one", file = join(home,".ccc/server/extensions/secrets.json");
+    await connected(s,join(home,"one"));
+    const enable = (enabled: boolean) => s.call("extensionEnable",{extension:id,enabled});
+    const cases: [string,number,string,string][] = [["{",0o600,"state-unreadable","읽을 수 없습니다"],
+        ["{}",0,"state-unreadable","읽을 수 없습니다"],
+        ['{"version":99,"content":{}}',0o600,"state-newer","업데이트"]];
+    for (const [text,mode,known,shown] of cases) {
+        await enable(false);
+        rmSync(file,{force:true});
+        writeFileSync(file,text,{mode:0o600});
+        chmodSync(file,mode);
+        expect(await enable(true)).toMatchObject({code:known});
+        rmSync(file,{force:true});
+        const {problem} = await s.find(id);
+        expect(problem).toMatchObject({code:known,message:expect.stringContaining(shown)});
+        expect(JSON.stringify(problem)).not.toContain(home);
+    }
+});
+it("gives an extension no path of a state of CCC that cannot be read, and other refusals as they are", async () => {
+    const s = server(), {project} = s.projects.open(home);
+    const {id} = await s.connect(writeExtension(join(home,"one"),
+        code(`context.register("queries",{id:"ask",run:async () => { try { return await context.call("sessions.list",{project:${JSON.stringify(project.id)}}); }
+            catch (error) { return {code:error.code,message:error.message}; } }});`),{permissions:["session.read"]}));
+    const list = vi.spyOn(s.sessions,"list");
+    list.mockRejectedValueOnce(new ServerError("state-unreadable","Damaged: " + home + "/x",{file:home + "/x"}));
+    expect(await query(s,"ask",id)).toEqual({code:"state-unreadable",message:expect.stringContaining("읽을 수 없습니다")});
+    list.mockRejectedValueOnce(new ServerError("unsupported","Not here."));
+    expect(await query(s,"ask",id)).toEqual({code:"unsupported",message:"Not here."});
+});
+
+it("survives a start for which the system has no file descriptor left, and names that cause", {timeout:30000}, () => {
+    const at = (path: string) => JSON.stringify(new URL(path,import.meta.url).href);
+    const script = `import { openSync } from "node:fs";
+        const {extensionHost} = await import(${at("../extension/adapters/host.ts")}), {defaultLimits} = await import(${at("../extension/adapters/process.ts")});
+        const none = () => undefined;
+        const host = extensionHost({directory:"/",data:"/",main:"main.mjs",id:"test.raw",version:"1.0.0",settings:{values:{},secrets:{}},secrets:() => [],
+            prepare:async () => undefined,admit:items => items,call:async () => null,failure:none,report:none,events:{},limits:defaultLimits});
+        try { for (;;) openSync("/dev/null"); } catch {}
+        const code = await host.start().then(() => "started",error => error.code);
+        await new Promise(next => setTimeout(next,100));
+        process.stdout.write("still here: " + code);`;
+    const file = join(home,"full.mts");
+    writeFileSync(file,script);
+    const ended = spawnSync("/bin/sh",["-c",'ulimit -n 256; exec "$@"',"sh",process.execPath,"--import",import.meta.resolve("tsx"),file],
+        {encoding:"utf8",cwd:fileURLToPath(new URL("../..",import.meta.url))});
+    expect(ended).toMatchObject({status:0,stdout:"still here: EMFILE"});
 });
 
 it("tells a program that the system could not begin from one that crashed, also for a use and an event", async () => {
