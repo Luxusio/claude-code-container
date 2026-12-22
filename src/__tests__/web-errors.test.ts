@@ -29,7 +29,7 @@ it("takes the kind from the server, and never calls an answer without one an err
 
 it("names the next step, and the time when a limit ends", () => {
     const shown = explain(failure("account-limit",{kind:"outside"},{retryAt:Date.UTC(2026,0,2,3)}));
-    expect(shown).toMatchObject({text:expect.stringMatching(/가장 이른 초기화: .*1월/),next:{panel:"accounts"}});
+    expect(shown).toMatchObject({text:expect.stringMatching(/초기화: .*1월/),next:{panel:"accounts"}});
 });
 
 it("shows a defect with its number, and says when something may have changed", () => {
@@ -112,7 +112,7 @@ it("explains a code that a finished operation left like the same failure of a re
 /** They show the general sentence of their kind and the code, until their feature registers a text. The list may only become shorter. */
 const withoutText = `
     abort-failed activation-failed activation-timeout branch-failed cancel-ignored cancelled changing code commit-failed confirm conflicts
-    container contribution-refused conversation-account conversation-gone conversation-open conversation-unknown crashed delivery-missing disabled diverged
+    container contribution-refused conversation-account conversation-open conversation-unknown crashed delivery-missing disabled diverged
     duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first flood git-refused git-slow gone hang
     held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing lost-commits main
     manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository

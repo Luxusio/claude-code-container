@@ -203,8 +203,9 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.equal(await l("dialog select[name=runtime]").inputValue(),"codex");
     assert.deepEqual(await l("dialog select[name=profile] option").allTextContents(),["default","work"]);
     // Two accounts of one profile. Only a Docker agent can choose one.
-    const account = (alias,runtime,state,extra) => ({id:crypto.randomUUID(),alias,runtime,state,...extra});
-    const accounts = [account("개인","codex","ready"),account("회사","codex","ready",{limit:{}}),account("만료","codex","login"),account("다른 도구","claude","ready")];
+    const account = (alias,runtime,blocked) => ({id:crypto.randomUUID(),alias,runtime,...(blocked ? {blocked} : {})});
+    const accounts = [account("개인","codex"),account("회사","codex",{reason:"limit"}),account("만료","codex",{reason:"login"}),account("분리","codex",{reason:"missing",profiles:["gone"]}),
+        account("다른 도구","claude")];
     await page.keyboard.press("Escape");
     const answers = {};
     await page.route("**/api",async route => { const {action} = route.request().postDataJSON(); if (answers[action]) await answers[action](route); else await route.continue(); });
@@ -217,7 +218,24 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog .further summary").click();
     await l("dialog select[name=profile]").selectOption("work");
     await choice.waitFor();
-    assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)"]);
+    assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)","분리 (프로필 폴더 없음)"]);
+    // None that can be used is left: the form says why before the start.
+    const listed = answers.accountList;
+    answers.accountList = route => json(route,{accounts:[accounts[3]],logins:[],resume:{},profiles:[{name:"work",accounts:[accounts[3].id]}]});
+    await page.keyboard.press("Escape");
+    await open("two");
+    await l("dialog select[name=environment]").selectOption("docker");
+    await l("dialog .further summary").click();
+    await l("dialog select[name=profile]").selectOption("work");
+    await l("dialog .ui-problem",{hasText:/프로필 gone의 폴더를 찾을 수 없습니다/}).waitFor();
+    assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","분리 (프로필 폴더 없음)"]);
+    if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-missing.png"});
+    answers.accountList = listed;
+    await page.keyboard.press("Escape");
+    await open("two");
+    await l("dialog select[name=environment]").selectOption("docker");
+    await l("dialog .further summary").click();
+    await l("dialog select[name=profile]").selectOption("work");
     await choice.selectOption(accounts[1].id);
     let asked;
     // A container that was there when the dialog looked.

@@ -224,15 +224,15 @@ it("shows one notice for a limit, says what kind it is, and announces a finished
     const s = await serve();
     const rule = enable(s,manual([step("go","session.start",{runtime:"claude",environment:"docker"})],{notify:true}));
     const ids = [await start(s,rule),await start(s,rule)];
-    expect(status(s.run(ids[0]))).toMatchObject({status:"limit",wait:{cause:"login",question:"로그인이 필요합니다."}});
-    expect([...notices.values()]).toMatchObject([{kind:"limit",title:"규칙",text:"로그인이 필요합니다.",project}]);
+    expect(status(s.run(ids[0]))).toMatchObject({status:"limit",wait:{cause:"login",account:"login",question:expect.stringContaining("다시 로그인하세요")}});
+    expect([...notices.values()]).toMatchObject([{kind:"limit",title:"규칙",text:expect.stringContaining("다시 로그인하세요"),project}]);
     // Looking again neither repeats the notice nor lets the record grow.
     const facts = s.runs.facts(ids[0]).length;
     for (let i = 0; i < 5; i++) await later(s,900000);
     expect([raised.length,s.runs.facts(ids[0]).length]).toEqual([1,facts]);
     room = {available:false,reason:"limit"};
     await later(s,900000);
-    expect([...notices.values()].map(n => n.text)).toEqual(["계정 한도가 풀리기를 기다립니다."]);
+    expect([...notices.values()].map(n => n.text)).toEqual([expect.stringContaining("한도를 모두 사용했습니다")]);
     s.engine.cancel(ids[1]);
     expect(notices.size).toBe(1);
     room = {available:true};

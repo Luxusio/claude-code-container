@@ -1,3 +1,4 @@
+import { blockedReasons } from "../../account/domain/index.js";
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
 import { emptyMapping, type Connection, type IssueRecord, type Mapping, type Watch } from "../domain/index.js";
@@ -30,6 +31,7 @@ export const settingsStore = () => jsonStore<Settings>({file:"integration/settin
 const record = z.object({id:z.string(),connection:z.uuid(),key:z.string(),title:z.string().optional(),earlier:z.array(z.string()).optional(),origin:z.enum(["manual","auto"]),watch:z.uuid().optional(),
     state:z.enum(["waiting","starting","started","failed","dismissed","left"]),url:z.string().optional(),at:z.number(),
     reason:z.enum(["mapping","copy","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),repair:z.enum(["login","setup"]).optional(),
+    account:z.enum(blockedReasons).optional(),
     copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string())}).optional(),onlyNew:z.boolean().optional(),
     prepareId:z.uuid().optional(),startId:z.uuid().optional(),session:z.uuid().optional(),withdrawn:z.boolean().optional(),
     plan:z.object({solution:z.string(),project:z.uuid(),runtime,profile,environment,

@@ -83,7 +83,7 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
                     const next = usage = {until:at + usageAge,at,rows:read};
                     read.catch(() => { if (usage === next) usage = undefined; });
                 }
-                return {rows:(await usage.rows).map(({provider,profile,state,windows}) => ({provider,profile,state,windows:windows.map(({label,remaining,reset}) => ({label,remaining,reset}))})),at:usage?.at};
+                return {rows:(await usage.rows).map(({provider,profile,state,blocked,windows}) => ({provider,profile,state,...(blocked ? {blocked} : {}),windows:windows.map(({label,remaining,reset}) => ({label,remaining,reset}))})),at:usage?.at};
             }
             case "changedRepositories": return changed(project,limit);
             case "automationRuns":

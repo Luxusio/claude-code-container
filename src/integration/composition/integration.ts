@@ -10,7 +10,7 @@ import { addedKinds, addedService, placeOf, placeValues, readSettings } from "..
 import { serviceAddress, type HttpOptions } from "../adapters/http.js";
 import { service, type Service } from "../adapters/service.js";
 import { recordStore, secretStore, settingsStore } from "../adapters/store.js";
-import { accountText, assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
+import { assignmentId, checkMapping, decide, fieldsOf, IntegrationError, isExtension, issueKey, repairOf, repositoryAt, sameHost, sameRepository, type BuiltinKind, type Connection, type Issue, type IssueRecord,
     type MainSession, type Mapping, type NewMergeRequest, type PreparedCheckout, type Repair, type StartPlan, type Watch } from "../domain/index.js";
 import type { IssuePage, RecordChange } from "../ports/index.js";
 
@@ -111,7 +111,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
     const told = new Map<string,string>(), notReady = new Map<string,Set<string>>();
     /** What an issue waited for before it was tried. Runs that wait for it still say so. */
     const waited = new Map<string,string>(), waits = (r: IssueRecord | undefined) => r?.state === "waiting" || r?.state === "starting" && r.reason !== undefined;
-    const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]), limited = accountText("limit");
+    const said = (r: IssueRecord) => JSON.stringify([r.state,r.reason,r.text]);
     const repairKey = (c: string, repair: Repair) => "integration:connection:" + c + ":" + repair;
     /** Issues that wait for the same connection, or for the same thing in a project, share a notice. An automation tells about the account and connection of its own issues itself. */
     function shared(r: IssueRecord | undefined) {
@@ -159,7 +159,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             } else if (told.delete(key) || needsUser(before) || before?.state === "starting") services.inbox?.close(key);
             const common = shared(after);
             attend(r.id,common,() => after!.reason === "service" ? askRepair(after!.connection,after!.repair!,after!.text ?? "",after!.id)
-                : services.inbox?.raise({key:common!,kind:after!.text === limited ? "limit" : "question",title:"이슈 시작 대기",text:after!.text === limited ? limited : after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
+                : services.inbox?.raise({key:common!,kind:after!.account === "limit" ? "limit" : "question",title:"이슈 시작 대기",text:after!.text + " 준비되면 대기 중인 이슈를 시작합니다.",source:{feature:"integration",id:after!.id},project}));
             if (after) remember(after);
         } catch (error) { report(error); }
     }

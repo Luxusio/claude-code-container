@@ -331,13 +331,16 @@ it("waits for an account that the start itself refused", async () => {
     w.open.mockRejectedValueOnce(refused("account-limit",{retryAt:w.state.now + 9e6}));
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",until:w.state.now + 9e6});
     w.open.mockRejectedValueOnce(refused("account-login"));
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",text:"계정에 다시 로그인하세요."});
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",account:"login",text:expect.stringContaining("다시 로그인하세요")});
     // Only the renewal failed. Nobody has to log in again.
     w.open.mockRejectedValueOnce(refused("account-renewal",{retryAt:w.state.now + 90000}));
-    const renewal = {state:"waiting",reason:"account",text:expect.stringContaining("잠시 뒤 다시 시도")};
+    const renewal = {state:"waiting",reason:"account",account:"renewal",text:expect.stringContaining("갱신하지 못했습니다")};
     expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 90000});
-    w.state.room = {available:false,reason:"login",retryAt:w.state.now + 30000};
+    w.state.room = {available:false,reason:"renewal",retryAt:w.state.now + 30000};
     expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 30000});
+    // The network is fine. The user has to bring the folder back, so its name is needed.
+    w.state.room = {available:false,reason:"missing",profiles:["work"],retryAt:w.state.now + 30000};
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({reason:"account",account:"missing",text:expect.stringMatching(/프로필 work의 폴더.*ccc profile rm work/)});
 });
 it("tells an automation the state of a queued issue while the service is away, and anybody else the error", async () => {
     const w = world(), away = new IntegrationError("unreachable","away");
