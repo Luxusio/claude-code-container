@@ -31,16 +31,15 @@ function apply() {
     root.dataset.theme = chosen !== "system" ? chosen : bright.matches ? "light" : "dark";
     for (const listener of [...listeners]) listener();
 }
-/** Returns whether the browser keeps it. If not, it holds until the page is closed. */
+/** Whether the page would open with this choice again. If not, the browser refused to save it and it holds until the page is closed. */
+export const themeKept = () => saved() === chosen;
 export function chooseTheme(choice: Choice) {
-    let kept = true;
     chosen = choice;
     try {
         if (choice === "system") localStorage.removeItem(name);
         else localStorage.setItem(name,choice);
-    } catch { kept = false; }
+    } catch { /* It still holds for this page, see `themeKept`. */ }
     apply();
-    return kept;
 }
 apply();
 bright.addEventListener("change",apply);

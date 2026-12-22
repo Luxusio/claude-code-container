@@ -1,6 +1,6 @@
 # Light and dark
 
-`화면 테마` in the settings: system (default), dark or light. Like the other settings it applies at once, says what changed and can be taken back. It is kept in `localStorage` of the browser under `ccc-theme`, so it belongs to the address (host and port) of the page, needs no server and is not part of an exported settings file.
+`화면 테마` in the settings: system (default), dark or light. Like the other settings it applies at once, says what changed and can be taken back. It is kept in `localStorage` of the browser under `ccc-theme`, so it belongs to the address (host and port) of the page, needs no server and is not part of an exported settings file. If the browser refuses to save it, the settings say so as long as that is true (`themeKept`).
 
 - `web/app/tokens.css` has both sets for the page and the shared parts. `web/app/work-tokens.css` has those that only the terminal, the editor, diffs, the history and the session relations draw with. Each of these areas imports it, so the first view does not carry it.
 - Every color in `web` is a token, also in code. Only panels on the list below may have colors of their own. A new token must be measured by the test or be on its list `decorative`.

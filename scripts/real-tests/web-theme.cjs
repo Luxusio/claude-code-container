@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
-const { mkdirSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
 const { faint } = require("./theme-look.cjs");
@@ -129,8 +129,33 @@ sandbox(async t => {
     await second.evaluate(() => { Storage.prototype.setItem = () => { throw new Error("QuotaExceededError"); }; });
     await choice.selectOption("dark");
     assert.equal(await theme(second),"dark");
-    await saved.getByText("이 화면을 닫을 때까지만 적용됩니다.").waitFor();
+    const refused = second.locator(".general").getByText("이 화면을 닫을 때까지만 적용됩니다."), said = () => saved.locator("[role=status]").textContent();
+    await refused.waitFor();
+    assert.equal(await said(),"적용했습니다. 화면 테마: 밝게 → 어둡게");
     await second.context().setOffline(false);
+    // It is still true after the settings were read again, also when their file is damaged, which is said on its own.
+    const config = join(t.home,".ccc/config.json"), stored = existsSync(config) ? readFileSync(config) : undefined;
+    const reopen = async () => {
+        await second.locator('[data-key="v:inbox"]').click();
+        const read = second.waitForResponse(r => r.request().postData()?.includes('"pageSettings"'));
+        await second.locator("#settings").click();
+        await read;
+    };
+    await reopen();
+    await second.locator(".general .controls:not([inert])").nth(1).waitFor();
+    assert.deepEqual([await refused.isVisible(),await said()],[true,"적용했습니다. 화면 테마: 밝게 → 어둡게"]);
+    writeFileSync(config,"{bad");
+    await reopen();
+    const broken = second.locator(".general").getByText("저장된 설정을 읽을 수 없어");
+    await broken.waitFor();
+    await choice.selectOption("system");
+    assert.equal(await said(),"저장했습니다. 화면 테마: 밝게 → 시스템 설정");
+    assert.equal(await refused.count(),0);
+    assert.match(await broken.textContent(),/^저장된 설정을 읽을 수 없어/);
+    await choice.selectOption("dark");
+    await refused.waitFor();
+    if (pictures) await second.screenshot({path:join(pictures,"settings-problems.png")});
+    if (stored) writeFileSync(config,stored); else rmSync(config);
     // What the page asked for meanwhile could not be read, as intended.
     t.problems.splice(0,t.problems.length,...t.problems.filter(p => !p.includes("ERR_INTERNET_DISCONNECTED")));
     await page.evaluate(() => { localStorage.setItem("ccc-theme","dark"); });

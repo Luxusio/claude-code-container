@@ -6,7 +6,7 @@ import { createHost, type Host } from "./host";
 import { page } from "./page";
 import { panels } from "./panels";
 import { changeSetting, commandOnly, fields, ranges, tools, type Field, type Name, type Settings, type Value } from "./setting";
-import { onTheme, themeChoice } from "./theme";
+import { onTheme, themeChoice, themeKept } from "./theme";
 import { changeTheme, themeField, themes } from "./theme-setting";
 import "./settings.css";
 
@@ -24,8 +24,8 @@ function general(root: HTMLElement, app: App): Panel {
     /** The last change. Several steps of one field, for example with its arrows, are one change. */
     let last: {name: Any; before: Value; now: Value} | undefined;
     let work: Promise<void> = Promise.resolve();
-    /** Why the file of the settings cannot be used. */
-    let problem = "";
+    // What holds until it is repaired. It has lines of its own, because the message only tells of the last change.
+    const unkept = h("div",{class:"ui-stack",attrs:{role:"status"}}), problem = h("div",{class:"ui-stack",attrs:{role:"status"}});
 
     function choice(name: Name, label: string) {
         const control = select(tools,{onchange(value) { void change(name,value); }});
@@ -61,20 +61,21 @@ function general(root: HTMLElement, app: App): Panel {
         }
     }
     function say(text: string, back = false) {
-        setText(message,[text,problem].filter(Boolean).join(" "));
+        setText(message,text);
         undo.hidden = !back;
     }
+    const applied = (name: Any) => name === "theme" && !themeKept() ? "적용했습니다. " : "저장했습니다. ";
     const changed = ({name,before,now}: NonNullable<typeof last>) => {
         const of: Field = every[name];
-        return "저장했습니다. " + of.label + ": " + of.say(before) + " → " + of.say(now);
+        return applied(name) + of.label + ": " + of.say(before) + " → " + of.say(now);
     };
     /** Remembers what a change can be taken back to, and says what happened. */
-    function done(name: Any, before: Value, value: Value, back: boolean, previous: typeof last, more = "") {
+    function done(name: Any, before: Value, value: Value, back: boolean, previous: typeof last) {
         const of: Field = every[name];
         const first = !back && previous?.name === name ? previous.before : before;
         last = back || first === value ? undefined : {name,before:first,now:value};
-        const same = (back ? "되돌렸습니다. " : "저장했습니다. ") + of.label + ": " + of.say(value);
-        say((last ? changed(last) : same) + more,!!last);
+        const same = (back ? "되돌렸습니다. " : applied(name)) + of.label + ": " + of.say(value);
+        say(last ? changed(last) : same,!!last);
     }
     async function save(name: Name, value: Value, back = false) {
         const previous = last;
@@ -95,12 +96,15 @@ function general(root: HTMLElement, app: App): Panel {
     look.name = "theme";
     /** Needs no server, so it waits for none. */
     function setTheme(value: Value, back = false) {
-        const previous = last, {before,kept} = changeTheme(value);
-        done("theme",before,value,back,previous,kept ? "" : ". 브라우저가 저장을 막아 이 화면을 닫을 때까지만 적용됩니다.");
+        const previous = last, before = changeTheme(value);
+        done("theme",before,value,back,previous);
     }
+    const showKept = () => setText(unkept,themeKept() ? "" : "브라우저가 저장을 막아 고른 화면 테마는 이 화면을 닫을 때까지만 적용됩니다.");
+    showKept();
     // Also from another tab. The change that was made here is then no longer the last one.
     const offTheme = onTheme(() => {
         look.value = themeChoice();
+        showKept();
         if (last?.name !== "theme" || last.now === themeChoice()) return;
         last = undefined;
         say("");
@@ -121,10 +125,10 @@ function general(root: HTMLElement, app: App): Panel {
             controls.hidden = false;
             first.remove();
             // The file cannot be written either until the user repairs it.
-            problem = stored.problem ?? "";
-            controls.inert = problem !== "";
+            setText(problem,stored.problem ?? "");
+            controls.inert = !!stored.problem;
             trouble.replaceChildren();
-            if (problem && last?.name !== "theme") last = undefined;
+            if (stored.problem && last?.name !== "theme") last = undefined;
             if (last && every[last.name].get(stored) !== last.now) last = undefined;
             say(last ? changed(last) : "",!!last);
         } catch (error) {
@@ -149,8 +153,8 @@ function general(root: HTMLElement, app: App): Panel {
         onOff("names","첫 입력으로 세션 이름 붙이기"),onOff("showRead","확인한 알림도 목록에 표시"),
         number("seconds","프로젝트·세션 목록 갱신 주기 (초)"),number("warning","잔여 사용량 경고 기준 (%)"));
     root.append(h("div",{class:"general"},h("h2",{},"기본 설정"),h("p",{class:"ui-quiet"},"바꾸면 바로 적용됩니다. 기본 도구는 새 세션부터 적용됩니다."),
-        h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),
-        first,controls,h("div",{class:"saved"},message,undo),trouble,
+        h("div",{class:"controls"},field(themeField.label,look,{hint:"이 브라우저에만 저장됩니다."}).root),unkept,
+        first,problem,controls,h("div",{class:"saved"},message,undo),trouble,
         h("p",{class:"ui-quiet"},"대시보드와 화면 배치까지 파일로 옮기려면 설정 파일을 여세요."),
         button("설정 파일",() => page().store.show({page:"settings-file"}))));
     return {setVisible(visible) { if (visible) void queue(load); },dispose:offTheme};
