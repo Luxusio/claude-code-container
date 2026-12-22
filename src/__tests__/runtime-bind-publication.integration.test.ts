@@ -29,7 +29,7 @@ interface NativeWitness {
 interface ChildResult {status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string;}
 
 async function eventually(predicate: () => boolean, description: string): Promise<void> {
-    const deadline = performance.now() + 15_000;
+    const deadline = performance.now() + 60000;
     while (!predicate()) {
         if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
         await new Promise(resolve => setTimeout(resolve, 15));
@@ -77,7 +77,7 @@ if (protectedRun) {
     if (mode === 'wsl-parent-death') {
         writeFileSync(join(root, 'client-entered'), String(process.pid));
         process.kill(process.ppid, 'SIGKILL');
-        const deadline = Date.now() + 10000;
+        const deadline = Date.now() + 60000;
         while (!existsSync(join(root, 'release-late-effect'))) {
             if (Date.now() > deadline) process.exit(98);
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -199,7 +199,7 @@ if (mode === 'hold') {
 
     function run(mode: string): ChildResult {
         const result = spawnSync(process.execPath, ["--import", sourceLoader, client, mode], {
-            cwd: repository, env: environment(mode), encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
+            cwd: repository, env: environment(mode), encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
         });
         expect(result.error, result.stderr).toBeUndefined();
         return result;
@@ -299,7 +299,7 @@ if (mode === 'hold') {
 
     it.each([{args: ["--help"]}, {args: ["--runtime", "not-a-runtime"]}])("informational or invalid CLI entry $args does not initialize CCC home", ({args}) => {
         const result = spawnSync(process.execPath, ["--import", sourceLoader, join(repository, "src", "index.ts"), ...args], {
-            cwd: join(root, "project"), env: cliEnvironment(), encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL",
+            cwd: join(root, "project"), env: cliEnvironment(), encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
         });
         expect(result.error, result.stderr).toBeUndefined();
         expect(result.status, result.stderr).toBe(args[0] === "--help" ? 0 : 1);
@@ -314,7 +314,7 @@ if (mode === 'hold') {
     });
     it("invalid runtime environment exits before home initialization or any runtime effect", () => {
         const result = spawnSync(process.execPath, ["--import", sourceLoader, join(repository, "src", "index.ts")], {
-            cwd: join(root, "project"), env: {...cliEnvironment(), CCC_RUNTIME: "not-a-runtime"}, encoding: "utf8", timeout: 20_000,
+            cwd: join(root, "project"), env: {...cliEnvironment(), CCC_RUNTIME: "not-a-runtime"}, encoding: "utf8", timeout: 120000,
         });
         expect(result.error, result.stderr).toBeUndefined();
         expect(result.status, result.stderr).toBe(1);

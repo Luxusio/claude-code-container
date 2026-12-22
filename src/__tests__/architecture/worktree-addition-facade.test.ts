@@ -34,7 +34,7 @@ vi.mock("../../workspace/application/worktree-addition.js", async () => {
 import { createWorkspace, getWorkspacePath } from "../../worktree.js";
 
 function git(repository: string, ...args: string[]): string {
-    const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 15_000, windowsHide: true });
+    const result = spawnSync("git", args, { cwd: repository, encoding: "utf8", timeout: 120000, windowsHide: true });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
     return result.stdout.trim();

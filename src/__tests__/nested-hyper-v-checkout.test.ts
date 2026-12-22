@@ -9,7 +9,7 @@ const job = readFileSync(join(process.cwd(), "scripts/real-tests/nested-hyper-v-
 const helper = job.slice(job.indexOf("function Clear-NestedCheckout"), job.indexOf("\ntry {\n    Write-JobProgress"));
 const powershell = process.platform === "win32" ? "powershell.exe" : "pwsh";
 const linkType = process.platform === "win32" ? "Junction" : "SymbolicLink";
-const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 10_000, windowsHide: true }).status === 0;
+const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 120000, windowsHide: true }).status === 0;
 const symbolicLinksAvailable = available && process.platform === "win32" && canCreateFileSymbolicLink();
 
 function canCreateFileSymbolicLink(): boolean {
@@ -21,7 +21,7 @@ $ErrorActionPreference='Stop'
 $Target=Join-Path '${fixture}' 'target'
 Set-Content -LiteralPath $Target -Value 'probe'
 New-Item -ItemType SymbolicLink -Path (Join-Path '${fixture}' 'link') -Target $Target | Out-Null
-`], { timeout: 10_000, windowsHide: true }).status === 0;
+`], { timeout: 120000, windowsHide: true }).status === 0;
     } finally {
         rmSync(temporary, { recursive: true, force: true });
     }
@@ -42,7 +42,7 @@ function run(body: string) {
             "Set-Content -LiteralPath $Marker -Value ('a'*32) -Encoding ASCII",
             body,
         ].join("\n"));
-        const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-File", script], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+        const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-File", script], { encoding: "utf8", timeout: 120000, windowsHide: true });
         expect(result.status, result.stderr || String(result.error || "")).toBe(0);
         return JSON.parse(result.stdout.trim());
     } finally {

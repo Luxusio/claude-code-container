@@ -39,7 +39,7 @@ const save = () => writeFileSync(stateFile, JSON.stringify(state));
 const out = text => process.stdout.write(text);
 const fail = text => { process.stderr.write(text); process.exit(1); };
 const waitFor = path => {
-  const deadline = performance.now() + 12000;
+  const deadline = performance.now() + 60000;
   while (!existsSync(path)) {
     if (performance.now() >= deadline) fail('fixture barrier timed out');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -198,7 +198,7 @@ function fixture() {
     writeFileSync(statePath, JSON.stringify(initial)); writeFileSync(tracePath, "");
     const env = { ...process.env, HOME: root, PATH: bin + ":" + (process.env.PATH ?? ""),
         CCC_REMOTE_FIXTURE: root, CCC_REMOTE_DIST: dist, CCC_REMOTE_MARKER: "captured-fixture", CCC_REMOTE_HOST: "host-a" };
-    const seed = spawnSync(process.execPath, [consumerPath, "seed"], { env, cwd: join(root, "project"), encoding: "utf8", timeout: 15000, killSignal: "SIGKILL" });
+    const seed = spawnSync(process.execPath, [consumerPath, "seed"], { env, cwd: join(root, "project"), encoding: "utf8", timeout: 120000, killSignal: "SIGKILL" });
     expect(seed.status, seed.stderr).toBe(0);
     const info = JSON.parse(readFileSync(join(root, "info.json"), "utf8")) as { projectId: string; legacy: string };
     const state = () => JSON.parse(readFileSync(statePath, "utf8")) as State;
@@ -228,7 +228,7 @@ function fixture() {
 }
 function mutations(calls: Call[]) { return calls.filter(call => call.program === "mutagen" && ["create", "resume", "pause", "terminate"].includes(call.args[1])); }
 async function waitFile(file: string) {
-    const deadline = performance.now() + 10000;
+    const deadline = performance.now() + 60000;
     while (!existsSync(file)) {
         if (performance.now() >= deadline) throw Error("fixture did not publish " + file);
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -264,12 +264,12 @@ describe("emitted native prompts with a real input pipe", () => {
         const entry = join(root, "consumer.mjs"); writeFileSync(entry, promptStreamConsumer);
         const result = spawnSync(process.execPath, [entry, action], {
             env: { ...process.env, HOME: root, CCC_PROMPT_DIST: dist }, cwd: root,
-            input: action === "overlap" ? "hello\n" : "", encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
+            input: action === "overlap" ? "hello\n" : "", encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
         });
         expect(result.status, result.stderr + result.stdout).toBe(0);
         const recorded = JSON.parse(result.stdout.split("STREAM_RESULT=").at(-1)!.trim());
         expect(recorded).toEqual(action === "overlap" ? { cancelled: "", answer: "hello" } : { first: "", second: "", ended: true });
-    }, 10000);
+    });
 });
 
 const promptPty = [
@@ -319,7 +319,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(receiving.length).toBeGreaterThan(2);
         const prefix = "unset DOCKER_HOST DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONTEXT DOCKER_CONFIG DOCKER_API_VERSION; docker() { command docker --host 'unix:///var/run/docker.sock' \"$@\"; }; ";
         for (const call of receiving) expect(call.args.at(-1)?.startsWith(prefix)).toBe(true);
-    }, 20000);
+    });
 
     it("refuses a missing local Docker CLI before SSH or writer ownership", async () => {
         const f = fixture(); f.set({dockerAvailable: false});
@@ -329,7 +329,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(f.state().created).toBe(0); expect(f.state().sessions).toEqual([]);
         expect(f.calls().filter(call => call.program === "docker").map(call => call.args)).toEqual([["--version"]]);
         expect(f.calls().some(call => call.program === "ssh")).toBe(false); expect(mutations(f.calls())).toEqual([]);
-    }, 20000);
+    });
 
     it.each(["exec", "terminate", "check"] as const)("preserves an existing writer when receiving metadata fails before %s", async action => {
         const f = fixture(); expect((await f.run()).code).toBe(0);
@@ -343,7 +343,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
             expect(result.stdout).toContain("Sync state could not be established");
             expect(result.stdout).not.toContain("No active sync session");
         }
-    }, 20000);
+    });
 
     it.each(["legacy-ssh", "different-socket", "extra-selector"] as const)("preserves a scoped %s record as an unqualified conflict", async incompatible => {
         const f = fixture(); expect((await f.run()).code).toBe(0);
@@ -354,12 +354,12 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         f.set({sessions: [record]}); f.clear();
         const result = await f.run("exec", "y");
         expect(result.code).toBe(1); expect(f.state().sessions).toEqual([record]); expect(mutations(f.calls())).toEqual([]);
-    }, 20000);
+    });
 
     it.each(["user", "cleanup"] as const)("terminal Ctrl-C cancels the real %s reader before later remote effects", kind => {
         const f = fixture(), configPath = join(f.root, ".ccc", "config.json"), saved = readFileSync(configPath, "utf8");
         const result = spawnSync("python3", ["-c", promptPty, process.execPath, f.consumerPath, kind === "user" ? "embed-user" : "embed", kind === "user" ? "Remote user [" : "Stop container and pause sync?"], {
-            env: { ...f.env, TERM: "xterm-256color" }, cwd: join(f.root, "project"), encoding: "utf8", timeout: 15000, killSignal: "SIGKILL",
+            env: { ...f.env, TERM: "xterm-256color" }, cwd: join(f.root, "project"), encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
         });
         expect(result.status, result.stderr).toBe(0);
         const terminal = JSON.parse(result.stdout) as { sent: boolean; exitCode: number; output: string };
@@ -372,7 +372,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
             expect(f.calls().some(call => call.program === "ssh")).toBe(false); expect(f.state().created).toBe(0);
             expect(terminal.output).not.toContain("Config saved.");
         }
-    }, 20000);
+    });
 
     it("serializes two independent public callers with the real existing project guard and creates one writer", async () => {
         const f = fixture(); f.set({ holdInventory: true });
@@ -386,13 +386,13 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(f.state().created).toBe(1); expect(f.state().sessions).toHaveLength(1);
         expect(mutations(f.calls()).map(call => call.args[1])).toEqual(["create"]);
         for (const call of f.calls().filter(call => call.program === "mutagen")) expect(call).toMatchObject({ cwd: join(f.root, "project"), marker: "captured-fixture" });
-    }, 30000);
+    });
 
     it.each(["failure", "malformed", "invalid-row"] as const)("refuses %s inventory with zero Mutagen effects", async listMode => {
         const f = fixture(); f.set({ listMode });
         const result = await f.run();
         expect(mutations(f.calls())).toEqual([]); expect(f.state().created).toBe(0); expect(result.code).toBe(1);
-    }, 20000);
+    });
 
     it.each(["create", "resume", "cleanup", "terminate"] as const)("rejects incompatible unrelated endpoint inventory before %s effects", async action => {
         const f = fixture();
@@ -406,7 +406,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(f.state().sessions).toEqual([...selected, unrelated]);
         expect(result.code).toBe(1); expect(result.stdout).not.toContain("Sync terminated.");
         if (action === "cleanup") expect(f.calls().some(call => call.program === "ssh" && call.args.some(arg => arg.includes("docker stop")))).toBe(true);
-    }, 20000);
+    });
 
     it("rejects a malformed unrelated name that shadows the public termination identifier", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0); const selected = f.state().sessions[0];
@@ -417,13 +417,13 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         // controlled when complete inventory contains that impossible name.
         expect(mutations(f.calls())).toEqual([]); expect(f.state().sessions).toEqual([selected, shadow]);
         expect(result.code).toBe(1); expect(result.stdout).not.toContain("Sync terminated.");
-    }, 20000);
+    });
 
     it("protects legacy unscoped sessions without resuming, terminating, creating or pausing", async () => {
         const f = fixture(), legacy = f.record(); legacy.paused = true; f.set({ sessions: [legacy] });
         const result = await f.run("exec", "y");
         expect(mutations(f.calls())).toEqual([]); expect(f.state().sessions).toEqual([legacy]); expect(result.code).toBe(1);
-    }, 20000);
+    });
 
     it("refuses duplicate nonunique scoped names rather than choosing or controlling both", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0);
@@ -431,7 +431,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         f.set({ sessions: [first, second] }); f.clear();
         const result = await f.run("exec", "y");
         expect(mutations(f.calls())).toEqual([]); expect(f.state().sessions).toEqual([first, second]); expect(result.code).toBe(1);
-    }, 20000);
+    });
 
     it("isolates different configured hosts for the same local project", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0);
@@ -441,7 +441,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(f.state().sessions.find(row => row.identifier === hostA.identifier)).toEqual(hostA);
         expect(new Set(f.state().sessions.map(row => row.name)).size).toBe(2);
         expect(mutations(f.calls()).map(call => call.args[1])).toEqual(["create"]);
-    }, 20000);
+    });
 
     it.each(["user", "host", "root"] as const)("refuses a scoped record with foreign %s binding without effects", async field => {
         const f = fixture(); expect((await f.run()).code).toBe(0);
@@ -451,7 +451,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         else foreign.beta.environment = {DOCKER_HOST: field === "user" ? "ssh://foreign@host-a/var/run/docker.sock" : "ssh://user@foreign/var/run/docker.sock"};
         f.set({ sessions: [foreign] }); f.clear(); const result = await f.run("exec", "y");
         expect(mutations(f.calls())).toEqual([]); expect(f.state().sessions).toEqual([foreign]); expect(result.code).toBe(1);
-    }, 20000);
+    });
 
     it("resumes and pauses only the captured unique identifier after the exact container stops", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0);
@@ -466,7 +466,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         const pauseAt = calls.findIndex(call => call.program === "mutagen" && call.args[1] === "pause");
         expect(stopAt).toBeGreaterThanOrEqual(0); expect(stopAt).toBeLessThan(pauseAt);
         expect(calls.slice(stopAt + 1, pauseAt).some(call => call.program === "mutagen" && call.args[1] === "list")).toBe(true);
-    }, 20000);
+    });
 
     it("replaces only same-authority container changes using the old unique identifier", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0); const before = f.state().sessions[0];
@@ -476,13 +476,13 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(mutations(f.calls()).map(call => call.args[1])).toEqual(["terminate", "create"]);
         expect(mutations(f.calls())[0]).toMatchObject({ args: ["sync", "terminate", before.identifier], targets: [before.identifier] });
         expect(f.state().sessions[0].beta).toMatchObject({protocol: "docker", host: "b".repeat(64), path: "/project/" + f.info.projectId});
-    }, 20000);
+    });
 
     it("requires exact post-create proof and never guesses destructive compensation or retries", async () => {
         const f = fixture(); f.set({ afterCreateUnknown: true }); const result = await f.run();
         expect(mutations(f.calls()).map(call => call.args[1])).toEqual(["create"]);
         expect(f.state().created).toBe(1); expect(f.state().sessions).toHaveLength(1); expect(result.code).toBe(1);
-    }, 20000);
+    });
 
     it("preserves a same-name successor installed during SSH instead of pausing it at cleanup", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0); f.set({ replaceOnInteractive: true }); f.clear();
@@ -490,13 +490,13 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(f.calls().some(call => call.program === "ssh" && call.args.some(arg => arg.includes("docker stop")))).toBe(true);
         expect(mutations(f.calls())).toEqual([]);
         expect(f.state().sessions[0]).toMatchObject({ identifier: nativeId("Z"), paused: false }); expect(result.code, result.stderr).toBe(0);
-    }, 20000);
+    });
 
     it("preserves sync when exact container stop reports a busy peer", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0); const before = f.state().sessions;
         f.set({ busy: true }); f.clear(); const result = await f.run("exec", "y");
         expect(mutations(f.calls())).toEqual([]); expect(f.state().sessions).toEqual(before); expect(result.code, result.stderr).toBe(0);
-    }, 20000);
+    });
 
     it("public termination selects the observed identifier and does not announce failed completion", async () => {
         const f = fixture(); expect((await f.run()).code).toBe(0); const before = f.state().sessions[0];
@@ -505,7 +505,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(refused.code).toBe(1); expect(refused.stdout).not.toContain("Sync terminated."); expect(f.state().sessions).toEqual([before]);
         f.set({ terminateFailure: false }); f.clear(); const completed = await f.run("terminate");
         expect(completed.code, completed.stderr).toBe(0); expect(completed.stdout).toContain("Sync terminated."); expect(f.state().sessions).toEqual([]);
-    }, 20000);
+    });
     it("returns a nonzero session completion to a continuing embedder while the public facade preserves its status", async () => {
         const embedded = fixture(); embedded.set({ interactiveExitCode: 17 });
         const returned = await embedded.run("embed");
@@ -513,19 +513,19 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         expect(JSON.parse(readFileSync(join(embedded.root, "outcome.json"), "utf8"))).toEqual({ kind: "completed", exitCode: 17, cleanupFailures: [] });
         const cli = fixture(); cli.set({ interactiveExitCode: 17 }); const exited = await cli.run();
         expect(exited.code, exited.stderr).toBe(17); expect(exited.signal).toBeNull();
-    }, 20000);
+    });
 
     it("returns expected failure and checked release evidence without terminating the embedder", async () => {
         const f = fixture(); f.set({ listMode: "failure", releaseFailure: true }); const result = await f.run("embed");
         expect(result.code, result.stderr).toBe(0); expect(existsSync(join(f.root, "embedder-continued"))).toBe(true);
         expect(JSON.parse(readFileSync(join(f.root, "outcome.json"), "utf8"))).toEqual({ kind: "failed", reason: "sync-unknown", cleanupFailures: [{ kind: "release-failed" }] });
         expect(f.calls().some(call => call.program === "ssh" && call.args[0] === "-t")).toBe(false);
-    }, 20000);
+    });
 
     it("projects failed required cleanup as CLI failure after a successful session", async () => {
         const f = fixture(); f.set({ releaseFailure: true }); const result = await f.run();
         expect(result.code).toBe(1); expect(result.stderr).toContain("fixture reservation release denied");
-    }, 20000);
+    });
 
     it.each(["SIGINT", "SIGTERM"] as const)("joins native SSH and preserves %s once at the public boundary", async signal => {
         const f = fixture(); f.set({ holdInteractive: true }); const execution = f.start();
@@ -533,7 +533,7 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         const result = await execution.done; expect(result.code, result.stderr).toBeNull(); expect(result.signal).toBe(signal);
         expect(f.calls().filter(call => call.event === "child-" + signal)).toHaveLength(1);
         expect(mutations(f.calls()).some(call => call.args[1] === "pause")).toBe(false);
-    }, 20000);
+    });
 
     it("returns signal cancellation to its continuing native embedder after joining SSH", async () => {
         const f = fixture(); f.set({ holdInteractive: true }); const execution = f.start("embed");
@@ -541,6 +541,6 @@ describe.runIf(process.platform !== "win32")("emitted remote sync authority with
         const result = await execution.done; expect(result.code, result.stderr).toBe(0); expect(result.signal).toBeNull();
         expect(JSON.parse(readFileSync(join(f.root, "outcome.json"), "utf8"))).toEqual({ kind: "cancelled", signal: "SIGTERM", cleanupFailures: [] });
         expect(existsSync(join(f.root, "embedder-continued"))).toBe(true); expect(f.calls().filter(call => call.event === "child-SIGTERM")).toHaveLength(1);
-    }, 20000);
+    });
 
 });

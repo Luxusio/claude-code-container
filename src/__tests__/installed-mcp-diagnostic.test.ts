@@ -75,7 +75,7 @@ function alive(pid: number): boolean {
     }
 }
 
-async function waitForExit(pid: number, timeoutMs = 750): Promise<boolean> {
+async function waitForExit(pid: number, timeoutMs = 60000): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (alive(pid) && Date.now() < deadline) await new Promise(resolveWait => setTimeout(resolveWait, 20));
     return !alive(pid);
@@ -236,7 +236,7 @@ function expectHealthyDiagnostic(result: ChildResult, events: Event[], callerEnv
 }
 
 describe("installed MCP production diagnostic", () => {
-    it.skipIf(process.platform === "win32")("executes the actual diagnostic through symlinked ancestors and entries", { timeout: 45_000 }, async () => {
+    it.skipIf(process.platform === "win32")("executes the actual diagnostic through symlinked ancestors and entries", async () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-diagnostic-entry-"));
         try {
             const server = join(root, "bundles", "server.mjs");
@@ -293,7 +293,7 @@ describe("installed MCP production diagnostic", () => {
         }
     });
 
-    it.each(["custom", "default"] as const)("builds distinct server output and a standalone diagnostic using the %s route", { timeout: 45_000 }, async route => {
+    it.each(["custom", "default"] as const)("builds distinct server output and a standalone diagnostic using the %s route", async route => {
         const root = mkdtempSync(join(tmpdir(), "ccc-mcp-build-output-"));
         const packageRoot = join(root, unusualDirectory);
         mkdirSync(packageRoot);

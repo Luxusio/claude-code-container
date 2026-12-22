@@ -132,7 +132,7 @@ interface Snapshot {
 }
 
 function python(script: string, args: string[] = []) {
-    return realProcess.spawnSync("/usr/bin/python3", ["-I", "-", ...args], { input: script, encoding: "utf8", timeout: 10000 });
+    return realProcess.spawnSync("/usr/bin/python3", ["-I", "-", ...args], { input: script, encoding: "utf8", timeout: 120000 });
 }
 
 function snapshot(path = directory): Snapshot {
@@ -230,7 +230,7 @@ describe.skipIf(process.platform !== "linux")("actual Linux directory ACL script
     it("serializes competing grants and leaves the exact canonical ACL", async () => {
         const childBefore = snapshot(child);
         const results = await Promise.all(Array.from({ length: 4 }, () => new Promise<{ status: number | null; stderr: string }>((resolve, reject) => {
-            const worker = realProcess.spawn("/usr/bin/python3", ["-I", "-", String(grantUid), String(statSync(directory).uid)], { stdio: ["pipe", "ignore", "pipe"], timeout: 10000 });
+            const worker = realProcess.spawn("/usr/bin/python3", ["-I", "-", String(grantUid), String(statSync(directory).uid)], { stdio: ["pipe", "ignore", "pipe"], timeout: 120000 });
             let stderr = "";
             worker.stderr.on("data", (chunk) => { stderr += chunk; });
             worker.on("error", reject);

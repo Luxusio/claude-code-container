@@ -288,6 +288,6 @@ console.log(code);process.exit(0);`;
 }
 local.each([["its parent lives","process.ppid",false,"75"],["its parent is gone","process.ppid + 1",false,"7"],["it was the first server","undefined",false,"7"],
     ["the user stopped it meanwhile","process.ppid",true,"0"],["the user stopped the first server meanwhile","undefined",true,"0"]])("hands over correctly if %s",(_name,parent,stopped,expected) => {
-    const out = execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",replacement(parent,stopped)],{encoding:"utf8",timeout:15000});
+    const out = execFileSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",replacement(parent,stopped)],{encoding:"utf8",timeout:120000});
     expect(out.trim()).toBe(expected);
 });

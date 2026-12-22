@@ -20,7 +20,7 @@ describe("nested PowerShell parser sources", () => {
         vi.mocked(spawnSync).mockReturnValueOnce({ status: 1, stdout: "", stderr: "private-host-path", pid: 1, signal: null, output: [] });
         expect(() => nestedDevelopmentPrograms("unused")).toThrow(/^nested-development-programs-unavailable$/);
     });
-    it("collects actual acquire, complete, prepare and launch sources without PowerShell", { timeout: 65000 }, () => {
+    it("collects actual acquire, complete, prepare and launch sources without PowerShell", () => {
         const programs = nestedDevelopmentPrograms(fileURLToPath(new URL("../../", import.meta.url)));
         expect(programs).toEqual([
             nestedClaimCommand("a".repeat(32)), nestedCompleteClaimCommand("a".repeat(32)),

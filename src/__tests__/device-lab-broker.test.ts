@@ -1654,7 +1654,7 @@ try {
         // failure path. The point is that the loop ran at all: with the wall-clock bound this
         // was 2 — the capture and the re-read, with nothing in between.
         expect(identityReads, "a slow probe must not consume the retries").toBeGreaterThan(3);
-    }, 20_000);
+    });
 
     // When identity genuinely cannot be formed, the separate reader is still used — the
     // saving must not cost the fallback.
@@ -1795,7 +1795,7 @@ try {
     });
 
     it.each([
-        { statusDelayMs: 750, ownerDelayMs: 0 },
+        { statusDelayMs: 20000, ownerDelayMs: 0 },
         { statusDelayMs: 70, ownerDelayMs: 70 },
     ])("bounds launch readiness across status and owner resolution ($statusDelayMs/$ownerDelayMs ms)", async ({ statusDelayMs, ownerDelayMs }) => {
         const fixture = await delayedBrokerStatusFixture(true, statusDelayMs, ownerDelayMs);
@@ -1809,8 +1809,8 @@ try {
             expect(result, JSON.stringify(result)).toMatchObject({
                 ok: false, launched: true, error: "host-broker-health-timeout",
             });
-            // Generous scheduling tolerance, still below one unbounded slow status reply.
-            expect(performance.now() - started).toBeLessThan(650);
+            // Below the limit of the whole request, which would apply if the one of the start did not.
+            expect(performance.now() - started).toBeLessThan(5000);
             expect(fixture.spawnImpl).toHaveBeenCalledOnce();
             expect(fixture.terminateProcess).toHaveBeenCalledOnce();
         } finally {

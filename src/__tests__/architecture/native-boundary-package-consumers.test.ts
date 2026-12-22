@@ -124,7 +124,7 @@ assert.deepEqual(observation.observationTargetStatus(target, leaseState), {targe
 process.stdout.write('legacy package helpers passed');
 `);
         const child = spawnSync(process.execPath, [program], {
-            cwd: root, encoding: "utf8", timeout: 15000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
+            cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
             env: { HOME: root, USERPROFILE: root, PATH: "", TMPDIR: root, TEMP: root, TMP: root },
         });
         expect(child.error).toBeUndefined();
@@ -190,7 +190,7 @@ void [args, command, start, stop, remove, available, missing, helper, passwordCo
             files: ["consumer.mts"],
         }));
         const child = spawnSync(process.execPath, [require.resolve("typescript/bin/tsc"), "--project", join(root, "tsconfig.json"), "--pretty", "false"], {
-            cwd: root, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
+            cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
             env: { HOME: root, USERPROFILE: root, PATH: "", TMPDIR: root, TEMP: root, TMP: root },
         });
         expect(child.error).toBeUndefined();

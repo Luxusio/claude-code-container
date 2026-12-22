@@ -10,7 +10,7 @@ import type { IosObservationPorts } from "@ccc/device-lab/providers/ports/device
 import { createServer } from "http";
 import type { AddressInfo } from "net";
 import { dirname, join } from "path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchIosAppiumJson, IOS_APPIUM_HTTP_MAX_TIMEOUT_MS, IOS_APPIUM_RESPONSE_LIMIT_BYTES, normalizeIosAppiumHttpTimeoutMs, listIosDevices } from "@ccc/device-lab/providers/backends/ios-simulator.mjs";
 import { exerciseStaleExternalIosSession, cleanupFakeIosMcpContext, createFakeIosMcpContext, TIMEOUT, type FakeIosMcpContext } from "./helpers/fake-ios-mcp-fixture.js";
 
@@ -656,15 +656,16 @@ describe.skipIf(process.platform === "win32")("device-lab MCP iOS simulator life
             arguments: { action: "start", deviceId: ownedDeviceId, localPath: naturalExitRecordingPath },
         });
         expect(naturalExitStart.isError, (naturalExitStart.content as Array<{ text?: string }>)[0].text).not.toBe(true);
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        const statusAfterNaturalExit = await client.callTool({
-            name: "record_video",
-            arguments: { action: "status", deviceId: ownedDeviceId },
-        });
-        expect(JSON.parse(((statusAfterNaturalExit.content as Array<{ text?: string }>)[0].text ?? "{}")).recording).toEqual(expect.objectContaining({
-            active: false,
-            localPath: naturalExitRecordingPath,
-        }));
+        await vi.waitFor(async () => {
+            const statusAfterNaturalExit = await client.callTool({
+                name: "record_video",
+                arguments: { action: "status", deviceId: ownedDeviceId },
+            });
+            expect(JSON.parse(((statusAfterNaturalExit.content as Array<{ text?: string }>)[0].text ?? "{}")).recording).toEqual(expect.objectContaining({
+                active: false,
+                localPath: naturalExitRecordingPath,
+            }));
+        }, { interval: 200 });
         const naturalExitStop = await client.callTool({
             name: "record_video",
             arguments: { action: "stop", deviceId: ownedDeviceId },

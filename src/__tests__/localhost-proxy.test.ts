@@ -16,15 +16,19 @@ function echoServer(prefix: string): Promise<{ port: number; server: net.Server 
 }
 
 // Helper: send data through a TCP connection and get response
-function sendAndReceive(port: number, data: string, timeout = 500): Promise<string> {
+function sendAndReceive(port: number, data: string): Promise<string> {
     return new Promise((resolve, reject) => {
         const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
             socket.write(data)
         })
         let buf = ''
-        socket.on('data', (chunk) => { buf += chunk.toString() })
+        // The servers of these tests answer once. A moment more shows an answer that is sent twice.
+        socket.on('data', (chunk) => {
+            if (!buf) setTimeout(() => { socket.destroy(); resolve(buf) }, 100)
+            buf += chunk.toString()
+        })
+        socket.on('close', () => resolve(buf))
         socket.on('error', reject)
-        setTimeout(() => { socket.destroy(); resolve(buf) }, timeout)
     })
 }
 

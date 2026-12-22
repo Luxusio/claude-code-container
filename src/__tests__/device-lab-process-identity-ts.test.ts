@@ -96,7 +96,7 @@ describe("broker device runtime process identity", () => {
         expect(script).not.toContain("startToken = $P.CreationDate");
     });
 
-    it.runIf(process.platform === "win32")("hashes the raw Unicode Windows command line identically through both public identity bindings", { timeout: 30000 }, async () => {
+    it.runIf(process.platform === "win32")("hashes the raw Unicode Windows command line identically through both public identity bindings", async () => {
         const unicodeArgument = "recording-\u65e5\u672c\u8a9e-\u00e9-e\u0301-\ud83d\ude80";
         const child = childProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", unicodeArgument], { stdio: "ignore", windowsHide: true });
         const closed = new Promise<void>(resolve => { child.once("close", () => resolve()); });
@@ -109,7 +109,7 @@ describe("broker device runtime process identity", () => {
             // channel, independently of either JSON identity producer.
             const raw = childProcess.spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command",
                 `$P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${child.pid}' -ErrorAction Stop; if (!$P) { throw 'owned child missing' }; [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes([string]$P.CommandLine)))`,
-            ], { encoding: "ascii", timeout: 5000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 64 * 1024 });
+            ], { encoding: "ascii", timeout: 120000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 64 * 1024 });
             expect(raw.error).toBeUndefined();
             expect(raw.status, raw.stderr).toBe(0);
             expect(raw.stdout.trim()).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);

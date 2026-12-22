@@ -956,7 +956,7 @@ describe("device broker timed-out process tree cleanup", () => {
             const execution = defaultProviderCommandRunnerAsync(command, {
                 timeoutMs: 30000, wrapperTimeoutMs: 1000, cleanupGraceMs: 50, outputLimit: 32,
             }).then(value => { settled = true; return value; });
-            const until = Date.now() + 5000;
+            const until = Date.now() + 60000;
             while (Date.now() < until) {
                 const admission = workerFixture.data && new Int32Array(workerFixture.data.admissionShared, 0, 5);
                 if (admission?.[0] === 4 && admission[3] === 1) break;

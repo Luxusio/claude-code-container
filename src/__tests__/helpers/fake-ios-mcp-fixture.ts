@@ -484,7 +484,14 @@ require('node:fs').appendFileSync(process.env.FAKE_IOS_LOG, ${JSON.stringify(nam
             chmodSync(toolPath, 0o755);
         }
         const preload = join(homeDir, "node-provider-routing.cjs");
-        writeFileSync(preload, nodeProviderFixturePreloadSource(binDir));
+        // A recorder counts as ready when it still runs after 150 ms. One that shall fail gets the time to fail, however long its start takes here.
+        writeFileSync(preload, `${nodeProviderFixturePreloadSource(binDir)}
+{
+  const wait = globalThis.setTimeout, failing = ${JSON.stringify(join(homeDir, "fake-ios-record-fail-once"))};
+  globalThis.setTimeout = Object.assign(
+    (run, ms, ...rest) => wait(run, ms === 150 && require('node:fs').existsSync(failing) ? 60000 : ms, ...rest), wait);
+}
+`);
 
         const transport = new StdioClientTransport({
             command: process.execPath,

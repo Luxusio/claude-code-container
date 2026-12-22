@@ -2617,7 +2617,7 @@ require('module').syncBuiltinESMExports();
             // Execute the fake CLI as Node rather than requiring host shell associations.
             commandRunner: (command) => {
                 if (command.mode !== "exec") return { ...command, status: 0, stdout: "", stderr: "" };
-                const result = spawnSync(process.execPath, [fakeWsb, ...(command.args || [])], { encoding: "utf8", timeout: 5000, windowsHide: true });
+                const result = spawnSync(process.execPath, [fakeWsb, ...(command.args || [])], { encoding: "utf8", timeout: 120000, windowsHide: true });
                 return { ...command, status: result.status, stdout: result.stdout || "", stderr: result.stderr || "" };
             },
         });

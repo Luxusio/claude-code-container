@@ -57,7 +57,7 @@ it("models only the Windows AVD liveness query and leaves unrelated PowerShell c
 });
 
 
-it("deletes an owned AVD through the actual Windows provider command wrapper", { timeout: 30000 }, async () => {
+it("deletes an owned AVD through the actual Windows provider command wrapper", async () => {
     const { createFakeAndroidMcpContext, cleanupFakeAndroidMcpContext } = await import("./helpers/fake-android-mcp-fixture.js");
     const context = await createFakeAndroidMcpContext({ platform: "win32" });
     const call = async (name: string, args: Record<string, unknown>) => {

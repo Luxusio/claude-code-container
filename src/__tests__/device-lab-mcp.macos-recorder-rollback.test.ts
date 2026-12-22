@@ -59,7 +59,7 @@ vi.mock("fs", async (importOriginal) => {
 
 import { handleMacosTool } from "@ccc/device-lab/providers/backends/macos-vm.mjs";
 
-async function waitForPidExit(pid: number, timeoutMs = 2500) {
+async function waitForPidExit(pid: number, timeoutMs = 60000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() <= deadline) {
         try {

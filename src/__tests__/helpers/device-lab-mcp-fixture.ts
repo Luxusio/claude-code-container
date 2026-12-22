@@ -35,7 +35,7 @@ export function callInternalBroker(client: Client, request: { operation: string;
 }
 
 export const repoRoot = join(__dirname, "../../..");
-export const TIMEOUT = 30000;
+export const TIMEOUT = 180000;
 
 export function expectedDeviceLabMcpOwnerBasis(cwd = repoRoot, profile?: string): string {
     const resolved = resolve(cwd);

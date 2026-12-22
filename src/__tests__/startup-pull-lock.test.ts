@@ -41,7 +41,7 @@ else process.exit(93);
             const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
                 cwd: fileURLToPath(new URL("../../", import.meta.url)),
                 env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CCC_RUNTIME: "docker", CCC_TEST_CALLS: join(home, "calls"), container: "" },
-                encoding: "utf8", timeout: 15_000,
+                encoding: "utf8", timeout: 120000,
             });
             expect(child.error).toBeUndefined();
             expect(child.status, child.stderr).toBe(17);

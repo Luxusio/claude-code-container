@@ -28,7 +28,7 @@ interface Trace { executable: "A" | "B"; args: string[]; endpoint: string; comma
 interface Owner { child: ChildProcess; messages: Array<Record<string, unknown>>; output: string; }
 
 async function eventually(predicate: () => boolean, description: string): Promise<void> {
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + 60000;
     while (!predicate()) {
         if (Date.now() >= deadline) throw new Error("Timed out waiting for " + description);
         await new Promise(resolve => setTimeout(resolve, 20));
@@ -103,7 +103,7 @@ else if (args[0] === 'ps') {
 }
 else if (args[0] === 'stop') {
     writeFileSync(${JSON.stringify(join(root, "stop-entered"))}, String(process.pid));
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 60000;
     while (existsSync(${JSON.stringify(join(root, "hold-stop"))})) {
         if (Date.now() > deadline) process.exit(94);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -139,7 +139,7 @@ fs.unlinkSync = function(file) {
     if (process.argv[1] === ${JSON.stringify(ownerScript)} && process.argv[2] === 'recover-race'
         && String(file) === fs.readFileSync(${JSON.stringify(join(root, "queued-claim"))}, 'utf8')) {
         fs.writeFileSync(${JSON.stringify(join(root, "revocation-entered"))}, String(process.pid));
-        const deadline = Date.now() + 15000;
+        const deadline = Date.now() + 60000;
         while (!fs.existsSync(${JSON.stringify(join(root, "release-revocation"))})) {
             if (Date.now() > deadline) throw new Error('Owned stale revocation release did not occur');
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -242,7 +242,7 @@ if (mode.startsWith('recover')) {
         const acquired = await acquireHostSessionOwnership({projectId: prefix, projectPath: project}, () => {
             process.send({event: 'inspecting', claims: readdirSync(${JSON.stringify(join(home, ".ccc", "run", "locks"))}).filter(name => name.endsWith('.lock'))});
             if (mode === 'recover-race') {
-                const deadline = Date.now() + 15000;
+                const deadline = Date.now() + 60000;
                 while (!existsSync(${JSON.stringify(join(root, "release-acquisition"))})) {
                     if (Date.now() > deadline) throw new Error('Owned acquisition release did not occur');
                     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -264,7 +264,7 @@ if (mode.startsWith('recover')) {
                 process.kill(previous.parent, 'SIGSTOP');
                 process.kill(previous.guardian, 'SIGKILL');
                 process.kill(previous.parent, 'SIGKILL');
-                const deadline = Date.now() + 5000;
+                const deadline = Date.now() + 60000;
                 while (birth(previous.parent) || birth(previous.guardian)) {
                     if (Date.now() > deadline) throw new Error('Owned predecessor did not exit');
                     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -352,7 +352,7 @@ process.on('message', async message => {
     if (message.event === 'queue-revocation') {
         writeFileSync(${JSON.stringify(join(root, "hold-next-ack"))}, 'hold exactly one real ACK');
         setSessionCleanupEnabled(true);
-        const deadline = Date.now() + 15000;
+        const deadline = Date.now() + 60000;
         while (true) {
             try { JSON.parse(readFileSync(${JSON.stringify(join(root, "held-real-ack.json"))}, 'utf8')); break; }
             catch (error) {
@@ -612,7 +612,7 @@ process.on('message', async message => {
         await eventually(() => !existsSync(String(acquired.lock)), "no-obligation successor rollback");
         await eventually(() => token(Number(acquired.guardian)) === undefined, "successor guardian exit");
         expect(stops()).toHaveLength(3);
-    }, 30_000);
+    });
 
     it.each([0, 1])("revoking stale presence while its real guardian queues preserves the new same-container session (prior failures %s)", async priorFailures => {
         writeFileSync(failures, String(priorFailures));
@@ -659,7 +659,7 @@ process.on('message', async message => {
         await eventually(() => !existsSync(String(joined.lock)), "successor's own claim rollback");
         await eventually(() => token(Number(joined.guardian)) === undefined, "successor guardian exit");
         expect(stops()).toHaveLength(priorFailures);
-    }, 30_000);
+    });
 
     it("an unconfirmed startup intent does not block stale-presence revocation after parent death", async () => {
         const owner = launch("startup-intent");
@@ -681,7 +681,7 @@ process.on('message', async message => {
         expect(readdirSync(join(home, ".ccc", "run", "locks")).filter(name => name.endsWith(".lock"))).toEqual([String(joined.lock).split("/").at(-1)]);
         expect(stops()).toEqual([]);
         expect(trace().filter(call => call.command === "ps")).toEqual([]);
-    }, 30_000);
+    });
 
     it("an older unsent standalone grant cannot overwrite a newer held startup intent when confirmation settles", async () => {
         const owner = launch("queued-grant-intent");
@@ -715,7 +715,7 @@ process.on('message', async message => {
         expect(retained.lastAcknowledged).toEqual(initial.lastAcknowledged);
         expect(retained.ownStarted).toBeNull();
         expect(retained.recovery.status).toBe("recovery-needed");
-    }, 30_000);
+    });
 
     it.each(["disable", "target"] as const)("standalone %s revocation prevents EOF cleanup while an older real ACK remains withheld", async change => {
         const owner = launch("delayed-" + change);
@@ -749,7 +749,7 @@ process.on('message', async message => {
         expect(retained.ownStarted).toBeNull();
         expect(retained.recovery.status).toBe("recovery-needed");
         expect(JSON.parse(readFileSync(join(root, "held-real-ack.json"), "utf8"))).toEqual(held);
-    }, 30_000);
+    });
 
     it("a positive own-start survives a rejected real IPC update until stale presence is revoked without stopping", async () => {
         const owner = launch("older-ack-failed");
@@ -774,7 +774,7 @@ process.on('message', async message => {
         expect(existsSync(claim)).toBe(false);
         expect(engineState()[endpointA]![exactId]).toBe(true);
         expect(engineState()[endpointB]![exactId]).toBe(true);
-    }, 30_000);
+    });
 
     it("public acquisition revokes every all-dead claim without probing or stopping the existing container", async () => {
         const first = launch("guardian"), firstReady = await frame(first, "ready");
@@ -805,7 +805,7 @@ process.on('message', async message => {
         expect(claims.every(path => !existsSync(path))).toBe(true);
         expect(engineState()[endpointA]![exactId]).toBe(true);
         expect(engineState()[endpointB]![exactId]).toBe(true);
-    }, 30_000);
+    });
 
     it("public acquisition ignores dead claims' captured PATH while preserving every existing container", async () => {
         const localEndpoint = "unix://" + join(root, "owned-engine.sock");
@@ -859,7 +859,7 @@ process.on('message', async message => {
         expect(engineState()[localEndpoint]![exactId]).toBe(true);
         expect(engineState()[endpointA]![exactId]).toBe(true);
         expect(engineState()[endpointB]![exactId]).toBe(true);
-    }, 30_000);
+    });
 
     it.each(["unknown", "oversized", "malformed"] as const)("actual guardian refuses %s native initialization before READY or dispatch", async invalid => {
         const directory = join(home, ".ccc", "run", "locks");

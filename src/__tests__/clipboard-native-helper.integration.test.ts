@@ -15,7 +15,7 @@ const cases = ["safe-missing-helper", "bin-symlink", "bin-writable", "run-symlin
 // simulated platform PASS. Portable framing tests remain in their own owner.
 describe.runIf(nativePlatform === "darwin")("native clipboard daemon helper compilation", () => {
     it.each(cases)("qualifies production compiler/publication through %s", (kind, context) => {
-        const compiler = spawnSync("/usr/bin/xcrun", ["--find", "clang"], {encoding: "utf8", timeout: 60_000});
+        const compiler = spawnSync("/usr/bin/xcrun", ["--find", "clang"], {encoding: "utf8", timeout: 120000});
         if (compiler.error || compiler.status !== 0) {
             context.skip("Native Darwin command-line compiler is unavailable");
             return;
@@ -56,5 +56,5 @@ describe.runIf(nativePlatform === "darwin")("native clipboard daemon helper comp
             // fixture stays available at the failure path for inspection.
             if (cleanupComplete) rmSync(root, {recursive: true, force: true});
         }
-    }, 30_000);
+    });
 });

@@ -71,7 +71,7 @@ describe("device runtime process identity", () => {
             identity = await waitForProcessIdentity(child.pid, 2000);
             expect(identity).toBeTruthy();
             expect(signalOwnedRuntimeProcess({ runtimeId: "owned-test-child", pid: child.pid, processIdentity: identity }, "SIGKILL").signaled).toBe(true);
-            const waiter = new Int32Array(new SharedArrayBuffer(4)), deadline = performance.now() + 2000;
+            const waiter = new Int32Array(new SharedArrayBuffer(4)), deadline = performance.now() + 60000;
             let dead = false;
             do {
                 const stat = nativeFs.readFileSync(`/proc/${child.pid}/stat`, "utf8");

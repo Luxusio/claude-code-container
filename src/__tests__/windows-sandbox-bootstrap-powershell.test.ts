@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { windowsHelperBootstrapScript, windowsHelperScript } from "@ccc/device-lab/providers/backends/windows-sandbox.mjs";
 
 const powershell = process.platform === "win32" ? "powershell.exe" : "pwsh";
-const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 10000, windowsHide: true }).status === 0;
+const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 120000, windowsHide: true }).status === 0;
 const ps = (value: string) => `'${value.replaceAll("'", "''")}'`;
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "ccc-bootstrap-"));
@@ -18,7 +18,7 @@ function fixture() {
     return { root, tools, downloads, script };
 }
 function execute(path: string, extra: string[] = []) {
-    return spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-File", path, ...extra], { encoding: "utf8", timeout: 10000, windowsHide: true });
+    return spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-File", path, ...extra], { encoding: "utf8", timeout: 120000, windowsHide: true });
 }
 function bootstrapFixture(mode: string) {
     const f = fixture();
@@ -125,7 +125,7 @@ describe.skipIf(!available)("generated Sandbox PowerShell bootstrap", () => {
         const ready = join(f.downloads, "ccc-guest-helper.ready.txt");
         const launch = () => { const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-File", f.script], { windowsHide: true, stdio: "ignore" }); children.push(child); return child; };
         const waitReady = async () => {
-            const deadline = Date.now() + 8000;
+            const deadline = Date.now() + 60000;
             while (!existsSync(ready) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
             expect(existsSync(ready)).toBe(true);
         };
@@ -143,7 +143,7 @@ describe.skipIf(!available)("generated Sandbox PowerShell bootstrap", () => {
             await Promise.all(children.filter(child => child.exitCode === null && child.signalCode === null).map(child => new Promise(resolve => { child.once("exit", resolve); child.kill(); })));
             rmSync(f.root, { recursive: true, force: true });
         }
-    }, 30000);
+    });
 });
 
 it("keeps both generated programs compatible with the single-instance contract", () => {

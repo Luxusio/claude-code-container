@@ -345,7 +345,7 @@ describe("inherited interactive terminal lifetime", () => {
     });
 });
 
-async function until(predicate: () => boolean, timeout = 4000): Promise<void> {
+async function until(predicate: () => boolean, timeout = 60000): Promise<void> {
     const end = Date.now() + timeout;
     while (!predicate()) {
         if (Date.now() >= end) throw new Error("owned fixture did not reach its readiness/teardown barrier");
@@ -408,7 +408,7 @@ describe.skipIf(process.platform === "win32")("real isolated parent signal respo
                 if (childPid !== undefined) await until(() => !live(childPid!));
             } finally { rmSync(directory, { recursive: true, force: true }); }
         }
-    }, 15000);
+    });
 });
 
 describe.skipIf(process.platform === "win32")("real inherited POSIX terminal restoration", () => {
@@ -503,7 +503,7 @@ finally:
 print(json.dumps(result))
 `;
         try {
-            const run = spawnSync("python3", ["-c", controller, process.execPath, parentPath, releasePath, startPath, loaderUrl], { encoding: "utf8", timeout: 11000, killSignal: "SIGKILL" });
+            const run = spawnSync("python3", ["-c", controller, process.execPath, parentPath, releasePath, startPath, loaderUrl], { encoding: "utf8", timeout: 120000, killSignal: "SIGKILL" });
             expect(run.error, run.stderr).toBeUndefined();
             expect(run.status, run.stderr).toBe(0);
             const result = JSON.parse(run.stdout) as {

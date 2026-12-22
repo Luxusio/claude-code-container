@@ -61,7 +61,7 @@ function git(path: string, ...args: string[]): string {
     const r = spawnSync("git", args, {
         cwd: path,
         encoding: "utf8",
-        timeout: 15000,
+        timeout: 120000,
         windowsHide: true
     });
     expect(r.error).toBeUndefined();

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { listLabs } from "@ccc/device-lab/providers/backends/linux-vm.mjs";
 
 const repoRoot = join(__dirname, "../..");
-const TIMEOUT = 30000;
+const TIMEOUT = 180000;
 
 describe("direct Linux inventory state admission", () => {
     it("returns an empty owner inventory without reading another owner's malformed lab", () => {

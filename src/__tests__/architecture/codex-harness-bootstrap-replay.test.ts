@@ -85,7 +85,7 @@ function execute(options: Options = {}) {
     const result = spawnSync(hostPython, ["-"], {
         input: CODEX_HARNESS_BOOTSTRAP.replaceAll('"/usr/bin/python3"', JSON.stringify(hostPython)), encoding: "utf8", cwd: f.home,
         env: { HOME: f.home, TMPDIR: f.temporary, PATH: f.bin, PYTHONDONTWRITEBYTECODE: "1" },
-        timeout: 5000, maxBuffer: 1024 * 1024,
+        timeout: 120000, maxBuffer: 1024 * 1024,
     });
     expect(result.error).toBeUndefined(); expect(result.signal).toBeNull();
     const calls = existsSync(f.callsPath) ? readFileSync(f.callsPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]) : [];

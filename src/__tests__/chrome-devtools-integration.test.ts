@@ -4,7 +4,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 // Integration tests for chrome-devtools MCP server.
 // Gracefully skipped when Chromium is not available (e.g. pure unit test CI).
-const TIMEOUT = 90000;
+const TIMEOUT = 180000;
 
 // Keep the MCP SDK's request budget aligned with the test budget.
 const REQUEST_OPTIONS = { timeout: TIMEOUT };

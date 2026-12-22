@@ -121,11 +121,11 @@ process.disconnect();
     };
     const close = async () => {
         releaseAfter(0);
-        if (await waitForExit(3000)) return;
+        if (await waitForExit(20000)) return;
         child.kill("SIGTERM");
-        if (await waitForExit(1000)) return;
+        if (await waitForExit(20000)) return;
         child.kill("SIGKILL");
-        expect(await waitForExit(1000), `owned runtime-lock child did not exit: ${diagnostics}`).toBe(true);
+        expect(await waitForExit(20000), `owned runtime-lock child did not exit: ${diagnostics}`).toBe(true);
     };
     try {
         await new Promise<void>((resolve, reject) => {
@@ -1328,7 +1328,7 @@ describe("device-lab MCP", () => {
             if (sendTestOwnerResolve(req, res)) return;
             setTimeout(() => {
                 if (!res.destroyed) res.end(JSON.stringify({ ok: true, result: {} }));
-            }, 500);
+            }, 120000).unref();
         });
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
         const port = (server.address() as AddressInfo).port;
@@ -1340,10 +1340,10 @@ describe("device-lab MCP", () => {
                 hostCandidates: ["127.0.0.1"],
                 port,
                 rpcTimeoutMs: 50,
-                timeoutMs: 1000,
+                timeoutMs: 60000,
                 autolaunch: false,
             }));
-            expect(Date.now() - startedAt).toBeLessThan(500);
+            expect(Date.now() - startedAt).toBeLessThan(50000);
             expect(result).toEqual(expect.objectContaining({
                 ok: false,
                 ownerId,

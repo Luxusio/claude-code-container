@@ -80,7 +80,7 @@ function fixture() {
     mkdirSync(bin, { mode: 0o700 });
     const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}` };
     const run = (command: string, overrides: NodeJS.ProcessEnv = {}) => spawnSync("/bin/sh", ["-c", command], {
-        env: { ...env, ...overrides }, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
+        env: { ...env, ...overrides }, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
     });
     const prepare = () => {
         const prepared = prepareRuntimeBindHome(root);
@@ -103,7 +103,7 @@ function fixture() {
 }
 
 async function waitForFile(file: string, content?: string): Promise<void> {
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + 60000;
     while (!existsSync(file) || (content !== undefined && !readFileSync(file, "utf8").includes(content))) {
         if (Date.now() >= deadline) throw new Error(`fixture did not publish ${file}`);
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -714,7 +714,7 @@ describe.runIf(process.platform !== "win32")("receiving-host global bind authori
         const f = fixture(); f.prepare();
         const global = remoteRuntimeBindAuthorityShell('IFS= read -r value; printf "%s" "$value"', kind === "nested");
         const result = spawnSync("/bin/sh", ["-c", kind === "nested" ? remoteLifecycleShell("ccc-stdin", global) : global], {
-            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
+            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
         });
         expect(result.status, result.stderr).toBe(0);
         expect(result.stdout).toBe("original-input");
@@ -763,7 +763,7 @@ describe.runIf(process.platform !== "win32")("receiving-host global bind authori
         ].join("; ");
         const global = remoteRuntimeBindAuthorityShell(body, kind === "nested");
         const result = spawnSync("/bin/sh", ["-c", kind === "nested" ? remoteLifecycleShell(name, global) : global], {
-            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 25000, killSignal: "SIGKILL",
+            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
         });
 
         expect(result.status, result.stderr).toBe(0);
@@ -839,7 +839,7 @@ describe.runIf(process.platform !== "win32")("receiving-host global bind authori
         ].join("; ");
         const global = remoteRuntimeBindAuthorityShell(body, kind === "nested");
         const result = spawnSync("/bin/sh", ["-c", kind === "nested" ? remoteLifecycleShell(name, global) : global], {
-            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 10000, killSignal: "SIGKILL",
+            env: f.env, input: "original-input\n", encoding: "utf8", timeout: 120000, killSignal: "SIGKILL",
         });
 
         const error = result.error as NodeJS.ErrnoException | undefined;
@@ -881,7 +881,7 @@ describe.runIf(process.platform !== "win32")("receiving-host global bind authori
         const global = remoteRuntimeBindAuthorityShell(body, kind === "nested");
         const held = f.start(`exec 2>${shellEscapeArg(diagnostic)}; ${kind === "nested" ? remoteLifecycleShell(name, global) : global}`);
         await waitForFile(diagnostic);
-        const deadline = Date.now() + 3000;
+        const deadline = Date.now() + 60000;
         while (!readFileSync(diagnostic, "utf8").includes("refusal evidence unavailable")) {
             if (Date.now() >= deadline) throw new Error(readFileSync(diagnostic, "utf8"));
             await new Promise(resolve => setTimeout(resolve, 10));
@@ -1413,13 +1413,17 @@ describe.runIf(process.platform !== "win32")("receiving-host global bind authori
         writeFileSync(native, [
             'const fs = require("node:fs");',
             `process.on("SIGTERM", () => fs.writeFileSync(${JSON.stringify(join(f.home, "native-signaled"))}, "unsafe"));`,
-            `fs.writeFileSync(${JSON.stringify(join(f.home, "ready"))}, "ready"); setTimeout(() => {}, 1000);`,
+            `fs.writeFileSync(${JSON.stringify(join(f.home, "ready"))}, "ready");`,
+            // It must still run when the owner looks at it, so it ends only after the owner has.
+            `const end = Date.now() + 120000;`,
+            `setInterval(() => { if (Date.now() > end || !fs.existsSync(${JSON.stringify(f.home)}) || fs.existsSync(${JSON.stringify(join(f.home, "owner-ended"))})) process.exit(); }, 20);`,
         ].join("\n"));
         const held = f.start(probe(remoteLifecycleShell(name, `${shellEscapeArg(process.execPath)} ${shellEscapeArg(native)}; printf late > ${shellEscapeArg(f.effect)}`)));
         await waitForFile(join(f.home, "ready"));
         writeFileSync(join(f.home, "change-proof"), "change");
         process.kill(held.child.pid!, "SIGTERM");
         const result = await held.completed;
+        writeFileSync(join(f.home, "owner-ended"), "");
         expect([74, 79]).toContain(result.code);
         expect(existsSync(join(f.home, "native-signaled"))).toBe(false);
         expect(existsSync(join(f.root, "remote-runtime", `lifecycle-${hashPath(name)}.lock`))).toBe(true);

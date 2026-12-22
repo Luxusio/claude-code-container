@@ -93,7 +93,7 @@ describe("flow output before diagnostic bounds", () => {
         } finally { await cleanupDeviceLabMcpTestContext(context); }
     });
 
-    it.each(["run_flow"])("preserves the later failure over public MCP %s", { timeout: 30000 }, async (name) => {
+    it.each(["run_flow"])("preserves the later failure over public MCP %s", async (name) => {
         const context = await createFakeAndroidMcpContext();
         try {
             const adb = join(context.binDir, "adb");

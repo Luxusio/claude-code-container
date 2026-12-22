@@ -194,7 +194,7 @@ describe("authenticated clipboard text copy (actual HTTP handler)", () => {
         const upload = http(await start(), "partial", { unfinished: true, headers: { "Content-Length": "100" } });
         try { expect((await upload.response).status).toBe(408); } finally { upload.abort(); }
         expect(adapter.spawn).not.toHaveBeenCalled();
-    }, 10000);
+    });
 
     it("reports native failure generically without clipboard contents", async () => {
         writeStatus = 9;

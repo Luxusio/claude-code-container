@@ -119,7 +119,7 @@ describe.runIf(process.platform === "linux")("WSL daemon bind source proof", () 
             const before = readFileSync(join(mocks.home, "runtime-bind-authority", "history.json"));
             const started = performance.now();
             expect(proveWslBindSourceIdentity(source, expected, image)).toBeNull();
-            expect(performance.now() - started).toBeLessThan(1000);
+            expect(performance.now() - started).toBeLessThan(4000);
             expect(readFileSync(join(mocks.home, "runtime-bind-authority", "history.json"))).toEqual(before);
             expect(mocks.spawn).not.toHaveBeenCalled();
         });

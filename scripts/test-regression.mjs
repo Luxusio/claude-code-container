@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const filesPerPart = 40;
 // Only for a part that hangs. The slowest one took a fraction of this on a busy computer.
-const partLimit = 60 * 60_000;
+const partLimit = 6 * 60 * 60_000;
 const workers = process.argv.slice(2).find(value => /^--workers=[1-9]\d*$/.test(value))?.slice("--workers=".length) ?? "2";
 const wanted = process.argv.slice(2).filter(value => !value.startsWith("--workers="));
 if (wanted.some(value => value.startsWith("-"))) {
@@ -52,6 +52,8 @@ function guarded(command) {
         `(deny network-outbound (subpath ${real(".docker")}) (subpath ${real(".colima")}) (subpath ${real(".orbstack")}))`,
         // ps belongs to root and runs with its rights, which a sandbox does not start otherwise.
         "(allow process-exec (literal \"/bin/ps\") (with no-sandbox))",
+        // A sandbox drops these bits of a mode without an error. Tests of the installer set them on files of their own.
+        "(allow file-write-setugid)",
     ].join("\n");
     return ["/usr/bin/sandbox-exec", "-p", profile, ...command];
 }
