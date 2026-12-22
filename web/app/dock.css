@@ -1,5 +1,5 @@
 #docks{height:100%;min-height:0;min-width:0;overflow:hidden}
-#docks .dockview-theme-dark{--dv-group-view-background-color:#19191a;--dv-tabs-and-actions-container-background-color:#202022;--dv-activegroup-visiblepanel-tab-background-color:#303033;--dv-activegroup-hiddenpanel-tab-background-color:#202022;--dv-separator-border:#414144;--dv-active-sash-color:#8db7fb}
+#docks .dockview-theme-dark{--dv-group-view-background-color:var(--group);--dv-tabs-and-actions-container-background-color:var(--tab);--dv-activegroup-visiblepanel-tab-background-color:var(--tab-shown);--dv-activegroup-hiddenpanel-tab-background-color:var(--tab);--dv-separator-border:var(--divider);--dv-active-sash-color:var(--focus)}
 #docks .dv-render-overlay{container-type:inline-size}
 #docks .dv-tab{padding:0 9px}
 #docks .dv-default-tab{display:flex;align-items:center;gap:4px}

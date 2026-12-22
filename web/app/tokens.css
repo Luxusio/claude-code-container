@@ -1,0 +1,21 @@
+/* Every color, size and radius of the page. The names say what a value is for, not how it looks. */
+:root{
+color-scheme:dark;
+--bg:#181819;--bg-side:#262627;--bg-bar:#202021;--bg-raised:#242426;--bg-field:#262627;--bg-filter:#303032;--bg-code:#111113;
+--hover:#ffffff0e;--active:#ffffff17;--chip:#ffffff14;
+--border:#323234;--border-side:#343436;--border-faint:#ffffff12;--border-field:#ffffff24;--border-strong:#454548;--border-focus:#aaa;
+--text:#e7e7e8;--text-strong:#fff;--text-side:#ceced1;--text-soft:#c6c6cc;--text-code:#bcbcc1;--muted:#a2a2a7;
+--focus:#8db7fb;--green:#7acda2;--yellow:#e6be61;--red:#ff9185;--off:#77777c;
+--yellow-soft:#e6be6126;--yellow-line:#6a5c35;
+--main:#e4e4e6;--main-hover:#fff;--on-main:#151515;
+--danger:#ff9d92;--danger-hover:#ffb5ac;--on-danger:#1c0c0a;
+--alert:#3a2624;--on-alert:#ffc9c2;--alert-line:#573a36;
+--meter:#353538;--meter-fill:#9dc7b1;
+--folder:#cab47a;--claude:#e19577;--codex:#c6dce9;--antigravity:#a6affb;--extension:#8fc7b8;--shell:#b9b9c0;
+--tab:#202022;--tab-shown:#303033;--group:#19191a;--divider:#414144;
+--backdrop:#0008;--shadow:0 20px 70px #000a;--shadow-small:0 10px 34px #0006;--shadow-side:20px 0 80px #0009;
+--font:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--mono:ui-monospace,monospace;
+--size-small:12px;--size:13px;--size-title:15px;--size-head:20px;
+--radius-small:5px;--radius:6px;--radius-card:8px;--radius-dialog:12px;
+--target:28px;
+}
