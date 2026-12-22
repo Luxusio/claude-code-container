@@ -85,7 +85,7 @@ async function confirm(id: string) {
 }
 const trouble = async (id: string) => (await call("automationList")).rules.find((r: {id: string}) => r.id === id).trouble as string | undefined;
 
-it("starts a trigger anew with the new settings of its extension, and never shows an old one the new secret", {timeout:30000}, async () => {
+it("starts a trigger anew with the new settings of its extension, and never shows an old one the new secret", async () => {
     await install();
     await configure({url:"https://old.example"},"OLD");
     await activate(await create({}));
@@ -95,7 +95,7 @@ it("starts a trigger anew with the new settings of its extension, and never show
     expect(noted()).toEqual([{began:{url:"https://old.example",token:"OLD"},context:"OLD"},{ended:"https://old.example"},
         {began:{url:"https://new.example",token:"NEW"},context:"NEW"}]);
 });
-it("ends a trigger that a rule leads elsewhere before the extension gets a secret", {timeout:30000}, async () => {
+it("ends a trigger that a rule leads elsewhere before the extension gets a secret", async () => {
     await install();
     const made = await create({url:"https://other.example"});
     await activate(made);
@@ -105,7 +105,7 @@ it("ends a trigger that a rule leads elsewhere before the extension gets a secre
     expect(noted().slice(1)).toEqual([{ended:"https://other.example"}]);
     expect(await trouble(made.id)).toContain("다른 주소로 보내지 않습니다");
 });
-it("sends a saved secret along with an unknown value only after the user confirmed exactly that", {timeout:30000}, async () => {
+it("sends a saved secret along with an unknown value only after the user confirmed exactly that", async () => {
     await install();
     await configure({site:"mine"},"SECRET");
     const plain = await create({assignee:"kim@example.com"}), other = await create({site:"evil"});
@@ -124,7 +124,7 @@ it("sends a saved secret along with an unknown value only after the user confirm
     await until(() => begun().length === 4,"confirmed again");
     expect(await trouble(other.id)).toBeUndefined();
 });
-it("asks for issues at once when the token in the settings of the extension is corrected", {timeout:30000}, async () => {
+it("asks for issues at once when the token in the settings of the extension is corrected", async () => {
     await install();
     await configure({},"wrong");
     await call("integrationConnectionSave",{kind:"test.forge/work",name:"Forge",settings:{}});
@@ -135,7 +135,7 @@ it("asks for issues at once when the token in the settings of the extension is c
     await until(async () => (await call("automationRuns")).runs.length === 1,"run after the correction");
     expect(await trouble(made.id)).toBeUndefined();
 });
-it("goes on with a working copy once the folder is back", {timeout:30000}, async () => {
+it("goes on with a working copy once the folder is back", async () => {
     const {repositories:[{id:repository}]} = await call("repositoryList",{project});
     const made = await create({},"manual",[{id:"copy",type:"repository.prepare",input:{repositories:[{repository,mode:"fork",branch:"work"}]}}]);
     await activate(made);
