@@ -30,8 +30,6 @@ const inspected = z.object({Id:z.string(),State:z.object({Running:z.boolean()}),
     Mounts:z.array(z.object({Destination:z.string()})).nullish()});
 type Inspected = z.infer<typeof inspected>;
 const holdsSocket = ({Mounts}: Inspected) => (Mounts ?? []).some(m => m.Destination === "/var/run/docker.sock" || m.Destination === "/run/docker.sock");
-/** The user's own setting for trusted work. Without it no new work starts in a container that can control the Docker of this computer. */
-export const socketAllowed = () => process.env.CCC_DOCKER_SOCKET === "1";
 /** Whether the engine knows a container with this full ID or name. Undefined: it did not answer. */
 function listed(id: string): boolean | undefined {
     const result = runtimeSpawnSync(["container","ls","--all","--no-trunc","--format","{{.ID}} {{.Names}}"],

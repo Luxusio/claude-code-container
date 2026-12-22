@@ -166,7 +166,8 @@ local("becomes reachable again after only its socket was deleted", async () => {
 
 it("gives a shell neither the terminal nor the agent that the server was started from", () => {
     const env = terminalEnvironment("/p",{TERM_PROGRAM:"Apple_Terminal",TERM_PROGRAM_VERSION:"1",TERM_SESSION_ID:"A",ITERM_SESSION_ID:"B",KITTY_WINDOW_ID:"1",
-        WEZTERM_PANE:"0",VTE_VERSION:"1",CLAUDECODE:"1",CLAUDE_CODE_ENTRYPOINT:"cli",CLAUDE_CODE_USE_BEDROCK:"1",LANG:"C",A:"1"});
+        WEZTERM_PANE:"0",VTE_VERSION:"1",CLAUDECODE:"1",CLAUDE_CODE_ENTRYPOINT:"cli",CLAUDE_CODE_USE_BEDROCK:"1",
+        CCC_AGENT_KEY:"k",CCC_AGENT_URL:"http://127.0.0.1:1",CCC_SESSION_ACCOUNT:"a",LANG:"C",A:"1"});
     expect(env).toEqual({CLAUDE_CODE_USE_BEDROCK:"1",LANG:"C",A:"1",PWD:"/p"});
 });
 
