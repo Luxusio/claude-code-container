@@ -3,7 +3,11 @@ import { CccError } from "../../failure/domain/index.js";
 /** Identifies a directory itself. A path only says where it was last seen. */
 export interface FolderIdentity { device: string; inode: string; born: string }
 export interface KnownFolder { path: string; identity: FolderIdentity }
-export interface Checkout extends KnownFolder { id: string }
+export interface Checkout extends KnownFolder {
+    id: string;
+    /** Where this same folder was connected before it moved. What knows a folder only by its path may still run for one of them. */
+    earlier?: string[];
+}
 export interface Project { id: string; name: string; createdAt: number; archived: boolean; checkouts: Checkout[] }
 export interface Registry { version: 1; projects: Project[] }
 export interface Folder extends KnownFolder { name: string }
@@ -66,12 +70,24 @@ export function movedTo(folder: KnownFolder, places: readonly string[], observe:
     }
 }
 
+/** The connection leads to this folder now. Mutates the checkout. */
+function lead(checkout: Checkout, folder: Folder) {
+    const isSame = checkout.path === folder.path
+        ? checkoutState(checkout,() => folder.identity) === "ready"
+        : sameFolder(checkout.identity,folder.identity);
+    const earlier = isSame ? new Set([...checkout.earlier ?? [],checkout.path]) : new Set<string>();
+    earlier.delete(folder.path);
+    if (earlier.size) checkout.earlier = [...earlier];
+    else delete checkout.earlier;
+    checkout.path = folder.path;
+    checkout.identity = folder.identity;
+}
+
 /** The user opened this folder. Reuse its project or create one. Mutates the registry. */
 export function open(registry: Registry, folder: Folder, observe: Observe, id: () => string, now: number) {
     const known = recognise(registry,folder,observe);
     if (known) {
-        known.checkout.path = folder.path;
-        known.checkout.identity = folder.identity;
+        lead(known.checkout,folder);
         known.project.archived = false;
         return known;
     }
@@ -88,8 +104,7 @@ export function connect(registry: Registry, projectId: string, folder: Folder, o
     const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw taken(known.project);
     if (known) {
-        known.checkout.path = folder.path;
-        known.checkout.identity = folder.identity;
+        lead(known.checkout,folder);
         return known.checkout;
     }
     const checkout: Checkout = {id:id(),path:folder.path,identity:folder.identity};
@@ -103,8 +118,7 @@ export function relink(registry: Registry, projectId: string, checkoutId: string
     const known = recognise(registry,folder,observe);
     if (known && known.project !== project) throw taken(known.project);
     if (known && known.checkout !== checkout) throw new ProjectError("folder-connected","This folder is already connected to this project.");
-    checkout.path = folder.path;
-    checkout.identity = folder.identity;
+    lead(checkout,folder);
     return checkout;
 }
 export function disconnect(registry: Registry, projectId: string, checkoutId: string) {
@@ -112,4 +126,15 @@ export function disconnect(registry: Registry, projectId: string, checkoutId: st
     const checkout = checkoutOf(project,checkoutId);
     if (project.checkouts.length === 1) throw new ProjectError("in-use","Archive the project instead of removing its last folder.");
     project.checkouts = project.checkouts.filter(c => c !== checkout);
+}
+/** `changed`: the connection is gone already or leads to another folder. `last`: the project has no other folder, so it stays. */
+export type Release = "done" | "changed" | "last";
+/** Ends the connection of a folder that CCC deletes. Deleting takes a while, and what the user connected meanwhile stays. */
+export function release(registry: Registry, projectId: string, checkoutId: string, identity: FolderIdentity): Release {
+    const project = registry.projects.find(p => p.id === projectId);
+    const checkout = project?.checkouts.find(c => c.id === checkoutId);
+    if (!project || !checkout || !sameFolder(checkout.identity,identity)) return "changed";
+    if (project.checkouts.length === 1) return "last";
+    project.checkouts = project.checkouts.filter(c => c !== checkout);
+    return "done";
 }

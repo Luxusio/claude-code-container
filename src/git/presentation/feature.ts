@@ -103,10 +103,10 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 const here = all.filter(c => c.path === path);
                 const own = here.find(c => c.state !== "replaced"), lost = here.filter(c => c.state === "replaced");
                 return () => {
-                    if (own) {
-                        projects.disconnect(own.project,own.id);
-                        events.publish({type:"project.changed",project:own.project});
-                    }
+                    const end = own && projects.release(own.project,own.id,own.identity);
+                    if (own && end === "done") events.publish({type:"project.changed",project:own.project});
+                    if (own && end === "last") return `프로젝트 ${own.name}에 다른 폴더가 없어 이 폴더의 연결을 남겨 두었습니다. `
+                        + "다른 폴더를 연결한 뒤 이 연결을 해제하세요.";
                     // It was made for another folder. That one may be deleted, or be where CCC cannot see it, with sessions in it.
                     if (lost.length) return `프로젝트 ${lost.map(c => c.name).join(", ")}에는 전에 이 경로에 있던 다른 폴더의 연결이 남아 있습니다. `
                         + "그 폴더가 지금 어디에 있는지는 알 수 없습니다. 더 쓰지 않으면 프로젝트에서 연결을 해제하세요.";

@@ -91,15 +91,17 @@ export interface Places {
 export interface SessionView { id: string; title: string; projectName: string }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
 export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
-/** `path` is where the folder really is, `recorded` where the project has it. */
-export interface LocatedProject extends ProjectView { checkouts: (ProjectView["checkouts"][number] & {recorded: string})[] }
+/** `path` is where the folder really is, `recorded` where the project has it, `earlier` where the project had it before. */
+export interface LocatedCheckout { recorded: string; earlier: string[]; identity: FolderIdentity }
+export interface LocatedProject extends ProjectView { checkouts: (ProjectView["checkouts"][number] & LocatedCheckout)[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
     /** All projects. A folder that was moved and not connected again is found if it is at or below one of `places`. */
     located(places: readonly string[]): LocatedProject[];
     connect(project: string, path: string): ProjectView;
     relink(project: string, checkout: string, path: string): ProjectView;
-    disconnect(project: string, checkout: string): ProjectView;
+    /** Ends the connection only if it still leads to the folder with this identity. `last`: the project has no other folder. */
+    release(project: string, checkout: string, identity: FolderIdentity): "done" | "changed" | "last";
 }
 /** Removals of folders that run right now, whichever panel began them. */
 export interface Removals {

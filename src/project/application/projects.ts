@@ -1,5 +1,5 @@
-import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, projectOf, ProjectError, relink } from "../domain/registry.js";
-import type { KnownFolder, Project } from "../domain/registry.js";
+import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, projectOf, ProjectError, release, relink } from "../domain/registry.js";
+import type { FolderIdentity, KnownFolder, Project } from "../domain/registry.js";
 import type { Clock, Folders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: Folders, clock: Clock) {
@@ -7,10 +7,11 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
         /** All projects, with the place where each folder really is. A folder that was moved and not connected again is found if it
-         *  is now at or below one of `places`. `recorded` is the path that the project still has. */
+         *  is now at or below one of `places`. `recorded` is the path that the project still has, `earlier` are those before it. */
         located: (places: readonly string[]) => store.read().projects.map(project => ({...project,checkouts:project.checkouts.map(c => {
             const moved = movedTo(c,places,folders.observe);
-            return {id:c.id,path:moved ?? c.path,recorded:c.path,state:moved === undefined ? checkoutState(c,folders.observe) : "ready" as const};
+            const state = moved === undefined ? checkoutState(c,folders.observe) : "ready" as const;
+            return {id:c.id,path:moved ?? c.path,recorded:c.path,earlier:c.earlier ?? [],identity:c.identity,state};
         })})),
         /** Path where this folder is now: where it was, or at or below one of `places`. Undefined if it is at none of them. */
         whereIs: (folder: KnownFolder, places: readonly string[]) =>
@@ -33,6 +34,9 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         },
         disconnect: (project: string, checkout: string) =>
             store.update(registry => { disconnect(registry,project,checkout); return describe(projectOf(registry,project)); }),
+        /** Ends the connection of a deleted folder in one step, only if it still leads to the folder with this identity. */
+        release: (project: string, checkout: string, identity: FolderIdentity) =>
+            store.update(registry => release(registry,project,checkout,identity)),
         /** Hides the project. Sessions, worktrees and files are not touched. */
         archive: (project: string, archived: boolean) =>
             store.update(registry => { const p = projectOf(registry,project); p.archived = archived; return describe(p); }),

@@ -349,9 +349,17 @@ it("finds the connected folders inside of a worktree that was moved", async () =
     expect(await look(moved)).toEqual({sessions:0,blocked:"sessions",answer:"sessions"});
 });
 
-it("asks for what uses a moved worktree under its old path", async () => {
-    const {path} = copyOf("one"), moved = join(box.home,"moved");
-    move(path,moved);
+const places = ["not connected again","connected again","relinked","moved and connected twice"];
+it.each(places)("asks for what uses a moved worktree under its old path, %s", async state => {
+    const {path,checkout} = copyOf("one"), moved = join(box.home,"moved"), between = join(box.home,"between");
+    if (state === "moved and connected twice") {
+        move(path,between);
+        projects.connect(project,between);
+        move(between,moved);
+    } else move(path,moved);
+    if (state === "relinked") projects.relink(project,checkout,moved);
+    else if (state !== "not connected again") projects.connect(project,moved);
+    const earlier = state === "moved and connected twice" ? [path,between] : [path];
     const asked: string[] = [], needed: string[] = [];
     const {actions} = gitFeature(async folder => { asked.push(folder); return folder === path ? 1 : 0; })({...context(),
         beforeRemove:async (folder: string) => { needed.push(folder); }} as FeatureContext);
@@ -362,8 +370,8 @@ it("asks for what uses a moved worktree under its old path", async () => {
     const {worktrees} = await call<References>("gitReferences");
     const {blocked} = await call<Preview>("gitPreview",{request:{kind:"worktree-remove",worktree:worktrees.find(w => w.path === moved)!.id}});
     expect(blocked?.code).toBe("in-use");
-    expect(asked).toEqual([moved,path]);
-    expect(needed).toEqual([moved,path]);
+    expect(asked).toEqual([moved,...earlier]);
+    expect(needed).toEqual([moved,...earlier]);
 });
 
 it("says once that a project with several folders has all of them inside a copy", async () => {

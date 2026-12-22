@@ -85,6 +85,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   that a running session was started with cannot be found any more, every removal names that session and asks, because it
   may work there. A connection whose folder is neither at its path nor in another worktree stays in the project when the
   worktree now at that path is removed: CCC cannot tell whether that folder still exists. The result says so.
+  If the user connects another folder in its place while Git deletes the worktree, that connection stays, and one that
+  the user has ended by then is no error.
   Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again.
 - Commits of a submodule disappear with the copy, also with the registration of a missing folder. The sheet names every
   one that would be lost, whoever made it, and removes the copy only after the user agreed to exactly this list. A commit

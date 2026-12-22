@@ -72,7 +72,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const {here:sessions,unlocated} = await sessionsIn(path,known,checkout);
         let outside = 0;
         // The ccc command and its containers go by the path that a folder had when they started.
-        const used = new Set([path,...[...affected].flatMap(c => [c.path,c.recorded])]);
+        const used = new Set([path,...[...affected].flatMap(c => [c.path,c.recorded,...c.earlier])]);
         if (!missing) for (const folder of used) outside += await outsideUsers(folder);
         const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.lost ?? registered?.lost ?? []].sort();
         return {[looked]:true as const,path,registration:registered !== undefined,
@@ -93,10 +93,11 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
                 nested:[...folders,...(rest?.nested ?? []).filter(name => !named.has(name))],
                 sessions:sessions.length + outside,lastFolder:here.some(c => c.only)}};
     }
-    /** Throws while something else of CCC needs this folder. A container goes by the path that the folder had when it started. */
+    /** Throws while something else of CCC needs this folder. A container goes by the path that the folder had when it started,
+     *  also after its new place was connected. */
     async function checkNeeded(path: string) {
         const connected = projects.located([path]).flatMap(p => p.checkouts).filter(c => c.path === path || places.below(path,c.path));
-        const earlier = connected.map(c => c.recorded).filter(recorded => recorded !== path && !places.below(path,recorded));
+        const earlier = connected.flatMap(c => [c.recorded,...c.earlier]).filter(folder => folder !== path && !places.below(path,folder));
         for (const folder of new Set([path,...earlier])) await beforeRemove?.(folder);
     }
     const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });

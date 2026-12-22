@@ -1,4 +1,5 @@
 import { factsOf } from "../../agent/domain/index.js";
+import type { FolderIdentity } from "../../project/domain/index.js";
 
 /** Where new sessions run. Only a default: a running session keeps the environment it started with.
  *  `profile` is the one that Docker uses, also while the environment is another one, which uses none. */
@@ -21,6 +22,8 @@ export const preparedContainerVariable = "CCC_PREPARED_CONTAINER";
 
 /** One project folder with one profile. This pair is what a CCC container belongs to. */
 export interface Place { project: string; checkout: string; profile: string; root: string; container: string;
+    /** Recognises the folder after a move, whatever became of its connection. */
+    identity?: FolderIdentity;
     /** The folder is gone or no longer connected. Its container can only be stopped. */
     left?: boolean;
 }
@@ -36,6 +39,7 @@ export interface Operation {
     profile: string;
     /** Finds the container again after its folder is gone. */
     root?: string;
+    identity?: FolderIdentity;
     action: Action;
     state: "running" | "done" | "failed" | "unconfirmed";
     phase: Phase;
