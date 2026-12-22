@@ -16,7 +16,7 @@ const usage = z.strictObject({
 });
 const fileSchema = z.strictObject({
     version: z.literal(1),
-    defaultTool: z.enum(["claude", "codex", "agy", "opencode"]),
+    defaultTool: z.enum(["claude", "codex", "agy", "opencode", "gemini"]),
     inbox, usage,
 });
 /** Version 2 adds the screens. Every part is optional, so one dashboard can travel alone. */
@@ -34,7 +34,7 @@ export type General = Pick<z.infer<typeof fileSchema>, "defaultTool" | "inbox" |
 export function portableSettings(config = readCccConfig()) {
     return fileSchema.parse({
         version: 1,
-        defaultTool: config.defaultTool === "antigravity" || config.defaultTool === "gemini"
+        defaultTool: config.defaultTool === "antigravity"
             ? "agy" : config.defaultTool ?? getDefaultTool().name,
         inbox: config.inbox ?? {}, usage: config.usage ?? {},
     });

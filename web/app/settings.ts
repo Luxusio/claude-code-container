@@ -9,7 +9,8 @@ import "./settings.css";
 interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number} }
 const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
 /** The ccc command knows it, the page cannot start it. Shown only if it is chosen already, so nothing changes unasked. */
-const opencode = h("option",{value:"opencode"},"OpenCode (터미널 전용, 웹에서는 Shell)");
+/** Offered only while it is the saved one, because the web cannot start it. */
+const terminalOnly = [["opencode","OpenCode"],["gemini","Gemini CLI"]].map(([value,label]) => h("option",{value},label + " (터미널 전용, 웹에서는 Shell)"));
 
 function general(root: HTMLElement, app: App): Panel {
     let saved: Settings | undefined, preview: {current: Settings; incoming: Settings} | undefined;
@@ -28,8 +29,12 @@ function general(root: HTMLElement, app: App): Panel {
     const entered = (): Settings => ({version:1,defaultTool:tool.value,inbox:{showRead:showRead.checked,refreshSeconds:seconds.valueAsNumber},usage:{warningPercent:warning.valueAsNumber}});
     /** With `was`, a field that no longer shows that value was changed by the user and is left alone. */
     function fill(s: Settings, was?: Settings) {
-        const now = entered(), known = [s,saved].some(v => v?.defaultTool === "opencode");
-        if (known !== tool.contains(opencode)) { if (known) tool.append(opencode); else opencode.remove(); }
+        const now = entered();
+        for (const option of terminalOnly) {
+            const known = [s,saved].some(v => v?.defaultTool === option.value);
+            if (known && !tool.contains(option)) tool.append(option);
+            if (!known) option.remove();
+        }
         if (!was || now.defaultTool === was.defaultTool) tool.value = s.defaultTool;
         if (!was || now.inbox.showRead === was.inbox.showRead) showRead.checked = s.inbox.showRead;
         if (!was || now.inbox.refreshSeconds === was.inbox.refreshSeconds) seconds.value = String(s.inbox.refreshSeconds);

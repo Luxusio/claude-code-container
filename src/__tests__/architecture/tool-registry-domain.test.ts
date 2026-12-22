@@ -63,7 +63,7 @@ describe("explicit tool catalog domain", () => {
         const first = createDefaultToolCatalog();
         const second = createDefaultToolCatalog();
         expectFreshGraph(first, second);
-        expect(first.map(value => value.name)).toEqual(["claude", "agy", "codex", "opencode"]);
+        expect(first.map(value => value.name)).toEqual(["claude", "gemini", "codex", "opencode", "agy"]);
         const before = structuredClone(second);
         for (const value of first) {
             value.name = "changed";
@@ -99,23 +99,23 @@ describe("explicit tool catalog domain", () => {
         expect(findDefaultTool(catalog)).toBe(anotherClaude);
     });
 
-    it("flattens mounts in catalog order with fresh arrays and shared mount identities", () => {
+    it("flattens mounts in catalog order, each container folder once, with fresh arrays and shared mount identities", () => {
         const first = tool("one"), second = tool("two");
         const mount = { hostDir: "relative", containerDir: "/absolute" };
         const other = { hostDir: "other", containerDir: "/other" };
         first.credentialMounts = [mount, other]; second.credentialMounts = [mount];
         const catalog = [first, second];
         const mounts = getAllCredentialMounts(catalog);
-        expect(mounts).toEqual([mount, other, mount]);
-        expect(mounts[0]).toBe(mount); expect(mounts[1]).toBe(other); expect(mounts[2]).toBe(mount);
+        expect(mounts).toEqual([mount, other]);
+        expect(mounts[0]).toBe(mount); expect(mounts[1]).toBe(other);
         expect(getAllCredentialMounts(catalog)).not.toBe(mounts);
         mounts.pop();
-        expect(second.credentialMounts).toEqual([mount]);
+        expect(first.credentialMounts).toEqual([mount, other]);
         mount.hostDir = "changed";
-        expect(getAllCredentialMounts(catalog)[2].hostDir).toBe("changed");
+        expect(getAllCredentialMounts(catalog)[0].hostDir).toBe("changed");
         expect(getAllCredentialMounts([])).toEqual([]);
         catalog.reverse();
-        expect(getAllCredentialMounts(catalog)).toEqual([mount, mount, other]);
+        expect(getAllCredentialMounts(catalog)).toEqual([mount, other]);
     });
 
     it("projects exact npm prefixes and name rather than binary without mutating input", () => {
