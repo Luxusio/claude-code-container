@@ -56,7 +56,10 @@ sandbox(async t => {
     const panel = l(".git-panel2");
     const tab = panel.getByRole("tab",{name:"변경"});
     if (await tab.isVisible()) await tab.click();
-    await panel.locator(".git-row .name",{hasText:"login.ts"}).first().click();
+    const changed = panel.locator(".git-row .name",{hasText:"login.ts"}).first();
+    // The first reading of a repository takes long on a busy computer.
+    await changed.waitFor({timeout:30000});
+    await changed.click();
     await panel.locator(".git-code .plus").first().waitFor();
     await shot("light-editor-diff");
 
