@@ -84,7 +84,8 @@ export function createStarter(ports: StartPorts) {
     }
     /** The one that counts: work that goes on, then a wish that still waits. Among equals that of the connection itself, then the latest. */
     function leading(all: IssueRecord[], connection: string, sessions: Sessions): IssueRecord | undefined {
-        const rank = (r: IssueRecord) => sessions.works(r) ? 0 : r.state === "waiting" ? 1 : 2, foreign = (r: IssueRecord) => Number(r.connection !== connection);
+        const rank = (r: IssueRecord) => sessions.works(r) ? 0 : r.state === "waiting" ? 1 : 2;
+        const foreign = (r: IssueRecord) => Number(r.connection !== connection);
         return [...all].sort((a,b) => rank(a) - rank(b) || foreign(a) - foreign(b) || b.at - a.at)[0];
     }
     async function known(connection: string, keys: string[]) {
@@ -263,7 +264,8 @@ export function createStarter(ports: StartPorts) {
         const recalled = () => !!one(record.id)?.withdrawn;
         /** The only way to store this start. Others may have written these in the meantime: the user asked for it, its automation took it back, or it was moved. */
         function keep(next: IssueRecord) {
-            const {origin,connection,service,earlier,withdrawn} = one(record.id) ?? next, now = {...next,origin,connection,service,...(earlier ? {earlier} : {})};
+            const {origin,connection,service,earlier,withdrawn} = one(record.id) ?? next;
+            const now = {...next,origin,connection,service,...(earlier ? {earlier} : {})};
             // A session that is open stays. Anything else ends here when nobody wants it any more.
             if (!withdrawn || next.state === "started") return save(now,asked);
             return next.state === "starting" ? save({...now,withdrawn},asked) : release(now);
@@ -290,7 +292,8 @@ export function createStarter(ports: StartPorts) {
                 const given = await giveUp();
                 if (given) return given;
             }
-            const prompt = startPrompt(ports.config().mapping,plan,{key:record.key,url:record.url ?? issueUrl(trackers.connection(one(record.id)?.connection ?? record.connection),record.key)});
+            const {connection} = one(record.id) ?? record, url = record.url ?? issueUrl(trackers.connection(connection),record.key);
+            const prompt = startPrompt(ports.config().mapping,plan,{key:record.key,url});
             const session = await ports.open(record.startId!,plan,current.checkouts!.map(c => c.checkout),prompt,record.key + (record.title ? " " + record.title : ""));
             blocked.delete(meaning(plan));
             return keep({...current,state:"started",session});
