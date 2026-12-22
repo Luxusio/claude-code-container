@@ -13,7 +13,7 @@ interface Found { sha: string; subject: string; author: string; at: number }
 /** The commits: the graph and the search in it, and beside it what can be brought back. */
 export class History {
     private mode: Mode = "graph";
-    /** The graph could not be read. */
+    /** The graph could not be read, and nothing is on its way. */
     private missed = false;
     readonly graph: GraphView;
     readonly points: Points;
@@ -56,19 +56,24 @@ export class History {
         if (mode === "recovery") void this.recovery.load();
         else if (mode === "points") void this.points.load();
         else this.graph.redraw();
+        this.git.message.settle();
     }
-    /** `moved`: branches, tags or stashes are different. Otherwise only what is still missing is read. */
-    look(moved: boolean) {
+    /** The user has not gone on to something else. */
+    private readonly inView = () => this.mode === "graph" && this.git.main.dataset.tab === "graph";
+    /** `moved`: branches, tags or stashes are different. Otherwise only what is still missing is read.
+     *  `resumed`: what is being read again already. */
+    look(moved: boolean, resumed: ReadonlySet<string>) {
         const {mode,recovery,points} = this;
         return Promise.all([
-            (moved || this.missed) && this.reload(undefined,{repeat:!moved}),
-            mode === "recovery" && (moved || recovery.missing) && recovery.load(!moved),
-            mode === "points" && (moved || points.missing) && points.load(!moved),
+            !resumed.has("graph") && (moved || this.missed) && this.reload(undefined,{repeat:!moved}),
+            !resumed.has("moves") && mode === "recovery" && (moved || recovery.missing) && recovery.load(!moved),
+            !resumed.has("points") && mode === "points" && (moved || points.missing) && points.load(!moved),
         ]);
     }
     async reload(locate?: string, options: Omit<Reading,"about"> = {}) {
         const here = this.git.folder.here();
         let page: GraphPage | undefined;
+        this.missed = false;
         const read = await this.git.attempt("graph",async () => {
             page = await this.graph.reload(locate,!!locate);
             this.search.title = page?.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
@@ -80,22 +85,20 @@ export class History {
         const words = this.search.value.trim();
         if (words.length < 2) return this.show("graph");
         this.git.showTab("graph");
-        // The user may go on to something else.
-        const wanted = () => this.git.main.dataset.tab === "graph";
         return this.git.attempt("search",async () => {
             const {commits} = await this.git.folder.read<{commits: Found[]}>("gitSearch",{words});
-            if (!wanted()) return;
+            if (!this.inView()) return;
             if (commits.length === 1) return void this.locate(commits[0].sha);
             if (!commits.length) return this.git.message.say(`"${words}"에 맞는 커밋이 없습니다.`);
             this.git.menu(this.search,commits.slice(0,20).map(({sha,subject,author}) =>
                 ({label:`${short(sha)}  ${subject.slice(0,70)}  · ${author}`,run:() => void this.locate(sha)})));
-        },{wanted});
+        },{wanted:this.inView});
     }
     async locate(sha: string) {
         this.show("graph");
         this.git.showTab("graph");
         if (this.graph.scope === "head") this.setScope("all");
-        const page = await this.reload(sha,{again:() => this.locate(sha)});
+        const page = await this.reload(sha,{again:() => this.locate(sha),wanted:this.inView});
         this.graph.selected = sha;
         if (page && page.at === undefined)
             this.git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요.");

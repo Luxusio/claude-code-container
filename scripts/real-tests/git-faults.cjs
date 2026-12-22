@@ -284,6 +284,75 @@ sandbox(async t => {
             await answered("gitSearch",() => again.click());
             assert.equal(v.sent.filter(b => b.action === "gitSearch").at(-1).words,"later pick");
         },
+        async "a commit on no branch is shown although hiding the panel cut off the history"() {
+            const {git} = one;
+            git("switch","-qc","short-lived");
+            git("commit","-q","--allow-empty","-m","lost one");
+            git("switch","-q","main");
+            git("branch","-qD","short-lived");
+            // With and without a change of the branches while nobody looks.
+            for (const moved of [false,true]) {
+                const answers = {}, v = await open(answers), gate = holding();
+                const card = v.panel.locator(".git-card",{hasText:"lost one"}).first(), modes = v.panel.locator(".git-modes");
+                await v.tab("기록");
+                await v.subject("first of one").waitFor();
+                await modes.getByRole("tab",{name:"복구"}).click();
+                await card.waitFor();
+                answers.gitGraph = gate.answer;
+                await card.getByRole("button",{name:"내용 보기"}).click();
+                await t.until(() => gate.waiting,"held");
+                await t.hidden(v.page,true);
+                await t.delay(300);
+                if (moved) git("branch","made-meanwhile");
+                delete answers.gitGraph;
+                gate.go();
+                await t.hidden(v.page,false);
+                await v.panel.locator(".git-detail",{hasText:"lost one"}).waitFor({timeout:15000});
+                await v.notice.getByText("이 커밋은 어느 브랜치에도 없어").waitFor({timeout:5000});
+                await v.context.close();
+            }
+            git("branch","-qD","made-meanwhile");
+        },
+        async "the notice of a failed reading goes when the user leaves what it was for"() {
+            const search = breaking(), last = breaking(), answers = {gitSearch:search.answer}, v = await open(answers);
+            const again = v.notice.getByRole("button",{name:"다시 시도"}), field = v.panel.getByRole("searchbox",{name:"커밋 찾기"});
+            const gone = () => v.notice.waitFor({state:"hidden",timeout:2000});
+            const mode = name => v.panel.locator(".git-modes").getByRole("tab",{name}).click();
+            const leave = {
+                changes:() => v.panel.locator(".git-graph .changes").click(),
+                recovery:() => mode("복구"),
+            };
+            for (const [name,go] of Object.entries(leave)) {
+                await v.tab("기록");
+                await mode("그래프");
+                await v.subject("first of one").waitFor();
+                await field.fill("first of");
+                await field.press("Enter");
+                await again.waitFor();
+                await go();
+                await gone().catch(() => assert.fail("search, left for " + name));
+            }
+            answers.gitCommitDetail = last.answer;
+            const amend = v.panel.getByRole("checkbox",{name:"마지막 커밋 고치기"}), message = v.panel.locator(".git-commit textarea");
+            await v.tab("변경");
+            await amend.check();
+            await again.waitFor();
+            await message.fill("own text");
+            await gone().catch(() => assert.fail("own text"));
+            await message.fill("");
+            await amend.uncheck();
+            await amend.check();
+            await again.waitFor();
+            await amend.uncheck();
+            await gone().catch(() => assert.fail("not amended any more"));
+            // Still wanted, it is read again.
+            await amend.check();
+            await again.waitFor();
+            last.broken = false;
+            await again.click();
+            await gone();
+            assert.equal(await message.inputValue(),one.git("log","-1","--format=%s"));
+        },
         async "nobody hears of the failure of a commit that was left"() {
             const {git} = one, answers = {};
             git("commit","-q","--allow-empty","-m","left behind");

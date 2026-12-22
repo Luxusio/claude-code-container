@@ -125,6 +125,27 @@ it("keeps the notice of a failed reading until that was read, and offers to read
     expect(root.hidden).toBe(false);
 });
 
+it("removes the notice of a failed reading that nobody waits for any more", () => {
+    const message = new Message({} as App,vi.fn()), root = inPage(message.root), again = vi.fn(), wish = {open:true};
+    const press = () => root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
+    const wanted = () => wish.open;
+    message.fail(broken(),{about:"search",again,wanted});
+    message.settle();
+    expect(root.hidden).toBe(false);
+    wish.open = false;
+    message.settle();
+    expect(root.hidden).toBe(true);
+    // The button never stays without effect.
+    message.fail(broken(),{about:"search",again,wanted});
+    press();
+    expect(root.hidden).toBe(true);
+    expect(again).not.toHaveBeenCalled();
+    // Another message has nothing to do with it.
+    message.say("done");
+    message.settle();
+    expect(root.hidden).toBe(false);
+});
+
 it("repeats the latest reading of a kind, not the one whose failure is shown", () => {
     const message = new Message({} as App,vi.fn()), root = inPage(message.root), first = vi.fn(), second = vi.fn(), other = vi.fn();
     const press = () => root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();

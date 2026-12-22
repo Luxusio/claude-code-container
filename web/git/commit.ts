@@ -47,6 +47,8 @@ export class CommitBox {
         this.amendLabel.hidden = !status?.head || !!status.operation;
         setButton(this.stashButton,{blocked});
         setButton(this.commitButton,{blocked:blocked || this.missing()});
+        // The last message is not wanted any more after the user typed one or changed the box.
+        this.git.message.settle();
     }
     /** What a commit still needs. */
     private missing() {
