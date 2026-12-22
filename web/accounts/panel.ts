@@ -149,11 +149,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. */
     async function signIn(profile: string, runtime: Runtime) {
         const signal = question.next();
+        let at: Scope | undefined;
         try {
             const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean}[]}>("projectList");
             if (signal.aborted) return;
             const open = projects.filter(p => !p.archived), project = open.find(p => p.id === scope.project) ?? open[0];
             if (!project) return app.say("먼저 프로젝트를 추가하세요.");
+            at = {project:project.id,profile};
             const otherwise = runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 "
                 + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.");
             const text = "프로젝트 " + project.name + "의 Docker 컨테이너에서 프로필 " + profile + "의 " + names[runtime]
@@ -166,7 +168,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 run:send => send<{id: string}>("sessionStart",params)});
             // Who went on to something else stays there.
             if (!told) app.select({project:project.id,session:id});
-        } catch (error) { app.failed(error); }
+        } catch (error) { app.failed(error,{scope:at}); }
     }
 
     function more(label: string, key: string, items: () => MenuItem[]) {

@@ -24,6 +24,13 @@ export class StandInElement extends EventTarget {
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
     matches() { return false; }
+    closest(tag: string): StandInElement | null { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; }
+    open = false;
+    showModal() { this.open = true; }
+    close() {
+        this.open = false;
+        (this as unknown as {onclose?(): void}).onclose?.();
+    }
     showPopover() { /* nothing is drawn */ }
     hidePopover() { /* nothing is drawn */ }
     getBoundingClientRect() { return {left:0,top:0,bottom:0,width:0,height:0}; }

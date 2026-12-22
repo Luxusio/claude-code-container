@@ -63,7 +63,7 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
-    failed(error,{again,check,about,why} = {}) {
+    failed(error,{again,check,about,why,scope} = {}) {
         const shown = explain(error,about,why);
         if (!shown) return;
         const {next} = shown;
@@ -71,7 +71,7 @@ const app: App = {
         const close: () => void = toast(notice(shown,{
             again:again && (() => { close(); return again(); }),
             check:check && (() => { close(); return check(); }),
-            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope); }},
+            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope ?? scope); }},
         }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
         closeLast = close;
     },

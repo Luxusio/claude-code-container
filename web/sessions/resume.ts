@@ -1,4 +1,4 @@
-import type { App } from "../app/contract";
+import type { App, Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
@@ -36,12 +36,13 @@ export function samePlace({project,refs}: Session): StartChoice {
     return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
 }
 /** Why the conversation of this session could not be opened. Nothing for a failure that is not about the conversation. */
-function reasonOf({refs:{runtime,environment = "local"}}: Session, error: unknown): string | undefined {
+export function reasonOf({refs:{runtime,environment = "local"}}: Session, error: unknown): string | undefined {
     const {code = ""} = error as {code?: string};
     return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code];
 }
-/** The same for every failure. */
-export const whyNot = (session: Session, error: unknown) => reasonOf(session,error) ?? (error as Error).message;
+/** The container of a session, for the next step after a refusal. */
+export const placeOf = ({project,refs:{cwdRef,environment,profile}}: Session): Scope =>
+    ({project,checkout:cwdRef,...(environment === "docker" && profile ? {profile} : {})});
 
 let busy = false;
 /** Opens the conversation of an ended session in a new one: same CLI, folder, environment, profile and account. */
@@ -56,6 +57,8 @@ export async function resumeSession(app: App, session: Session) {
         // Who went on to something else stays there.
         if (!told) app.select({project,session:id});
     } catch (error) {
-        if (explain(error)) app.say(whyNot(session,error),"error");
+        const why = reasonOf(session,error);
+        if (!why) app.failed(error,{scope:placeOf(session)});
+        else if (explain(error)) app.say(why,"error");
     } finally { busy = false; }
 }

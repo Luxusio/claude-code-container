@@ -100,6 +100,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     void read();
     const accepted = await form({title:"새 세션 · " + project.name,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
+        prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),
         failed:error => error === said ? undefined : failure(app,error,{scope:choice?.place()})});
     closed = true;
@@ -145,7 +146,6 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     runtime.name = "runtime"; environment.name = "environment"; profile.name = "profile"; checkout.name = "checkout"; account.name = "account";
     const why = h("div",{class:"ui-stack ui-quiet why",hidden:true,attrs:{role:"status"}}), note = h("p",{class:"ui-quiet"});
 
-    let closed = false;
     /** Until the user has chosen a place, one that does not work gives way to this computer. */
     let open = true;
     /** CCC took this computer because the wanted place does not work. That is shown, and no wish of the user. */
@@ -263,23 +263,24 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         main() {
             return startButton(environment.value,container.state(),!!checkout.value,lacks(runtime.value) ? absent() : "");
         },
+        /** Whoever closes the dialog meanwhile does not want a session any more. */
+        async prepare() { if (environment.value === "docker") await container.ensure(); },
         async submit() {
-            if (environment.value === "docker") await container.ensure();
-            // Whoever closed the dialog while the container was prepared does not want a session any more.
-            if (closed) return;
             const chosen = [...others].filter(([,o]) => o.box.checked).map(([id]) => id);
             start ??= startSession({project:project.id,checkout:checkout.value,...(chosen.length ? {checkouts:chosen} : {}),
                 environment:environment.value,runtime:runtime.value,profile:profile.value,...(account.value ? {account:account.value} : {})});
             try { session = await (asked = start()); }
             catch (error) {
-                if (!undecided(error)) start = undefined;
-                // The container may have changed since it was looked at.
-                if (/^(environment|engine)-/.test((error as {code?: string}).code ?? "") && environment.value === "docker") container.look();
+                if (!undecided(error)) {
+                    start = undefined;
+                    // The container may have changed since it was looked at, whatever the refusal is about.
+                    if (environment.value === "docker") container.look();
+                }
                 throw error;
             }
         },
         started:() => ({session,asked}),
         /** The dialog was closed. */
-        end() { closed = true; container.end(); },
+        end() { container.end(); },
     };
 }

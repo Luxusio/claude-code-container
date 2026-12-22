@@ -545,8 +545,10 @@ it go on, but new ones do not start there. Then choose, for each container:
 - **Replace it** (recommended). Copy what you need from it, because files outside of the project and the mounted
   settings are deleted with it. Then run the `ccc rm` command that the refusal prints, and start again. On the page:
   **계정 및 설정 → 실행 환경 → 교체**.
-- **Keep it**, for trusted work only: set `CCC_DOCKER_SOCKET=1` for `ccc`, or for `ccc agent serve` if you use the
-  page. The server reads it only when it starts, so switch off one that already runs, as described under
+- **Keep the access**, for trusted work only. Copy what you need here too: the variable keeps the access, not the
+  container. `ccc` recreates a container of an older version without asking, at the latest at the first start after it
+  stopped. On the page a stopped one needs **교체**. Set `CCC_DOCKER_SOCKET=1` for `ccc`, or for
+  `ccc agent serve` if you use the page. The server reads it only when it starts, so switch off one that already runs, as described under
   [Undo and remove](#undo-and-remove). A server that starts at login does not have this variable.
 
 An older `~/.ccc` keeps working where it is, with its logins. See [Files on the host](#files-on-the-host).

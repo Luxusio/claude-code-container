@@ -70,7 +70,8 @@ export function formatContainerStartupError(error: unknown, debug = false, platf
             + `Then run in ${formatContainerLifecycleCommandHint({
                 workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "rm",
             }, platform)}\n`
-            + "Then retry your original command. To keep this container and its access for trusted work, set CCC_DOCKER_SOCKET=1.";
+            + "Then retry your original command. To keep the access for trusted work, set CCC_DOCKER_SOCKET=1 instead. Copy the files first "
+            + "in that case too: CCC recreates a container made with another image or other settings without asking, at the latest after it stopped.";
     }
     if (debug || !(error instanceof ContainerRestartRequiredError)) return error;
     return `[ccc] Container restart required: ${error.reason}.\n`

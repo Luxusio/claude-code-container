@@ -76,8 +76,9 @@ export interface App {
     sessionName?(project: string, session: string): string | undefined;
     /** Shows any failure, also an exception, the way its kind is shown everywhere. Nothing for what was cancelled.
      *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state.
-     *  `about` says first what failed, for something the user did not ask for. `why` replaces the text of the failure. */
-    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string}): void;
+     *  `about` says first what failed, for something the user did not ask for. `why` replaces the text of the failure.
+     *  `scope`: what the next step is about, by default what the user looks at. */
+    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string; scope?: Scope}): void;
     say(text: string, kind?: "info" | "error"): void;
     /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
     confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;
