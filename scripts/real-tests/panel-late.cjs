@@ -224,7 +224,7 @@ sandbox(async t => {
             };
             await resume();
             refuse();
-            await page.locator("#alert").getByText(reason).waitFor();
+            await page.locator(".ui-toast .ui-notice").getByText(reason).waitFor();
             await resume();
             await select("two");
             refuse();

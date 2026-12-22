@@ -6,14 +6,15 @@ const later = {name:"later",setup(b) { b.onResolve({filter:/.*/},({kind,path}) =
 
 /** For esbuild, before the other plugins. The page is always there before anything that it loads later. So everything it starts
  *  with goes into one file. Otherwise esbuild makes a file for every set of panels that share a part, and each of them costs a
- *  request and its hash in the page. `opened` are the modules that the page loads at once when it opens. They stay files of their
- *  own, and what they need besides the first file goes together into one more. `use` are the plugins of the build itself. */
+ *  request, its hash in the page, and the names it shares with the others. `opened` are the modules that the page loads at once
+ *  when it opens. They stay files of their own, but what they need comes with the page, because it is needed right away.
+ *  `use` are the plugins of the build itself. */
 export async function firstView(entry, opened, use) {
     const {metafile} = await build({entryPoints:[entry,...opened],bundle:true,write:false,metafile:true,format:"esm",outdir:"unused",plugins:[later,...use]});
     const starts = new Set([entry,...opened].map(file => resolve(file)));
     const needed = Object.values(metafile.outputs).flatMap(({inputs}) => Object.keys(inputs)).map(file => resolve(file));
     const own = [...new Set(needed)].filter(file => !starts.has(file));
-    const first = new Set([...own,resolve(entry)]);
+    const first = new Set(own);
     return {name:"first-view",setup(b) {
         // `unusedParts` would call some of them free of effects, and then an import without names does not count.
         b.onResolve({filter:/^\.\.?\//},async ({path,importer,resolveDir,kind,pluginData}) => {

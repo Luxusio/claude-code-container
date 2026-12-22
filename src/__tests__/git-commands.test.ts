@@ -260,3 +260,20 @@ it("removes the private settings of a server that was killed while Git worked", 
     expect(next.status,next.stderr).toBe(0);
     expect(readdirSync(temporary).filter(name => name.startsWith("ccc-git-"))).toEqual([]);
 });
+
+it("rejects a question and a change with the cause if the system has no file descriptor left, and goes on", {timeout:60000}, () => {
+    const module = JSON.stringify(new URL("../git/adapters/process.ts",import.meta.url).href), script = join(box.home,"full.mts");
+    writeFileSync(script,`import { closeSync, openSync } from "node:fs";
+        const {ask,change} = await import(${module}), opened: number[] = [], said: string[] = [];
+        try { for (;;) opened.push(openSync("/dev/null","r")); } catch { /* The limit is reached. */ }
+        const tell = (run: () => Promise<unknown>) => run().then(() => "ran",error => String(error.code));
+        said.push(await tell(() => ask(["rev-parse","--git-dir"],{cwd:"/"})));
+        // Enough for the output of a change, but not for its process.
+        closeSync(opened.pop()!);
+        said.push(await tell(() => change("/",["init"])));
+        await new Promise(next => setTimeout(next,100));
+        process.stdout.write("still here: " + said);`);
+    const ended = spawnSync("/bin/sh",["-c",'ulimit -n 256; exec "$@"',"sh",process.execPath,"--import",import.meta.resolve("tsx"),script],
+        {encoding:"utf8",cwd:process.cwd()});
+    expect(ended).toMatchObject({status:0,stdout:"still here: EMFILE,EMFILE"});
+});

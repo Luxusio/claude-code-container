@@ -45,90 +45,7 @@ now return or throw the two apart, so a caller cannot mix them up by accident.
 Sorted by damage. All of them are read, not run. 2.1, 2.2, 2.3 and 2.8 are solved, see rows 14 to 17 above. The others keep
 their numbers. On 2026-12-22 at 19:10 none of them was solved in the branches `claude/ccc-git` and `claude/ccc-repository`.
 
-### 2.4 `src/git/adapters/remotes.ts` push (worktree `git`)
-
-- Guess: without a porcelain line, exit code 1 is a clear refusal. After it, "원격은 그대로입니다" is said even if the remote gave
-  no answer.
-- Wrong: the connection breaks and asking again fails too. The page says that nothing changed, but the push may have arrived.
-- Proposal: `clear` only by the porcelain mark `!`. Say that the remote is unchanged only if `now` was read and equals `there`.
-  With `now === undefined` always throw `unconfirmed`:
-  `if (now !== here) throw clear && now !== undefined ? refused(...) : new ServerError("unconfirmed",...)`.
-  A local hook that stopped the push then needs the answer of the remote, which is the fact.
-
-### 2.5 `src/git/adapters/repository.ts` `handled` (worktree `git`)
-
-- Guess: with `moved`, one commit with the same author and time is the cherry-picked one, even if its subject differs.
-- Wrong: a script made two commits in one second. The step counts as done and a commit is left out.
-- Proposal: `yes` only by the panel's own mark, by Git's line of `-x` or revert, or by the same patch ID. Replace the line
-  `if (moved) return ... ? "yes" : "unknown"` by a comparison of the patch IDs of `like`, and return `unknown` if none is equal.
-
-### 2.6 `src/integration/adapters/checkout.ts` (worktree `git`, since 14:50)
-
-- Guess: every failure of Git means that there is no remote, no branch or no such ref.
-- Wrong: the repository is damaged or slow. `hasBranch` says no, and the issue gets a second branch; a merge request is
-  offered without its repository.
-- Proposal: this patch. It was tested here before the other worktree changed the file. It needs the new type of the patterns
-  of `refs` kept as it is there. Its callers already pass the error on.
-
-```diff
-diff --git a/src/integration/adapters/checkout.ts b/src/integration/adapters/checkout.ts
-index 491424d0..abbf4a25 100644
---- a/src/integration/adapters/checkout.ts
-+++ b/src/integration/adapters/checkout.ts
-@@ -1,16 +1,34 @@
-+import { lstat, realpath } from "node:fs/promises";
-+import { dirname, join } from "node:path";
- import { ask, type Args } from "../../git/adapters/process.js";
--import { targetBranch } from "../domain/index.js";
-+import { IntegrationError, targetBranch } from "../domain/index.js";
-
--/** Reads only, contacts nothing. The answer is small, whoever wrote the configuration. */
--async function git(cwd: string, ...args: Args<"safe">) {
--    const {code,out,stopped} = await ask(args,{cwd,timeout:5000,limit:65536}).catch(() => ({code:null,out:Buffer.alloc(0),stopped:undefined}));
--    return code === 0 && !stopped ? out.toString("utf8").trim() || undefined : undefined;
-+/** Reads only, contacts nothing. Undefined: Git says that there is nothing. It throws if nobody can tell, because a branch or
-+ *  a remote that only seems to be missing would be made again or left out.
-+ *  `none`: the exit code by which this command says so. */
-+async function git(cwd: string, none: number | undefined, ...args: Args<"safe">) {
-+    const {code,out,stopped} = await ask(args,{cwd,timeout:20000,limit:65536}).catch(() => ({code:null,out:Buffer.alloc(0),stopped:undefined}));
-+    // Nobody writes an address or a name of that size. It fits nothing that CCC knows.
-+    if (stopped === "size") return undefined;
-+    if (!stopped && code === 0) return out.toString("utf8").trim() || undefined;
-+    if (!stopped && code !== null && (code === none || !await versioned(cwd))) return undefined;
-+    throw new IntegrationError("failed","작업 폴더의 Git 정보를 읽지 못했습니다. 폴더가 있는지, Git에서 열리는지 확인한 뒤 다시 시도하세요.");
- }
--const refs = async (cwd: string, ...patterns: string[]) => (await git(cwd,"for-each-ref","--format=%(refname)",...patterns))?.split("\n") ?? [];
-+/** Git ends with the same code for a folder without a repository and for one it cannot read. */
-+async function versioned(cwd: string) {
-+    const folder = await realpath(cwd).catch(() => undefined);
-+    if (folder === undefined) return true;
-+    for (let at = folder; ; at = dirname(at)) {
-+        const found = await lstat(join(at,".git")).then(() => true,error => (error as NodeJS.ErrnoException).code !== "ENOENT");
-+        if (found) return true;
-+        if (at === dirname(at)) return false;
-+    }
-+}
-+const refs = async (cwd: string, ...patterns: string[]) => (await git(cwd,undefined,"for-each-ref","--format=%(refname)",...patterns))?.split("\n") ?? [];
-
- /** Remote and branch of a connected folder. */
- export async function describeCheckout(cwd: string): Promise<{remote?: string; branch?: string}> {
--    const [remote,branch] = await Promise.all([git(cwd,"config","--get","remote.origin.url"),git(cwd,"symbolic-ref","--quiet","HEAD")]);
-+    const [remote,branch] = await Promise.all([git(cwd,1,"config","--get","remote.origin.url"),git(cwd,1,"symbolic-ref","--quiet","HEAD")]);
-     return {...(remote ? {remote} : {}),...(branch ? {branch:branch.replace(/^refs\/heads\//,"")} : {})};
- }
- export const mergeTarget = async (cwd: string, base: string) =>
-```
-
-Test, in a temporary repository: a folder without a repository gives `{}`. A detached HEAD gives no branch. A damaged
-`.git/config`, a missing folder and a missing Git throw `failed`, also in `hasBranch`.
-
-### 2.7 `src/repository/adapters/git.ts` `origin`, `ancestor` (worktrees `git`, `repository`)
-
-- Guess: every exit code except 0 means "no".
-- Wrong: a repository that cannot be read has "no" address, or a commit is "not merged". It is refused or shown wrongly, but
-  nothing is deleted.
-- Proposal: accept only exit code 1 of `config --get`, `symbolic-ref --quiet` and `merge-base --is-ancestor` as "no". Throw
-  the usual failure for every other code.
+2.4 to 2.7 (Git) are solved: `git-remote`, `git-protection` and `git-answers` in `src/__tests__` hold their tests.
 
 ### 2.9 Smaller ones
 
@@ -163,3 +80,26 @@ The outside program offers nothing better. "Shown as" was checked in the code.
 - `src/agent/domain/activity.ts`: hook events that arrive late can show the wrong activity until the next one.
 
 Unknown results of messages, jobs, inbox answers, automation steps and merge requests already have a state of their own.
+
+## 5. Proposal: one folder per account for Claude and Codex too
+
+Not done. It follows from reading the code only. Antigravity sessions of one account now share one home (see
+[the guide](../account/GUIDE__profiles-and-accounts.md)). Claude and Codex still get a folder per session, put together from links
+and taken apart at the end by `keep` and `save` in `src/credentials/adapters/session-folder.ts`.
+
+- What would change: `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name one folder per profile and account in the container, with the same
+  links to the profile. The login is one file per account in shared memory. `keep`, the second names in `ccc-kept`, `latest`
+  and the cleanup of earlier sessions go away. Only the rescue before the removal of a container stays.
+- What it would solve: a replaced `settings.json` or `config.toml` holds in the next session of the account. Today it goes to
+  `ccc-kept/latest` and the next session starts with the old one.
+- Why it is not the same case: here the profile is meant to be the common place of all accounts and of plain sessions.
+
+| Risk | Consequence |
+|---|---|
+| A file that a CLI creates or replaces stays in the container, not in the profile. | Other accounts, plain sessions and other containers do not see it. Today a new name reaches the profile at the end of the session. |
+| More work exists only in the container. | It is lost if somebody removes the container without CCC, for example with `docker system prune`. |
+| `.claude.json` is made for each session from the MCP servers of the profile. | A shared one needs a rule for servers that the profile changed or removed meanwhile. |
+| Codex keeps databases, a daemon and its socket in `CODEX_HOME`. | Sessions of one account would share them. This must be tried with the real CLI, also with two versions of it. |
+| `/login` or `/logout` in one session. | It reaches the other sessions of the account until the next renewal. |
+
+A smaller step with less risk: keep the folder per session, and only decide where a replaced settings file belongs.

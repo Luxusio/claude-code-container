@@ -125,7 +125,12 @@ const steps = {
 
         git("switch","-qc","topic","HEAD^1"); put("login.ts",readFileSync(join(root,"login.ts"),"utf8").replace("메인 5","토픽 5")); git("commit","-qam","토픽"); const tip = git("rev-parse","HEAD");
         for (const way of ["중단","계속"]) {
-            const main = page.locator(".git-refs .git-row",{hasText:/^main/}); await main.hover(); await main.getByRole("button",{name:"메뉴"}).click();
+            const main = page.locator(".git-refs .git-row",{hasText:/^main/});
+            // The list may move under the mouse while it learns about the commands of the terminal.
+            await until(async () => {
+                await main.hover();
+                return main.getByRole("button",{name:"메뉴"}).click({timeout:2000}).then(() => true,() => false);
+            },"menu of the branch");
             await page.getByRole("menuitem",{name:/이 위로 rebase/}).click(); await sheet().getByText("다시 적용할 커밋 1").waitFor(); if (way === "중단") await shot("rebase-preview");
             await sheet().getByRole("button",{name:"Rebase",exact:true}).click(); await page.getByText("Rebase 진행 중").waitFor();
             await end("SIGTERM"); await serve(root); await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project}); await page.getByText("Rebase 진행 중").waitFor();
@@ -301,5 +306,5 @@ finally {
     await browser?.close(); front.close(); front.closeAllConnections();
     try { process.kill(JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity.pid,"SIGTERM"); } catch { /* no terminal was started */ }
     if (server && server.child.exitCode === null && server.child.signalCode === null) server.child.kill("SIGKILL");
-    rmSync(home,{recursive:true,force:true});
+    rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:200});
 }

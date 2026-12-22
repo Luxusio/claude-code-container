@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolveFolders } from "../server/composition/session-place.js";
 import { foldersBeingRemoved } from "../git/adapters/lock.js";
 import type { Outcome, Preview, References } from "../git/domain/model.js";
@@ -103,6 +103,37 @@ it("starts no session in a copy that is being removed", async () => {
     goOn();
     await removal;
     expect(rest()).toEqual(nothing);
+});
+
+describe.each(["Git","repositories"])("a connection that changes while the %s panel deletes the folder", panel => {
+    /** Changes the project while Git deletes the copy, and answers what the removal did. */
+    async function during(change: (copy: {project: string; checkout: string; main: string; projects: ReturnType<typeof client>["projects"]}) => void) {
+        const feature = client([],undefined,idle as never), {projects} = feature, {project,job,clean} = await made(feature);
+        const git = gitPanel(feature), seen = panel === "Git" ? await git.look(job.path) : undefined;
+        const goOn = heldRemoval(), removal = seen ? git.run(seen) : clean();
+        // Handled here already, so that a failure of the removal does not end the test before Git may go on.
+        const ended = removal.then(value => ({value}),(error: Error) => ({error}));
+        await until(() => existsSync(at("reached")));
+        try { change({project,checkout:job.checkout,main:projects.list()[0].checkouts[0].id,projects}); } finally { goOn(); }
+        const result = await ended;
+        expect(result).not.toHaveProperty("error");
+        expect(existsSync(job.path)).toBe(false);
+        return {result,job,folders:projects.list()[0].checkouts.map(c => c.path)};
+    }
+    it("keeps the folder that the user connected in its place", async () => {
+        mkdirSync(at("plain"));
+        const {folders} = await during(({projects,project,checkout}) => projects.relink(project,checkout,at("plain")));
+        expect(folders).toEqual([at("work"),at("plain")]);
+    });
+    it("is content if the user has ended it already", async () => {
+        const {folders} = await during(({projects,project,checkout}) => projects.disconnect(project,checkout));
+        expect(folders).toEqual([at("work")]);
+    });
+    it("keeps the last connection of the project", async () => {
+        const {folders,job,result} = await during(({projects,project,main}) => projects.disconnect(project,main));
+        expect(folders).toEqual([job.path]);
+        if (panel === "Git") expect(result).toMatchObject({value:{state:"done",note:expect.stringContaining("연결을 남겨 두었습니다")}});
+    });
 });
 
 it("does not remove a copy in which a session is starting, and starts none after its last look", async () => {
