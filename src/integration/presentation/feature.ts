@@ -6,10 +6,8 @@ import { translated } from "../adapters/errors.js";
 import { localRegistry, register } from "./contributions.js";
 import * as input from "./schemas.js";
 
-/** A page request must not hang while a repository is cloned. Progress arrives as an event. */
-const usualAnswerMs = 10000;
-
-export function createIntegrationFeature(context: FeatureContext, options?: IntegrationOptions): Feature {
+export function createIntegrationFeature(context: FeatureContext, options: IntegrationOptions = {}): Feature {
+    const {answerMs = 10000} = options;
     const integration = createIntegration(context,options);
     const {starter} = integration;
     const unregister = register(context.services.extensions ?? localRegistry(),integration);
@@ -42,7 +40,7 @@ export function createIntegrationFeature(context: FeatureContext, options?: Inte
             integrationIssueStart:guarded(input.start,async ({connection,key,copy}) => {
                 const task = starter.start(connection,key,"manual",copy);
                 let timer: NodeJS.Timeout | undefined;
-                const record = await Promise.race([task,new Promise<undefined>(done => { timer = setTimeout(() => done(undefined),options?.answerMs ?? usualAnswerMs); })]).finally(() => clearTimeout(timer));
+                const record = await Promise.race([task,new Promise<undefined>(done => { timer = setTimeout(() => done(undefined),answerMs); })]).finally(() => clearTimeout(timer));
                 if (!record) task.catch(context.report);
                 return record ? integration.view(record) : {state:"starting"};
             }),

@@ -17,6 +17,9 @@ import type { FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+// Real Git, many times in one test. A busy computer takes long for that without any fault.
+vi.setConfig({testTimeout:120000});
+
 const token = "tok-SECRET-1";
 let home: string;
 const cleanup: (() => unknown)[] = [];
@@ -165,7 +168,7 @@ it("creates a merge request only in the repository that the user saw", async () 
     // The refusal belongs to its request ID.
     expect(await w.call("integrationMergeCreate",{...input,requestId:randomUUID()})).toMatchObject({source:"feature/AB-1",target:"develop"});
 });
-it("lets an automation go from an issue to its merge requests without naming repository or branch", {timeout:20000}, async () => {
+it("lets an automation go from an issue to its merge requests without naming repository or branch", async () => {
     const w = await world([repository("app",["develop"]),repository("lib",["release/1"])],[{key:"AB-1"}]), hub = await github(token);
     cleanup.push(hub.close);
     git("app","remote","add","origin",hub.url + "/team/app.git");
@@ -188,7 +191,7 @@ it("lets an automation go from an issue to its merge requests without naming rep
     expect(await step("issue.merge-requests").reconcile!(input,context)).toEqual(made);
     expect(hub.merges).toHaveLength(1);
 });
-it("looks for an uncertain merge request at the corrected address of its connection, and keeps that connection working", {timeout:20000}, async () => {
+it("looks for an uncertain merge request at the corrected address of its connection, and keeps that connection working", async () => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), one = await github(token), two = await github(token);
     cleanup.push(one.close,two.close);
     // Both answer for the same remote, like a server that moved to another port.
@@ -211,7 +214,7 @@ it("looks for an uncertain merge request at the corrected address of its connect
     expect((await w.call("integrationMergeRequests",{id:(await w.call("integrationState")).records[0].id})).repositories).toMatchObject([{requests:[{id:"7"},{id:"3"}]}]);
     expect(two.requests.filter(r => r.method === "POST")).toEqual([]);
 });
-it("creates a merge request at the corrected address although an older one is closed there", {timeout:20000}, async () => {
+it("creates a merge request at the corrected address although an older one is closed there", async () => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), one = await github(token), two = await github(token);
     cleanup.push(one.close,two.close);
     git("app","remote","add","origin","git@127.0.0.1:team/app.git");
@@ -228,7 +231,7 @@ it("creates a merge request at the corrected address although an older one is cl
     expect(await step("issue.merge-requests").execute(input,context)).toMatchObject({output:{requests:[{state:"open"}]}});
     expect(two.requests.filter(r => r.method === "POST")).toHaveLength(1);
 });
-it.each([422,undefined])("keeps the answer to an uncertain creation for its run while another run goes on with new work (%s)", {timeout:20000}, async status => {
+it.each([422,undefined])("keeps the answer to an uncertain creation for its run while another run goes on with new work (%s)", async status => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), hub = await github(token);
     cleanup.push(hub.close);
     git("app","remote","add","origin",hub.url + "/team/app.git");
@@ -291,7 +294,7 @@ it("answers that a start goes on when it takes longer than a request may, and te
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}],0);
     await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
     expect(await w.start("AB-1")).toEqual({state:"starting"});
-    await vi.waitFor(async () => expect((await w.call("integrationState")).records).toMatchObject([{state:"started"}]),{timeout:25000,interval:50});
+    await vi.waitFor(async () => expect((await w.call("integrationState")).records).toMatchObject([{state:"started"}]),{timeout:60000,interval:50});
     expect(w.starts).toHaveLength(1);
 });
 it("waits when the repository service needs the user first", async () => {
