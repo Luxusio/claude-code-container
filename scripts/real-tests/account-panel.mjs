@@ -170,7 +170,7 @@ try {
     await page.evaluate(() => panel.setVisible(true));
     await office.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
-    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30});
+    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30,origin:"user"});
     logins.codex("company","E",hour);
     assert.equal(await page.evaluate(() => asked.signal.aborted),false);
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
