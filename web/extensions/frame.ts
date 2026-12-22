@@ -21,11 +21,15 @@ function lookOf(root: HTMLElement) {
 }
 
 // Runs first inside the frame, right behind the style with the look. The page only ever sees this port.
-const bridge = `(()=>{const look=document.currentScript.previousElementSibling;let port,next=0;const waiting=new Map(),queued=[],listeners=new Set();let context={scope:{},settings:{}};
+const bridge = `(()=>{const look=document.currentScript.previousElementSibling;
+let port,next=0;const waiting=new Map(),queued=[],listeners=new Set();let context={scope:{},settings:{}};
 const send=m=>port?port.postMessage(m):queued.push(m);
 const fire=()=>{for(const l of listeners)l(context)};
-addEventListener("message",function init(e){if(port||e.source!==parent||!e.ports[0])return;port=e.ports[0];context=e.data.context;look.textContent=e.data.look;removeEventListener("message",init);
-port.onmessage=({data})=>{if(data.n){const w=waiting.get(data.n);waiting.delete(data.n);if(w)data.error?w.no(Object.assign(new Error(data.error.message),{code:data.error.code})):w.ok(data.value)}else if(data.look)look.textContent=data.look;else{context=data.context;fire()}};
+addEventListener("message",function init(e){if(port||e.source!==parent||!e.ports[0])return;
+port=e.ports[0];context=e.data.context;look.textContent=e.data.look;removeEventListener("message",init);
+port.onmessage=({data})=>{if(data.n){const w=waiting.get(data.n);waiting.delete(data.n);
+if(w)data.error?w.no(Object.assign(new Error(data.error.message),{code:data.error.code})):w.ok(data.value)}
+else if(data.look)look.textContent=data.look;else{context=data.context;fire()}};
 for(const m of queued.splice(0))port.postMessage(m);fire()});
 addEventListener("input",()=>send({typed:true}),{once:true,capture:true});
 window.ccc=Object.freeze({query:(name,parameters)=>new Promise((ok,no)=>{const n=++next;waiting.set(n,{ok,no});send({n,name,parameters})}),
