@@ -189,7 +189,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     function accountItem(data: List, profile: Profile, account: Account, index: number) {
         const {failed,text} = health(account), problem = account.blocked && accountProblem(account.blocked);
-        const there = !problem || problem.usable;
+        const there = !problem || problem.loginWorks;
         // The place where a sign-in helps, and a sign-in that already happened there.
         const signInAt = account.sources.find(source => source !== "mac");
         const fresh = data.logins.find(l => l.account === account.id && !l.connected && account.sources.includes(l.source));
@@ -211,7 +211,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 : signInAt && helps && button("로그인",() => signIn(signInAt,account.runtime),{data:{key:"login:" + key}}),
             more(account.alias + " 메뉴","menu:" + key,() => [...(index > 0 ? [{label:"먼저 선택",run:order}] : []),{label:"이름 변경",run:() => rename(account)},
                 {label:"연결 해제",danger:true,run:release}])),
-        problem && h("p",{class:"ui-quiet"},problem.text + (problem.usable ? " 그때까지 자동 선택에서 제외됩니다." : "")),
+        problem && h("p",{class:"ui-quiet"},problem.text + (problem.loginWorks ? " 그때까지 자동 선택에서 제외됩니다." : "")),
         left(account.usage),h("span",{class:"ui-quiet"},origin.filter(Boolean).join(" · ")),
         !signInAt && helps && elsewhere(account.runtime));
     }

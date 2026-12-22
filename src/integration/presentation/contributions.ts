@@ -122,7 +122,8 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             const lacks = record.account === undefined || record.account === "limit" ? "account" as const : "login" as const;
             const cause = record.reason === "limit" ? "places" as const : record.reason === "account" ? lacks
                 : record.reason === "mapping" || record.reason === "copy" ? "setup" as const : undefined;
-            return {wait:{reason,...(cause ? {cause} : {}),key:eventKey(record),question:(record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : ""),
+            const question = (record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : "");
+            return {wait:{reason,...(cause ? {cause} : {}),...(record.account ? {account:record.account} : {}),key:eventKey(record),question,
                 // The events of the issue wake the run at once. This is for a mapping that somebody corrected in the tracker or repository.
                 until:Math.max(record.until ?? 0,integration.now() + (cause === "setup" ? 300000 : 60000))}};
         },

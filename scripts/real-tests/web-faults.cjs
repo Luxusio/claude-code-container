@@ -205,7 +205,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     // Two accounts of one profile. Only a Docker agent can choose one.
     const account = (alias,runtime,blocked) => ({id:crypto.randomUUID(),alias,runtime,...(blocked ? {blocked} : {})});
     const accounts = [account("개인","codex"),account("회사","codex",{reason:"limit"}),account("만료","codex",{reason:"login"}),account("분리","codex",{reason:"missing",profiles:["gone"]}),
-        account("다른 도구","claude")];
+        account("다른 도구","claude"),account("갱신","codex",{reason:"renewal"})];
     await page.keyboard.press("Escape");
     const answers = {};
     await page.route("**/api",async route => { const {action} = route.request().postDataJSON(); if (answers[action]) await answers[action](route); else await route.continue(); });
@@ -218,7 +218,8 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog .further summary").click();
     await l("dialog select[name=profile]").selectOption("work");
     await choice.waitFor();
-    assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)","분리 (프로필 폴더 없음)"]);
+    assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","개인","회사 (한도 도달)","만료 (로그인 필요)","분리 (프로필 폴더 없음)","갱신 (로그인 갱신 실패)"]);
+    assert.deepEqual(await choice.locator("option:disabled").allTextContents(),["만료 (로그인 필요)","분리 (프로필 폴더 없음)"]);
     // None that can be used is left: the form says why before the start.
     const listed = answers.accountList;
     answers.accountList = route => json(route,{accounts:[accounts[3]],logins:[],resume:{},profiles:[{name:"work",accounts:[accounts[3].id]}]});
@@ -230,6 +231,16 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog").getByText(/프로필 gone의 폴더를 찾을 수 없습니다/).waitFor();
     assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","분리 (프로필 폴더 없음)"]);
     if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-missing.png"});
+    // Only a start tries a failed renewal again, so the form neither refuses the account nor says that none is left.
+    answers.accountList = route => json(route,{accounts:[accounts[5]],logins:[],resume:{},profiles:[{name:"work",accounts:[accounts[5].id]}]});
+    await page.keyboard.press("Escape");
+    await open("two");
+    await l("dialog select[name=environment]").selectOption("docker");
+    await l("dialog .further summary").click();
+    await l("dialog select[name=profile]").selectOption("work");
+    await choice.selectOption(accounts[5].id);
+    assert.equal(await l("dialog").getByText(/갱신하지 못했습니다/).count(),0);
+    if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-renewal.png"});
     answers.accountList = listed;
     await page.keyboard.press("Escape");
     await open("two");
@@ -325,7 +336,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
-    await l("[data-panel=files] [role=status]").getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
+    await l("[data-panel=files] [role=status]").getByText(/서버 연결이 끊겼습니다/).first().waitFor();
     await l('[data-tool="git"]').click();
     await l(".alerts").getByText(/ccc agent serve/).waitFor({timeout:15000});
     assert.deepEqual([...new Set(taken.seen)],["POST /probe"]);

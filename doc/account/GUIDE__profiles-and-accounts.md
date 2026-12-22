@@ -48,6 +48,8 @@ issue waits. The page words it in `web/accounts/parts/blocked.ts` only.
 | `limit` | The limit is used up, until `retryAt` if known. | No |
 
 For `unread`, `missing` and `renewal`, whoever waits looks again by itself.
+`renewal` and `limit` are notes of an earlier attempt or lookup, and the list tries nothing again. So the
+form for a new session still lets the user choose such an account, and the start decides.
 **로그인** in the panel opens the CLI of the profile without an account choice. If CCC
 still holds an earlier login of that profile, the new one is used after **새 로그인 사용**.
 

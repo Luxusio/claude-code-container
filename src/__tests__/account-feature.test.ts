@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { accountProblem } from "../../web/accounts/parts/blocked.js";
 import { nativeAccountPorts } from "../account/composition/native.js";
 import { forgetProfile } from "../account/adapters/forget.js";
 import { accountFeature } from "../account/presentation/feature.js";
@@ -249,6 +250,22 @@ it("tells a failed renewal from a missing login, on the page and to those who wa
     rmSync(join(home,".codex/auth.json"));
     await expect(assign()).rejects.toMatchObject({code:"account-login"});
     expect(await service.capacity("work","codex")).toEqual({available:false,reason:"login"});
+});
+
+it("lets the user choose an account whose last renewal failed, because only a start tries again", async () => {
+    const {company} = await two();
+    await apply({kind:"disconnect",profile:"work",account:company});
+    logins.codex("mac","A",Date.now() - 1000);
+    logins.fail(true);
+    await expect(assign()).rejects.toMatchObject({code:"account-renewal"});
+    logins.fail(false);
+    later(60_000);
+    const [{id,blocked}] = (await list()).accounts;
+    // The list tries nothing, so it still tells what happened last.
+    expect(blocked).toEqual({reason:"renewal"});
+    expect(accountProblem(blocked)).toMatchObject({usable:true,loginWorks:false});
+    await expect(assign({account:id})).resolves.toMatchObject({label:"personal"});
+    expect((await list()).accounts[0]).not.toHaveProperty("blocked");
 });
 
 it("keeps a known limit until its reset, also when later lookups fail", async () => {
