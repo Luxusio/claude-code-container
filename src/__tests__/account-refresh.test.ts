@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -100,6 +100,13 @@ it("does not mistake a refresh problem or an old container login for a missing l
     expect(await quota("claude","work",logins.host)).toMatchObject({state:"failed"});
     expect(await quota("claude","empty",logins.host)).toMatchObject({state:"login"});
     expect(await quota("agy","work",logins.host)).toMatchObject({state:"unsupported"});
+    // No Antigravity CLI is installed for this home.
+    expect(await quota("agy","mac",{...logins.host,binaries:[]},undefined,undefined,[])).toMatchObject({state:"unsupported"});
+    // A closed folder says nothing about the login in it.
+    const folder = join(home,".ccc/profiles/work/claude");
+    chmodSync(folder,0);
+    try { expect(await quota("claude","work",logins.host)).toMatchObject({state:"failed"}); }
+    finally { chmodSync(folder,0o700); }
 });
 
 it.each(["SIGKILL","SIGHUP"] as const)("a session that ends by %s during its renewal loses no login, and the next one starts no second renewal", {timeout:60000}, async signal => {

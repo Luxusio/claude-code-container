@@ -1,4 +1,4 @@
-import { sessionClaimPrefix } from "../domain/session-claims.js";
+import { CleanupResponsibilityIncomplete, sessionClaimPrefix } from "../domain/session-claims.js";
 import type { SessionCleanupOutcome, SessionCleanupPorts, SessionDeviceCleanupFailure } from "../ports/session-cleanup.js";
 
 export function createSessionCleanup(ports: SessionCleanupPorts) {
@@ -141,7 +141,7 @@ export function createSessionCleanup(ports: SessionCleanupPorts) {
                 assertCleanupContext(context);
                 container = { kind: "stopped" };
             } else if (!vetoes.responsibilityTransferred) {
-                throw new Error("session-cleanup-responsibility-incomplete: Exact container shutdown is blocked and no qualified successor owns its cleanup responsibility.");
+                throw new CleanupResponsibilityIncomplete("Exact container shutdown is blocked and no qualified successor owns its cleanup responsibility.");
             } else {
                 container = { kind: "transferred" };
             }

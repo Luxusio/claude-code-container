@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +23,11 @@ async function git(cwd: string, args: Args, input: string | undefined, limit: nu
     const own = Object.fromEntries(Object.keys(process.env).filter(name => name.startsWith("CCC_")).map(name => [name,undefined]));
     const env = {...own,GIT_ALLOW_PROTOCOL:"https:http:ssh",GIT_LFS_SKIP_SMUDGE:"1"};
     const {code,out,err,stopped} = await ask(args,{cwd,config,input,limit,signal,timeout:maximum,env})
-        .catch(error => { throw missing(error) ? new ExtensionError("git-missing","이 컴퓨터에 Git이 설치되어 있지 않습니다.") : error; });
+        // The system reports a missing working folder in the same way. That one belongs to CCC.
+        .catch(error => {
+            if (missing(error) && existsSync(cwd)) throw new ExtensionError("git-missing","이 컴퓨터에 Git이 설치되어 있지 않습니다.");
+            throw error;
+        });
     if (stopped === "size") throw new ExtensionError("package-too-large","저장소의 파일이 너무 큽니다.");
     if (stopped) throw signal.reason instanceof ExtensionError ? signal.reason : new ExtensionError("timeout","저장소에서 제시간에 응답이 오지 않았습니다.");
     if (code === 0) return out;

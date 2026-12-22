@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import type { LoginHost } from "../../credentials/adapters/login.js";
@@ -33,7 +33,9 @@ export async function standinLogins(home: string, delay = 300) {
         chmodSync(join(bin,name),0o700);
     };
     const renew = `async function renew(account,refresh){const r=await fetch(${JSON.stringify(url)},{method:"POST",body:JSON.stringify({account,refresh})});if(!r.ok)process.exit(1);return r.json();}\n`;
-    script("security",`const k=JSON.parse(fs.readFileSync(${JSON.stringify(keychain)}));process.stdout.write(JSON.stringify({claudeAiOauth:{accessToken:k.access,refreshToken:k.refresh,expiresAt:k.expiresAt,scopes:["user:inference"]}}));`);
+    // Like the real program: 44 if there is no such item, another code for a locked Keychain.
+    script("security",`if(fs.existsSync(${JSON.stringify(join(home,"locked"))}))process.exit(36);if(!fs.existsSync(${JSON.stringify(keychain)}))process.exit(44);
+const k=JSON.parse(fs.readFileSync(${JSON.stringify(keychain)}));process.stdout.write(JSON.stringify({claudeAiOauth:{accessToken:k.access,refreshToken:k.refresh,expiresAt:k.expiresAt,scopes:["user:inference"]}}));`);
     script("claude",renew + `if(process.argv.slice(2).join(" ")!=="auth status")process.exit(2);
 const file=${JSON.stringify(keychain)},k=JSON.parse(fs.readFileSync(file));
 renew(k.account,k.refresh).then(n=>fs.writeFileSync(file,JSON.stringify({...k,...n,expiresAt:Date.now()+3600000})));`);
@@ -44,11 +46,13 @@ renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/100
 
     const host: LoginHost = {platform:"darwin",home,username:"tester",security:join(bin,"security"),binaries:[bin]};
     const write = (file: string, value: unknown) => { mkdirSync(dirname(file),{recursive:true,mode:0o700}); writeFileSync(file,JSON.stringify(value),{mode:0o600}); };
-    const token = (account: string, expiresAt: number, id: string) => "x." + Buffer.from(JSON.stringify({exp:Math.floor(expiresAt/1000),iat:Math.floor(expiresAt/1000)-3600,jti:id,
+    const token = (account: string, expiresAt: number, id: string) => "x." + Buffer.from(JSON.stringify({exp:Math.floor(expiresAt/1000),iat:Math.floor(Date.now()/1000)+number,jti:id,
         "https://api.openai.com/auth":{chatgpt_account_id:account,chatgpt_user_id:account}})).toString("base64url") + ".x";
     const start = (account: string) => { const refresh = "refresh-" + ++number; valid.set(account,refresh); return refresh; };
     return {
         host,refreshes,
+        /** The Keychain answers nobody any more. */
+        lock(locked = true) { if (locked) writeFileSync(join(home,"locked"),""); else rmSync(join(home,"locked"),{force:true}); },
         fail(value: boolean) { failing = value; },
         /** Codex renews only what has expired. */
         lazy() { writeFileSync(join(home,"lazy"),""); },
