@@ -10,7 +10,7 @@ export interface WidgetInfo { id: string; title: string; minimum: [number, numbe
 export const builtinWidgets: WidgetInfo[] = [
     {id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"}},
     {id:"ccc.attention",title:"확인이 필요한 작업",minimum:[3,2],settings:[],source:{query:"attention"}},
-    {id:"ccc.sessionGraph",title:"세션 그래프",minimum:[4,3],settings:[],source:{query:"graph"}},
+    {id:"ccc.sessionGraph",title:"세션 관계",minimum:[4,3],settings:[],source:{query:"graph"}},
     {id:"ccc.usage",title:"계정 잔여량",minimum:[3,2],settings:[],source:{query:"usage"}},
     {id:"ccc.changedRepositories",title:"변경된 저장소",minimum:[4,2],settings:[],source:{query:"changedRepositories"}},
     {id:"ccc.automationRuns",title:"자동화 실행",minimum:[4,2],settings:[],source:{query:"automationRuns"}},
