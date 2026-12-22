@@ -42,3 +42,17 @@ A failure should mean a defect. These rules keep it that way:
 - **A pause is right** where a test shows that nothing more happens. It cannot fail falsely.
 
 If a test needs something that not every computer has, skip it by a check of that fact, for example `it.skipIf(!canBindMount)`, so that it appears in `skipped.txt`.
+
+## State on 2026-12-22
+
+The run of commit `ad357eae` with 6 workers and a load of 65 to 90 on 32 cores: 18563 passed, 0 failed, 689 skipped, 52 minutes. The skipped tests need Linux, Windows, bind mounts, an X11 server, a container image or a real virtual machine or device.
+
+No known failure is left. These tests already failed at `d3587b7c`, before this work, on the same busy Mac, and were repaired here:
+
+| Test | Cause |
+|---|---|
+| `remote-bind-authority.integration` | Limits of 3 to 10 seconds for real shells |
+| `remote-lifecycle-lock`, replaced runtime | Guessed when the other process waits for the lock |
+| `clipboard-native-helper`, missing helper | Limit for the real compiler |
+| `device-lab-ios-wait-budget`, partial output | The child was stopped before it wrote |
+| `device-lab-hyper-v-setup`, VMMS only | A `HOME` with a link in its path |
