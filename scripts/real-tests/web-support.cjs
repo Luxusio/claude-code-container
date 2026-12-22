@@ -132,6 +132,13 @@ async function sandbox(run, extra = {}) {
             if (await button.evaluate(b => !!b.closest("#more"))) await page.locator(".tools > button").last().click();
             await button.click();
         },
+        /** Waits until this window may type. Right after a session is shown nobody knows yet who has the input. */
+        async owns(page, where) {
+            const owned = page.locator(where + " .stage[data-owner=true]"), claim = page.locator(where + " [data-action=claim]:visible");
+            await owned.or(claim).first().waitFor();
+            if (await claim.count()) await t.claim(page,where);
+            await owned.waitFor();
+        },
         async claim(page, where) {
             await page.locator(where + " [data-action=claim]").click();
             await page.locator(where + " .stage[data-owner=true]").waitFor();

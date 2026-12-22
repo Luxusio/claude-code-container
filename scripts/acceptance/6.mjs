@@ -421,7 +421,7 @@ await sandbox(async t => {
 
         // 8. The work ends, the next issue takes the place ------------------------------------------------------------
         await clause("place-free","the session of AB-1 ends: its run asks for approval and AB-2 starts once",["restart-waits","commit-killed"],async () => {
-            if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
+            await t.owns(page,center);
             await l(center + " .xterm:visible").click();
             await page.keyboard.press("Control+d");
             await settled({"AB-1":"approval"},"approval");
@@ -483,7 +483,7 @@ await sandbox(async t => {
             assert.deepEqual([lab.merges.length,posts()],[2,2]);
             await l(`.tree [data-key="s:${(await records())["AB-2"].session}"]`).click();
             await l(center + " .stage").waitFor();
-            if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
+            await t.owns(page,center);
             await l(center + " .xterm:visible").click();
             await page.keyboard.press("Control+d");
             await settled({"AB-2":"approval"},"approval of AB-2");

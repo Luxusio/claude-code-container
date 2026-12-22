@@ -134,8 +134,7 @@ await sandbox(async t => {
         /** Types a command into the shell of the page and reads the answer from its screen. */
         async function say(session, command) {
             await show(session);
-            if (await l(center + " [data-action=claim]").isVisible()) await t.claim(page,center);
-            await l(center + " .stage[data-owner=true]").waitFor();
+            await t.owns(page,center);
             await l(center + " .term-screen:not([hidden]) textarea").focus();
             const n = ++count;
             await t.line(page,`printf '#%s=%s#\\n' ${n} "$(${command})"`);
