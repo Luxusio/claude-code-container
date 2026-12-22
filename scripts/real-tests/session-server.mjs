@@ -240,6 +240,7 @@ const terminal = () => sandbox("ccc agent open keeps its identity across a serve
     const entry = join(home,"entry.mjs");
     writeFileSync(entry,`import {existsSync} from "node:fs";
 const ask=()=>fetch(process.env.CCC_AGENT_URL.replace("host.docker.internal","127.0.0.1")+"/inbox",{method:"POST",headers:{Authorization:"Bearer "+process.env.CCC_AGENT_KEY},body:"{}"});
+console.log("cli started");
 const timer=setInterval(async()=>{try{const r=await ask();const m=await r.json();if(m.length){console.log("got:"+m[0].text);clearInterval(timer)}}catch{}},100);`);
     const runner = join(home,"runner.mjs");
     writeFileSync(runner,`import {agentCli} from ${JSON.stringify(pathToFileURL(join(dist,"agent/presentation/cli.js")).href)};await agentCli(process.argv.slice(2),${JSON.stringify(entry)});`);
@@ -249,6 +250,8 @@ const timer=setInterval(async()=>{try{const r=await ask();const m=await r.json()
     let text = "";
     open.stdout.on("data",c => { text += c; }); open.stderr.on("data",c => { text += c; });
     const id = await until(() => /CCC session ([a-f0-9-]{36})/.exec(text)?.[1],"agent terminal");
+    // The ID is shown first. Without a server in the moment before the CLI starts, the command ends with an error.
+    await until(() => text.includes("cli started"),"agent CLI");
     await server.end("SIGKILL");
     server = await serve(root);
     await delay(1300);
