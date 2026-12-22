@@ -10,6 +10,8 @@ export interface RemovalFacts {
     changes: number;
     unpushed: number;
     submoduleWork: string[];
+    /** Repositories in the folder that Git cannot read. */
+    unreadable: string[];
     nested: string[];
     sessions: number;
     lastFolder: boolean;
@@ -28,7 +30,8 @@ const checks: [code: string, message: string, applies: (f: RemovalFacts) => bool
     ["operation","Finish or abort the running Git operation first.",f => f.operation !== undefined],
     ["dirty","This folder has changes that are not committed.",f => f.changes > 0],
     ["unpushed","This branch has commits that exist nowhere else. Push or merge them first.",f => f.unpushed > 0],
-    ["submodule-work","A submodule has changes or commits that exist nowhere else.",f => f.submoduleWork.length > 0],
+    ["submodule-work","A submodule has changes that are not committed, or another folder uses it.",f => f.submoduleWork.length > 0],
+    ["not-readable","Git cannot read a repository in this folder, so CCC does not know what would be lost.",f => f.unreadable.length > 0],
     ["nested","Other working folders are inside this one. Remove or move them first.",f => f.nested.length > 0],
     ["last-folder","This is the last folder of the project. Connect another folder first, or archive the project.",f => f.lastFolder],
 ];

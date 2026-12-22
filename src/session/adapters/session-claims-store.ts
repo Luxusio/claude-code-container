@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync
 import { basename, join } from "path";
 import type { NativeSessionFileReceipt } from "../ports/session-claim-observation.js";
 import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
+import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
 import { sessionLockOwner } from "../domain/session-lock.js";
 import { captureNativeSessionFile, captureNativeSessionOwnership, nativeSessionOwnershipMatches,
     removeCapturedNativeSessionOwnership } from "./session-ownership.js";
@@ -63,7 +64,7 @@ export function createSessionClaimsStore(location: { directory(): string; platfo
             const receipt = captureNativeSessionOwnership(path);
             const owner = sessionLockOwner(Buffer.from(receipt.bytes, "base64").toString("utf8"));
             if (owner?.ownershipKind !== "direct" || owner.pid !== process.pid) {
-                throw new Error("session-cleanup-responsibility-incomplete: Monitored or uncertain claims require qualified responsibility settlement.");
+                throw new CleanupResponsibilityIncomplete("Monitored or uncertain claims require qualified responsibility settlement.");
             }
             removeCapturedNativeSessionOwnership(receipt);
             return undefined;

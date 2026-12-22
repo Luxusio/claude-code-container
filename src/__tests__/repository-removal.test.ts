@@ -9,6 +9,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { createSessions, type SessionPorts, type StartSession } from "../server/composition/sessions.js";
 import { nativeProjects } from "../project/composition/native.js";
+import { Hold } from "../terminal/application/hold.js";
 import { client } from "./helpers/repository-client.js";
 import { at, git, id, real as realGit, refusal, repository, until, useRepositoryHome } from "./helpers/repository-home.js";
 
@@ -20,6 +21,18 @@ function realSessions(open: object[] = []) {
     const owner = {call:(action: string) => action === "start" ? start() : Promise.resolve({sessions:open})} as unknown as SessionPorts["owner"];
     return {start,sessions:createSessions({projects:nativeProjects(),owner,entry:"/ccc.js",foldersBeingRemoved,
         hosted:() => undefined,host:async () => { throw new Error("no agents here"); }})};
+}
+/** A start that has taken its folder and does nothing more. The returned function ends it without a session. */
+function begin(sessions: ReturnType<typeof realSessions>["sessions"], project: string, checkout: string, folder?: string) {
+    let end = () => {}, refused: unknown;
+    const ended = new Promise<void>(resolve => { end = resolve; });
+    const start = Hold.during(async taking => {
+        try { sessions.reserve(taking,project,[checkout],folder); }
+        catch (error) { refused = error; return; }
+        await ended;
+    });
+    if (refused) throw refused;
+    return () => { end(); return start; };
 }
 const shell = (project: string, checkout: string): StartSession => ({project,checkout,environment:"local",runtime:"shell",client:id(),cols:80,rows:24,requestId:id()});
 
@@ -75,7 +88,7 @@ it("starts no session in a copy that is being removed", async () => {
     await until(() => existsSync(at("reached")));
     expect(existsSync(job.path)).toBe(true);
     expect((await refusal(sessions.start(shell(project,job.checkout)))).code).toBe("in-use");
-    expect(() => sessions.reserve(project,[job.checkout])).toThrow();
+    expect(() => begin(sessions,project,job.checkout)).toThrow();
     // Every other folder stays usable.
     const [main] = feature.projects.list()[0].checkouts;
     await sessions.start(shell(project,main.id));
@@ -83,7 +96,7 @@ it("starts no session in a copy that is being removed", async () => {
     goOn();
     await removal;
     expect(rest()).toEqual(nothing);
-},60000);
+});
 
 it("does not remove a copy in which a session is starting, and starts none after its last look", async () => {
     const {sessions} = realSessions();
@@ -94,20 +107,20 @@ it("does not remove a copy in which a session is starting, and starts none after
         return 0;
     }};
     const {project,job,copy,rest,codes} = await made(client([],outside,sessions)), {repositories} = client([],outside,sessions);
-    const {head,contents} = await repositories.inspect(project,copy), release = sessions.reserve(project,[job.checkout]);
+    const {head,contents} = await repositories.inspect(project,copy), release = begin(sessions,project,job.checkout);
     expect((await refusal(repositories.clean({requestId:id(),project,copy,head,contents}))).code).toBe("in-use");
     expect([existsSync(join(job.path,"a.txt")),existsSync(join(job.path,"b.txt"))]).toEqual([true,true]);
-    release();
+    await release();
     // Nothing was begun, so the copy is an ordinary one again.
     rmSync(join(job.path,"b.txt"));
     expect(await codes()).toEqual(["dirty"]);
     git(job.path,"checkout","-q","--","b.txt");
     const seen = await repositories.inspect(project,copy);
-    start = () => { sessions.reserve(project,[job.checkout]); };
+    start = () => { begin(sessions,project,job.checkout); };
     await repositories.clean({requestId:id(),project,copy,head:seen.head,contents:seen.contents});
     expect(refused).toBe("in-use");
     expect(rest()).toEqual(nothing);
-},60000);
+});
 
 it("goes on with a removal that deleted some files and then ended", async () => {
     const {job,clean,rest} = await made(client());
@@ -120,7 +133,7 @@ it("goes on with a removal that deleted some files and then ended", async () => 
     rmSync(join(job.path,"new.txt"));
     await clean();
     expect(rest()).toEqual(nothing);
-},60000);
+});
 
 it.skipIf(process.getuid?.() === 0)("finishes a removal that Git could not finish because of a read-only folder", async () => {
     const {job,clean,codes,rest} = await made(client()), cache = join(job.path,"cache/module");
@@ -137,7 +150,7 @@ it.skipIf(process.getuid?.() === 0)("finishes a removal that Git could not finis
     rmSync(job.path,{recursive:true});
     await clean();
     expect(rest()).toEqual(nothing);
-},60000);
+});
 
 it("also drops the registration when only the link of the folder was deleted, and never takes another folder for the rest", async () => {
     const {job,clean,codes,rest} = await made(client());
@@ -151,7 +164,7 @@ it("also drops the registration when only the link of the folder was deleted, an
     rmSync(job.path,{recursive:true});
     await clean();
     expect(rest()).toEqual(nothing);
-},60000);
+});
 
 it.skipIf(process.getuid?.() === 0)("finishes in the repositories panel what broke off in the Git panel, with the branch", async () => {
     const feature = client(), {job,clean,codes,rest} = await made(feature), cache = join(job.path,"cache/module");
@@ -164,7 +177,7 @@ it.skipIf(process.getuid?.() === 0)("finishes in the repositories panel what bro
     rmSync(job.path,{recursive:true});
     await clean();
     expect(rest()).toEqual(nothing);
-},60000);
+});
 
 it("keeps the branch of a removal in the Git panel if only that branch has its commits", async () => {
     const feature = client(), {work,job,clean} = await made(feature);
@@ -176,7 +189,7 @@ it("keeps the branch of a removal in the Git panel if only that branch has its c
     rmSync(job.path,{recursive:true});
     await clean();
     expect(git(work,"rev-parse","task")).toBe(own);
-},60000);
+});
 
 const holders = ["refs/remotes/origin/task","refs/heads/other","refs/tags/v1"];
 const lostHolders = (["Git","repositories"] as const).flatMap(panel => holders.map(holder => ({panel,holder})));
@@ -196,7 +209,7 @@ it.each(lostHolders)("keeps the branch if $holder had its commits too, but went 
     expect(await clean()).toEqual({removed:job.path,branch:"kept"});
     expect(git(work,"for-each-ref","--format=%(refname)","--contains",own)).toBe("refs/heads/task");
     expect((await feature.repositories.overview(project)).others).toEqual([]);
-},60000);
+});
 
 it("looks for the other place of the commits again when the folder is gone, whatever the user was told", async () => {
     const {repositories} = client(), {work,project,job,copy} = await made(client());
@@ -209,7 +222,7 @@ it("looks for the other place of the commits again when the folder is gone, what
     const answer = await repositories.clean({requestId:id(),project,copy,head,contents,deletesBranch:true});
     expect(answer).toEqual({removed:job.path,branch:"kept"});
     expect([existsSync(job.path),git(work,"rev-parse","task")]).toEqual([false,own]);
-},60000);
+});
 
 it("does not delete a branch after the user was told that it stays", async () => {
     const {repositories} = client(), {project,copy,job,rest} = await made(client());
@@ -221,7 +234,7 @@ it("does not delete a branch after the user was told that it stays", async () =>
     expect(existsSync(job.path)).toBe(true);
     expect(await repositories.clean({...request,requestId:id(),deletesBranch:true})).toEqual({removed:job.path,branch:"deleted"});
     expect(rest()).toEqual(nothing);
-},60000);
+});
 
 it("leaves the branch alone after a complete removal in the Git panel, and a whole copy as it was", async () => {
     const feature = client(), {work,job,copy,codes} = await made(feature), panel = gitPanel(feature);
@@ -236,7 +249,7 @@ it("leaves the branch alone after a complete removal in the Git panel, and a who
     const [{id:project}] = feature.projects.list();
     await feature.repositories.clean({requestId:id(),project,copy});
     expect(git(work,"branch","--format=%(refname:short)").split("\n")).toEqual(["main","task"]);
-},60000);
+});
 
 /** A worktree of the user inside the main folder that is not connected itself. */
 function inner(work: string) {
@@ -257,12 +270,12 @@ it("keeps a worktree in which a session of the main folder works", async () => {
     expect(existsSync(join(path,"a.txt"))).toBe(true);
     open.length = 0;
     // The same while the start is not in the list yet.
-    const release = sessions.reserve(project,[main.id],folder);
+    const release = begin(sessions,project,main.id,folder);
     expect((await refusal(panel.run(early))).code).toBe("in-use");
-    release();
+    await release();
     await panel.run(early);
     expect(existsSync(path)).toBe(false);
-},60000);
+});
 
 it("starts no session in a subfolder that is being removed, also after a change of the server", async () => {
     const {sessions} = realSessions(), feature = client([],undefined,sessions), {work,project} = await made(feature);
@@ -278,7 +291,7 @@ it("starts no session in a subfolder that is being removed, also after a change 
     goOn();
     await removal;
     expect([existsSync(path),foldersBeingRemoved()]).toEqual([false,[]]);
-},60000);
+});
 
 const damages: [name: string, damage: (work: string) => void, end: string][] = [
     ["an empty ref",work => writeFileSync(join(work,".git/refs/heads/bad"),""),"kept"],
@@ -300,7 +313,7 @@ it.each(damages)("drops a copy whose folder was deleted by hand in a repository 
     expect(await feature.repositories.clean(request)).toEqual({removed:job.path,branch:end});
     const {folders,others} = await feature.repositories.overview(project);
     expect([folders.length,others]).toEqual([1,[]]);
-},60000);
+});
 
 it("keeps the branch and says that its end is unknown if a ref breaks while a removal is broken off", async () => {
     const feature = client(), {work,project,job,copy} = await made(feature), tip = git(work,"rev-parse","task");
@@ -315,4 +328,4 @@ it("keeps the branch and says that its end is unknown if a ref breaks while a re
     expect(await feature.repositories.clean({...request,requestId:id()})).toEqual({removed:job.path,branch:"unknown"});
     rmSync(join(work,".git/refs/heads/bad"));
     expect(git(work,"rev-parse","task")).toBe(tip);
-},60000);
+});

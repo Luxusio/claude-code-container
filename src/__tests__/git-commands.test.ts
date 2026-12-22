@@ -108,7 +108,7 @@ it("never uses the file watcher of a repository, and asks before its other comma
     expect((await f.status()).untrusted?.commands).toEqual(["core.askpass = " + join(box.home,"trap-askpass")]);
     box.git("config","--unset","core.askPass");
     expect((await f.status()).untrusted).toBeUndefined();
-},60000);
+});
 
 it("runs no command that stands in the place of an address", async () => {
     const head = save("a","1\n");
@@ -153,7 +153,7 @@ it("finds the commands of a submodule, and runs none before the user allows it",
     expect(ran()).toEqual([]);
     await trust();
     expect((await f.status()).untrusted).toBeUndefined();
-},60000);
+});
 
 it("is not fooled by a command that appears between the check and the question", async () => {
     save("a","1\n");
@@ -244,7 +244,7 @@ it("removes the settings that a killed process left, and leaves those of a runni
     expect(readdirSync(temporary).some(name => name.startsWith(`ccc-git-view-${process.pid}-`))).toBe(true);
 });
 
-it("removes the private settings of a server that was killed while Git worked", {timeout:60000}, async () => {
+it("removes the private settings of a server that was killed while Git worked", async () => {
     const temporary = join(box.home,"temporary"), module = (path: string) => JSON.stringify(new URL("../" + path,import.meta.url).href);
     mkdirSync(temporary);
     box.git("config","remote.origin.url","https://user:password@example.invalid/x.git");

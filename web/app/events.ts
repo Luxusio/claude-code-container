@@ -8,6 +8,7 @@ const wanted = (types: string[], type: string) => types.some(t => t === type || 
 export function createEvents(connection: Connection) {
     const handlers = new Set<{types: string[]; handle: Handler}>();
     let after: number | undefined, abort: AbortController | undefined;
+    /** Something may have happened, or a panel may have asked in vain, since the last answer. */
     let missed = false, wake: (() => void) | undefined;
 
     function publish(events: ServerEvent[], gap: boolean) {
@@ -29,7 +30,9 @@ export function createEvents(connection: Connection) {
             const waits = document.hasFocus();
             try {
                 const first = after === undefined;
-                const answer = await connection.request<{events: ServerEvent[]; sequence: number; gap: boolean}>("eventList",{after:after ?? 0,...(waits && !first ? {wait:25000} : {})},abort.signal);
+                // What was missed is told now, not after the next event.
+                const from = {after:after ?? 0,...(waits && !first && !missed ? {wait:25000} : {})};
+                const answer = await connection.request<{events: ServerEvent[]; sequence: number; gap: boolean}>("eventList",from,abort.signal);
                 after = answer.sequence;
                 const gap = missed || (answer.gap && !first);
                 missed = false;
@@ -43,11 +46,16 @@ export function createEvents(connection: Connection) {
     document.addEventListener("visibilitychange",interrupt);
     window.addEventListener("focus",() => wake?.());
     connection.onChange(({online,replaced}) => {
-        if (replaced) { after = undefined; missed = true; }
-        if (online) wake?.();
+        if (replaced) after = undefined;
+        if (replaced || !online) missed = true;
+        // An answer that is still on its way would tell the panels to read before they can.
+        if (online) wake?.(); else abort?.abort();
     });
     return {
-        start: () => void run(),
+        start() {
+            if (!connection.online()) missed = true;
+            void run();
+        },
         on(types: string[], handle: Handler) {
             const entry = {types,handle};
             handlers.add(entry);

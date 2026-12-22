@@ -1,12 +1,12 @@
-import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loginIdentity } from "../credentials/adapters/login.js";
 import { stageLogin } from "../credentials/adapters/mac-login.js";
-import { endFolder } from "../credentials/adapters/session-folder.js";
+import { endFolder, retryEarlier, unsaved } from "../credentials/adapters/session-folder.js";
 import type { BoundNativeRuntimeRunner } from "../container-runtime.js";
 import { folderContainer } from "./helpers/login-container.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
@@ -151,7 +151,7 @@ it("keeps only the login in shared memory and removes what a stopped container l
     const left = box.path("/home/ccc/.ccc-session-00000000-0000-4000-8000-000000000000");
     mkdirSync(left);
     const staged = await stageLogin({...codex("A"),shared:true},"container",box.runner,logins.host), memory = join(home,"box/dev/shm");
-    expect(existsSync(left)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(left)).toBe(false),{timeout:5000});
     writeFileSync(join(folder(staged),"logs_1.sqlite"),"much");
     expect(readdirSync(memory).flatMap(name => readdirSync(join(memory,name)))).toEqual(["credential"]);
     staged.dispose();
@@ -189,24 +189,50 @@ it("mixes no work of sessions in several containers that share a profile, also a
     const one = folderContainer(join(home,"one")), two = folderContainer(join(home,"two")), profile = join(home,"profile");
     const ids = ["1","2"].map(n => "/home/ccc/.ccc-session-00000000-0000-4000-8000-00000000000" + n);
     mkdirSync(profile);
-    // Process numbers repeat in other containers. The number of an ended process stands for the one of a killed copy.
-    const ended = spawnSync("/bin/sh",["-c","echo $$"],{encoding:"utf8"}).stdout.trim();
-    const run = (container: typeof one, id: string, number: string) => container.runner.spawnSync(["exec","c","/bin/sh","-c",endFolder("claude",true).replaceAll("$$",number),"ccc-login","/dev/shm/x",id,profile],{encoding:"utf8"});
+    const run = (container: typeof one, id: string) => container.runner.spawnSync(
+        ["exec","c","/bin/sh","-c",endFolder("claude",true),"ccc-login","/dev/shm/x",id,profile],{encoding:"utf8"});
     for (const [n,container] of [one,two].entries()) {
         mkdirSync(join(container.path(ids[n]),"work-" + n),{recursive:true});
         writeFileSync(join(container.path(ids[n]),"work-" + n,"file"),"of " + n);
     }
-    // The other session is in the middle of its copy, and an earlier copy of this one was killed.
-    const [mine,other] = ids.map((id,n) => join(profile,".ccc-keep-" + id.split(".ccc-session-")[1] + "-" + (n ? process.pid : ended)));
-    for (const place of [mine,other]) { mkdirSync(place); writeFileSync(join(place,"part"),"part"); }
-    expect(String(run(one,ids[0],String(process.pid)).stdout)).toBe("");
+    // The other session is in the middle of its copy. Earlier copies of this one were broken off, one of them by an earlier CCC,
+    // and a process with its number runs again.
+    const [mine,other] = ids.map(id => join(profile,".ccc-keep-" + id.split(".ccc-session-")[1]));
+    for (const place of [mine,mine + "-" + process.pid,other]) { mkdirSync(place); writeFileSync(join(place,"file"),"part"); }
+    expect(run(one,ids[0])).toMatchObject({status:0,stdout:""});
     expect(readdirSync(profile).sort()).toEqual([other.slice(profile.length + 1),"work-0"]);
     expect(readdirSync(join(profile,"work-0"))).toEqual(["file"]);
-    expect(readdirSync(other)).toEqual(["part"]);
-    rmSync(other,{recursive:true});
-    expect(String(run(two,ids[1],String(process.pid)).stdout)).toBe("");
+    expect(readFileSync(join(profile,"work-0/file"),"utf8")).toBe("of 0");
+    expect(readFileSync(join(other,"file"),"utf8")).toBe("part");
+    expect(run(two,ids[1])).toMatchObject({status:0,stdout:""});
+    expect(readdirSync(join(profile,"work-1"))).toEqual(["file"]);
     expect(readFileSync(join(profile,"work-1/file"),"utf8")).toBe("of 1");
     expect(readdirSync(profile).sort()).toEqual(["work-0","work-1"]);
+});
+
+it("lets one process at a time move the work of a session, also while a copy outlives its shell", {timeout:30000}, async () => {
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const id = "00000000-0000-4000-8000-000000000001", session = "/home/ccc/.ccc-session-" + id, profile = box.path("/home/ccc/.claude");
+    const left = box.path(session), copy = join(profile,".ccc-keep-" + id);
+    mkdirSync(left); mkdirSync(join(profile,"projects"),{recursive:true});
+    symlinkSync(join(profile,"projects"),join(left,"projects"));
+    writeFileSync(join(left,"notes.md"),"complete");
+    writeFileSync(copy,"comp");
+    // The shell ends, and the program that it started goes on.
+    const done = join(home,"done"), slow = 'while [ ! -e "$2" ]; do /bin/sleep 0.05; done';
+    const working = box.runner.spawn(["exec","c","/bin/sh","-c",`( /usr/bin/flock 9; echo busy; ( ${slow} ) >/dev/null & ) 9<"$1"`,"x",session,done],
+        {stdio:["ignore","pipe","inherit"]});
+    await once(working.stdout!,"data");
+    const next = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
+    expect([existsSync(left),readFileSync(copy,"utf8")]).toEqual([true,"comp"]);
+    const end = box.runner.spawn(["exec","-i","c","/bin/sh","-c",endFolder("claude",true),"ccc-login","/dev/shm/x",session,"/home/ccc/.claude"],{stdio:"ignore"});
+    const ended = once(end,"exit");
+    await new Promise(next => setTimeout(next,300));
+    expect([end.exitCode,readFileSync(copy,"utf8")]).toEqual([null,"comp"]);
+    writeFileSync(done,"");
+    expect((await ended)[0]).toBe(0);
+    expect([existsSync(left),existsSync(copy),readFileSync(join(profile,"notes.md"),"utf8")]).toEqual([false,false,"complete"]);
+    next.dispose();
 });
 
 it("keeps such work also after CCC was killed or the container was stopped under the session", {timeout:30000}, async () => {
@@ -225,9 +251,147 @@ it("keeps such work also after CCC was killed or the container was stopped under
     symlinkSync(join(store,"sessions"),join(left,"sessions"));
     for (const name of ["themes.json","state_5.sqlite","auth.json"]) writeFileSync(join(left,name),name);
     const next = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
-    expect(existsSync(left)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(left)).toBe(false),{timeout:5000});
     expect(readdirSync(store).sort()).toEqual(["sessions","themes.json"]);
     next.dispose();
+});
+
+it("keeps the only copy of work that could not be copied, names the real cause and tries again", {timeout:30000}, async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const profile = box.path("/home/ccc/.claude"), start = () => stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
+    const staged = await start(), session = folder(staged);
+    writeFileSync(join(session,"notes.md"),"only copy");
+    writeFileSync(join(session,"both.md"),"second");
+    writeFileSync(join(profile,"both.md"),"first");
+    // Some programs replace the link to the login with a file.
+    rmSync(join(session,".credentials.json"));
+    writeFileSync(join(session,".credentials.json"),"secret");
+    chmodSync(profile,0o500);
+    try {
+        staged.dispose();
+        expect(readFileSync(join(session,"notes.md"),"utf8")).toBe("only copy");
+        expect(existsSync(join(session,".credentials.json"))).toBe(false);
+        expect(warn.mock.calls.flat()).toEqual([expect.stringContaining("already has its own both.md."),
+            expect.stringMatching(/Files of this session could not be copied .*disk space.*permissions/)]);
+        // The helper of the session does the same work once more.
+        await vi.waitFor(() => expect(readdirSync(join(home,"box/dev/shm"))).toEqual([]),{timeout:5000});
+        warn.mockClear();
+        const next = await start();
+        await vi.waitFor(() => expect(warn).toHaveBeenCalled(),{timeout:5000});
+        expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Files of an earlier session could not be copied"));
+        expect(readFileSync(join(session,"notes.md"),"utf8")).toBe("only copy");
+        next.dispose();
+    } finally { chmodSync(profile,0o700); }
+    warn.mockClear();
+    const last = await start();
+    await vi.waitFor(() => expect(existsSync(session)).toBe(false),{timeout:5000});
+    expect(["notes.md","both.md"].map(name => readFileSync(join(profile,name),"utf8"))).toEqual(["only copy","first"]);
+    last.dispose();
+    // Only now is it gone.
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/already has its own both\.md\. What an earlier session wrote/));
+});
+
+/** The folder of a session of Claude that is over. */
+function earlier(n: number) {
+    const session = box.path("/home/ccc/.ccc-session-00000000-0000-4000-8000-00000000000" + n), profile = box.path("/home/ccc/.claude");
+    mkdirSync(session);
+    mkdirSync(join(profile,"projects"),{recursive:true});
+    symlinkSync(join(profile,"projects"),join(session,"projects"));
+    return {session,profile};
+}
+
+it("names work of earlier sessions before it removes it, if the profile has that name by now", {timeout:30000}, async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const all = [earlier(1),earlier(2)], {profile} = all[0];
+    for (const [n,{session}] of all.entries()) {
+        writeFileSync(join(session,`notes-${n}.md`),"only copy");
+        writeFileSync(join(profile,`notes-${n}.md`),"other session");
+    }
+    // Nobody is there to read the names, as after the end of CCC.
+    box.runner.spawnSync(["exec","c","/bin/sh","-c",retryEarlier],{input:""});
+    expect(all.map(({session},n) => readFileSync(join(session,`notes-${n}.md`),"utf8"))).toEqual(["only copy","only copy"]);
+    const staged = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
+    await vi.waitFor(() => expect(all.map(({session}) => existsSync(session))).toEqual([false,false]),{timeout:5000});
+    expect(warn.mock.calls.flat()).toEqual([0,1].map(n => expect.stringContaining(`already has its own notes-${n}.md. What an earlier session wrote`)));
+    expect(readFileSync(join(profile,"notes-0.md"),"utf8")).toBe("other session");
+    staged.dispose();
+});
+
+it("leaves work that the profile already has under that name to the next start if CCC was killed", {timeout:30000}, async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const request = {...claude("A"),shared:true,profile:"work"};
+    const child = spawn(process.execPath,["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("helpers/staging-process.ts",import.meta.url)),
+        JSON.stringify({request,host:logins.host,root:join(home,"box")})],{env:{...process.env,HOME:home},stdio:["ignore","pipe","inherit"]});
+    const killed = String((await once(child.stdout!,"data"))[0]).trim();
+    writeFileSync(join(killed,"notes.md"),"killed");
+    writeFileSync(box.path("/home/ccc/.claude/notes.md"),"other session");
+    child.kill("SIGKILL");
+    await vi.waitFor(() => expect(readdirSync(join(home,"box/dev/shm"))).toEqual([]),{timeout:5000});
+    expect(readFileSync(join(killed,"notes.md"),"utf8")).toBe("killed");
+    expect(existsSync(join(killed,".credentials.json"))).toBe(false);
+    const next = await stageLogin(request,"container",box.runner,logins.host);
+    await vi.waitFor(() => expect(existsSync(killed)).toBe(false),{timeout:5000});
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("already has its own notes.md. What an earlier session wrote"));
+    next.dispose();
+});
+
+it("starts and ends a session while work of an earlier one is still being copied", {timeout:30000}, async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const {session} = earlier(1), copying = join(home,"copying"), done = join(home,"done"), slow = join(home,"slow-cp");
+    writeFileSync(join(session,"large.md"),"much");
+    // Stands for a large folder with a file that cannot be copied. It ends when the test says so.
+    writeFileSync(slow,`#!/bin/sh\n: > "${copying}"\nwhile [ ! -e "${done}" ]; do /bin/sleep 0.05; done\nexit 1\n`,{mode:0o700});
+    const runner = {...box.runner,spawn(args: string[],options: object) {
+        return box.runner.spawn(args.map(arg => arg.replaceAll("/bin/cp",slow)),options);
+    }} as unknown as BoundNativeRuntimeRunner;
+    try {
+        const staged = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",runner,logins.host);
+        await vi.waitFor(() => expect(existsSync(copying)).toBe(true),{timeout:5000});
+        expect(readFileSync(join(folder(staged),".credentials.json"),"utf8")).toContain("access-of-A");
+        staged.dispose();
+        expect([existsSync(folder(staged)),existsSync(session),warn.mock.calls]).toEqual([false,true,[]]);
+    } finally { writeFileSync(done,""); }
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Files of an earlier session could not be copied")),{timeout:5000});
+    expect(readFileSync(join(session,"large.md"),"utf8")).toBe("much");
+});
+
+it("moves the rest when one file cannot be copied, and does not take what it moved for work of another session", () => {
+    const id = "/home/ccc/.ccc-session-00000000-0000-4000-8000-000000000001", session = box.path(id), profile = join(home,"profile");
+    mkdirSync(profile); mkdirSync(join(session,"a-folder"),{recursive:true});
+    writeFileSync(join(session,"a-folder/file"),"moved");
+    writeFileSync(join(session,"closed.md"),"closed",{mode:0});
+    const end = () => box.runner.spawnSync(["exec","c","/bin/sh","-c",endFolder("claude",true),"ccc-login","/dev/shm/x",id,profile],{encoding:"utf8"});
+    for (let i = 0; i < 2; i++) {
+        expect(end()).toMatchObject({status:unsaved,stdout:""});
+        expect([readdirSync(session),readdirSync(profile)]).toEqual([["closed.md"],["a-folder"]]);
+    }
+    chmodSync(join(session,"closed.md"),0o600);
+    expect(end()).toMatchObject({status:0,stdout:""});
+    expect([existsSync(session),readdirSync(profile).sort()]).toEqual([false,["a-folder","closed.md"]]);
+});
+
+it("goes on when the system has no file descriptor left for a renewal", async () => {
+    vi.useFakeTimers({toFake:["setInterval","clearInterval"]});
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour);
+    let full = false;
+    const runner = {...box.runner,spawn(...args: Parameters<typeof box.runner.spawn>) {
+        if (!full) return box.runner.spawn(...args);
+        // What Node.js returns then: no streams, and the event a moment later.
+        const child = new EventEmitter();
+        process.nextTick(() => child.emit("error",Object.assign(new Error("spawn EMFILE"),{code:"EMFILE"})));
+        return child;
+    }} as unknown as BoundNativeRuntimeRunner;
+    const staged = await stageLogin(claude("A"),"container",runner,logins.host);
+    full = true;
+    logins.claude("A",Date.now() + 60_000);
+    vi.advanceTimersByTime(60_000);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("Cannot renew the login")),{timeout:15000});
+    staged.dispose();
 });
 
 it("delivers a renewed login to the running session and never switches its account", async () => {
@@ -248,8 +412,11 @@ it("delivers a renewed login to the running session and never switches its accou
     expect(logins.refreshes).toHaveLength(1);
     const kept = token();
     logins.claude("B",Date.now() + hour);
-    vi.advanceTimersByTime(60_000);
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("No account switch")),{timeout:15000});
+    // The look of a minute is left out while the one before it still ends. The next minute looks again.
+    await vi.waitFor(() => {
+        vi.advanceTimersByTime(60_000);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("No account switch"));
+    });
     expect(token()).toBe(kept);
     staged.dispose();
 });

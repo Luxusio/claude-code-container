@@ -253,6 +253,18 @@ it("helpers of a session that ended are not shown as running, and rows say how a
     expect((await call("dashboardQuery",{query:"recentSessions"})).rows.map((r: any) => [r.phase,r.job,r.exitCode])).toEqual([["open",false,undefined],["failed",true,1],["open",false,undefined]]);
 });
 
+it("takes from the registry whether a session without a kept terminal is a job", async () => {
+    const external = (id: string, phase: string, job: boolean) => ({
+        id,source:"external",title:id,state:"exited",refs:{runtime:"claude"},agent:{phase,job,peers:[]},
+    });
+    // A terminal can fail and a job can be completed, so the phase tells nothing about the kind.
+    const list = [external("finished job","completed",true),external("lost job","unknown",true),external("terminal","failed",false)];
+    const {call} = feature({},{projects:{list:() => [{id:randomUUID(),name:"P",checkouts:[]}]},sessions:{list:async () => ({sessions:list})}});
+    const {rows} = await call("dashboardQuery",{query:"recentSessions"});
+    expect(rows.map((r: {id: string; job: boolean}) => [r.id,r.job])).toEqual([["finished job",true],["lost job",true],["terminal",false]]);
+    expect((await call("dashboardQuery",{query:"graph"})).sessions.map((s: {job: boolean}) => s.job)).toEqual([true,true,false]);
+});
+
 it("recent sessions put whoever waits first, but not what the user has archived", async () => {
     const session = (id: string, createdAt: number, more = {}) => ({
         id,source:"ccc",title:id,state:"running",mode:"pty",completed:false,createdAt,refs:{runtime:"claude",checkouts:[]},...more,

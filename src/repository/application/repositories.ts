@@ -168,7 +168,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         if (!did.filled) { const {added,changed} = await git.foreign(copy.path,copy.start); return !added.length && !changed.length; }
         const seen = await inspect({...copy,state:"ready",identity:places.identity(copy.path)});
         // Its first commit is not work of this copy, wherever else it exists.
-        return seen.head === copy.start && !seen.ignored.length && seen.objections.every(o => o.code === "unpushed");
+        return seen.head === copy.start && !seen.ignored.length && !seen.tags.length && seen.objections.every(o => o.code === "unpushed");
     }
     /** Takes back only what this very call created and nobody has used. */
     const undo = (item: Work) => item.did.maker.madeFolder() ? folders.vacate(item.copy.path,() => takeBack(item)) : takeBack(item);

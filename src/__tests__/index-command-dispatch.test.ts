@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js";
@@ -314,6 +314,29 @@ describe("normalized main command dispatch", () => {
         expect(fixture.remote).not.toHaveBeenCalled();
         expect(fixture.clean).not.toHaveBeenCalled();
         expect(fixture.native).not.toHaveBeenCalled();
+    });
+
+    it("finishes the removal of a profile whose folder is already gone", async () => {
+        const kept = join(fixture.home, ".ccc/server/account/logins/work");
+        mkdirSync(kept, { recursive: true, mode: 0o700 });
+        await run(["profile", "rm", "work"]);
+        expect(existsSync(kept)).toBe(false);
+        await expect(run(["profile", "rm", "work"])).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenCalledWith(expect.stringContaining("does not exist"));
+    });
+
+    it("does not take the login of this computer for a profile named mac", async () => {
+        const id = "7b1f3a52-6a0e-4a43-9a53-0d1f4d1c9a10";
+        const state = join(fixture.home, ".ccc/server/account/connections.json");
+        const saved = JSON.stringify({ version: 1, content: {
+            accounts: [{ id, runtime: "codex", alias: "personal", identity: "a".repeat(64), sources: ["mac"] }],
+            profiles: [{ name: "work", accounts: [id], separate: false }],
+        } });
+        mkdirSync(join(state, ".."), { recursive: true, mode: 0o700 });
+        writeFileSync(state, saved, { mode: 0o600 });
+        await expect(run(["profile", "rm", "mac"])).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenCalledWith(expect.stringContaining("does not exist"));
+        expect(readFileSync(state, "utf8")).toBe(saved);
     });
 
     it.each([

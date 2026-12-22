@@ -20,32 +20,57 @@ const link = (from: string, to: string, tool: Tool) => `for f in ${from}/*; do n
     + skipEnded(tool)
     + `/bin/ln -s "$f" "${to}/$n"; done`;
 
-/** Name of a copy that is not complete yet. The profile is shared, and process numbers repeat in other containers, so it has the ID of the session as well. */
-const partial = (folder: string) => ".ccc-keep-${" + folder.replace("$","") + "##*.ccc-session-}-";
-/** The opposite, at the end: moves what the CLI created itself. Nothing in the profile is replaced. Prints the names that could not be kept. */
-const keep = (from: string, to: string, tool: Tool, folder: string) => `for p in "${to}/${partial(folder)}"*; do `
-    // Of a copy that was killed. The process of a running one still exists.
-    + `if [ -e "$p" ] && ! kill -0 "\${p##*-}" 2>/dev/null; then /bin/rm -rf -- "$p"; fi; done; for f in ${from}/*; do n="\${f##*/}"; `
+/** Name of a copy that is not complete yet. The profile is shared with other containers, so it has the ID of the session. */
+const partial = (folder: string) => ".ccc-keep-${" + folder.replace("$","") + "##*.ccc-session-}";
+/** Exit code of a cleanup that could not copy everything. The session folder then still holds the only copy of the rest. */
+export const unsaved = 29;
+/** The opposite, at the end: moves what the CLI created itself. Nothing in the profile is replaced. Prints the names that the profile
+ *  already has and sets `taken`. What could not be copied stays where it is and sets `unsaved`.
+ *  Only for whoever holds the lock of the session folder: every incomplete copy of this session is then one that was broken off.
+ *  An earlier CCC added a process number to its name. */
+const keep = (from: string, to: string, tool: Tool, folder: string) => `p="${to}/${partial(folder)}"; /bin/rm -rf -- "$p" "$p"-*; `
+    + `for f in ${from}/*; do n="\${f##*/}"; `
     + `if [ -L "$f" ] || [ ! -e "$f" ]; then continue; fi; `
     + skipEnded(tool)
     + `if [ -f "$f" ] && /usr/bin/cmp -s "$f" "${to}/$n"; then continue; fi; `
-    + `if [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then echo "$n"; continue; fi; `
+    + `if [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then echo "$n"; taken=1; continue; fi; `
     // Another file system, so the copy gets its name only when it is complete.
-    + `p="${to}/${partial(folder)}$$"; if /bin/cp -RPp "$f" "$p"; then /bin/mv -nT "$p" "${to}/$n"; fi; `
-    + `if [ -e "$p" ] || [ -L "$p" ]; then /bin/rm -rf -- "$p"; echo "$n"; fi; done`;
+    + `if ! /bin/cp -RPp "$f" "$p"; then /bin/rm -rf -- "$p"; unsaved=1; continue; fi; `
+    + `/bin/mv -nT "$p" "${to}/$n"; `
+    // Moved. A later cleanup must not find it here again and take the one in the profile for another.
+    + `if [ ! -e "$p" ]; then /bin/rm -rf -- "$f"; continue; fi; `
+    + `/bin/rm -rf -- "$p"; `
+    // Another session was faster, or the name could not be given.
+    + `if [ -e "${to}/$n" ] || [ -L "${to}/$n" ]; then echo "$n"; taken=1; else unsaved=1; fi; done`;
+
+/** One process at a time works on a session folder. The kernel ends the lock with the last program that has it, also a copy
+ *  that outlives its shell. So nobody has to ask which process an incomplete copy belongs to. */
+const locked = (folder: string, how: string, work: string) => `if [ -d "${folder}" ]; then ( ${how} || exit 1; ${work} ) 9<"${folder}"; fi`;
 
 const keepAll = (tool: Tool, folder: string, store: string) => tool === "agy"
     ? keep(`"${folder}/.gemini"`,gemini,tool,folder) + "; " + keep(`"${folder}/${cli}"`,gemini + "/antigravity-cli",tool,folder)
     : keep(`"${folder}"`,store,tool,folder);
 
+/** For whoever holds the lock. A CLI may have replaced the link to its login with a file, which must not stay with unsaved work. */
+const finish = (tool: Tool, folder: string, work: string) => `unsaved=; /bin/rm -f -- "${folder}/${loginFiles[tool]}"; ${work}`
+    + `if [ -n "$unsaved" ]; then exit ${unsaved}; fi; `;
+
 /** Each kind of session folder is recognized by a link that every one of them has. Its target tells where the shared folders are. */
 const recognized: Record<Tool, string> = {agy:cli + "/conversations",claude:"projects",codex:"sessions"};
-/** A container that was stopped keeps the folders of its sessions, but not their logins. */
-const cleanEarlier = 'for d in /home/ccc/.ccc-session-*; do if [ ! -d "$d" ] || [ -d "/dev/shm/ccc-login-${d##*.ccc-session-}" ]; then continue; fi; '
-    + (["claude","codex","agy"] as const).map(tool => `if [ -L "$d/${recognized[tool]}" ]; then `
+/** Lines of `retryEarlier` that end what it says about one folder. No file name has a slash. */
+export const stillUnsaved = "/unsaved", asksToRemove = "/remove";
+/** Moves the work of earlier sessions. A container that was stopped keeps the folders of its sessions, but not their logins.
+ *  Runs beside the new session, which must not wait for it: how long it takes depends on what the earlier ones left.
+ *  Before it removes work whose name the profile has by now, it prints the names and waits for a line that says that they
+ *  were shown. Without one the folder stays for the next start. */
+export const retryEarlier = "umask 077; set +e; "
+    + 'for d in /home/ccc/.ccc-session-*; do if [ -d "/dev/shm/ccc-login-${d##*.ccc-session-}" ]; then continue; fi; '
+    // Another start may do the same right now. It needs no help.
+    + locked("$d","/usr/bin/flock -n 9","taken=; " + (["claude","codex","agy"] as const).map(tool => `if [ -L "$d/${recognized[tool]}" ]; then `
         + `s="$(/usr/bin/readlink "$d/${recognized[tool]}")"; s="\${s%/*}"; `
-        + `( set +e; ${keepAll(tool,"$d","$s")} ) >/dev/null; fi; `).join("")
-    + '/bin/rm -rf -- "$d"; done';
+        + `${finish(tool,"$d",keepAll(tool,"$d","$s") + "; ")}fi; `).join("")
+        + `if [ -n "$taken" ]; then echo ${asksToRemove}; read -r shown || exit 0; fi; /bin/rm -rf -- "$d"`)
+    + `; if [ "$?" = ${unsaved} ]; then echo ${stillUnsaved}; fi; done`;
 
 /** Creates the folder with links, so a credential write cannot reach the shared profile. */
 export function prepareFolder(tool: Tool, shared: boolean): string {
@@ -53,7 +78,6 @@ export function prepareFolder(tool: Tool, shared: boolean): string {
     const inside = tool === "agy" ? "$2/" + cli : "$2";
     return [
         "umask 077",
-        cleanEarlier,
         '/bin/mkdir "$1"; /bin/mkdir "$2"; /bin/mkdir -p "$3"',
         ...(tool === "agy" ? [`/bin/mkdir -p "${inside}"; /bin/ln -s /home/ccc/.local "$2/.local"`] : []),
         ...(tool === "codex" ? ['/bin/ln -s /home/ccc/.codex/packages "$2/packages"'] : []),
@@ -69,8 +93,13 @@ export function prepareFolder(tool: Tool, shared: boolean): string {
 }
 
 /** Removes the login at once, keeps what the CLI created, then removes everything. Until then the folder in shared memory
- *  tells other sessions that this one is still being cleaned up. Can run twice. */
-export function endFolder(tool: Tool, shared: boolean): string {
-    const kept = tool === "agy" && !shared ? [] : [keepAll(tool,"$2","$3")];
-    return ["set +e",`/bin/rm -f -- "$1/${secret}" "$1"/.pending-*`,...kept,'/bin/rm -rf -- "$1" "$2"'].join("; ");
+ *  tells other sessions that this one is still being cleaned up. Can run twice, also at the same time. Fails if something is left:
+ *  with `unsaved` if it is work that could not be copied. The next start of a session in this container tries that again.
+ *  If nobody reads the names that it prints, it also leaves such work to that start, which can show them. */
+export function endFolder(tool: Tool, shared: boolean, read = true): string {
+    const kept = tool === "agy" && !shared ? "" : "taken=; " + keepAll(tool,"$2","$3") + "; "
+        + (read ? "" : 'if [ -n "$taken" ]; then unsaved=1; fi; ');
+    return ["set +e",`/bin/rm -f -- "$1/${secret}" "$1"/.pending-*`,
+        locked("$2","/usr/bin/flock 9",finish(tool,"$2",kept) + '/bin/rm -rf -- "$2"'),"ended=$?",
+        '/bin/rm -rf -- "$1"',`if [ "$ended" = ${unsaved} ]; then exit ${unsaved}; fi`,'[ ! -e "$1" ] && [ ! -e "$2" ]'].join("; ");
 }

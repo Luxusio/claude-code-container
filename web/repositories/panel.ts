@@ -1,7 +1,8 @@
 import "./panel.css";
 import { RequestError, type App, type PanelModule, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
-import { badge, button, confirm, effects, empty, field, h, iconButton, input, loading, notice, row, section, select, setButton, setOptions,
+import { createReading } from "../app/reading";
+import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, row, section, select, setButton, setOptions,
     type ButtonOptions, type Child, type Field, type NoticeActions, type Tone } from "../ui";
 import { folderPlace, folderProblem, type FolderFacts } from "./parts/folder";
 
@@ -12,6 +13,7 @@ interface Folder extends FolderFacts {
 interface Repository { id: string; kind: "folder" | "managed"; name: string; url?: string }
 interface Other { copy: string; path: string; branch: string; state: string; missing: boolean }
 interface Overview { folders: Folder[]; repositories: Repository[]; others: Other[] }
+interface Provider { id: string; title: string }
 interface Candidate { ref: string; sha: string }
 /** `unknown`: Git could not answer, so CCC leaves the branch as it is. */
 type BranchEnd = "deleted" | "kept" | "unknown";
@@ -91,14 +93,14 @@ interface Work {
 interface Form { root: HTMLElement; first: HTMLElement; inputs: HTMLInputElement[]; fields: Field[] }
 
 export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
-    let scope = first, visible = false, stale = true, generation = 0, working = false, disposed = false, drawn = "", unread = "";
+    let scope = first, working = false, disposed = false;
     let pressed: HTMLButtonElement | undefined, opened: Form | undefined, opener: HTMLElement | undefined;
     let connected = new Set<string>();
 
     const said = h("p",{attrs:{role:"status"}}), wrong = h("div"), outdated = h("div"), slot = h("div");
-    const list = h("div",{class:"repos-list",tabIndex:-1},loading());
+    const list = h("div",{class:"repos-list",tabIndex:-1});
     const adding = act("원격 저장소 추가",() => open(addForm),{kind:"main"}), connecting = act("내 폴더 연결",() => open(folderForm));
-    const refresh = iconButton("refresh","새로고침",() => load());
+    const refresh = iconButton("refresh","새로고침",() => overview.refresh());
     const bar = h("div",{class:"repos-bar"},adding,connecting,refresh);
     const box = h("div",{class:"repos"},bar,h("div",{class:"repos-status"},said,wrong,outdated),h("div",{class:"repos-body"},slot,list));
     root.append(box);
@@ -108,17 +110,12 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         said.textContent = typeof content === "string" ? content : "";
         wrong.replaceChildren(...typeof content === "string" ? [] : [content]);
     }
-    /** Why the list is not up to date. It stays below what `show` says until the list was read or the user closes it. */
-    function showOutdated(code = "", ...content: HTMLElement[]) {
-        unread = code;
-        outdated.replaceChildren(...content);
-    }
-    const checkAgain = async () => { if (await load()) show(); };
-    function failure(error: unknown, {again,check = checkAgain,close = () => show()}: NoticeActions = {}) {
+    const check = async () => { if (await overview.refresh()) show(); };
+    function failure(error: unknown, {again}: NoticeActions = {}) {
         const shown = explain(error);
         if (!shown) return undefined;
         const {next} = shown;
-        return notice(shown,{again,check,close,
+        return notice(shown,{again,check,close:() => show(),
             next:next && {label:next.label,run:() => app.open(next.panel,next.scope)}});
     }
     /** A button of this panel. While something runs, the others say that they have to wait. */
@@ -137,27 +134,28 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         lock();
         show(text);
         let result: string | HTMLElement | void = undefined, error: unknown, failed = false;
-        try { result = await run(); }
+        // What it found can be pressed at once, while the list is still read again.
+        const free = () => {
+            working = false;
+            lock();
+            pressed = undefined;
+        };
+        try { result = await overview.during(() => run().finally(free)); }
         catch (thrown) { error = thrown; failed = true; }
-        working = false;
-        lock();
-        pressed = undefined;
-        if (disposed || scope.project !== project) {
+        if (disposed || working || scope.project !== project) {
             // The user went on to something else, and still has to hear how it ended.
             if (failed) app.failed(error); else if (typeof result === "string") app.say(result);
             return;
         }
-        await load();
-        if (disposed || scope.project !== project) return;
         const refusal = failed && error instanceof RequestError ? error : undefined;
-        // One cause is said once.
-        if (refusal && refusal.code === unread) showOutdated();
         const place = refusal?.kind !== "input" || refusal.code.startsWith("unknown-") ? undefined : at?.(refusal);
         if (place) {
             place.error(explain(error)?.text);
             place.root.querySelector("input")?.focus();
         }
-        show(place ? "" : failed ? failure(error,{again:repeat ? () => work(text,run,{repeat,at}) : undefined}) : result ?? "");
+        // One cause that also stops the reading is said once.
+        const known = failed && overview.says(error);
+        show(place || known ? "" : failed ? failure(error,{again:repeat ? () => work(text,run,{repeat,at}) : undefined}) : result ?? "");
     }
     /** A lost answer or an unknown outcome keeps the ID, so pressing again asks for the same thing and not for a second one.
      *  Every other refusal is final for its ID: the server would repeat it although the cause is gone. */
@@ -336,9 +334,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             return name + " 저장소를 추가했습니다.";
         },{repeat:true,at:() => opened === addForm ? url.field : undefined});
     }
-    async function loadProviders() {
-        // Searching is an extra. The address can always be typed.
-        const {providers} = await app.request<{providers: {id: string; title: string}[]}>("repositoryProviders").catch(() => ({providers:[]}));
+    function offerProviders(providers: Provider[]) {
         setOptions(service,providers.map(({id,title}) => ({value:id,label:title})));
         search.hidden = !providers.length;
     }
@@ -366,7 +362,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (branchEnd) items.push(ends[branchEnd]);
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
-        if (tags.length) items.push({tone:"bad",text:"다음 태그나 서브모듈 기록에만 남은 커밋도 함께 지워지고, 원격에 없으면 되찾을 수 없습니다: " + tags.join(", ")});
+        if (tags.length) items.push({tone:"bad",text:"다른 곳에 없는 다음 커밋도 함께 지워지고 되찾을 수 없습니다: " + tags.join(", ")});
         return effects(items);
     }
     const openGit = (checkout: string) => app.open("git",{project:scope.project,checkout});
@@ -452,9 +448,6 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 h("div",{class:"repos-apart"},make("정리",() => clean(other.copy),"quiet"))));
     }
     function draw(overview: Overview) {
-        const now = JSON.stringify(overview);
-        if (now === drawn) return;
-        drawn = now;
         const {folders,repositories,others} = overview, alone = folders.length === 1;
         connected = new Set(folders.map(f => f.path));
         const rows = (some: Folder[]) => some.map(f => folderRow(f,alone));
@@ -470,68 +463,35 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const same = (b: HTMLElement) => b.dataset.key === key;
         if (key !== undefined) ([...list.querySelectorAll<HTMLElement>("[data-key]")].find(same) ?? list).focus({preventScroll:true});
     }
-    /** Tells whether the list is up to date now. */
-    async function load(): Promise<boolean> {
-        stale = true;
-        if (!visible || disposed) return false;
-        const request = ++generation, {project} = scope;
-        bar.hidden = !project || !!opened;
-        if (!project) {
-            showOutdated();
-            list.replaceChildren(empty("왼쪽 목록에서 프로젝트를 선택하세요."));
-            return true;
-        }
-        try {
-            const [overview] = await Promise.all([app.request<Overview>("repositoryList",{project}),loadProviders()]);
-            if (request !== generation || disposed) return false;
-            stale = false;
-            draw(overview);
-            showOutdated();
-            return true;
-        } catch (error) {
-            if (request !== generation || disposed) return false;
-            const shown = failure(error,{again:load,check:load,close:() => showOutdated()});
-            if (!shown) return false;
-            // The earlier list stays, and the reason stands above it.
-            if (!drawn) list.replaceChildren();
-            showOutdated(error instanceof RequestError ? error.code : "",shown);
-            return false;
-        }
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = app.onEvents(["repository.changed","project.changed","git.changed","session.started","session.ended"],(events,gap) => {
-        if (!gap && !events.some(e => !e.project || e.project === scope.project)) return;
-        stale = true;
-        clearTimeout(timer);
-        if (visible && !working) timer = setTimeout(() => void load(),200);
-    });
-    return {
-        setVisible(next) {
-            const shown = next && !visible;
-            visible = next;
-            if (shown && stale) void load();
+    const reading = createReading(app), overview = reading.reader({of:() => scope.project,place:outdated,
+        events:["repository.changed","project.changed","git.changed","session.started","session.ended"],
+        about:event => !event.project || event.project === scope.project,
+        async read(project,signal) {
+            // Searching is an extra. The address can always be typed.
+            const extra = app.request<{providers: Provider[]}>("repositoryProviders",{},signal).catch(() => ({providers:[]}));
+            const found = await app.request<Overview>("repositoryList",{project},signal);
+            return {found,providers:(await extra).providers};
         },
+        draw(now) {
+            bar.hidden = !scope.project || !!opened;
+            if (!now) return list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
+            offerProviders(now.providers);
+            draw(now.found);
+        }});
+    return reading.panel({
         setScope(next) {
             const changed = next.project !== scope.project;
             scope = next;
             if (!changed) return;
-            generation++;
-            drawn = "";
             forking = moving = undefined;
             close();
             results.replaceChildren();
-            list.replaceChildren(loading());
             show();
-            showOutdated();
-            void load();
         },
         dirty:() => !!opened?.inputs.some(i => i.value.trim() !== ""),
         dispose() {
             disposed = true;
-            generation++;
-            clearTimeout(timer);
-            stop();
             box.remove();
         },
-    };
+    });
 };
