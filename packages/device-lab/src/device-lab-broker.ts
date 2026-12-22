@@ -8,7 +8,7 @@ import type {BrokerAndroidPreparationPorts} from "./device-lab/ports/lifecycle/a
 import {NativeProviderLifecycleEffect, renderBrokerAndroidLifecycle, renderBrokerIosMacosLifecycle, renderBrokerSandboxLifecycle, renderBrokerProviderRollback} from "./device-lab/broker/broker-outcomes-codec.js";
 import {renderBrokerOwnerResolution, renderBrokerDeviceStatus, renderBrokerRecording, renderBrokerAppium, NativeBrokerExecutionReceipt, NativeRecordingSignalReceipt, NativeAppiumResponseReceipt, NativeAppiumTerminationReceipt, NativeAppiumVerificationReceipt, NativeAppiumRuntimeReceipt, NativeAppiumInstrumentationReceipt, type NativeStatusConnection} from "./device-lab/broker/broker-outcomes-codec.js";
 import { recordingRuntimeMatches, recordingTargetMatches, recordingSerial, type BrokerRecordingRefusal, type BrokerRecordingRequest, type BrokerRecordingTarget } from "./device-lab/domain/broker-recording.js";
-import type {BrokerRecordingArtifactContext} from "./device-lab/ports/broker-recording.js";
+import type {BrokerRecordingArtifactContext, BrokerRecordingProcess} from "./device-lab/ports/broker-recording.js";
 import type {BrokerAppiumRefusal} from "./device-lab/domain/broker-appium.js";
 import type {BrokerAppiumInstrumentationStep} from "./device-lab/ports/broker-appium.js";
 import type {DeviceStatusPreparation, DeviceStatusPhysicalAdmission} from "./device-lab/domain/broker-observation.js";
@@ -83,7 +83,7 @@ import { assertOwnerDeviceStateWritable, ownerDeviceStateErrorCode, readOwnerDev
 import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePhysicalLease, validateWindowsSandboxLock } from "./device-lab-ownership-state.js";
 import { deviceLabProjectEnumerationErrorCode, enumerateDeviceProjectIds } from "./device-lab-project-state.js";
 import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceLabBinaryFile, readDeviceLabBinaryFileWithinRoot, readDeviceLabStateFile, readDeviceLabTextFile, withDeviceLabReadableFile, writeDeviceLabBinaryFile } from "./device-lab-state-file.js";
-import { deviceRuntimeProcessIdentityMatches, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
+import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, canonicalWindowsSystemExecutablePath, canonicalWindowsSystemExecutablePathAsync, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken, terminateWindowsProcessByStartTokenAsync, windowsHandleBoundTerminationScript, windowsStartTokenExpression } from "./windows-system-powershell.js";
 import { assertHyperVOperationDeadline, HyperVOperationDeadlineError, hyperVOperationDeadlineExpired, hyperVRemainingTimeout } from "./device-lab/broker/hyper-v/deadline.js";
@@ -3462,9 +3462,16 @@ function recordingExpectedProcessIdentityValid(identity: unknown, pid: unknown):
         && typeof identity.commandHash === "string" && /^[a-f0-9]{64}$/i.test(identity.commandHash);
 }
 
-function observeBrokerRecordingProcess(identity: unknown, pid: number): {status: "match" | "mismatch" | "exited" | "unavailable"} {
-    return recordingExpectedProcessIdentityValid(identity, pid)
-        ? inspectDeviceRuntimeProcessIdentity(identity, pid) : {status: "unavailable"};
+/** Compares a stored process with the live one. `processIdentity` is what to store from now on, when a
+ *  launcher has run its final program: a later broker does not hold the child and knows it only by this. */
+function observeStoredBrokerProcess(identity: unknown, pid: number): BrokerRecordingProcess {
+    if (!recordingExpectedProcessIdentityValid(identity, pid)) return { status: "unavailable" };
+    const { status, current } = inspectDeviceRuntimeProcessIdentity(identity, pid);
+    const sameStart = sameDeviceRuntimeProcessStart(identity, current);
+    if (!sameStart || deviceRuntimeProcessIdentityMatches(identity, current)) return { status };
+    if (deviceRuntimeProcessHasEnded(pid)) return { status: "exited" };
+    // The launcher that was stored may still run, now as its final program. That is no proof of an end.
+    return status === "match" ? { status, processIdentity: current } : { status: "unavailable" };
 }
 
 function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
@@ -3510,13 +3517,13 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
             return admission.kind === "admitted" ? null : { kind: "refused", reason: "conflict", error: "physical-device-not-attached", ownerId: owner, backend: target.backend, deviceId: id,
                 ...(admission.failure ? { leaseError: admission.failure.error } : {}), remedy: "attach the physical device before using host-backed device tools" };
         },
-        observeProcess: observeBrokerRecordingProcess, publish: transitionOwnerRecordingRuntime,
+        observeProcess: observeStoredBrokerProcess, publish: transitionOwnerRecordingRuntime,
         resolveIosTarget: (owner, device) => resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized), localPath: ownerRecordingLocalPath,
         prepareOutput: path => { mkdirSync(dirname(path), {recursive: true}); return undefined; },
         launchAndroidRecording: (serial, remote, limit, _local, label) => launch({ mode: "detached", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", "screenrecord", "--time-limit", String(limit), remote] }, label),
         launchIosRecording: (udid, local, label) => launch({ mode: "detached", provider: "xcrun", executable: executableFor("xcrun", normalized), args: ["simctl", "io", udid, "recordVideo", local] }, label),
         stopAndroidRecording: (context, serial) => artifactEffect(context, serial, null, () => {
-            const observation = observeBrokerRecordingProcess(context.recording.processIdentity, Number(context.recording.pid));
+            const observation = observeStoredBrokerProcess(context.recording.processIdentity, Number(context.recording.pid));
             if (observation.status === "unavailable") return refusedAdb("recording-process-identity-unavailable");
             // A process-name command must never stop a successor after the captured host recorder ended.
             return observation.status === "match" ? adbEffect(serial, ["shell", "pkill", "-2", "screenrecord"])
@@ -3528,7 +3535,7 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
         signal: (recording, signal, context) => {
             const refuse = (error: string) => ({attempted: false, ok: false, reason: error});
             const stop = () => {
-                const observation = observeBrokerRecordingProcess(recording.processIdentity, Number(recording.pid));
+                const observation = observeStoredBrokerProcess(recording.processIdentity, Number(recording.pid));
                 if (observation.status === "unavailable") return refuse("recording-process-identity-unavailable");
                 return observation.status === "mismatch" || observation.status === "exited"
                     ? {attempted: false, ok: true, stale: true, reason: "recording-process-ended"}
@@ -5872,6 +5879,8 @@ type BrokerProcessTreeCleanupOptions = {
     expectedIdentity?: DeviceRuntimeProcessIdentity | null;
     readIdentity?: (pid: number) => DeviceRuntimeProcessIdentity | null;
     requireIdentity?: boolean;
+    /** Whether the worker that spawned the process has not seen its exit yet. */
+    childHeld?: () => boolean;
     remainingMs?: () => number;
 };
 
@@ -5899,6 +5908,7 @@ export function terminateBrokerSpawnedProcessTree(
         const observation = inspectDeviceRuntimeProcessIdentity(options.expectedIdentity, pid, {
             platform,
             ...(options.readIdentity ? { readIdentity: options.readIdentity } : {}),
+            childHeld: options.childHeld,
             remainingMs: options.remainingMs,
         });
         if (observation.status === "exited") {
@@ -5974,7 +5984,8 @@ export async function terminateBrokerSpawnedProcessTreeAsync(
         if (!options.expectedIdentity)
             return { attempted: false, ok: false, pid, signal: "SIGKILL", platform, error: "spawned-process-identity-missing" };
         const observation = await inspectDeviceRuntimeProcessIdentityAsync(options.expectedIdentity, pid, {
-            platform, ...(options.readIdentity ? { readIdentity: options.readIdentity } : {}), remainingMs: options.remainingMs,
+            platform, ...(options.readIdentity ? { readIdentity: options.readIdentity } : {}),
+            childHeld: options.childHeld, remainingMs: options.remainingMs,
         });
         if (observation.status === "exited")
             return { attempted: false, ok: true, stale: true, pid, signal: "SIGKILL", platform };
@@ -8375,6 +8386,9 @@ async function defaultBrokerDeviceToolRunner(ownerId: string, parsed: DeviceTool
     };
 }
 
+/** The block a runner worker shares with its parent: the identity of the child, then one flag. */
+const PROVIDER_IDENTITY_BYTES = 4092;
+
 export function boundedProviderCommandRunnerScript() {
     const windowsTerminationScript = JSON.stringify(windowsHandleBoundTerminationScript(true));
     return String.raw`
@@ -8386,7 +8400,9 @@ const { parentPort, workerData } = require("node:worker_threads");
 const payload = workerData.payload;
 const control = new Int32Array(workerData.shared, 0, 4);
 const transport = new Uint8Array(workerData.shared, 16);
-const identityTransport = new Uint8Array(workerData.identityShared);
+const identityTransport = new Uint8Array(workerData.identityShared, 0, ${PROVIDER_IDENTITY_BYTES});
+// 1 while this worker holds the child: until its exit is seen, its PID belongs to no other process.
+const childHeld = new Int32Array(workerData.identityShared, ${PROVIDER_IDENTITY_BYTES}, 1);
 // Admission state: 3 pre-dispatch, 4 spawn/publication in flight, 5 publication settled, -1 revoked.
 const admission = workerData.admissionShared ? new Int32Array(workerData.admissionShared, 0, 5) : null;
 const failureTransport = admission ? new Uint8Array(workerData.admissionShared, 20) : null;
@@ -8603,9 +8619,11 @@ function terminateTree(pid, expectedIdentity) {
         }
         return { attempted: false, ok: false, pid, signal: "SIGKILL", platform: process.platform, error: "spawned-process-identity-unavailable" };
     }
-    if (currentIdentity.pid !== expectedIdentity.pid
-        || currentIdentity.startToken !== expectedIdentity.startToken
-        || currentIdentity.commandHash !== expectedIdentity.commandHash) {
+    // A launcher such as xcrun or env runs the final program in its own place, with another command line.
+    const sameProcess = currentIdentity.pid === expectedIdentity.pid
+        && currentIdentity.startToken === expectedIdentity.startToken
+        && (currentIdentity.commandHash === expectedIdentity.commandHash || Atomics.load(childHeld, 0) === 1);
+    if (!sameProcess) {
         return { attempted: false, ok: false, pid, signal: "SIGKILL", platform: process.platform, error: "spawned-process-identity-mismatch" };
     }
     if (!completionRemainingMs()) {
@@ -8755,6 +8773,7 @@ if (admit()) {
             publish(null, null);
         }
         if (child) {
+            Atomics.store(childHeld, 0, Number.isInteger(child.pid) ? 1 : 0);
             Atomics.store(control, 2, Number.isInteger(child.pid) ? child.pid : 0);
             identityPending = true;
             child.stdout.on("data", (chunk) => {
@@ -8773,6 +8792,7 @@ if (admit()) {
                 }
             });
             child.once("exit", (status, signal) => {
+                Atomics.store(childHeld, 0, 0);
                 if (cancelled()) expire();
                 if (!timedOut && !commandError && (status !== 0 || signal)) {
                     nativeFailure = { status, signal };
@@ -8943,13 +8963,14 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
     // fixed shared transport therefore reserves the exact bounded worst case.
     const transportCapacity = (outputLimit * 6) + (64 * 1024);
     const shared = new SharedArrayBuffer(16 + transportCapacity);
-    const identityShared = new SharedArrayBuffer(4096);
+    const identityShared = new SharedArrayBuffer(PROVIDER_IDENTITY_BYTES + 4);
     // The immutable first failure fits the existing 8192-byte diagnostic bound,
     // including the worst-case JSON escaping, independently of the final result.
     const admissionShared = new SharedArrayBuffer(20 + (64 * 1024));
     const control = new Int32Array(shared, 0, 4);
     const transport = new Uint8Array(shared, 16);
-    const identityTransport = new Uint8Array(identityShared);
+    const identityTransport = new Uint8Array(identityShared, 0, PROVIDER_IDENTITY_BYTES);
+    const childHeld = new Int32Array(identityShared, PROVIDER_IDENTITY_BYTES, 1);
     const admission = new Int32Array(admissionShared, 0, 5);
     const failureTransport = new Uint8Array(admissionShared, 20);
     let worker: Worker;
@@ -8999,6 +9020,7 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
         const fallback = terminateBrokerSpawnedProcessTree(pid, {
             expectedIdentity,
             requireIdentity: true,
+            childHeld: () => Atomics.load(childHeld, 0) === 1,
             remainingMs: () => allowance.remainingMs(allowance.fallbackDeadlineAt),
         });
         if (fallback.ok || !expectedIdentity || expectedIdentity.pid !== pid) return fallback;
@@ -9081,11 +9103,12 @@ export async function defaultProviderCommandRunnerAsync(command: ProviderCommand
     const outputLimit = Math.max(1, Math.floor(options.outputLimit));
     const transportCapacity = (outputLimit * 6) + (64 * 1024);
     const shared = new SharedArrayBuffer(16 + transportCapacity);
-    const identityShared = new SharedArrayBuffer(4096);
+    const identityShared = new SharedArrayBuffer(PROVIDER_IDENTITY_BYTES + 4);
     const admissionShared = new SharedArrayBuffer(20 + (64 * 1024));
     const control = new Int32Array(shared, 0, 4);
     const transport = new Uint8Array(shared, 16);
-    const identityTransport = new Uint8Array(identityShared);
+    const identityTransport = new Uint8Array(identityShared, 0, PROVIDER_IDENTITY_BYTES);
+    const childHeld = new Int32Array(identityShared, PROVIDER_IDENTITY_BYTES, 1);
     const admission = new Int32Array(admissionShared, 0, 5);
     const failureTransport = new Uint8Array(admissionShared, 20);
     const commandEnv = hiddenProviderCommandEnv(command.env);
@@ -9126,6 +9149,7 @@ export async function defaultProviderCommandRunnerAsync(command: ProviderCommand
             const fallback = await terminateBrokerSpawnedProcessTreeAsync(pid, {
                 expectedIdentity,
                 requireIdentity: true,
+                childHeld: () => Atomics.load(childHeld, 0) === 1,
                 remainingMs: () => allowance.remainingMs(allowance.fallbackDeadlineAt),
             });
             if (fallback.ok || !expectedIdentity || expectedIdentity.pid !== pid) return fallback;
@@ -11030,7 +11054,16 @@ function appiumSessionList(ownerId: string, params: unknown) {
     return { status: 200, payload: { ok: true, result: { ...value, authority: "host-broker", sessions } } };
 }
 
-const observeAppium = createAppiumObservations({ read: (ownerId, stateKey) => readOwnerDevices(ownerId, stateKey) });
+const observeAppium = createAppiumObservations({
+    read: (ownerId, stateKey) => readOwnerDevices(ownerId, stateKey),
+    currentProgram: appium => {
+        const runtime = brokerOwnedAppiumRuntime(appium);
+        // Windows has no launcher that runs the final program in its own place.
+        if (!runtime || process.platform === "win32") return null;
+        return observeStoredBrokerProcess(runtime.processIdentity, runtime.pid).processIdentity ?? null;
+    },
+    publish: transitionOwnerAppiumRuntime,
+});
 
 function transitionOwnerAppiumRuntime(
     ownerId: string,

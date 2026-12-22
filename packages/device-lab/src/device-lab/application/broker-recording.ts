@@ -22,12 +22,15 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
         const stopped = observedRecording && recorderEnded
             ? {...observedRecording, active: false, stoppedAt: ports.timestamp()} : null;
         const recovery = stopped && recordingCopyPending(stopped) ? {...stopped, artifactCopyPending: true} : null;
-        const transition = !pending && observedRecording && recorderEnded
-            ? transitionOwnerRecordingRuntime(ownerId, match.stateKey, String(parsed.deviceId), observedRecording, recovery, match)
+        const continued = observedRecording && observation?.processIdentity
+            ? {...observedRecording, processIdentity: observation.processIdentity} : null;
+        const transition = !pending && observedRecording && (recorderEnded || continued)
+            ? transitionOwnerRecordingRuntime(ownerId, match.stateKey, String(parsed.deviceId), observedRecording, continued || recovery, match)
             : null;
         const recording = transition?.matched ? transition.device?.recording || null
             : transition ? transition.currentRecording : match.device.recording || null;
-        return {kind: "observed", ownerId, tool: parsed.tool, deviceId: parsed.deviceId, backend: match.backend, stateKey: match.stateKey, recording, provider, supported: Boolean(provider)};
+        return {kind: "observed", ownerId, tool: parsed.tool, deviceId: parsed.deviceId, backend: match.backend, stateKey: match.stateKey, recording, provider, supported: Boolean(provider),
+            ...(observation?.status === "unavailable" ? {recorder: "unknown" as const} : {})};
     }
 
     function recordingStartPlan(ownerId: string, parsed: BrokerRecordingRequest, match: BrokerRecordingTarget): {recording: ReturnType<typeof recordingLaunchPlan>; providerTarget: string; localPath: string} | { error: BrokerRecordingRefusal } {

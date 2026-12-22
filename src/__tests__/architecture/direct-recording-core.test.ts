@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createDirectRecording } from "../../../packages/device-lab/providers/adapters/direct-recording.mjs";
 import { createDirectRecordingApplication } from "../../../packages/device-lab/providers/application/direct-recording.mjs";
 import { heldLauncher } from "../helpers/held-launcher.js";
+import { readProcessIdentity } from "../../../packages/device-lab/providers/state/process-identity.mjs";
 import type { RecordingRecord, RecordingStage } from "../../../packages/device-lab/providers/domain/direct-recording.mjs";
 import type { DirectRecordingNative, RecordingCommonPorts, RecordingProcessPorts, AndroidRecordingPorts, MacosRecordingPorts, SimulatorRecordingPorts, SandboxRecordingPorts } from "../../../packages/device-lab/providers/ports/direct-recording.mjs";
 
@@ -620,6 +622,27 @@ describe("direct recording native copy observations", () => {
         } finally {
             const pid = (state.device.recording as RecordingRecord | null)?.pid;
             if (typeof pid === "number") try { process.kill(pid, "SIGKILL"); } catch { /* It has ended. */ }
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it.skipIf(process.platform === "win32")("does not take a Simulator recorder of an earlier process for ended when only its program changed", async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), "ccc-recorder-")));
+        const launcher = heldLauncher(root, "xcrun", "setInterval(() => {}, 1000);");
+        const child = spawn(launcher.executable, [], { stdio: "ignore" });
+        try {
+            const recording = { active: true, runtimeId: "earlier", pid: child.pid, processIdentity: readProcessIdentity(child.pid) };
+            const { state, common } = repository(recording);
+            const application = createDirectRecording({
+                kind: "ios-simulator", findDevice: common.findDevice, updateDevice: common.updateDevice, localPath: () => destination,
+                validateLocalOutputPath: path => ({ ok: true, path }), recordingDirectory: () => root,
+                resolveTarget: device => ({ kind: "ready", device, target: { kind: "simulator", executable: launcher.executable, target: "selected-simulator" } }),
+            });
+            await launcher.release();
+            await application.request("device_record_video_status", { deviceId: id });
+            expect(state.device.recording).toEqual(recording);
+        } finally {
+            child.kill("SIGKILL");
             rmSync(root, { recursive: true, force: true });
         }
     });

@@ -87,6 +87,9 @@ describe("broker device runtime process identity", () => {
             const current = readDeviceRuntimeProcessIdentity(child.pid)!;
             expect(current.commandHash).not.toBe(recorded.commandHash);
             expect(inspectDeviceRuntimeProcessIdentity(recorded, child.pid)).toMatchObject({ status: "match", current });
+            // A caller stores what it saw. The next program in the same place is still this child.
+            const next = { ...current, commandHash: "f".repeat(64) };
+            expect(inspectDeviceRuntimeProcessIdentity(current, child.pid, { readIdentity: () => next }).status).toBe("match");
             expect(inspectDeviceRuntimeProcessIdentity({ ...recorded, startToken: "another start" }, child.pid).status).toBe("mismatch");
             expect(inspectDeviceRuntimeProcessIdentity({ ...recorded, commandHash: "0".repeat(64) }, child.pid).status).toBe("mismatch");
             child.kill("SIGKILL");

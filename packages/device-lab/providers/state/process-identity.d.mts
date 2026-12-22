@@ -152,6 +152,10 @@ export function waitForProcessIdentity(pid: unknown, timeoutMs?: unknown): Promi
 export function waitForProcessIdentity<Pid>(pid: Pid, timeoutMs?: unknown, options?: ProcessIdentityWaitOptions<Pid>): Promise<ProcessIdentity | null | undefined>;
 /** A child of this process whose launcher may still run the final program in its place. */
 export function rememberOwnChild(child: Pick<import("node:child_process").ChildProcess, "pid" | "exitCode" | "signalCode" | "once">, identity: ProcessIdentity): void;
+/** macOS still lists a process that exits or waits for its parent, with another command line than before. */
+export function processHasEnded(pid: number, remainingMs?: () => number): boolean;
+/** Same PID and start, whatever program runs: proof of neither the same process nor a different one. */
+export function sameProcessStart(expected: unknown, current: unknown): boolean;
 export function processIdentityMatches(expected: unknown, current: unknown): boolean;
 export function refreshOwnedRuntimeProcessIdentity<Runtime>(runtime: Runtime, options?: ProcessIdentityReadOptions): RefreshedRuntimeProcessRecord<Runtime>;
 export function inspectProcessIdentity(expected: unknown, pid: unknown, options?: ProcessObservationOptions): ProcessObservation;

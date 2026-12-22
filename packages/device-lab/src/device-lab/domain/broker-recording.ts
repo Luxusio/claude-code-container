@@ -13,7 +13,11 @@ export type BrokerRecordingRefusal = {
     unsupportedReason?: string;
 };
 export type BrokerRecordingFacts = {ownerId: string; tool: string; backend: string | null; stateKey: string; deviceId: string | null};
-export type BrokerRecordingObserved = BrokerRecordingFacts & {kind: "observed"; recording: unknown; provider: string | null; supported: boolean};
+export type BrokerRecordingObserved = BrokerRecordingFacts & {
+    kind: "observed"; recording: unknown; provider: string | null; supported: boolean;
+    /** The recording is stored as active, but whether its recorder still runs could not be found out. */
+    recorder?: "unknown";
+};
 export type BrokerRecordingStarted = BrokerRecordingFacts & {kind: "started"; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: unknown; execution: BrokerRecordingExecution};
 export type BrokerRecordingStopped = BrokerRecordingFacts & {kind: "stopped" | "stopped-with-copy-failure"; error?: "recording-artifact-copy-failed"; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: string; signal: BrokerRecordingSignal; executions: BrokerRecordingExecution[]};
 export type BrokerRecordingStatusOutcome = BrokerRecordingObserved | BrokerRecordingRefusal;

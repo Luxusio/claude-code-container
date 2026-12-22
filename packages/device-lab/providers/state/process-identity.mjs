@@ -197,6 +197,15 @@ export async function withOwnFactsAsync(identity, remainingMs = () => 5000) {
     return ownFacts ? { ...identity, stable: ownFacts } : identity;
 }
 
+/** macOS still lists a process that exits or waits for its parent, with another command line than before. */
+export function processHasEnded(pid, remainingMs = () => 5000) {
+    const timeout = nativeTimeout(remainingMs);
+    if (process.platform !== "darwin" || timeout < 1) return false;
+    const options = { encoding: "utf-8", timeout, killSignal: "SIGKILL", windowsHide: true };
+    const state = spawnSync("/bin/ps", ["-p", String(pid), "-o", "stat="], options);
+    return state.status === 0 ? /[ZE]/.test(state.stdout) : probeProcessLiveness(pid) === "exited";
+}
+
 const ownChildren = new Map();
 
 /** Keeps what was recorded about a child of this process until it exits. A launcher such as
@@ -261,6 +270,15 @@ export async function waitForProcessIdentity(pid, timeoutMs = 1000, options = {}
         await sleep(delay);
     }
     return null;
+}
+
+/** Same PID and start, whatever program runs. Alone this proves neither the same process, as the start
+ *  can be as coarse as a second, nor a different one, as a launcher runs the final program in its place. */
+export function sameProcessStart(expected, current) {
+    return validPid(expected?.pid)
+        && expected.pid === current?.pid
+        && typeof expected.startToken === "string"
+        && expected.startToken === current.startToken;
 }
 
 export function processIdentityMatches(expected, current) {

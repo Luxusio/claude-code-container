@@ -46,6 +46,14 @@ export interface MetadataObservationPorts {
     readonly read: (ownerId: string, stateKey: string) => unknown[];
 }
 
+export interface AppiumObservationPorts extends MetadataObservationPorts {
+    /** The identity to store for a broker-owned Appium whose launcher has run its final program, else null. */
+    readonly currentProgram: (appium: unknown) => unknown;
+    readonly publish: (
+        ownerId: string, stateKey: string, deviceId: string, expected: unknown, replacement: Record<string, unknown>,
+    ) => { matched: boolean; device: Record<string, unknown> | null };
+}
+
 export interface BrokerStatusPorts<Context, Service, Owner extends { ownerId: string } | null, Address, Paths, Persistence, ServiceFacts, Elevation> {
     readonly root: () => string;
     readonly service: (context: Context) => Service;

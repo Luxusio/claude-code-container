@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { randomUUID } from 'crypto';
-import { readProcessIdentity, rememberOwnChild, inspectProcessIdentity, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
+import { readProcessIdentity, rememberOwnChild, sameProcessStart, processHasEnded, inspectProcessIdentity, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
 import { createLocalOutputStage, restoreLocalOutputStage, populateLocalOutputStage, commitLocalOutputStage } from '../transfer-file.mjs';
 import { createDirectRecordingApplication } from '../application/direct-recording.mjs';
 import { recordingIdentityAvailable } from '../domain/direct-recording.mjs';
@@ -94,7 +94,12 @@ function processBindings(native) {
                 unref: () => { child.unref(); return undefined; },
             };
         },
-        observe: (identity, pid, remainingMs) => ({ status: inspectProcessIdentity(identity, pid, { remainingMs }).status }),
+        observe: (identity, pid, remainingMs) => {
+            const { status, current } = inspectProcessIdentity(identity, pid, { remainingMs });
+            if (status !== 'mismatch' || !current || !sameProcessStart(identity, current)) return { status };
+            // The launcher that was stored may still run, now as its final program. That is no proof of an end.
+            return { status: processHasEnded(current.pid, remainingMs) ? 'exited' : 'unavailable' };
+        },
         alive,
         signal: (recording, remainingMs) => { const result = signalOwnedRuntimeProcess(recording, 'SIGINT', { remainingMs }); return { signaled: result.signaled, ...(result.exited !== undefined ? { exited: result.exited } : {}), ...(result.reason ? { reason: result.reason } : {}) }; },
         waitExit,
