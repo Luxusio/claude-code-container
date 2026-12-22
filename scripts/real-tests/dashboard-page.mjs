@@ -37,7 +37,7 @@ await sandbox(async t => {
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
         else await l('[data-key="v:' + name + '"]').click();
     };
-    const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h2"};
+    const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h3"};
     /** What the style sheets decide about every element of the shown panel. */
     const look = () => page.evaluate(() => [...document.querySelectorAll(".dash-root,.graph,.dash-file,.inbox")].filter(r => r.offsetParent).flatMap(r => [r,
         ...r.querySelectorAll("*")]).map(e => {

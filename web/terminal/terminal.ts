@@ -237,12 +237,16 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         setVisible(next: boolean) { visible = next; wake(); },
         wake,
         focus() { if (opened) term.focus(); },
+        /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
+            const from = document.activeElement;
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
             input.claimed(lease);
             tell({owner:true,note:undefined});
             void resize();
-            term.focus();
+            // The button they pressed is gone by now, and then nothing has the focus.
+            const now = document.activeElement, stayed = now === from || now === document.body || !now;
+            if (stayed && placed()) term.focus();
         },
         /** Claims first, so stopping also works from a window that only watches. */
         async stop() {

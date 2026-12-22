@@ -1,22 +1,23 @@
 import "./session.css";
 import { badge, button, h, iconButton, time, type Child } from "../../ui";
+import { helperWords, sessionWords } from "../../../src/agent/domain/index.js";
 import { nameOf, runtimes, sessionState, toolName, type Helper, type ShownSession, type Work } from "./state";
 
 /** The color of the dot says nothing to a screen reader, so the word has to stand beside it. */
 export const stateDot = (s: ShownSession) => h("i",{class:"dot " + sessionState(s).mark,attrs:{"aria-hidden":"true"}});
 export const toolMark = (runtime: string) => h("i",{class:"logo " + (Object.hasOwn(runtimes,runtime) ? runtime : "extension"),attrs:{"aria-hidden":"true"}});
 
-const waitingText = (count: number) => "답변 필요 " + count;
+const waitingText = (count: number) => sessionWords({state:"running",activity:"waiting"}).label + " " + count;
 const workText = ({running}: Work) => running ? "하위 작업 " + running : "하위 작업";
 /** One quiet line about the work below a session. */
 const workWords = (work: Work): Child[] => [h("span",{},workText(work)),work.waiting ? h("span",{class:"work-waits"},waitingText(work.waiting)) : undefined];
 
 /** The second part of a row: what the user has to know first, else the tool. */
 function besides(s: ShownSession, tool?: string) {
-    const {tone,mark,label} = sessionState(s);
+    const {life,mark,label} = sessionState(s);
     if (mark === "waiting" || mark === "ready") return h("small",{class:mark},label);
-    if (s.source === "external" && s.state !== "unknown") return h("small",{},s.state === "running" ? "외부 터미널" : "끝난 세션");
-    return tone === "running" ? tool && h("small",{},tool) : h("small",{},label);
+    if (s.source === "external" && life === "running") return h("small",{},"외부 터미널");
+    return life === "running" ? tool && h("small",{},tool) : h("small",{},label);
 }
 export interface RowOptions {
     depth: number;
@@ -63,9 +64,9 @@ export interface CardOptions {
 const key = (action: string, id: string) => ({data:{key:action + ":" + id}});
 /** One session that another one started. */
 export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOptions) {
-    const {tone,mark,label} = sessionState(s), {name,tool} = nameOf(s);
+    const {life,mark,label} = sessionState(s), {name,tool} = nameOf(s);
     // Only an activity says when the present state began. Of any other state only the start of the session is known.
-    const since = tone === "running" ? s.activity?.since : undefined;
+    const since = life === "running" ? s.activity?.since : undefined;
     const when = since !== undefined ? [time(since),"부터"] : s.createdAt !== undefined ? ["시작 ",time(s.createdAt)] : undefined;
     const what = h("span",{class:"work-state " + mark},label), below = work.running || work.waiting;
     const facts = h("div",{class:"work-facts"},what,when && h("span",{class:"work-since"},...when),
@@ -78,11 +79,11 @@ export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOp
         result !== undefined && h("div",{class:"work-result",tabIndex:0,attrs:{role:"region","aria-label":name + " 결과"}},result));
 }
 /** An agent inside the program of the session. CCC has no terminal for it. */
-export function helperCard({type,state}: Helper) {
-    const runs = state === "running";
-    return h("li",{class:"work-card helper"},h("i",{class:"dot " + (runs ? "running" : "ended"),attrs:{"aria-hidden":"true"}}),
-        h("div",{class:"work-about"},h("b",{class:"ui-clip"},type || "이름 없음"),
-            h("div",{class:"work-facts"},h("span",{},runs ? "실행 중" : "종료됨"),badge("CLI 안의 보조 에이전트"))));
+export function helperCard(helper: Helper) {
+    const {mark,label} = helperWords(helper);
+    return h("li",{class:"work-card helper"},h("i",{class:"dot " + mark,attrs:{"aria-hidden":"true"}}),
+        h("div",{class:"work-about"},h("b",{class:"ui-clip"},helper.type || "이름 없음"),
+            h("div",{class:"work-facts"},h("span",{},label),badge("CLI 안의 보조 에이전트"))));
 }
 /** The line that opens and closes the list. It says that somebody waits also while it is closed. */
 export function workToggle(work: Work, open: boolean, toggle: () => void) {

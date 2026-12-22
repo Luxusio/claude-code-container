@@ -59,7 +59,7 @@ async function server(accounts?: Pick<AccountService,"assign">, change: (owner: 
         events.publish({type:"session.started",project,session:s.id,data:{checkouts:s.refs.checkouts}});
     }});
     const jobs = delegatedJobs(used,project,client);
-    const work = delegation({projects,events,entry:join(home,"entry.cjs"),client,sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,
+    const work = delegation({projects,events,entry:join(home,"entry.cjs"),client,sessions:() => sessions,accounts:() => accounts as AccountService | undefined,container,usualProfile:() => "usual",
         observe:(p,session) => void jobs.ended(session).then(end => { if (end) events.publish({type:"session.ended",project:p,session}); }),report:e => { throw e; }});
     let port = 0;
     const coordinator = work.coordinate(project,jobs,readCoordinator(project),() => port);
@@ -241,6 +241,13 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
     await vi.waitFor(() => expect(by("three")).toBeDefined(),{timeout:10000});
     expect(by("three").env).toMatchObject({[preparedContainerVariable]:"c".repeat(64),CCC_PROFILE:"work"});
     expect(await listed(inside)).toMatchObject({refs:{environment:"docker",profile:"work",parent:box.id}});
+
+    // A parent on this computer has no Docker profile to pass on, so the child uses the one that the user chose.
+    const local = await open({prompt:{text:"hold local",mode:"terminal"}});
+    for (const mode of [undefined,"terminal"] as const) {
+        const child = await registry.adopt(local.id,{provider:"codex",task:"hold " + (mode ?? "job"),environment:"docker",...(mode ? {mode} : {})});
+        await vi.waitFor(async () => expect(await listed(child)).toMatchObject({refs:{environment:"docker",profile:"usual",parent:local.id}}),{timeout:10000});
+    }
     expect(alive(parent.pid)).toBe(true);
     writeFileSync(join(home,"go"),"");
 });

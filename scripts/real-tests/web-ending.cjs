@@ -13,6 +13,19 @@ sandbox(async t => {
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
     const page = await t.page(context,server.url), dialog = page.locator("dialog"), stop = page.locator(center + " [data-action=stop]");
     const [project] = (await server.api("projectList")).projects;
+    /** The message panel says the same as the list, also about a session that has ended. */
+    const told = async (where, id, label) => {
+        const row = where.locator(`.tree [data-key="s:${id}"]`), messages = where.locator(".msgs"), tool = where.locator('[data-tool="messages"]');
+        await row.click();
+        if (!await messages.isVisible()) {
+            if (!await tool.isVisible()) await where.locator(".tools > button").last().click();
+            await tool.click();
+        }
+        await messages.getByText(label + ". 메시지를 받을 수 없습니다.").waitFor();
+        assert.doesNotMatch(await messages.textContent(),/미확인/);
+        if (process.env.CCC_WEB_TEST_ARTIFACTS) await where.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/messages-" + label.replaceAll(" ","-") + ".png"});
+        await row.click();
+    };
     const list = async () => (await server.api("sessionList",{project:project.id})).sessions;
 
     await t.start(page,"app");
@@ -67,6 +80,7 @@ sandbox(async t => {
     await t.start(page,"app");
     const ids = (await list()).map(s => s.id);
     assert.deepEqual(ids.slice(0,-1),[agent.id,...shells.slice(1)]);
+    await told(page,agent.id,"종료됨");
     console.log("PASS a full list gives up the session that ended longest ago");
 
     await page.locator(`.tree [data-key="s:${agent.id}"]`).click();
@@ -86,6 +100,8 @@ sandbox(async t => {
     process.kill(owner,"SIGKILL");
     await t.until(() => !alive(owner) && !alive(lost.pid),"the owner and its agent are gone");
     await page.locator(".tree").getByText("연결 유실").first().waitFor();
+    await told(page,lost.id,"연결 유실");
+    console.log("PASS the message panel says the same of an ended and of a lost session as the list");
     const fill = async api => {
         for (let i = 0; i < 17; i++) {
             const {id} = await api("sessionStart",{project:project.id,environment:"local",runtime:"shell",client,requestId:randomUUID(),cols:80,rows:24});
@@ -126,10 +142,27 @@ sandbox(async t => {
     await old.locator(center).getByText("CCC는 이 세션이 끝났는지 모릅니다.").waitFor();
     if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown.png"});
     await old.locator(center + " [data-action=stop]").click();
-    await ask.getByText(/끝났는지 모르며/).waitFor();
+    await ask.getByText(/끝났는지 모릅니다/).waitFor();
     if (process.env.CCC_WEB_TEST_ARTIFACTS) await old.screenshot({path:process.env.CCC_WEB_TEST_ARTIFACTS + "/unknown-remove.png"});
     await ask.getByRole("button",{name:"제거",exact:true}).click();
     await old.locator(`.tree [data-key="s:${lost.id}"]`).waitFor({state:"detached"});
     await unlisted(last.api,old);
     console.log("PASS the user can remove an entry whose end nobody knows");
+
+    // A CLI that outlives the terminal owner. The user ends it, and a terminal has no result that could be unknown.
+    t.program("codex","process.on('SIGHUP',() => {});console.log('agent-ready');setInterval(() => {},1000);");
+    await t.start(old,"app","codex");
+    await t.sees(old,"agent-ready");
+    const stubborn = (await last.api("sessionList",{project:project.id})).sessions.findLast(s => s.refs.runtime === "codex"), holder = t.ownerPid();
+    const state = old.locator(`.tree [data-key="s:${stubborn.id}"] small`);
+    process.kill(holder,"SIGKILL");
+    await state.getByText("상태 미확인",{exact:true}).waitFor();
+    assert(alive(stubborn.pid));
+    await old.locator(`.tree [data-key="s:${stubborn.id}"]`).click();
+    await old.locator(center + " [data-action=stop]").click();
+    await ask.getByRole("button",{name:"종료",exact:true}).click();
+    await state.getByText("종료됨",{exact:true}).waitFor();
+    assert(!alive(stubborn.pid));
+    await told(old,stubborn.id,"종료됨");
+    console.log("PASS a terminal that outlived the owner and was ended by the user is simply ended");
 });

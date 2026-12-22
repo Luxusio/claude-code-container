@@ -15,6 +15,7 @@ import { RequestError } from "./web/app/contract";
 const request = async (action, params = {}) => { const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params})}); const v = await r.json(); window.calls.push(action); if (!r.ok) throw new RequestError(v.code,v.message,v.details,{kind:v.kind,action,original:v.message}); return v; };
 Object.assign(window,{calls:[],failures:[],said:[],asked:[],selected:[]});
 const app = {request,open() {},select:s => window.selected.push(s),say:t => window.said.push(t),failed:e => window.failures.push(e.code ?? String(e)),confirm:async q => { window.asked.push(q); return true; },
+  async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
   onEvents(types,handle) { let on = true; (async () => { let after = 0; while (on) { const v = await request("eventList",{after,wait:5000}).catch(() => undefined); if (!v) return; after = v.sequence; const e = v.events.filter(e => types.includes(e.type)); if (e.length || v.gap) handle(e,v.gap); } })(); return () => { on = false; }; }};
 request("projectList").then(({projects}) => { window.panel = mount(document.getElementById("panel"),app,{project:projects[0].id}); window.panel.setVisible(true); });
 `;

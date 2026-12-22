@@ -1,4 +1,4 @@
-import { RequestError, type App } from "../app/contract";
+import { RequestError, type App, type Scope } from "../app/contract";
 import { failure } from "../app/failure";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
@@ -11,19 +11,20 @@ const working: Record<string,string> = {prepare:"컨테이너를 준비하는 �
 export const said = new Error("The state of the container says why.");
 
 /** Tells whether a session could start in Docker now, and prepares the container on the way to a start.
+ *  `target` is the container, `place` leads to it with only what the user chose.
  *  `local` chooses the way that needs nothing. The start itself checks again. */
-export function createContainer(app: App, target: () => {project: string; checkout: string; profile: string},
+export function createContainer(app: App, target: () => {project: string; checkout: string; profile: string}, place: () => Scope,
     tell: {changed(state: Container): void; local(): void}) {
     const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
-    let place = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined, request: string | undefined;
+    let shown = "", offered = "", turn = 0, timer: ReturnType<typeof setTimeout> | undefined, request: string | undefined;
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
     const offer = (label: string, action: string, run: (event: MouseEvent) => void) => button(label,run,{data:{action}});
     const instead = () => offer("이 컴퓨터에서 실행","local",tell.local);
-    const settings = ({currentTarget}: MouseEvent) => { if (leaveDialog(currentTarget as Element)) app.open("environments",target()); };
+    const settings = ({currentTarget}: MouseEvent) => { if (leaveDialog(currentTarget as Element)) app.open("environments",place()); };
     function show(next: Container, ...offers: HTMLElement[]) {
         state = next;
         if (text.textContent !== next.text) text.textContent = next.text;
@@ -56,13 +57,13 @@ export function createContainer(app: App, target: () => {project: string; checko
     function refusal(error: unknown): Container {
         const {code = "",kind} = error as {code?: string; kind?: string};
         const known = kind !== "defect" && Object.hasOwn(problems,code);
-        return known ? unusable(problems[code]) : {...unusable(""),trouble:failure(app,error,{scope:target()})};
+        return known ? unusable(problems[code]) : {...unusable(""),trouble:failure(app,error,{scope:place()})};
     }
     /** Calls `run` with the answer unless the user chose another container meanwhile. */
-    async function ask<T>(action: string, params: object, run: (answer: T) => void) {
+    async function ask<T>(asked: Promise<T>, run: (answer: T) => void) {
         const mine = turn;
         try {
-            const answer = await app.request<T>(action,params);
+            const answer = await asked;
             if (mine === turn) run(answer);
         } catch (error) {
             if (!undecided(error)) request = undefined;
@@ -73,7 +74,7 @@ export function createContainer(app: App, target: () => {project: string; checko
         clearTimeout(timer);
         turn++;
         show(checking);
-        void ask<Ready>("environmentReady",{...target(),environment:"docker"},answer => {
+        void ask(app.request<Ready>("environmentReady",{...target(),environment:"docker"}),answer => {
             const next = containerOf(answer);
             if (next.state === "working") return follow();
             if (next.state === "blocked") return refuse(next,answer.reason === "unavailable");
@@ -85,12 +86,16 @@ export function createContainer(app: App, target: () => {project: string; checko
         show({state:"working",label:"준비 중",text:working.prepare},instead());
         // Pressing again after a lost answer repeats the same request.
         request ??= crypto.randomUUID();
-        void ask("environmentPrepare",{...target(),requestId:request},() => { request = undefined; accepted(); follow(); });
+        const params = {...target(),requestId:request};
+        // Whoever closes the dialog knows that the preparation goes on, but not that it failed.
+        const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => root.isConnected,done:() => undefined,
+            run:send => send("environmentPrepare",params)});
+        void ask(asked,() => { request = undefined; accepted(); follow(); });
     }
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
         clearTimeout(timer);
-        void ask<{operation: Preparation | null}>("environmentOperation",target(),({operation}) => {
+        void ask(app.request<{operation: Preparation | null}>("environmentOperation",target()),({operation}) => {
             if (operation?.state === "running") {
                 const phase = phases[operation.phase] ?? operation.phase;
                 const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";
@@ -111,8 +116,8 @@ export function createContainer(app: App, target: () => {project: string; checko
         show(docker: boolean) {
             root.hidden = !docker;
             const next = docker ? JSON.stringify(target()) : "";
-            if (next === place) return;
-            place = next;
+            if (next === shown) return;
+            shown = next;
             request = undefined;
             leave();
             if (docker) look(); else tell.changed({...checking,label:""});

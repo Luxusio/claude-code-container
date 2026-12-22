@@ -47,6 +47,7 @@ const app={async request(action,input={},signal){calls.push(action);if(window.sl
  if(window.lost===action){window.lost=undefined;throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action})}
  window.edit?.(action,b);
  if(!r.ok)throw new RequestError(b.code,b.message,b.details,{kind:b.kind,original:b.message,action});return b},
+ async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
  onEvents(types,f){handlers.push(f);return()=>{handlers=handlers.filter(x=>x!==f)}},open(...where){window.opened=where;panel.setVisible(true)},select(s){selected.push(s)},say(t){said.push(t)},failed(e,next){failures.push({code:e.code,next:Object.keys(next??{})});window.offered=next},confirm:async question=>{window.asked=question;return true}};
 window.panel=mount(document.querySelector("#root"),app,{});panel.setVisible(true);
 </script></html>`;
@@ -169,8 +170,7 @@ try {
     await page.evaluate(() => panel.setVisible(true));
     await office.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
-    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,
-        client:0,requestId:0,cols:100,rows:30,origin:"user"});
+    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30,origin:"user"});
     logins.codex("company","E",hour);
     assert.equal(await page.evaluate(() => asked.signal.aborted),false);
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
