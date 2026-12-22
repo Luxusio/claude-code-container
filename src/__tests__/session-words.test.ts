@@ -8,7 +8,7 @@ import { helpersText, helperWords, sessionWords, type SessionFacts } from "../ag
 
 const states = ["running","exited","lost","unknown"] as const;
 const phases = [undefined,"open","running","cancelling","completed","failed","cancelled","unknown"] as const;
-const none = "종료됨 · 결과 미확인";
+const none = "종료됨 · 결과 미확인", reading = "종료됨 · 결과 확인 중";
 /** One label per phase, in the order above. */
 const table: Record<typeof states[number],{terminal: string[]; job: string[]}> = {
     running:{
@@ -19,7 +19,8 @@ const table: Record<typeof states[number],{terminal: string[]; job: string[]}> =
     exited:{
         // A terminal has no result, so its phase says nothing.
         terminal:Array<string>(8).fill("종료됨"),
-        job:["종료됨",none,none,none,"완료","실패","취소됨",none],
+        // The result is read after the end of the process. Only "unknown" says that nobody knows it.
+        job:["종료됨",reading,reading,reading,"완료","실패","취소됨",none],
     },
     lost:{
         terminal:Array<string>(8).fill("연결 유실"),
@@ -59,6 +60,7 @@ describe("the words for a session",() => {
             else expect(words).toEqual(sessionWords({...facts,activity:undefined}));
         }
         // A newer version may report more.
+        expect(sessionWords({state:"exited",job:true,phase:"dreaming"}).label).toBe("종료됨");
         expect(sessionWords({state:"running",activity:"dreaming" as never}).label).toBe("실행 중");
     });
 
