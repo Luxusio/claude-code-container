@@ -153,7 +153,11 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await prepare();
     await box.getByText(/컨테이너를 준비하는 중입니다\. 이미지 준비 중/).waitFor();
     if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"dialog-preparing.png")});
+    // It says that the dialog can be closed, and that is true for its button and for Escape.
+    await box.getByText(/이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다/).waitFor();
+    assert.equal(await l("dialog").getByRole("button",{name:"취소"}).getAttribute("aria-disabled"),null);
     await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
     await dialog();
     await box.getByText(/컨테이너를 준비하는 중입니다\. 이미지 준비 중/).waitFor();
     operation = {...operation,state:"failed",code:"replace-needed"};

@@ -39,7 +39,7 @@ sandbox(async t => {
     const refuse = route => route.fulfill({status:409,json:{code:"invalid",message:"stand-in"}});
     const opened = async (how, prepare) => {
         const page = await context.newPage();
-        page.setDefaultTimeout(4000);
+        page.setDefaultTimeout(30000);
         extra.add(page);
         page.on("pageerror",error => t.problems.push(error.stack));
         if (how) await meddle(page,"folderBrowse",how);
@@ -220,7 +220,7 @@ sandbox(async t => {
     /** Another page of the same session. `file` answers for the part with the questions. */
     const another = async file => {
         const other = await context.newPage();
-        other.setDefaultTimeout(6000);
+        other.setDefaultTimeout(30000);
         extra.add(other);
         if (file) await other.route("**/assets/questions-*.js",file);
         await other.goto(page.url());

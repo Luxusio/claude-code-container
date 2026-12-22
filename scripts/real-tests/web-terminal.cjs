@@ -155,7 +155,8 @@ sandbox(async t => {
     await server.end("SIGKILL");
     const note = from => from.locator(center + " .note");
     for (const from of [page,other]) {
-        await note(from).getByText("CCC 서버에 연결되어 있지 않습니다").waitFor();
+        await note(from).getByText("서버 연결이 끊겼습니다",{exact:true}).waitFor();
+        await note(from).getByText("프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 확인합니다.",{exact:true}).waitFor();
         await t.delay(300);
         await picture(from,from === page ? "no-server" : "no-server-watching");
         assert((await end(from)).whole,"the last line without the server");

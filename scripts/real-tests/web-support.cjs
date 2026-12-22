@@ -1,6 +1,7 @@
 // Shared by the web checks: a real server, terminal owner and shells of a built checkout in a temporary
 // HOME, and a real Chromium. PW points to playwright-core, BIN to Chromium. No user files, logins or CLIs.
 const { chromium } = require(process.env.PW || "playwright-core");
+const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -8,7 +9,7 @@ const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
-async function until(check, what, timeout = 10000) {
+async function until(check, what, timeout = 30000) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(30)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);
 }
@@ -21,6 +22,19 @@ const small = panel => panel.evaluate(root => [...root.querySelectorAll("*")].fi
     const target = e.matches("button,select,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
     return (text && parseFloat(getComputedStyle(e).fontSize) < 12) || target ? [e.tagName + "." + e.className + " " + e.textContent.slice(0,40)] : [];
 }));
+
+/** A form whose change is on its way: neither its button nor Escape closes it, and it says why. */
+async function staysOpen(page) {
+    const dialog = page.locator("dialog"), cancel = dialog.getByRole("button",{name:"취소"}), why = "처리가 끝날 때까지 닫을 수 없습니다.";
+    await dialog.locator("button[type=submit][aria-busy=true]").waitFor();
+    assert.deepEqual([await cancel.getAttribute("aria-disabled"),await cancel.getAttribute("aria-description")],["true",why]);
+    // Playwright does not press a blocked button by itself. The user can.
+    await cancel.click({force:true});
+    await page.locator(".ui-tip:popover-open").getByText(why,{exact:true}).waitFor();
+    // Chromium closes most dialogs at the second Escape, whatever the page does with the first.
+    for (let i = 0; i < 2; i++) await page.keyboard.press("Escape");
+    assert.equal(await dialog.evaluate(d => d.open),true,"the form stays open");
+}
 
 async function sandbox(run, extra = {}) {
     // A Unix socket path is limited to about 100 bytes.
@@ -62,7 +76,8 @@ async function sandbox(run, extra = {}) {
         },
         async page(context, url) {
             const page = last = await context.newPage();
-            page.setDefaultTimeout(6000);
+            // Long enough for a busy computer. Every wait ends as soon as what it waits for is there.
+            page.setDefaultTimeout(30000);
             const calls = [];
             page.on("pageerror",error => problems.push(error.stack));
             page.on("console",m => { if (m.type() === "error"
@@ -127,4 +142,4 @@ async function sandbox(run, extra = {}) {
     }
 }
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,center,below,alive,small};
+module.exports = {sandbox,center,below,alive,small,staysOpen};

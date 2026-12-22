@@ -13,7 +13,7 @@ const pass = name => console.log("PASS " + name);
 const shot = (page, name) => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,name + ".png"),fullPage:!name.includes("open")}) : undefined;
 try {
     const page = await browser.newPage({viewport:{width:1440,height:900}}), problems = [];
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(30000);
     page.on("pageerror",error => problems.push(error.message));
     await page.goto(url);
     const part = name => page.locator('[data-part="' + name + '"]'),

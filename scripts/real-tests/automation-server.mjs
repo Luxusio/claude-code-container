@@ -78,7 +78,7 @@ async function sandbox(name, run) {
         return {child,origin,post,async api(action,params) { const {status,value} = await post(action,params); if (status !== 200) throw new Error(action + ": " + JSON.stringify(value)); return value; },
             async kill() { const closed = once(child,"exit"); child.kill("SIGKILL"); await closed; }};
     }
-    const owner = () => { const file = join(home,".ccc/run/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; };
+    const owner = () => { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; };
     try { await run({home,bin,root,env,start,serve}); console.log("PASS " + name); }
     finally {
         for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");

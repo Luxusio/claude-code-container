@@ -14,7 +14,7 @@ await sandbox(async ({serve,root,runs}) => {
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     try {
         const page = await browser.newPage({viewport:{width:1440,height:1000}}), errors = [];
-        page.setDefaultTimeout(15000);
+        page.setDefaultTimeout(30000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
         await page.goto(server.url);

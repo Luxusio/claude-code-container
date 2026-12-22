@@ -96,7 +96,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     }).catch(error => waiting.replaceChildren(failure(app,error) ?? ""));
     const accepted = await form({title:"새 세션 · " + project.name,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
-        submit:() => choice?.submit(),
+        submit:leave => choice?.submit(leave),
         failed:error => error === said ? undefined : failure(app,error,{scope:choice?.place()})});
     closed = true;
     choice?.end();
@@ -248,10 +248,15 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         main() {
             return startButton(environment.value,container.state(),!!checkout.value,lacks(runtime.value) ? absent() : "");
         },
-        async submit() {
-            if (environment.value === "docker") await container.ensure();
-            // Whoever closed the dialog while the container was prepared does not want a session any more.
-            if (closed) return;
+        async submit(leave: (allowed: boolean) => void) {
+            if (environment.value === "docker") {
+                // This can take minutes and goes on by itself, so nobody has to wait for it in front of a closed page.
+                leave(true);
+                await container.ensure();
+                // Whoever closed the dialog meanwhile does not want a session any more.
+                if (closed) return;
+                leave(false);
+            }
             const chosen = [...others].filter(([,o]) => o.box.checked).map(([id]) => id);
             start ??= startSession({project:project.id,checkout:checkout.value,...(chosen.length ? {checkouts:chosen} : {}),
                 environment:environment.value,runtime:runtime.value,profile:profile.value,...(account.value ? {account:account.value} : {})});

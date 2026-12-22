@@ -38,15 +38,17 @@ async function serve() {
     };
     return {url,call,text:() => text,async end(signal = "SIGTERM") { const closed = once(child,"exit"); child.kill(signal); await closed; running.delete(child); }};
 }
-/** By number only: the command lines of other processes can be large and may hold private values. */
+/** Those of the servers of this check. Another check of the same checkout can have its own at the same time.
+ *  By number only: the command lines of other processes can be large and may hold private values. */
 function processes() {
-    const found = spawnSync("/usr/bin/pgrep",["-f",join(process.cwd(),"dist/extension/composition/host-process.js")],{encoding:"utf8"});
+    const servers = [...running].map(child => child.pid);
+    if (!servers.length) return [];
+    const found = spawnSync("/usr/bin/pgrep",["-P",servers.join(),"-f",join(process.cwd(),"dist/extension/composition/host-process.js")],{encoding:"utf8"});
     assert(found.status === 0 || found.status === 1,"pgrep works");
     return found.stdout.split("\n").filter(Boolean).map(Number);
 }
 let browser;
 try {
-    assert.deepEqual(processes(),[],"no other extension process of this checkout");
     let server = await serve();
     const sample = join(home,"sample"), hostile = join(home,"hostile"), tools = join(home,"tools");
     cpSync(join(process.cwd(),"packages/extension-sdk/example"),sample,{recursive:true});
@@ -301,7 +303,7 @@ try {
     await browser?.close();
     for (const child of running) child.kill("SIGKILL");
     outside.close();
-    const owner = join(home,".ccc/run/pty/owner.json");
+    const owner = join(home,".ccc/server/pty/owner.json");
     if (existsSync(owner)) { const {pid} = JSON.parse(readFileSync(owner,"utf8")).identity; if (alive(pid)) process.kill(pid,"SIGTERM"); }
     await delay(300);
     rmSync(home,{recursive:true,force:true});

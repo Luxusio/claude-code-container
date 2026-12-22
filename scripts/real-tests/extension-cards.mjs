@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
-const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
+const {sandbox,staysOpen} = createRequire(import.meta.url)("./web-support.cjs");
 
 await sandbox(async t => {
     const one = t.folder("one"), probe = t.folder("probe"), good = `export function activate(c) {
@@ -56,7 +56,7 @@ await sandbox(async t => {
         await server.api("extensionSettings",{extension,values:{},secrets:{a:"first",b:"second"}});
         const page = await t.page(await browser.newContext({viewport:{width:1280,height:1000}}),server.url + "#v/extensions");
         const card = page.locator(".ext article").filter({hasText:"탐침"}), button = name => card.getByRole("button",{name,exact:true});
-        const dialog = page.locator("dialog"), toast = text => page.locator(".ui-toast",{hasText:text});
+        const dialog = page.locator("dialog");
         /** The label of the button with the focus, and the row it stands in. */
         const focused = () => page.evaluate(() => {
             const row = document.activeElement.closest(".ext-secret,.ui-row,.ext-card");
@@ -143,14 +143,16 @@ await sandbox(async t => {
             assert.equal(await dialog.locator("[name=path]").count(),0);
         });
         if (await dialog.count()) await dialog.getByRole("button",{name:"취소"}).click();
-        await part("a failure after the dialog was closed is still said",async () => {
+        await part("the dialog cannot be closed before a failure is known, and shows it",async () => {
             await ask();
+            await staysOpen(page);
+            await cut();
+            await dialog.locator(".ui-notice").getByText(/Git이 작업을 끝내지 못했습니다/).waitFor();
+            assert.equal(await dialog.locator("[name=url]").inputValue(),url);
             await dialog.getByRole("button",{name:"취소"}).click();
             await dialog.waitFor({state:"detached"});
-            await cut();
-            await toast("Git이 작업을 끝내지 못했습니다").waitFor();
         });
-        await part("an extension that was added after the dialog was closed is said",async () => {
+        await part("the dialog cannot be closed before an extension is added, and then closes by itself",async () => {
             const late = t.folder("late");
             writeFileSync(join(late,"main.mjs"),"export function activate() {}");
             writeFileSync(join(late,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.late",name:"늦은 확장",version:"1.0.0",sdk:"1.0",main:"main.mjs",
@@ -164,10 +166,10 @@ await sandbox(async t => {
             await add.click();
             await dialog.locator("[name=path]").fill(late);
             await dialog.getByRole("button",{name:"추가",exact:true}).click();
-            await dialog.getByRole("button",{name:"취소"}).click();
-            await dialog.waitFor({state:"detached"});
+            await staysOpen(page);
+            assert(!(await server.api("extensionList")).extensions.some(e => e.id === "test.late"),"nothing is added yet");
             release();
-            await page.locator("#status,.ui-toast").getByText("취소하기 전에 시작한 추가가 끝났습니다.").first().waitFor();
+            await dialog.waitFor({state:"detached"});
             await page.locator(".ext article",{hasText:"늦은 확장"}).waitFor();
         });
         assert.deepEqual(failures,[]);

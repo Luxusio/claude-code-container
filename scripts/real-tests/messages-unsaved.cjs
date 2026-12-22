@@ -38,8 +38,12 @@ void sandbox(async t => {
     const project = projects[0].id, [first] = (await api("sessionList",{project})).sessions;
     const other = await api("sessionStart",{project,environment:"local",runtime:"claude",client:randomUUID(),requestId:randomUUID(),cols:80,rows:24});
     await api("messageLink",{project,session:first.id,other:other.id,enabled:true});
-    await page.locator('[data-tool="messages"]').click();
+    await t.tool(page,"messages");
     const panel = page.locator(".msgs"), remove = panel.getByRole("button",{name:"해제",exact:true});
+    // Links are closed until somebody needs them. The line says how many there are.
+    await panel.locator("summary",{hasText:"메시지 연결"}).getByText("1개").waitFor();
+    assert.equal(await remove.isVisible(),false);
+    await panel.locator("summary",{hasText:"메시지 연결"}).click();
     await remove.waitFor();
     const linked = async () => (await api("messageList",{project,session:first.id})).others[0].linked;
     const stored = () => JSON.parse(readFileSync(file,"utf8")).sessions.find(s => s.id === first.id).peers;
