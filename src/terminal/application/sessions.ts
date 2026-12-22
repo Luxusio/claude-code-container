@@ -61,8 +61,12 @@ function active(s: Session) {
 /** Sessions of every project of one OS user. Each call names the project it may touch. */
 export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = []) {
     const sessions = new Map<string,Session>();
-    /** Requests whose session was removed. Repeating one must not open another session. */
+    /** Requests whose session was removed. Repeating one must not open another session, however late it comes. */
     const answered = new Set<string>();
+    /** Sessions that were removed. They did exist. */
+    const removed = new Set<string>();
+    /** IDs of starts that somebody was told never happened. One that still arrives must not make that wrong. */
+    const refused = new Set<string>();
     const closing = new Set<Promise<unknown>>();
     let disposed = false;
 
@@ -75,12 +79,8 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     }
     function remove({record}: Session) {
         sessions.delete(record.id);
-        if (!record.requestId) return;
-        answered.add(record.requestId);
-        for (const old of answered) {
-            if (answered.size <= 256) break;
-            answered.delete(old);
-        }
+        removed.add(record.id);
+        if (record.requestId) answered.add(record.requestId);
     }
     function get(project: string, id: string) {
         const session = sessions.get(id);
@@ -138,6 +138,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         size: () => sessions.size,
         start(request: StartRequest) {
             if (disposed) throw new TerminalError("closing","The server is closing.");
+            if (request.id && refused.has(request.id)) throw new TerminalError("conflict","CCC has already reported that this start did not happen.");
             const {project, client, size, command, refs} = request;
             const meaning = (r: Pick<SessionRecord,"project" | "refs" | "cwd">) => JSON.stringify([r.project,r.cwd,r.refs.cwdRef,r.refs.environment,
                 r.refs.profile,r.refs.runtime,r.refs.parent,r.refs.folder]);
@@ -183,6 +184,13 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             sessions.set(s.record.id,s);
             host.changed();
             return describe(s);
+        },
+        /** What became of a start. A start is one step here, so it has happened or it never will. */
+        opened(project: string, id: string): {opened: boolean; session?: TerminalSummary} {
+            if (sessions.has(id)) return {opened:true,session:describe(get(project,id))};
+            if (removed.has(id)) return {opened:true};
+            refused.add(id);
+            return {opened:false};
         },
         async read(project: string, id: string, after: number, client: string, wait = 250) {
             const s = get(project,id);
@@ -278,4 +286,4 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     };
 }
 export type TerminalSessions = ReturnType<typeof terminalSessions>;
-export type TerminalSummary = ReturnType<TerminalSessions["start"]>;
+export type TerminalSummary = ReturnType<typeof describe>;
