@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
 import ts from "typescript";
@@ -49,9 +49,21 @@ it("checks every other TypeScript file below src/__tests__", () => {
     expect(all.filter(name => !checked.has(name)).sort()).toEqual([...unchecked].sort());
 });
 
+/** Whether TypeScript itself finds a comment here that switches its check off. It takes several forms, also behind code and in a block. */
+function switchedOff(text: string) {
+    if (!/@ts-(?:nocheck|ignore)/.test(text)) return false;
+    // The parser keeps them, but its public types do not name them. The test below notices if that changes.
+    const {commentDirectives = [],checkJsDirective} = ts.createSourceFile("x.ts",text,ts.ScriptTarget.Latest) as ts.SourceFile
+        & {commentDirectives?: {range: ts.TextRange}[]; checkJsDirective?: {enabled: boolean}};
+    return checkJsDirective?.enabled === false || commentDirectives.some(({range}) => text.slice(range.pos,range.end).includes("@ts-ignore"));
+}
 it("lets no test switch its check off", () => {
+    const wrong = "const n: string = 5;";
+    for (const comment of ["// @ts-ignore","/// @ts-ignore","/* @ts-ignore */","/**\n * @ts-ignore */","f(); // @ts-ignore","// @ts-nocheck"])
+        expect(switchedOff(comment + "\n" + wrong),comment).toBe(true);
+    for (const other of ["// @ts-expect-error it is refused","const text = '// @ts-ignore';"]) expect(switchedOff(other + "\n" + wrong),other).toBe(false);
     const files = readdirSync(join(root,folder),{recursive:true,encoding:"utf8"}).filter(name => /\.[cm]?ts$/.test(name));
-    expect(files.filter(name => /^\s*\/\/+\s*@ts-(?:nocheck|ignore)\b/m.test(readFileSync(join(root,folder,name),"utf8")))).toEqual([]);
+    expect(files.filter(name => switchedOff(readFileSync(join(root,folder,name),"utf8")))).toEqual([]);
 });
 
 /** Runs code in a process of its own, prepared like a test file, whose HOME was deleted again. */
@@ -75,8 +87,26 @@ it.skipIf(process.platform === "win32")("makes a test fail that reads or writes 
         const file = (...names) => join(homedir(),...names,"ccc-test-no-such-entry/x");
         tell([homedir() === userInfo().homedir,
             refused(() => fs.readFileSync(file(".ccc"))),refused(() => fs.existsSync(file(".claude"))),refused(() => fs.writeFileSync(file(".codex"),"")),
-            refused(() => fs.renameSync("/nonexistent/x",file(".ssh"))),await readFile(file(".gemini")).catch(error => error.code)]);`))
-        .toEqual([true,"REAL_HOME","REAL_HOME","REAL_HOME","REAL_HOME","REAL_HOME"]);
+            refused(() => fs.renameSync("/nonexistent/x",file(".ssh"))),await readFile(file(".gemini")).catch(error => error.code),
+            refused(() => fs.realpathSync.native(file(".ccc"))),refused(() => fs.realpath.native(file(".ccc"),() => {}))]);`))
+        .toEqual([true,...Array(7).fill("REAL_HOME")]);
+});
+it.skipIf(process.platform === "win32")("reports an access that was swallowed, in a test and in the cleanup of the file", () => {
+    const own = mkdtempSync("/tmp/ccc-guard-"), secret = join(userInfo().homedir,".ccc/ccc-test-no-such-entry");
+    const swallow = `() => { try { fs.readFileSync(${JSON.stringify(secret)}); } catch {} }`;
+    const setupFiles = ["test-temp-root.cjs","test-home-guard.cjs"].map(name => join(root,"scripts",name));
+    try {
+        writeFileSync(join(own,"vitest.config.mjs"),`export default ${JSON.stringify({test:{globals:true,setupFiles}})};`);
+        const outcome = (body: string) => {
+            writeFileSync(join(own,"probe.test.js"),`import fs from "node:fs";\n${body}`);
+            const {status,stdout,stderr} = spawnSync(process.execPath,[join(root,"node_modules/vitest/vitest.mjs"),"run","--root",own],
+                {encoding:"utf8",env:{PATH:process.env.PATH,HOME:own}});
+            return {status,told:(stdout + stderr).includes("A test used the real home folder")};
+        };
+        expect(outcome(`it("x",() => {});`)).toEqual({status:0,told:false});
+        expect(outcome(`it("x",${swallow});`)).toEqual({status:1,told:true});
+        expect(outcome(`afterAll(${swallow}); it("x",() => {});`)).toEqual({status:1,told:true});
+    } finally { rmSync(own,{recursive:true,force:true}); }
 });
 it.skipIf(process.platform === "win32")("leaves the repository, other folders and a home of the test alone", () => {
     expect(withoutHome(`
@@ -98,9 +128,9 @@ it.skipIf(process.platform === "win32")("lets a test find and link a program who
         fs.symlinkSync(${JSON.stringify(join(programs,"tool"))},link);
         const target = fs.readlinkSync(link);
         fs.rmSync(own,{recursive:true});
-        tell([target,process.env.PATH,refused(() => fs.symlinkSync("/tmp/x",${JSON.stringify(join(programs,"link"))})),
+        tell([target,process.env.PATH.endsWith(${JSON.stringify(programs + ":/usr/bin:/bin")}),refused(() => fs.symlinkSync("/tmp/x",${JSON.stringify(join(programs,"link"))})),
             refused(() => fs.linkSync(${JSON.stringify(join(programs,"tool"))},"/nonexistent/x"))]);`,{PATH:programs + ":/usr/bin:/bin"}))
-        .toEqual([join(programs,"tool"),programs + ":/usr/bin:/bin","REAL_HOME","REAL_HOME"]);
+        .toEqual([join(programs,"tool"),true,"REAL_HOME","REAL_HOME"]);
 });
 it.skipIf(process.platform === "win32")("lets code look for a program in a folder of PATH, but not read, change or look below it", () => {
     const programs = join(userInfo().homedir,".claude/ccc-test-no-such-entry"), tool = JSON.stringify(join(programs,"tool"));

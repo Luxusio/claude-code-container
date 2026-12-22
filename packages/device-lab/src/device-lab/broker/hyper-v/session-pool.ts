@@ -38,8 +38,8 @@ const CLOSE_GRACE_MILLISECONDS = 250;
 // pinned by the pool test "lets the write path, not the death classifier, decide a failed write".
 // The list is the type, not a copy of it. The table test enumerates this array, so an event added
 // here is covered by the table automatically, and one cannot be added to the type without appearing
-// in the array — they are the same object. (A separate `Event[]` list in the test would have been
-// free to fall behind: nothing typechecks `src/__tests__`, so a stale copy there fails nothing.)
+// in the array — they are the same object. (A separate `Event[]` list in the test would be free to
+// fall behind: a list that misses a member still has the right type, so no type check notices it.)
 export const HYPER_V_WINDOWS_CHILD_DEATH_EVENTS = ["close", "exit", "exit-grace", "error"] as const;
 
 export type HyperVWindowsChildDeathEvent = typeof HYPER_V_WINDOWS_CHILD_DEATH_EVENTS[number];

@@ -48,7 +48,7 @@ function installHomeGuard() {
         for (const name of Object.keys(target)) {
             const original = target[name];
             if (typeof original !== "function" || /^[A-Z_]/.test(name)) continue;
-            const guarded = function(...args) {
+            const guardedForm = form => function(...args) {
                 try {
                     if (!linkOnly.test(name)) check(name, args[0]);
                     if (twoPaths.test(name) || linkOnly.test(name)) check(name, args[1]);
@@ -56,10 +56,15 @@ function installHomeGuard() {
                     if (promised) return Promise.reject(error);
                     throw error;
                 }
-                return Reflect.apply(original, this, args);
+                return Reflect.apply(form, this, args);
             };
-            // `realpath.native` and the promise forms belong to the function.
-            Object.defineProperties(guarded, Object.getOwnPropertyDescriptors(original));
+            const guarded = guardedForm(original), belongings = Object.getOwnPropertyDescriptors(original);
+            // `realpath.native` and the promise form of `exists` belong to the function and take the same path.
+            for (const key of Reflect.ownKeys(belongings)) {
+                const { value } = belongings[key];
+                if (typeof value === "function") belongings[key].value = guardedForm(value);
+            }
+            Object.defineProperties(guarded, belongings);
             target[name] = guarded;
         }
     };
@@ -73,9 +78,12 @@ function installHomeGuard() {
         if (name !== "PATH" && value && privatePath(value, homes, repository)) delete process.env[name];
     }
     // Code that treats every failed read as a missing file would hide it.
-    if (typeof globalThis.afterEach === "function") globalThis.afterEach(() => {
+    const report = () => {
         const [first] = touched.splice(0);
         if (first) throw first;
-    });
+    };
+    if (typeof globalThis.afterEach === "function") globalThis.afterEach(report);
+    // Registered before the test file is loaded, so it runs after every `afterAll` of that file.
+    if (typeof globalThis.afterAll === "function") globalThis.afterAll(report);
 }
 installHomeGuard();
