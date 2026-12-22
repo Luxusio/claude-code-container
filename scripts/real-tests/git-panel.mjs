@@ -335,7 +335,13 @@ try {
 } catch (error) { if (page) await shot("failure").catch(() => {}); console.error("FAIL",error.stack.replace(/\/[a-f0-9]{48}/g,"/[key]"),errors); process.exitCode = 1; }
 finally {
     await browser?.close(); front.close(); front.closeAllConnections();
-    try { process.kill(JSON.parse(readFileSync(join(home,".ccc/run/pty/owner.json"),"utf8")).identity.pid,"SIGTERM"); } catch { /* no terminal was started */ }
+    // The owner of the terminals outlives the server, and writes into the folder until it is gone.
+    const owner = join(home,".ccc/server/pty/owner.json");
+    if (existsSync(owner)) {
+        const {pid} = JSON.parse(readFileSync(owner,"utf8")).identity, alive = () => { try { return process.kill(pid,0); } catch { return false; } };
+        if (alive()) process.kill(pid,"SIGTERM");
+        for (let i = 0; i < 100 && alive(); i++) await delay(100);
+    }
     if (server && server.child.exitCode === null && server.child.signalCode === null) server.child.kill("SIGKILL");
-    rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:200});
+    rmSync(home,{recursive:true,force:true});
 }
