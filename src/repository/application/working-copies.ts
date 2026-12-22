@@ -46,10 +46,13 @@ type Decision = {removal: Removal; refused?: undefined} | {removal?: undefined; 
 /** Place, making, inspection and removal of working copies, for the Git panel and the repositories alike. */
 export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder,beforeRemove,removals}: Needed) {
     const place = (common: string, branch: string) => places.beside(common,branch);
-    /** The record of the copy in this folder. A complete copy is known by the folder itself, wherever that was moved. */
+    /** Whether this folder is the copy, wherever it was moved. A path alone does not tell: another folder can be there now. */
+    const isCopy = (copy: Copy, folder: string, link: GitLink) => isSame(copy.identity,places.identity(folder))
+        || (link.kind === "worktree" && isSame(copy.registration,places.identity(link.directory)));
+    /** The record of the copy in this folder. Its path only counts until it is complete, and when there is nothing at the path. */
     function copyAt(path: string) {
-        const {copies} = store.read(), now = places.identity(path);
-        return copies.find(c => isSame(c.identity,now)) ?? copies.find(c => c.path === path);
+        const {copies} = store.read(), now = places.identity(path), link = git.link(path);
+        return copies.find(c => isCopy(c,path,link)) ?? copies.find(c => c.path === path && (!now || !c.identity));
     }
     type Connected = ReturnType<typeof connections>[number];
     /** `known`: places to look for folders that were moved. */
@@ -162,7 +165,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
         const copy = await recordOf(common,path);
         if (!copy) return git.removeWorktree(common,path,force);
         const {id,state} = copy;
-        const begun = {state:"removing" as const,path,last:last ?? await safeEnd(copy),identity:places.identity(path)};
+        const begun = {state:"removing" as const,path,last:last ?? await safeEnd({...copy,path}),identity:places.identity(path)};
         // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
         if (state !== "planned") patch(id,begun);
         try { await git.removeWorktree(common,path,force); }
@@ -196,6 +199,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
     }
     return {
         place,
+        isCopy,
         /** The same place, or the next one that nobody uses. */
         vacant(common: string, branch: string, taken: string[]) {
             const first = place(common,branch);
