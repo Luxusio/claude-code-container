@@ -5,11 +5,11 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
 import { realBranch, usedBy } from "./branches.js";
 import { parseWorktrees } from "../domain/porcelain.js";
-import type { LookOptions, WorkingCopies } from "../../repository/application/working-copies.js";
+import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
 import { readLink } from "./files.js";
 import { surviving } from "./lock.js";
-import { blocked, branchName, must, names, plan, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
+import { blocked, branchName, must, names, plan, refusal, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
 import { maybe, read, text, write, writeWithout, type Written } from "./run.js";
 
@@ -98,27 +98,31 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     const path = around.copies.vacant(repo.commonDir,label,list.map(w => w.path));
     return plan({from:from ?? "gone",branch:existing ?? "new",path},{target:name,targetSha:from,path},async () => {
         const add = (options: string[], config: string[] = []) => write(repo,["worktree","add","--no-guess-remote",...options],{config});
-        const failed = (written: Written) => refused("worktree-failed","작업 사본을 만들지 못했습니다.",written);
+        const failed = (written?: Pick<Written,"output" | "timedOut">) =>
+            refused("worktree-failed","작업 사본을 만들지 못했습니다.",written ?? {output:"",timedOut:false});
         // Older versions start another Git inside the new folder already here, where other hooks could count.
         const hooks = await maybe(repo,["config","--get","core.hooksPath"]) ?? join(repo.commonDir,"hooks");
         const empty = (start: string[], commit: string) => add(["--no-checkout",...start,"--",path,commit],["core.hooksPath=" + hooks]);
         const start = name ? [] : ["--detach"], again = name ?? from!;
-        const first = await (name && !existing ? empty(["--no-track","-b",name],from!) : empty(start,again));
-        if (first.code !== 0) throw failed(first);
+        const own = around.copies.maker(repo.commonDir);
+        await own.addFolder(path,async () => {
+            const first = await (name && !existing ? empty(["--no-track","-b",name],from!) : empty(start,again));
+            if (first.code !== 0) throw failed(first);
+        });
         // As `git worktree list` names it: the name can stand for another branch.
         const branch = name && await realBranch(repo,ref);
         let note = await guardedFiles(path);
         if (note === undefined) {
             // Only `git worktree add` runs the hook with the right variables, so the empty copy makes room for a complete one.
-            const cleared = await write(repo,["worktree","remove","--force","--",path]);
-            const whole = cleared.code === 0 ? await add([...start,"--",path,again]) : cleared;
+            const cleared = await own.takeBack(true).then(() => true,() => false);
+            const whole = cleared ? await add([...start,"--",path,again]) : undefined;
             // Git takes the copy away again if a filter fails. A hook may fail after everything was made.
-            if (whole.code !== 0 && !existsSync(path) && (await empty(start,again)).code !== 0) throw failed(whole);
+            if (whole?.code !== 0 && !existsSync(path) && (await empty(start,again)).code !== 0) throw failed(whole);
             if (!filled(path)) note = noFiles;
-            else if (whole.code !== 0) note = "작업 사본은 만들었지만 Git이 마지막에 오류를 알렸습니다. post-checkout 훅을 확인하세요.";
+            else if (whole?.code !== 0) note = "작업 사본은 만들었지만 Git이 마지막에 오류를 알렸습니다. post-checkout 훅을 확인하세요.";
         }
         const result = await made(repo,around,path);
-        if (!result) throw failed(first);
+        if (!result) throw failed();
         const moved = result.head !== from || result.branch !== branch?.replace("refs/heads/","");
         if (moved) note = [note,"작업 사본은 만들었지만 post-checkout 훅이 다른 곳으로 옮겼습니다. 지금 위치: "
             + [result.branch,result.head!.slice(0,8)].filter(Boolean).join(" ")].filter(Boolean).join(" ");
@@ -126,6 +130,8 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     },!from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : user ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + user.path)
         : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
 }
+/** Git writes zeros for a branch without a commit. */
+const headOf = ({head}: Pick<Found,"head">) => /^0*$/.test(head) ? undefined : head;
 export async function changeWorktree({repo,around}: Context, request: Of<"worktree-remove" | "worktree-lock" | "worktree-connect">): Promise<Plan> {
     const found = (await around.worktrees(repo)).find(w => w.id === request.worktree);
     if (!found) throw new ServerError("missing","등록되지 않은 작업 사본입니다.");
@@ -146,51 +152,49 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
     const needed = reason ? undefined : await around.needed(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
-    let options: LookOptions = {gone:repo.commonDir};
     // The plan took a moment. Sessions, folders and files that came meanwhile count too.
-    const run = () => around.copies.vacate(path,async () => {
-        const now = await around.copies.look(path,options), [objection] = objections(now.facts);
-        if (objection) {
-            const why = refusal(objection,now,0).blocked;
-            throw new ServerError(why.code,why.message);
+    const removing = (options: LookOptions) => () => around.copies.vacate(path,async () => {
+        const now = await around.copies.look(path,options);
+        const agreed = {head:headOf(found),contents:ids.ignored,missing:found.missing};
+        const {removal,refused} = around.copies.clear(repo.commonDir,now,agreed);
+        if (refused) {
+            const {code,message} = wording(refused,now,0).blocked;
+            throw new ServerError(code,message);
         }
-        if (now.facts.missing !== found.missing || now.contents !== ids.ignored)
-            throw new ServerError("changed","확인한 뒤 작업 사본이 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.");
-        await around.copies.remove(repo.commonDir,path,now.submodules);
+        await around.copies.remove(removal);
         around.disconnect(path);
         return {state:"done" as const,head:found.head};
     });
-    if (reason) return plan(ids,facts,run,reason);
-    if (needed) return plan(ids,facts,run,blocked("in-use",needed));
+    if (reason) return refusal(ids,facts,reason);
+    if (needed) return refusal(ids,facts,blocked("in-use",needed));
     if (found.missing) {
-        const kept = /^0*$/.test(found.head) || (await read(repo,["for-each-ref","--count=1","--format=x","--contains",found.head])).out.length > 0;
-        if (!kept) return plan(ids,facts,run,blocked("lost-commits",lostText + found.head));
-        const seen = await around.copies.look(path,{gone:repo.commonDir}), [objection] = objections(seen.facts);
+        const kept = headOf(found) === undefined || (await read(repo,["for-each-ref","--count=1","--format=x","--contains",found.head])).out.length > 0;
+        if (!kept) return refusal(ids,facts,blocked("lost-commits",lostText + found.head));
+        const options = {gone:repo.commonDir}, seen = await around.copies.look(path,options), [objection] = objections(seen.facts);
         Object.assign(ids,{sessions:sessionIds(seen.sessions),ignored:seen.contents});
-        if (objection) return plan(ids,facts,run,refusal(objection,seen,0));
-        return plan({...ids,ignored:seen.contents},{...facts,tags:seen.tags},run,{confirm:{field:"missing",
+        if (objection) return refusal(ids,facts,wording(objection,seen,0));
+        return plan(ids,{...facts,tags:seen.tags},removing(options),{confirm:{field:"missing",
             message:"폴더를 찾을 수 없습니다. 옮겼거나 연결하지 않은 디스크에 있다면, 정리한 뒤에는 그 폴더를 Git으로 쓸 수 없고 스테이징한 내용도 사라집니다."
                 + (seen.tags.length ? " " + tagText(seen) : "")}});
     }
     const target = await openRepository(path), links = readLink(path);
-    if (target.untrusted) return plan(ids,facts,run,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
-    if (links.kind !== "worktree") return plan(ids,facts,run,blocked("links-broken","폴더 위치와 Git 연결 정보가 다릅니다. 그 폴더에서 git worktree repair를 실행한 뒤 다시 시도하세요."));
-    options = {links};
+    if (target.untrusted) return refusal(ids,facts,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
+    if (links.kind !== "worktree") return refusal(ids,facts,blocked("links-broken","폴더 위치와 Git 연결 정보가 다릅니다. 그 폴더에서 git worktree repair를 실행한 뒤 다시 시도하세요."));
+    const options = {links};
     const [seen,state] = await Promise.all([around.copies.look(path,options),snapshot(target)]);
     Object.assign(ids,{sessions:sessionIds(seen.sessions),stamp:digest(state.index,...state.changes.map(c => c.id + c.seen)),ignored:seen.contents});
     const files = state.changes.map(({path,from,code}) => ({path,from,code})), [objection] = objections(seen.facts);
     const losses = [...(seen.ignored.length ? [`Git이 무시하는 파일 ${seen.ignored.length}개 항목도 함께 삭제되고 되돌릴 수 없습니다.`] : []),
         ...(seen.tags.length ? [tagText(seen)] : [])];
-    return plan(ids,{...facts,files,ignored:seen.ignored.slice(0,200),tags:seen.tags,lost:seen.commits.map(commit => ({...commit,author:"",at:0}))},run,{
+    return plan(ids,{...facts,files,ignored:seen.ignored.slice(0,200),tags:seen.tags,lost:seen.commits.map(commit => ({...commit,author:"",at:0}))},removing(options),{
         warnings:found.container ? ["컨테이너에서도 쓰는 사본입니다. 해당 컨테이너를 먼저 멈추세요."] : [],
-        ...(objection ? refusal(objection,seen,state.all.length) : {}),
+        ...(objection ? wording(objection,seen,state.all.length) : {}),
         ...(losses.length ? {confirm:{field:"ignored",message:losses.join(" ")}} : {})});
 }
 const lostText = "어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요: ";
-type Seen = Awaited<ReturnType<WorkingCopies["look"]>>;
 const tagText = ({tags}: Seen) => `태그나 서브모듈 기록에만 남은 커밋이 함께 지워집니다(${tags.length}건). 원격에 없으면 되찾을 수 없습니다.`;
 /** The words of this panel for what the shared check found. */
-function refusal({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
+function wording({code,message}: {code: string; message: string}, {facts,hidden,status,sessions,release,onlyOf}: Seen, changes: number) {
     switch (code) {
         case "in-use":
             if (sessions.length) return blocked("sessions",`실행 중인 세션 ${sessions.length}개를 먼저 끝내세요.`);
@@ -202,6 +206,7 @@ function refusal({code,message}: {code: string; message: string}, {facts,hidden,
         case "submodule-work": return blocked(code,"서브모듈에 다른 곳에 없는 작업이 있습니다: " + names(facts.submoduleWork));
         case "last-folder": return blocked(code,"프로젝트 " + onlyOf + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요.");
         case "nested": return blocked(code,release ?? "다른 작업 폴더나 저장소가 안에 있습니다. 먼저 정리하거나 옮기세요: " + names(facts.nested));
+        case "changed": return blocked(code,"확인한 뒤 작업 사본이 바뀌었습니다. 현재 상태를 확인하고 다시 실행하세요.");
         case "locked": return blocked(code,"잠긴 사본입니다. 먼저 잠금을 푸세요.");
         default: return blocked(code,message);
     }

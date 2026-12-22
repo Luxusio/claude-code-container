@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
@@ -5,6 +6,8 @@ import { expect, it } from "vitest";
 import { ask, ruleOf } from "../../git/adapters/process.js";
 import { maybe, read, text, write, writeWithout, type Place, type Trusted } from "../../git/adapters/run.js";
 import { run } from "../../repository/adapters/safe-git.js";
+import type { createRepositories } from "../../repository/application/repositories.js";
+import type { Removal, Seen, WorkingCopies } from "../../repository/application/working-copies.js";
 
 /** Never called: `npx tsc -p tsconfig.architecture.json` checks it. */
 function contract(cwd: string, place: Place, trusted: Trusted) {
@@ -51,6 +54,40 @@ function contract(cwd: string, place: Place, trusted: Trusted) {
     void ask(["bisect","run","x"],{cwd});
 }
 void contract;
+/** The same for removals: only a look leads to one. */
+async function removals(folders: WorkingCopies, seen: Seen, ports: Parameters<typeof createRepositories>[0]) {
+    const {removal} = folders.clear("/c",seen,{});
+    // @ts-expect-error The look may have been refused.
+    void folders.remove(removal);
+    if (removal) void folders.remove(removal);
+    // @ts-expect-error A free path is no permission.
+    void folders.remove({common:"/c",folder:{path:"/x",force:true}});
+    // @ts-expect-error Nor is an object that looks like one.
+    const same: Removal = {common:"/c",folder:{path:"/x",force:true},cleared:true};
+    void same;
+    const {status,facts,ignored,tags,contents,submodules,path} = seen;
+    // @ts-expect-error Somebody else than `look` has put this together.
+    void folders.clear("/c",{status,facts,ignored,tags,contents,submodules,path},{});
+    // @ts-expect-error Only what this call made is taken back, so there is no path to give.
+    void folders.maker("/c").takeBack(true,"/x");
+    // @ts-expect-error The repositories cannot go around the look.
+    void ports.git.removeWorktree("/c","/x",true);
+    // @ts-expect-error The repositories cannot go around the look.
+    void ports.git.deleteBranch("/c","x","1");
+}
+void removals;
+
+const root = fileURLToPath(new URL("../../../",import.meta.url));
+it("removes working copies and branches in one place each", () => {
+    // src/worktree.ts belongs to the older `ccc @branch` command, which has checks of its own.
+    const sources = readdirSync(join(root,"src"),{recursive:true,encoding:"utf8"}).map(name => "src/" + name)
+        .filter(name => name.endsWith(".ts") && !name.startsWith("src/__tests__/") && name !== "src/worktree.ts");
+    const using = (pattern: RegExp) => sources.filter(file => pattern.test(readFileSync(join(root,file),"utf8")));
+    expect(using(/"worktree",\s*"(remove|prune)"/)).toEqual(["src/repository/adapters/git.ts"]);
+    expect(using(/"update-ref",\s*"-d"|"branch",\s*"(-d|-D|--delete)"/).sort()).toEqual(["src/git/adapters/branches.ts","src/repository/adapters/git.ts"]);
+    // The adapter behind them is used by the shared service alone.
+    expect(using(/\.(removeWorktree|deleteBranch)\(/)).toEqual(["src/repository/application/working-copies.ts"]);
+});
 
 it("refuses at run time what the types refuse, so that a cast does not help", async () => {
     const rule = (...args: string[]) => ruleOf(args as unknown as Parameters<typeof ruleOf>[0]);
@@ -61,7 +98,7 @@ it("refuses at run time what the types refuse, so that a cast does not help", as
 });
 
 it("lets no other file start Git", async () => {
-    const root = fileURLToPath(new URL("../../../",import.meta.url)), lint = new ESLint({cwd:root});
+    const lint = new ESLint({cwd:root});
     const found = async (code: string, file: string) => (await lint.lintText(code,{filePath:join(root,file)}))[0].messages.map(m => m.ruleId);
     const calls = ['spawn("git",[]);','child.execFileSync("git",["status"]);','execSync("git status");','execSync(`git -C ${x} status`);','runner("git",[]);'];
     for (const call of calls) expect(await found(call,"src/files/adapters/x.ts"),call).toEqual(["no-restricted-syntax"]);

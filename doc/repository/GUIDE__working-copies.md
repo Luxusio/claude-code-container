@@ -47,7 +47,7 @@ Only copies in the records can be removed, and only if the folder is still the o
 
 The Git panel uses the same service for the place, the inspection, the objections and the removal (`src/repository/application/working-copies.ts`), so both panels protect a folder in the same way. For a connected folder below the copy both say how to release it (`release`): the only folder of a project can be disconnected after another one is connected, and an archived project has to be restored for that.
 
-Both remove inside `vacate`: no session starts in the folder or below it, CCC looks at everything once more, and only then Git runs. A session, folder, worktree or ignored file that came after the user's look refuses the removal.
+Both remove inside `vacate`: no session starts in the folder or below it, CCC looks at everything once more, and only then Git runs. A session, folder, worktree or ignored file that came after the user's look refuses the removal. `remove` takes nothing but the answer of `clear`, which compares that second look with what the user agreed to. A failed preparation is taken back by the `maker` that made its branch and folder, so it cannot name anything else.
 
 An interrupted copy can be removed without completing it. Its files are compared one by one with its commit, so nothing new, edited or staged in it is lost. While CCC or Git still prepares it, the answer is `unfinished`.
 

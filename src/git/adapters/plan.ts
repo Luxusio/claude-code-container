@@ -31,6 +31,9 @@ export interface Context { repo: Trusted<Repository>; now: Snapshot; around: Sur
 
 export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, {blocked,...more}: Partial<Preview> = {}): Plan =>
     blocked ? {preview:{ids,facts,warnings:[],...more,blocked}} : {preview:{ids,facts,warnings:[],...more},run};
+/** A plan that can only say why not. */
+export const refusal = (ids: Preview["ids"], facts: Preview["facts"], {blocked}: {blocked: NonNullable<Preview["blocked"]>}): Plan =>
+    ({preview:{ids,facts,warnings:[],blocked}});
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
 export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;
@@ -46,7 +49,7 @@ export async function aftermath(repo: Repository, before: Snapshot, otherwise = 
 }
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
-export const refused = (code: string, message: string, {output,timedOut}: Written) =>
+export const refused = (code: string, message: string, {output,timedOut}: Pick<Written,"output" | "timedOut">) =>
     new ServerError(code,timedOut ? "시간이 너무 오래 걸려 중단했습니다. " + message : message,{output});
 export async function must(repo: Trusted, args: Args<"change" | "note">, code: string, message: string, options?: WriteOptions) {
     const written = await write(repo,args,options);
