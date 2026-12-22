@@ -4,7 +4,7 @@ import { mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from 
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { featureDirectory } from "../../server/adapters/json-store.js";
-import { checkFiles, checkPath, ExtensionError, isPrivatePath, limits, listing, manifestFile, withoutPrivate, type SourceFile } from "../domain/index.js";
+import { checkFiles, checkPath, ExtensionError, isPrivateFolder, isPrivatePath, limits, listing, manifestFile, withoutPrivate, type SourceFile } from "../domain/index.js";
 import type { Copies } from "../ports/index.js";
 
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -51,8 +51,8 @@ export async function readFolder(path: string): Promise<Content & {path: string}
     const named: string[] = [];
     const all = await readTree(root,(p,directory) => {
         if (/(^|\/)(\.git|\.DS_Store|node_modules\/\.bin|node_modules\/\.cache)$/.test(p)) return true;
-        // Not even read. For a folder its content counts, so it is asked about with a name inside.
-        const hidden = directory ? isPrivatePath(p + "/-") : isPrivatePath(p);
+        // Not even read.
+        const hidden = directory ? isPrivateFolder(p) : isPrivatePath(p);
         if (hidden) named.push(directory ? p + "/" : p);
         return hidden;
     });

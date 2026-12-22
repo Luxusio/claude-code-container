@@ -127,12 +127,17 @@ it("installs a package file made on another computer, and refuses damage and uns
 
 const key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n";
 const secrets = {".env":"API_KEY=abc",".env.local":"A=1","config/prod.env":"A=1",".npmrc":"//r/:_authToken=x","id_ed25519":key,"tls/server.key":"x","tls/own.pem":key,"deploy":key,
-    "credentials.json":"{}",".aws/config":"x","account.json":JSON.stringify({private_key:key})};
-const harmless = {".env.example":"API_KEY=","tls/ca.pem":"-----BEGIN CERTIFICATE-----\n","id_ed25519.pub":"ssh-ed25519 x","lib/secrets.mjs":"export const header = '-----BEGIN PRIVATE KEY-----';"};
+    "credentials.json":"{}",".aws/config":"x","account.json":JSON.stringify({private_key:key}),
+    "credentials.csv":"id,key","aws-credentials.csv":"id,key",".env-production":"A=1",".env_prod":"A=1","config/.env/production":"A=1","secrets/prod.json":"{}","credentials/token":"x",
+    ".secrets":"x",".vault-token":"x",".s3cfg":"x",".my.cnf":"x","key.txt":"\n" + key,"noted.txt":"# mine\n" + key,"conf.yaml":"tls:\n  key: |\n    " + key.replaceAll("\n","\n    "),
+    "conf.json":JSON.stringify({tls:key.replace("abc","A".repeat(64))})};
+const harmless = {".env.example":"API_KEY=","tls/ca.pem":"-----BEGIN CERTIFICATE-----\n","id_ed25519.pub":"ssh-ed25519 x","lib/secrets.mjs":"export const header = '-----BEGIN PRIVATE KEY-----';",
+    ".env-example":"A=","secrets/index.mjs":"","secrets/README.md":"```\n" + key + "```","texts.json":JSON.stringify({hint:"-----BEGIN PRIVATE KEY----- 로 시작하는 값"}),
+    "node_modules/credentials/package.json":"{}","node_modules/one/secrets/list.json":"[]"};
 
 it("keeps private files out of copies and packages, and says which ones", async () => {
     const s = server(), folder = writeExtension(join(home,"one"),code("a"),{},{...secrets,...harmless});
-    const kept = ["ccc-extension.json","main.mjs",...Object.keys(harmless)].sort(), omitted = Object.keys(secrets).map(name => name.startsWith(".aws") ? ".aws/" : name).sort();
+    const kept = ["ccc-extension.json","main.mjs",...Object.keys(harmless)].sort(), omitted = Object.keys(secrets).map(name => name.replace(/(\.aws|\.env)\/.+/,"$1/")).sort();
     await s.connect(folder);
     const {active,omitted:named} = await s.find("test.one") as unknown as {active: string; omitted: string[]};
     expect(named).toEqual(omitted);
@@ -146,6 +151,23 @@ it("keeps private files out of copies and packages, and says which ones", async 
     // A copy or package that an earlier CCC made may hold them.
     const old = Object.entries({...secrets,...harmless}).map(([path,text]) => ({path,bytes:Buffer.from(text)}));
     expect(JSON.parse(encodePackage(old)).files.map((f: {path: string}) => f.path).sort()).toEqual(Object.keys(harmless).sort());
+});
+
+it("marks copied files whose names may stand for secrets, before the first start, in later copies and before saving", async () => {
+    const s = server(), folder = writeExtension(join(home,"one"),code("a"),{},{"api-token.json":"{}","lib/tokens.mjs":"","data.json":"{}"});
+    const marked = (files: {path: string; doubtful: boolean}[]) => files.filter(f => f.doubtful).map(f => f.path);
+    await s.call("extensionConnect",{path:folder});
+    const {waiting} = await s.find("test.one");
+    expect(marked(waiting!.files!)).toEqual(["api-token.json"]);
+    await s.call("extensionApprove",{extension:"test.one",revision:waiting!.revision,permissions:[]});
+    expect((await s.find("test.one")).doubtful).toEqual(["api-token.json"]);
+    // Copied without another review.
+    writeExtension(folder,code("b"),{},{"config/passwords.txt":"x"});
+    await until(async () => await who(s) === "b","the changed folder");
+    const {active,doubtful} = await s.find("test.one");
+    expect(doubtful.sort()).toEqual(["api-token.json","config/passwords.txt"]);
+    const {files} = await s.call("extensionFiles",{extension:"test.one",revision:active}) as unknown as {files: {path: string; doubtful: boolean}[]};
+    expect(marked(files).sort()).toEqual(["api-token.json","config/passwords.txt"]);
 });
 
 it("refuses links, incompatible versions and unclear manifests before running anything", async () => {

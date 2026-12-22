@@ -46,6 +46,14 @@ await sandbox(async t => {
     const main = join(extension,"main.mjs"), original = readFileSync(main,"utf8");
     writeFileSync(main,original.replace("export function activate(context) {",'export function activate(context) {\n    void context.call("notices.raise",{title:"x"});'));
     assert.match(types().stdout,/main\.mjs\(\d+,\d+\): error/);
+    const waits = original.replace("export function activate(context) {",'export async function activate(context) {\n    await context.call("projects.list");');
+    writeFileSync(main,waits);
+    const manifest = join(extension,"ccc-extension.json"), fields = readFileSync(manifest,"utf8");
+    writeFileSync(manifest,JSON.stringify({...JSON.parse(fields),permissions:[...new Set([...JSON.parse(fields).permissions,"project.read"])]}));
+    checked = run(author,join(kit,"check.mjs"),"extension");
+    assert.equal(checked.status,0,checked.stdout + checked.stderr);
+    assert.match(checked.stdout,/요청: projects\.list[^]*등록: steps sentence/);
+    writeFileSync(manifest,fields);
     writeFileSync(main,original + "\nlet broken = ;\n");
     checked = run(author,join(kit,"check.mjs"),"extension");
     assert.equal(checked.status,1);

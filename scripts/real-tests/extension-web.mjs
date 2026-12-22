@@ -2,7 +2,7 @@
 // The panel is bundled here and shown over the page, so it does not depend on the page shell.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/extension-web.mjs
 import { strict as assert } from "node:assert";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -38,7 +38,12 @@ async function serve() {
     };
     return {url,call,text:() => text,async end(signal = "SIGTERM") { const closed = once(child,"exit"); child.kill(signal); await closed; running.delete(child); }};
 }
-const processes = () => execFileSync("/bin/ps",["-axo","pid=,command="],{encoding:"utf8"}).split("\n").filter(l => l.includes(join(process.cwd(),"dist/extension/composition/host-process.js"))).map(l => Number(l.trim().split(" ")[0]));
+/** By number only: the command lines of other processes can be large and may hold private values. */
+function processes() {
+    const found = spawnSync("/usr/bin/pgrep",["-f",join(process.cwd(),"dist/extension/composition/host-process.js")],{encoding:"utf8"});
+    assert(found.status === 0 || found.status === 1,"pgrep works");
+    return found.stdout.split("\n").filter(Boolean).map(Number);
+}
 let browser;
 try {
     assert.deepEqual(processes(),[],"no other extension process of this checkout");

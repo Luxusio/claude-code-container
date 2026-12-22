@@ -132,6 +132,31 @@ await sandbox(async t => {
         await button("이 내용으로 저장").click();
         assert.equal((await download).suggestedFilename(),"test.remote-2.1.0.cccext");
 
+        // Names that may stand for secrets stand first and open the file list, and stay named after a later change.
+        const notes = join(t.home,"notes"), noted = page.locator(".ext article").filter({hasText:"메모장"});
+        mkdirSync(notes);
+        writeFileSync(join(notes,"ccc-extension.json"),JSON.stringify({manifest:1,id:"test.notes",name:"메모장",version:"1.0.0",sdk:"1.0",main:"main.mjs",capabilities:[],permissions:[]}));
+        writeFileSync(join(notes,"main.mjs"),"export function activate() {}");
+        writeFileSync(join(notes,"credentials.csv"),"id,key");
+        writeFileSync(join(notes,"site-token.json"),"{}");
+        await server.api("extensionConnect",{path:notes});
+        await noted.getByText("개인 파일이라 사본에서 제외: credentials.csv").waitFor();
+        await noted.getByText("비밀 값이 없는지 확인하세요").waitFor();
+        assert.match(await noted.locator(".ext-files li").first().textContent(),/^site-token\.json/);
+        await noted.scrollIntoViewIfNeeded();
+        await picture(page,"page-doubtful");
+        await noted.getByRole("button",{name:"확인하고 실행"}).click();
+        await noted.getByText("사본에 비밀 값이 없는지 확인할 파일: site-token.json").waitFor();
+        writeFileSync(join(notes,"passwords.txt"),"x");
+        await noted.getByText("확인할 파일: passwords.txt, site-token.json").or(noted.getByText("확인할 파일: site-token.json, passwords.txt")).waitFor();
+        await noted.getByText(/^버전 \d+개$/).click();
+        await noted.getByRole("button",{name:"파일로 저장"}).first().click();
+        await noted.locator(".ext-package").waitFor();
+        assert.equal(await noted.locator(".ext-package li em").count(),2);
+        await server.api("extensionRemove",{extension:"test.notes"});
+        await noted.waitFor({state:"detached"});
+        console.log("PASS files with doubtful names are marked in the review, on the card and before saving");
+
         // A typed secret belongs to the extension it was typed for, and goes with it.
         const guarded = () => page.evaluate(() => !dispatchEvent(new Event("beforeunload",{cancelable:true})));
         await card.locator('[name="test.remote/token"]').fill("DRAFT-SECRET");

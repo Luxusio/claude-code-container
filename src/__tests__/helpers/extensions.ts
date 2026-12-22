@@ -29,8 +29,9 @@ export interface Listed {
     id: string; state: string; active?: string; follow: boolean; inUse: number; output: string;
     problem?: {code: string; message: string; revision?: string; output?: string};
     waiting?: {revision: string; version: string; permissions: string[]; added: string[];
-        from?: string; commit?: string; files?: {path: string; change: string}[]};
+        from?: string; commit?: string; files?: {path: string; change: string; doubtful: boolean}[]};
     omitted: string[];
+    doubtful: string[];
     versions: {revision: string; version: string; approved: boolean; ran: boolean}[];
     settings: {key: string; value?: unknown; saved?: boolean}[]; contributions: {kind: string; id: string}[];
 }

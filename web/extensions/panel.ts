@@ -2,10 +2,11 @@ import type { App, Panel, PanelModule } from "../app/contract";
 import { style } from "./style";
 
 interface Version { revision: string; version: string; at: number; approved: boolean; ran: boolean; permissions: string[]; added: string[]; capabilities: string[]; commit?: string }
-interface FileChange { path: string; change: "added" | "changed" | "removed" }
+/** `doubtful`: the name may stand for a secret value. */
+interface FileChange { path: string; change: "added" | "changed" | "removed"; doubtful: boolean }
 /** `from` is the version that the files are compared with. Without `files` nothing could be compared. */
 interface Waiting extends Version { from?: string; files?: FileChange[] }
-interface Package { revision: string; version: string; files: {path: string; size: number}[]; omitted: string[] }
+interface Package { revision: string; version: string; files: {path: string; size: number; doubtful: boolean}[]; omitted: string[] }
 interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; description?: string; value?: string | number | boolean; saved?: boolean }
 interface Contribution { kind: string; id: string; title: string }
 interface Extension {
@@ -15,6 +16,8 @@ interface Extension {
     settings: Setting[]; contributions: Contribution[]; output: string; inUse: number;
     /** Private files of the source that are not in the copy. */
     omitted: string[];
+    /** Files in the copy whose names may stand for secret values. */
+    doubtful: string[];
 }
 interface List { kit?: string; builtin: {id: string; version: string; contributions: Contribution[]; settings: Setting[]}[]; extensions: Extension[] }
 
@@ -126,10 +129,14 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             },file),kit));
     }
     const paths = (files: Child[][]) => h("ul",{className:"ext-files"},...files.map(line => h("li",{},...line)));
+    /** First in a long list, so that nobody overlooks them. */
+    const doubtfulFirst = <T extends {doubtful: boolean}>(files: readonly T[]) => [...files].sort((a,b) => Number(b.doubtful) - Number(a.doubtful));
+    const doubt = (file: {doubtful: boolean}) => file.doubtful && h("em",{}," 비밀 값이 없는지 확인하세요");
     /** Everything the user agrees to. Nothing of this version has run yet. */
     function review({id,active,versions}: Extension, version: Waiting) {
         const running = versions.find(v => v.revision === active)?.version, {files,from} = version;
-        const names = files?.map(f => from === undefined ? [f.path] : [h("em",{},changeText[f.change])," " + f.path]);
+        const names = files && doubtfulFirst(files).map(f => from === undefined ? [f.path,doubt(f)]
+            : [h("em",{},changeText[f.change])," " + f.path,f.change !== "removed" && doubt(f)]);
         const permission = (name: string) => h("li",{},permissionText[name] ?? name,active && version.added.includes(name) && h("em",{}," 새로 추가"));
         return h("div",{className:"ext-review"},
             h("b",{},"버전 " + version.version + "을 실행하기 전에 확인하세요"),
@@ -138,7 +145,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             h("small",{},"추가하는 기능: " + (version.capabilities.map(k => kindText[k] ?? k).join(", ") || "없음")),
             version.permissions.length ? h("ul",{},...version.permissions.map(permission)) : h("small",{},"CCC에 요청하는 권한이 없습니다."),
             h("small",{},"식별값 " + version.revision.slice(0,12)),
-            names ? h("details",{className:"ext-changes",id:"files-" + version.revision,open:from !== undefined},
+            names ? h("details",{className:"ext-changes",id:"files-" + version.revision,open:from !== undefined || files!.some(f => f.doubtful)},
                 h("summary",{},from === undefined ? "포함된 파일 " + names.length + "개" : "버전 " + from + "에서 바뀐 파일 " + names.length + "개"),paths(names))
                 : h("small",{},"저장된 사본이 손상되어 파일을 비교하지 못했습니다."),
             h("div",{className:"ext-row"},
@@ -198,7 +205,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
         };
         return h("div",{className:"ext-package"},h("b",{},"버전 " + version + " 파일에 들어가는 내용"),
             h("small",{},"받는 사람은 아래 파일의 내용을 모두 볼 수 있습니다. 비밀 값이 없는지 확인하세요. CCC에 저장한 설정은 들어가지 않습니다."),
-            paths(files.map(f => [f.path + " · " + f.size.toLocaleString("ko-KR") + "바이트"])),
+            paths(doubtfulFirst(files).map(f => [f.path + " · " + f.size.toLocaleString("ko-KR") + "바이트",doubt(f)])),
             omitted.length > 0 && h("small",{},"개인 파일이라 제외: " + omitted.join(", ")),
             h("div",{className:"ext-row"},h("button",{className:"ext-main",onclick:() => {
                 close();
@@ -235,6 +242,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             e.problem && h("div",{className:"ext-problem",role:"alert"},h("b",{},e.state === "running" ? (refused ? (e.follow ? "새 버전을 불러오지 못해 이전 버전을 계속 사용합니다" : "고른 버전을 불러오지 못해 지금 버전을 계속 사용합니다") : "문제가 있었습니다") : "실행하지 못했습니다"),h("span",{},e.problem.message),h("small",{},time(e.problem.at)),
                 e.problem.output && h("details",{className:"ext-failed-output"},h("summary",{},"실패한 버전의 출력"),h("pre",{},e.problem.output))),
             e.omitted.length > 0 && h("small",{},"개인 파일이라 사본에서 제외: " + e.omitted.join(", ") + ". 비밀 값은 비밀 설정으로 저장하세요."),
+            !e.waiting && e.doubtful.length > 0 && h("small",{},"사본에 비밀 값이 없는지 확인할 파일: " + e.doubtful.join(", ")),
             offers.length ? h("small",{},"제공 기능: " + offers.map(c => (kindText[c.kind] ?? c.kind) + " " + c.title).join(", ")) : undefined,
             e.settings.length ? settings(id,e.settings) : undefined,
             h("div",{className:"ext-row"},

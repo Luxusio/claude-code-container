@@ -37,6 +37,29 @@ export async function activate(c) { await c.call("notices.raise",{title:"x",text
     expect(existsSync(join(home,".ccc"))).toBe(false);
 });
 
+it("the check answers permitted requests while an extension starts, as CCC does", async () => {
+    const requests = `const [p] = await c.call("projects.list"), [s] = await c.call("sessions.list",{project:p.id});
+        const {branch} = await c.call("git.summary",{project:p.id,checkout:p.checkouts[0].id});
+        const started = await c.call("sessions.start",{project:p.id,environment:"local",runtime:"shell",requestId:crypto.randomUUID()});
+        const notice = await c.call("notices.raise",{key:"k",kind:"completed",title:"t",project:p.id,session:s.id});
+        const {run} = await c.call("automations.start",{rule:"r",requestId:"1"});`;
+    const permitted = {permissions:["project.read","session.read","git.read","session.start","notice.write","automation.start"]};
+    const good = await check(writeExtension(join(home,"good"),`export async function activate(c) { ${requests}
+        c.register("queries",{id:[branch,started.id && notice.id && run ? "all" : "none"].join("-"),run:async () => 1}); }`,permitted));
+    expect(good.usable,good.text).toBe(true);
+    expect(good.text).toContain("등록: queries main-all");
+    for (const name of Object.keys(operations)) expect(good.text).toContain("요청: " + name);
+    // A failure after an example answer is still one, but the author hears of the example.
+    const failing = await check(writeExtension(join(home,"failing"),`export async function activate(c) {
+        const mine = (await c.call("projects.list")).find(p => p.name === "mine"); mine.id; }`,permitted));
+    expect(failing.usable).toBe(false);
+    expect(failing.text).toContain("예시 값으로 답했습니다");
+    const refused = await check(writeExtension(join(home,"refused"),`export async function activate(c) { await c.call("projects.list"); }`));
+    expect(refused.usable).toBe(false);
+    expect(refused.text).toContain("project.read 권한이 필요합니다");
+    expect(refused.text).not.toContain("예시 값");
+});
+
 it("the example and typical calls fit the published types, and mistakes do not", () => {
     const folder = join(home,"author");
     copySample(join(folder,"extension"));

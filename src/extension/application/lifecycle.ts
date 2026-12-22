@@ -1,4 +1,4 @@
-import { addedPermissions, checkSetting, confirmed, disposable, ExtensionError, isLatest, needsReview, settingValues, versionOf,
+import { addedPermissions, checkSetting, confirmed, disposable, ExtensionError, isDoubtfulPath, isLatest, needsReview, settingValues, versionOf,
     type Installed, type SettingDefinition, type Source, type SourceFile, type State, type Version } from "../domain/index.js";
 import type { Host, Stored } from "../ports/host.js";
 import type { LifecyclePorts, Registration, Values } from "../ports/lifecycle.js";
@@ -203,7 +203,7 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             const same = !existing || existing.source.type === source.type && (source.type === "file"
                 || (source.type === "folder" ? source.path === (existing.source as {path: string}).path : source.url === (existing.source as {url: string}).url));
             if (!same) throw new ExtensionError("duplicate","같은 ID의 Extension이 다른 위치에서 설치되어 있습니다. 먼저 제거하세요: " + id);
-            const revision = await copies.save(id,files);
+            const revision = await copies.save(id,files), doubtful = files.map(f => f.path).filter(isDoubtfulPath);
             seen.set(id,revision);
             store.update(state => {
                 let e = state.extensions.find(e => e.id === id);
@@ -212,8 +212,8 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 e.follow = true;
                 delete e.declined;
                 const saved = versionOf(e,revision);
-                if (saved) Object.assign(saved,{at:ports.now(),source,omitted});
-                else e.versions.push({revision,manifest,at:ports.now(),approved:false,ran:false,contributions:[],source,omitted});
+                if (saved) Object.assign(saved,{at:ports.now(),source,omitted,doubtful});
+                else e.versions.push({revision,manifest,at:ports.now(),approved:false,ran:false,contributions:[],source,omitted,doubtful});
             });
             const extension = need(id), version = needVersion(extension,revision);
             if (extension.active === revision && extension.enabled && registry.has(id)) {

@@ -17,6 +17,8 @@ export interface Version {
     source?: Source;
     /** Private files of the source that did not get into the copy. */
     omitted?: string[];
+    /** Files in the copy whose names may stand for secret values. */
+    doubtful?: string[];
 }
 export interface Problem { code: string; message: string; at: number; revision?: string }
 export interface Installed {

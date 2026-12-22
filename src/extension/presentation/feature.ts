@@ -6,7 +6,7 @@ import { checkRepository, readRepository } from "../adapters/git-source.js";
 import { createExtensions, pageLimit, type ExtensionOptions } from "../composition/extensions.js";
 import { kit } from "../composition/kit.js";
 import {
-    changedFiles, confirmed, ExtensionError, kinds, operations, pagesOf, versionOf, withoutPrivate, type Installed, type Version,
+    changedFiles, confirmed, ExtensionError, isDoubtfulPath, kinds, operations, pagesOf, versionOf, withoutPrivate, type Installed, type Version,
 } from "../domain/index.js";
 import type { Registration } from "../ports/index.js";
 
@@ -39,7 +39,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                 compared ? copies.hashes(extension.id,compared.revision) : [],
                 copies.hashes(extension.id,waiting.revision),
             ]);
-            return {...(compared ? {from:compared.manifest.version} : {}),files:changedFiles(before,after)};
+            return {...(compared ? {from:compared.manifest.version} : {}),files:changedFiles(before,after).map(f => ({...f,doubtful:isDoubtfulPath(f.path)}))};
         } catch { return {}; } // A damaged copy. The page says that nothing could be compared.
     }
     function settings(extension: string) {
@@ -61,7 +61,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                 return {id:e.id,name,description,source:current.source ?? e.source,follow:e.follow,active:e.active,
                     state:!e.enabled ? "disabled" : lifecycle.isRunning(e.id) ? "running" : e.waiting ? "review" : "failed",
                     waiting:waiting && {...version(e,waiting),...await review(e,waiting)},
-                    omitted:(waiting ?? current).omitted ?? [],
+                    omitted:(waiting ?? current).omitted ?? [],doubtful:(waiting ?? current).doubtful ?? [],
                     versions:[...e.versions].sort((a,b) => b.at - a.at).map(v => version(e,v)),
                     problem:e.problem && {...e.problem,...(failed && failed !== e.active ? {output:lifecycle.output(e.id,failed)} : {})},
                     settings:registry.reserved(e.id) ? [] : settings(e.id),contributions:contributed(registry.of(e.id)),output:e.active ? lifecycle.output(e.id,e.active) : "",
@@ -123,7 +123,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
             /** Shown before a package is saved. Private files never get into it. */
             extensionFiles:shown(z.strictObject(exact),async ({extension,revision}) => {
                 const {files,omitted} = withoutPrivate(await copies.verify(extension,revision));
-                return {files:files.map(f => ({path:f.path,size:f.bytes.length})),omitted};
+                return {files:files.map(f => ({path:f.path,size:f.bytes.length,doubtful:isDoubtfulPath(f.path)})),omitted};
             }),
             extensionExport:shown(z.strictObject(exact),async ({extension,revision}) => {
                 const found = versionOf(lifecycle.need(extension),revision);

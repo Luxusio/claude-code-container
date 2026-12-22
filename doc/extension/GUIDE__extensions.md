@@ -82,7 +82,8 @@ Settings of a widget are saved in the layout, which can be exported, so `secret`
 ## Rules
 
 - Bundle dependencies into the folder. Links are refused. The limit is 2000 files and 20 MB.
-- `.git`, `.DS_Store`, `node_modules/.bin` and `node_modules/.cache` are not copied. Private files are neither copied nor packed: `.env` files, `.npmrc`, `.netrc` and similar logins, `.key`, `.p12`, `.pfx` and other key stores, SSH keys, files named `credentials` or `secrets` as text, JSON, YAML, TOML or INI, folders such as `.ssh` and `.aws`, and any file that is a private key. CCC lists what it left out. Templates such as `.env.example` stay. This goes by names and key headers, so look at the list that CCC shows before it saves a package. Rename a file that is not private.
+- `.git`, `.DS_Store`, `node_modules/.bin` and `node_modules/.cache` are not copied. Private files are neither copied nor packed: `.env` files, `.npmrc`, `.netrc` and similar logins, `.key`, `.p12`, `.pfx` and other key stores, SSH keys, files named `credentials` or `secrets` that are no code, page, picture or Markdown, the same kinds of files in folders named `secrets` or `credentials`, folders such as `.ssh`, `.aws` and `.env`, and files up to 200 KB that hold a private key. A key inside code, a page or Markdown is not found. CCC lists what it left out. Templates such as `.env.example` stay. Rename a file that is not private.
+- This goes by names and key headers. CCC copies a file such as `tokens.json` and marks it in the review, on the card and in the list before a package is saved. A secret value in a file with an ordinary name is not noticed, so look at that list.
 - The working folder is private to the extension. All versions share it, it survives reloads and restarts, and it is deleted with the extension. Keep state there with relative paths. Several versions can run at once, so write in a way that allows it. The example appends one line per fact.
 - Do not write next to your own code. The copy then no longer matches its hash and is refused at the next start.
 - React to `signal`. It is the last argument, or a field of the context argument. Code that ignores a cancelled call for 4 seconds is ended.
@@ -95,7 +96,7 @@ Settings of a widget are saved in the layout, which can be exported, so `secret`
 
 ## Finding errors
 
-- `node "$KIT/check.mjs" extension` prints the files, what is registered, the output and every problem. It ends with exit code 1 if the extension cannot be used. The code really runs, and requests to CCC are checked but not carried out.
+- `node "$KIT/check.mjs" extension` prints the files, what is registered, the output and every problem. It ends with exit code 1 if the extension cannot be used. The code really runs. The permission and input of each request to CCC are checked, but nothing is carried out: the answer is an example, with one project, one checkout and one session. Code that needs a certain project or rule may therefore fail only here. The check says so when a problem follows such an answer.
 - The card of the extension shows why a version did not start, as `<file>:<line> <message>` with the cause, and what that version printed.
 - **출력** on the card shows the last 8000 characters that the running version printed, without saved secrets. An error of a function without a `code` is printed there with its stack. Give an error that is meant for the user a `code`: then only its message is used.
 
