@@ -113,3 +113,39 @@ it("blames the disk when it is full, and leaves nothing behind", () => {
     }
     expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("same");
 });
+
+/** The way editors and agents save. */
+const replaceFile = (text: string) => {
+    writeFileSync(join(root,"conf/deep/next"),text);
+    renameSync(join(root,"conf/deep/next"),join(root,"conf/deep/rc"));
+};
+it("reads the new file if another program replaces it while it is opened", () => {
+    between.opened = () => replaceFile("theirs");
+    expect(readText(root,"conf/deep/rc").text).toBe("theirs");
+});
+it("saves over a file that was replaced with the same text, and compares one with another text", () => {
+    const {revision} = readText(root,"conf/deep/rc");
+    between.opened = () => replaceFile("same");
+    writeText(root,"conf/deep/rc","mine",revision);
+    expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("mine");
+    const mine = readText(root,"conf/deep/rc").revision;
+    between.opened = () => replaceFile("theirs");
+    expect(() => writeText(root,"conf/deep/rc","mine again",mine)).toThrow(expect.objectContaining({code:"changed"}));
+    expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("theirs");
+});
+it("gives up with the true reason if the file is replaced every time", () => {
+    let count = 0;
+    const again = () => {
+        replaceFile("text " + count++);
+        between.opened = again;
+    };
+    between.opened = again;
+    expect(() => readText(root,"conf/deep/rc")).toThrow(expect.objectContaining({code:"changing"}));
+});
+it.skipIf(process.platform === "win32")("still refuses a link that takes the place of the file while it is opened", () => {
+    between.opened = () => {
+        rmSync(join(root,"conf/deep/rc"));
+        symlinkSync(join(outside,"deep/rc"),join(root,"conf/deep/rc"));
+    };
+    expect(() => readText(root,"conf/deep/rc")).toThrow(expect.objectContaining({code:"file-link"}));
+});

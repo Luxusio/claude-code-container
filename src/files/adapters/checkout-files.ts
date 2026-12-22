@@ -90,16 +90,27 @@ function parted(path: string) {
     const cut = path.lastIndexOf("/");
     return {folder:path.slice(0,Math.max(0,cut)),name:path.slice(cut + 1)};
 }
+/** How often a file is opened again that another program replaces at that moment. Editors and agents save by replacing. */
+const attempts = 100;
 /** `at`: a folder from `within`. */
 function read(at: string, name: string, verify: () => void) {
+    for (let n = 0; n < attempts; n++) {
+        const found = readOnce(at,name,verify);
+        if (found) return found;
+    }
+    throw new ServerError("changing","Another program keeps replacing this file. Try again.");
+}
+/** Undefined if another file took the name after it was opened. */
+function readOnce(at: string, name: string, verify: () => void) {
     const target = join(at,name);
     const fd = reach(() => openSync(target,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)));
     try {
         const stat = fstatSync(fd), now = reach(() => lstatSync(target));
         if (!stat.isFile()) throw refused();
-        // The path was checked before it was opened. Make sure both saw the same file.
-        if (now.ino !== stat.ino || now.dev !== stat.dev) throw linked();
+        if (now.isSymbolicLink()) throw linked();
         verify();
+        // The path was checked before it was opened. Only a file that still has the name is surely the one of this folder.
+        if (now.ino !== stat.ino || now.dev !== stat.dev) return undefined;
         if (stat.size > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be opened.");
         return {mode:stat.mode & 0o7777,names:stat.nlink,bytes:readFileSync(fd)};
     } finally { closeSync(fd); }
