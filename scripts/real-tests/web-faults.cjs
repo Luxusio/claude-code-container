@@ -150,7 +150,8 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await t.line(page,"echo child-shell");
     await t.sees(page,"child-shell",below);
     await l(center + " .term-screen:not([hidden]) .xterm-screen").click();
-    await show(child);
+    // An extra shell has no row on the left. Its link opens it in the middle.
+    await page.evaluate(hash => { location.hash = hash; },"#p/" + id("one") + "/" + child.id);
     // Sooner than the next look at the list, which would draw it by chance.
     await t.until(async () => (await t.screen(page)).includes("child-shell"),"the shell moved to the middle",2500);
     console.log("PASS covered, removed and shared terminal views");
@@ -290,7 +291,8 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await server.end("SIGTERM");
     const taken = await stranger(origin);
     await l('[data-tool="git"]').click();
-    await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).waitFor();
+    // A notice has a heading and a sentence.
+    await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
@@ -319,7 +321,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await page.locator("footer .line").getByText("연결됨").waitFor({timeout:20000});
     assert.equal(await l(".alerts").getByText(/ccc agent serve/).isVisible(),false);
     // Panels that could not be read come back without a click.
-    await l('[data-panel="git"] .empty').getByText(/연결되어 있지 않습니다/).waitFor({state:"detached"});
+    await l('[data-panel="git"]').getByText(/연결되어 있지 않습니다/).first().waitFor({state:"detached"});
     await l('[data-tool="files"]').click();
     await l('.file-list [data-path]').first().waitFor();
     assert.equal(page.url().split("#")[0],server.url);
@@ -334,7 +336,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     other.on("console",m => { if (/integrity/i.test(m.text())) errors.push(m.text()); });
     await other.route("**/assets/panel-*.js",route => route.fulfill({contentType:"text/javascript",body:"document.title='STRANGER'"}));
     await other.goto(server.url + "#p/%");
-    await other.locator(".pages .empty").getByText(/화면을 불러오지 못했습니다/).waitFor(); // a damaged address opens the Inbox
+    await other.locator(".pages .panel-failed").getByText(/화면을 불러오지 못했습니다/).waitFor(); // a damaged address opens the Inbox
     assert(errors.length > 0);
     assert.doesNotMatch(await other.title(),/STRANGER/);
     await other.close();
