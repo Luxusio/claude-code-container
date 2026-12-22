@@ -108,8 +108,9 @@ if (child) {
         inside(first,"touch /tmp/done");
         await eventually(() => inside(first,`flock -n ${left} echo free || true`) === "free");
         const late = await session(first,"A",["mac"]);
-        assert.equal(inside(first,`cat /home/ccc/.codex/work/file; ls /home/ccc/.codex/work; ls -d ${left} /home/ccc/.codex/.ccc-keep-* 2>/dev/null || true`),
-            "complete\nfile");
+        // The start does not wait for the work of earlier sessions.
+        await eventually(() => inside(first,`cat /home/ccc/.codex/work/file 2>/dev/null; ls /home/ccc/.codex/work 2>/dev/null; `
+            + `ls -d ${left} /home/ccc/.codex/.ccc-keep-* 2>/dev/null || true`) === "complete\nfile");
         for (const {process} of [early,late]) process.kill("SIGKILL");
         await eventually(() => inside(first,"ls /dev/shm; ls -d /home/ccc/.ccc-session-* 2>/dev/null || true") === "");
         console.log("ok a copy that was broken off is replaced, but not while somebody works on that session folder");

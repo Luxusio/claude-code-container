@@ -70,7 +70,8 @@ stopped. It cannot happen if the container is removed first.
 
 If a file cannot be copied, for example because the disk is full or the profile folder is read-only, it
 stays in the session folder in the container. CCC says so, and the next start with an account in this
-container tries again. The login is removed from that folder in any case.
+container tries again. The session does not wait for that. If the profile has a file of that name by then,
+CCC names it before it removes the one of the earlier session. The login is removed from that folder in any case.
 
 While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
 broken off, the next cleanup of the same session removes it and copies again. If the container was
@@ -78,7 +79,8 @@ removed before that, the incomplete copy stays, because CCC cannot know from ano
 session is over. Delete `.ccc-keep-*` by hand when no session with an account of its own uses the profile.
 
 A file that a CLI replaces instead of editing (for example `settings.json`) stays in the session
-folder if the profile has one too, and is lost with it. CCC names such files when the session ends.
+folder if the profile has one too, and is lost with it. CCC names such files when the session ends,
+or at the next start with an account in this container if CCC was killed before.
 Changes to the user MCP list made inside such a session are lost, and MCP servers that need their
 own sign-in are not signed in there. Change settings in a session that uses the profile's own login.
 

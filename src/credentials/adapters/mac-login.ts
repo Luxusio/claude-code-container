@@ -1,11 +1,13 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
+import { createInterface } from "node:readline";
 import type { BoundNativeRuntimeRunner } from "../../container-runtime.js";
 import { profileClaudeJsonFile } from "../../home-layout.js";
 import { sessionClaudeState } from "../domain/session-account.js";
 import { nativeLoginHost, readLogin, type LoginHost, type LoginResult, type Tool } from "./login.js";
 import { readProfileJson } from "./private-file.js";
-import { endFolder, loginFiles, prepareFolder, secret, stillUnsaved, unsaved } from "./session-folder.js";
+import { asksToRemove, endFolder, loginFiles, prepareFolder, retryEarlier, secret, stillUnsaved, unsaved } from "./session-folder.js";
 
 export interface StagedLogin {
     tool: Tool;
@@ -52,14 +54,7 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, prepare: string,
         child.once("error", failed);
         child.once("close", failed);
         child.stdin!.on("error", () => { /* Closed by the container. */ });
-        let opened = false;
-        let output = "";
-        child.stdout!.on("data", (chunk: Buffer) => {
-            output += chunk.toString("utf8");
-            const lines = output.split("\n");
-            if (opened || !lines.includes("ready")) return;
-            opened = true;
-            if (lines.includes(stillUnsaved)) reportUnsaved("an earlier session");
+        child.stdout!.once("data", () => {
             clearTimeout(timer);
             child.unref();
             let released = false;
@@ -69,16 +64,49 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, prepare: string,
     });
 }
 
+/** Tries again to keep the work of earlier sessions. Neither the start nor the end of this session waits for it. Work that is
+ *  not moved stays in the container, so without an answer from here, or without this process, the next start does it. */
+function retry(runner: BoundNativeRuntimeRunner, target: string) {
+    let child: ChildProcess;
+    try {
+        child = runner.spawn(["exec", "-i", target, "/bin/sh", "-c", retryEarlier, "ccc-login"], { stdio: ["pipe", "pipe", "ignore"], detached: true });
+    } catch { return; }
+    child.once("error", () => { /* Nothing was removed. */ });
+    // Without a free file descriptor there are no streams.
+    const input = child.stdin as Socket | undefined;
+    const output = child.stdout as Socket | undefined;
+    if (!input || !output) return;
+    child.unref();
+    input.unref();
+    output.unref();
+    input.on("error", () => { /* Closed by the container. */ });
+    let names: string[] = [];
+    let warned = false;
+    createInterface({ input: output }).on("line", line => {
+        if (line === asksToRemove) {
+            reportLeft(names, "an earlier session");
+            input.write("shown\n");
+        } else if (line === stillUnsaved) {
+            if (!warned) reportUnsaved("an earlier session");
+            warned = true;
+        } else {
+            names.push(line);
+            return;
+        }
+        names = [];
+    });
+}
+
 function reportUnsaved(whose: string) {
     console.error(`[ccc] Files of ${whose} could not be copied into the profile. Check the free disk space and the permissions of the profile folder. `
         + "They are still in the container, and the next session with an account of its own tries again. Do not remove the container before that.");
 }
 /** Names come from the container. They are only shown. */
-function reportLeft(output: string) {
-    const names = output.split("\n").filter(Boolean).map(name => name.replace(/[^\w.@+ -]/g, "?").slice(0, 80));
+function reportLeft(left: string[], whose: string) {
+    const names = left.filter(Boolean).map(name => name.replace(/[^\w.@+ -]/g, "?").slice(0, 80));
     if (!names.length) return;
     const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
-    console.error(`[ccc] The profile already has its own ${shown}. What this session wrote there instead of changing it was not kept.`);
+    console.error(`[ccc] The profile already has its own ${shown}. What ${whose} wrote there instead of changing it was not kept.`);
 }
 
 /**
@@ -107,8 +135,9 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     const first = opened.login;
     // Contains MCP servers, never the account.
     const state = tool === "claude" ? sessionClaudeState(shared ? readProfileJson(profileClaudeJsonFile(profile), 2 ** 24) : undefined) : undefined;
-    const release = await hold(runner, target, prepareFolder(tool, shared), endFolder(tool, shared), [memory, directory, store])
+    const release = await hold(runner, target, prepareFolder(tool, shared), endFolder(tool, shared, false), [memory, directory, store])
         .catch(() => { throw new Error("Could not stage the login. Check the container and restart CCC."); });
+    retry(runner, target);
     const written = (state ? await put(directory, ".claude.json", JSON.stringify(state)) : 0) || await putLogin(first.payload);
     if (written !== 0) {
         release();
@@ -147,7 +176,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
                 const ended = runner.spawnSync(["exec", target, "/bin/sh", "-c", endFolder(tool, shared), "ccc-login", memory, directory, store],
                     { timeout: 30000, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
                 known = ended.status === 0 || ended.status === unsaved;
-                reportLeft(ended.stdout);
+                reportLeft(ended.stdout.split("\n"), "this session");
                 if (ended.status === unsaved) reportUnsaved("this session");
             } catch { /* Reported below. */ }
             release();

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loginIdentity } from "../credentials/adapters/login.js";
 import { stageLogin } from "../credentials/adapters/mac-login.js";
-import { endFolder, unsaved } from "../credentials/adapters/session-folder.js";
+import { endFolder, retryEarlier, unsaved } from "../credentials/adapters/session-folder.js";
 import type { BoundNativeRuntimeRunner } from "../container-runtime.js";
 import { folderContainer } from "./helpers/login-container.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
@@ -137,7 +137,7 @@ it("keeps only the login in shared memory and removes what a stopped container l
     const left = box.path("/home/ccc/.ccc-session-00000000-0000-4000-8000-000000000000");
     mkdirSync(left);
     const staged = await stageLogin({...codex("A"),shared:true},"container",box.runner,logins.host), memory = join(home,"box/dev/shm");
-    expect(existsSync(left)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(left)).toBe(false),{timeout:5000});
     writeFileSync(join(folder(staged),"logs_1.sqlite"),"much");
     expect(readdirSync(memory).flatMap(name => readdirSync(join(memory,name)))).toEqual(["credential"]);
     staged.dispose();
@@ -237,7 +237,7 @@ it("keeps such work also after CCC was killed or the container was stopped under
     symlinkSync(join(store,"sessions"),join(left,"sessions"));
     for (const name of ["themes.json","state_5.sqlite","auth.json"]) writeFileSync(join(left,name),name);
     const next = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
-    expect(existsSync(left)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(left)).toBe(false),{timeout:5000});
     expect(readdirSync(store).sort()).toEqual(["sessions","themes.json"]);
     next.dispose();
 });
@@ -264,16 +264,85 @@ it("keeps the only copy of work that could not be copied, names the real cause a
         await vi.waitFor(() => expect(readdirSync(join(home,"box/dev/shm"))).toEqual([]),{timeout:5000});
         warn.mockClear();
         const next = await start();
-        expect(readFileSync(join(session,"notes.md"),"utf8")).toBe("only copy");
+        await vi.waitFor(() => expect(warn).toHaveBeenCalled(),{timeout:5000});
         expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Files of an earlier session could not be copied"));
+        expect(readFileSync(join(session,"notes.md"),"utf8")).toBe("only copy");
         next.dispose();
     } finally { chmodSync(profile,0o700); }
     warn.mockClear();
     const last = await start();
-    expect([existsSync(session),readFileSync(join(profile,"notes.md"),"utf8")]).toEqual([false,"only copy"]);
-    expect(readFileSync(join(profile,"both.md"),"utf8")).toBe("first");
+    await vi.waitFor(() => expect(existsSync(session)).toBe(false),{timeout:5000});
+    expect(["notes.md","both.md"].map(name => readFileSync(join(profile,name),"utf8"))).toEqual(["only copy","first"]);
     last.dispose();
-    expect(warn).not.toHaveBeenCalled();
+    // Only now is it gone.
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/already has its own both\.md\. What an earlier session wrote/));
+});
+
+/** The folder of a session of Claude that is over. */
+function earlier(n: number) {
+    const session = box.path("/home/ccc/.ccc-session-00000000-0000-4000-8000-00000000000" + n), profile = box.path("/home/ccc/.claude");
+    mkdirSync(session);
+    mkdirSync(join(profile,"projects"),{recursive:true});
+    symlinkSync(join(profile,"projects"),join(session,"projects"));
+    return {session,profile};
+}
+
+it("names work of earlier sessions before it removes it, if the profile has that name by now", {timeout:30000}, async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const all = [earlier(1),earlier(2)], {profile} = all[0];
+    for (const [n,{session}] of all.entries()) {
+        writeFileSync(join(session,`notes-${n}.md`),"only copy");
+        writeFileSync(join(profile,`notes-${n}.md`),"other session");
+    }
+    // Nobody is there to read the names, as after the end of CCC.
+    box.runner.spawnSync(["exec","c","/bin/sh","-c",retryEarlier],{input:""});
+    expect(all.map(({session},n) => readFileSync(join(session,`notes-${n}.md`),"utf8"))).toEqual(["only copy","only copy"]);
+    const staged = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",box.runner,logins.host);
+    await vi.waitFor(() => expect(all.map(({session}) => existsSync(session))).toEqual([false,false]),{timeout:5000});
+    expect(warn.mock.calls.flat()).toEqual([0,1].map(n => expect.stringContaining(`already has its own notes-${n}.md. What an earlier session wrote`)));
+    expect(readFileSync(join(profile,"notes-0.md"),"utf8")).toBe("other session");
+    staged.dispose();
+});
+
+it("leaves work that the profile already has under that name to the next start if CCC was killed", {timeout:30000}, async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const request = {...claude("A"),shared:true,profile:"work"};
+    const child = spawn(process.execPath,["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("helpers/staging-process.ts",import.meta.url)),
+        JSON.stringify({request,host:logins.host,root:join(home,"box")})],{env:{...process.env,HOME:home},stdio:["ignore","pipe","inherit"]});
+    const killed = String((await once(child.stdout!,"data"))[0]).trim();
+    writeFileSync(join(killed,"notes.md"),"killed");
+    writeFileSync(box.path("/home/ccc/.claude/notes.md"),"other session");
+    child.kill("SIGKILL");
+    await vi.waitFor(() => expect(readdirSync(join(home,"box/dev/shm"))).toEqual([]),{timeout:5000});
+    expect(readFileSync(join(killed,"notes.md"),"utf8")).toBe("killed");
+    expect(existsSync(join(killed,".credentials.json"))).toBe(false);
+    const next = await stageLogin(request,"container",box.runner,logins.host);
+    await vi.waitFor(() => expect(existsSync(killed)).toBe(false),{timeout:5000});
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("already has its own notes.md. What an earlier session wrote"));
+    next.dispose();
+});
+
+it("starts and ends a session while work of an earlier one is still being copied", {timeout:30000}, async () => {
+    const warn = vi.spyOn(console,"error").mockImplementation(() => {});
+    logins.claude("A",Date.now() + hour); logins.claudeProfile("work","own",Date.now() + hour);
+    const {session} = earlier(1), copying = join(home,"copying"), done = join(home,"done"), slow = join(home,"slow-cp");
+    writeFileSync(join(session,"large.md"),"much");
+    // Stands for a large folder with a file that cannot be copied. It ends when the test says so.
+    writeFileSync(slow,`#!/bin/sh\n: > "${copying}"\nwhile [ ! -e "${done}" ]; do /bin/sleep 0.05; done\nexit 1\n`,{mode:0o700});
+    const runner = {...box.runner,spawn(args: string[],options: object) {
+        return box.runner.spawn(args.map(arg => arg.replaceAll("/bin/cp",slow)),options);
+    }} as unknown as BoundNativeRuntimeRunner;
+    try {
+        const staged = await stageLogin({...claude("A"),shared:true,profile:"work"},"container",runner,logins.host);
+        await vi.waitFor(() => expect(existsSync(copying)).toBe(true),{timeout:5000});
+        expect(readFileSync(join(folder(staged),".credentials.json"),"utf8")).toContain("access-of-A");
+        staged.dispose();
+        expect([existsSync(folder(staged)),existsSync(session),warn.mock.calls]).toEqual([false,true,[]]);
+    } finally { writeFileSync(done,""); }
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Files of an earlier session could not be copied")),{timeout:5000});
+    expect(readFileSync(join(session,"large.md"),"utf8")).toBe("much");
 });
 
 it("moves the rest when one file cannot be copied, and does not take what it moved for work of another session", () => {
