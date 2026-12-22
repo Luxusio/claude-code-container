@@ -103,7 +103,7 @@ connects follow the same rule, because Git on this computer would send the user'
 
 - What counts: content filters, merge drivers, `core.hooksPath`, `core.sshCommand`, `core.askPass`, `core.gitProxy`,
   credential helpers, signature programs, `uploadpack` and `receivepack` of a remote, external diffs, hooks in the settings,
-  extensions of LFS and some more (`src/git/adapters/settings.ts`). Also those in included files, in the settings of one
+  extensions of LFS, its transfer programs with their arguments, and some more (`src/git/adapters/settings.ts`). Also those in included files, in the settings of one
   working copy and in every submodule that is present, because Git looks into them during a commit. The name of the
   submodule stands before its command.
 - What counts as a connection: every setting of `http` except those for speed, size and protocol version (so also ones of a

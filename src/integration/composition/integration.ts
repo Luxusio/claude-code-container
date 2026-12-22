@@ -30,8 +30,6 @@ export interface IntegrationOptions extends HttpOptions {
     tickMs?: number;
     /** Length of a second between two looks at a service. Shorter in tests. */
     watchUnitMs?: number;
-    /** A request of the page must not hang while a repository is cloned. Progress arrives as an event. */
-    answerMs?: number;
 }
 const shown = 200, missing = "이 저장소의 GitHub 또는 GitLab 연결이 없습니다.";
 

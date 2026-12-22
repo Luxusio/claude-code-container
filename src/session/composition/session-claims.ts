@@ -3,6 +3,7 @@ import { createSessionClaimsStore } from "../adapters/session-claims-store.js";
 import { createNativeSessionClaimObservationStore } from "../adapters/session-claim-observation.js";
 import { createSessionClaims } from "../application/session-claims.js";
 import { currentSessionClaimAuthority } from "../domain/session-claim-observation.js";
+import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
 import { locksDir } from "../../home-layout.js";
 import type { SessionClaimsPorts } from "../ports/session-claims.js";
 import { observeProcessStarts, processStartToken, sessionLockLiveness } from "../../session-lock-liveness.js";
@@ -38,7 +39,7 @@ export function createNativeSessionClaims(withLifecycleLock: SessionClaimsPorts[
             cleanup(snapshot) {
                 const { binding } = snapshot.observation;
                 const authority = currentSessionClaimAuthority(snapshot.observation);
-                if (!authority) throw new Error("session-cleanup-responsibility-incomplete: No current exact cleanup authority.");
+                if (!authority) throw new CleanupResponsibilityIncomplete("No current exact cleanup authority.");
                 const cleanup = createNativeSessionCleanup(withLifecycleLock,
                     (prefix, ownPath, pinnedId) => {
                         observations.assertCurrent(snapshot);

@@ -22,7 +22,7 @@ export type Setting = readonly [key: string, value: string, /** Digest of the or
 const programs = new RegExp("^(core\\.(sshcommand|hookspath|gitproxy|askpass|alternaterefscommand)|credential\\.(.*\\.)?helper"
     + "|gpg\\.(.*\\.)?(program|defaultkeycommand)|filter\\..*\\.(clean|smudge|process)|merge\\..*\\.driver|diff\\.(external|.*\\.(command|textconv))"
     + "|remote\\..*\\.(uploadpack|receivepack|vcs)|submodule\\..*\\.update|hook\\..*\\.command|trailer\\..*\\.(command|cmd)|gc\\.recentobjectshook"
-    + "|lfs\\.(extension\\..*\\.(clean|smudge)|customtransfer\\..*\\.path|standalonetransferagent))$","s");
+    + "|lfs\\.(extension\\..*\\.(clean|smudge)|customtransfer\\..*\\.(path|args)|(.*\\.)?standalonetransferagent))$","s");
 /** Settings of `http` that change neither the place, nor the login, nor how the other side is checked. New ones of Git count until they are listed. */
 const harmlessHttp = "version|postbuffer|lowspeed(limit|time)|maxrequests|minsessions|keepalive(idle|interval|count)|noepsv|maxretries|maxretrytime|retryafter";
 /** Where Git connects, through what, whom it trusts there and which login it sends. Not here: the address of a remote, without

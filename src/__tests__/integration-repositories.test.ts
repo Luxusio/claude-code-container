@@ -15,12 +15,15 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
+import { commandLimit, startsManyProcesses, waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+startsManyProcesses();
 
 const token = "tok-SECRET-1";
 let home: string;
 const cleanup: (() => unknown)[] = [];
-const git = (folder: string, ...args: string[]) => execFileSync("git",args,{cwd:join(home,folder),encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+const git = (folder: string, ...args: string[]) => execFileSync("git",args,{cwd:join(home,folder),timeout:commandLimit,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
@@ -59,7 +62,7 @@ async function world(folders: string[], issues: {key: string; cycle?: string}[])
             list.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const feature = createIntegrationFeature(context,{tickMs:50,watchUnitMs:2});
+    const feature = createIntegrationFeature(context,{tickMs:50,watchUnitMs:2,answerMs:2 * waitLimit});
     cleanup.push(() => feature.stop!());
     const actions = {...createRepositoryFeature(context).actions,...feature.actions};
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
@@ -165,7 +168,7 @@ it("creates a merge request only in the repository that the user saw", async () 
     // The refusal belongs to its request ID.
     expect(await w.call("integrationMergeCreate",{...input,requestId:randomUUID()})).toMatchObject({source:"feature/AB-1",target:"develop"});
 });
-it("lets an automation go from an issue to its merge requests without naming repository or branch", {timeout:20000}, async () => {
+it("lets an automation go from an issue to its merge requests without naming repository or branch", async () => {
     const w = await world([repository("app",["develop"]),repository("lib",["release/1"])],[{key:"AB-1"}]), hub = await github(token);
     cleanup.push(hub.close);
     git("app","remote","add","origin",hub.url + "/team/app.git");
@@ -188,7 +191,7 @@ it("lets an automation go from an issue to its merge requests without naming rep
     expect(await step("issue.merge-requests").reconcile!(input,context)).toEqual(made);
     expect(hub.merges).toHaveLength(1);
 });
-it("looks for an uncertain merge request at the corrected address of its connection, and keeps that connection working", {timeout:20000}, async () => {
+it("looks for an uncertain merge request at the corrected address of its connection, and keeps that connection working", async () => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), one = await github(token), two = await github(token);
     cleanup.push(one.close,two.close);
     // Both answer for the same remote, like a server that moved to another port.
@@ -211,7 +214,7 @@ it("looks for an uncertain merge request at the corrected address of its connect
     expect((await w.call("integrationMergeRequests",{id:(await w.call("integrationState")).records[0].id})).repositories).toMatchObject([{requests:[{id:"7"},{id:"3"}]}]);
     expect(two.requests.filter(r => r.method === "POST")).toEqual([]);
 });
-it("creates a merge request at the corrected address although an older one is closed there", {timeout:20000}, async () => {
+it("creates a merge request at the corrected address although an older one is closed there", async () => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), one = await github(token), two = await github(token);
     cleanup.push(one.close,two.close);
     git("app","remote","add","origin","git@127.0.0.1:team/app.git");
@@ -228,7 +231,7 @@ it("creates a merge request at the corrected address although an older one is cl
     expect(await step("issue.merge-requests").execute(input,context)).toMatchObject({output:{requests:[{state:"open"}]}});
     expect(two.requests.filter(r => r.method === "POST")).toHaveLength(1);
 });
-it.each([422,undefined])("keeps the answer to an uncertain creation for its run while another run goes on with new work (%s)", {timeout:20000}, async status => {
+it.each([422,undefined])("keeps the answer to an uncertain creation for its run while another run goes on with new work (%s)", async status => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), hub = await github(token);
     cleanup.push(hub.close);
     git("app","remote","add","origin",hub.url + "/team/app.git");
@@ -259,7 +262,7 @@ it("reads the folder it was asked for, also when Git variables point elsewhere o
 it("finds its own working copy again after automatic start was turned off and on", async () => {
     const w = await world([repository("app",["develop"])],[{key:"AB-1"}]);
     await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
-    const until = async (check: (r: any) => unknown) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise(next => setTimeout(next,20))) { const [r] = (await w.call("integrationState")).records; if (check(r)) return r; } throw new Error("Timed out"); };
+    const until = async (check: (r: any) => unknown) => { for (const end = Date.now() + waitLimit; Date.now() < end; await new Promise(next => setTimeout(next,20))) { const [r] = (await w.call("integrationState")).records; if (check(r)) return r; } throw new Error("Timed out"); };
     const watch = {connection:w.connection,query:"x",everySeconds:30,enabled:true};
     w.refusal.code = "runtime-missing";
     const {id} = await w.call("integrationWatchSave",{...watch,autoStart:true});

@@ -2,11 +2,13 @@ import { RequestError, type App, type Panel, type PanelEntry, type Scope } from 
 import { button, h, loading as loadingPart, notice } from "../ui";
 import { explain } from "./errors";
 import { load as loadPart, page } from "./page";
+import { staysDark } from "./theme";
 
 /** The life of one panel: loaded when first shown, then shown and hidden, finally removed.
  *  An error inside of it is reported and stays inside. The panel keeps what the user wrote there.
  *  A hidden panel gets no events and no new scope. It receives both, once, when it is shown again. */
 export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElement, app: App, scope: Scope) {
+    if (staysDark.has(entry.id)) root.classList.add("theme-dark");
     const life = new AbortController();
     const removals = new Set<() => void>();
     let panel: Panel | undefined, body: HTMLElement | undefined;

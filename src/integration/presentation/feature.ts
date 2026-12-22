@@ -6,8 +6,12 @@ import { translated } from "../adapters/errors.js";
 import { localRegistry, register } from "./contributions.js";
 import * as input from "./schemas.js";
 
-export function createIntegrationFeature(context: FeatureContext, options: IntegrationOptions = {}): Feature {
-    const {answerMs = 10000} = options;
+export interface IntegrationFeatureOptions extends IntegrationOptions {
+    /** A page request must not hang while a repository is cloned. Progress arrives as an event. */
+    answerMs?: number;
+}
+
+export function createIntegrationFeature(context: FeatureContext, {answerMs = 10000,...options}: IntegrationFeatureOptions = {}): Feature {
     const integration = createIntegration(context,options);
     const {starter} = integration;
     const unregister = register(context.services.extensions ?? localRegistry(),integration);

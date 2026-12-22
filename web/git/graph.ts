@@ -2,7 +2,7 @@ import type { GraphPage, GraphRow } from "../../src/git/domain/model";
 import { el, move, time, VirtualList } from "./dom";
 
 const page = 200, wide = 14, kept = 12;
-const colors = ["#8db7fb","#83cba4","#e6be61","#d79af0","#f29c9e","#71d0d8","#c5cc6b","#f0a56b"];
+const colors = Array.from({length:8},(_,i) => `var(--lane-${i + 1})`);
 const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string,string | number>) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg",tag);
     for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,String(value));
@@ -17,7 +17,7 @@ function lanes(row: GraphRow, height: number, width: number, highlighted: boolea
     for (const lane of row.through) if (visible(lane)) path(`M${x(lane)} 0V${height}`,lane);
     for (const lane of row.into) if (visible(lane)) path(lane === row.lane ? `M${x(lane)} 0V${middle}` : `M${x(lane)} 0C${x(lane)} ${middle} ${x(row.lane)} 2 ${x(row.lane)} ${middle}`,lane);
     for (const lane of row.out) if (visible(lane)) path(lane === row.lane ? `M${x(lane)} ${middle}V${height}` : `M${x(row.lane)} ${middle}C${x(row.lane)} ${height - 2} ${x(lane)} ${middle} ${x(lane)} ${height}`,lane);
-    node.append(svg("circle",{cx:Math.min(x(row.lane),width - 4),cy:middle,r:highlighted ? 5 : 4,fill:row.parents.length > 1 ? "#19191a" : colors[row.lane % colors.length],stroke:colors[row.lane % colors.length],"stroke-width":2}));
+    node.append(svg("circle",{cx:Math.min(x(row.lane),width - 4),cy:middle,r:highlighted ? 5 : 4,fill:row.parents.length > 1 ? "var(--group)" : colors[row.lane % colors.length],stroke:colors[row.lane % colors.length],"stroke-width":2}));
     return node;
 }
 export interface GraphHost {

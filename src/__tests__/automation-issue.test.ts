@@ -12,8 +12,19 @@ import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
+import { waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+/** The queue of the present server, so that a test can wait for a look of it. */
+let queue: {pump(): Promise<void>};
+vi.mock("../integration/application/index.js",async original => {
+    const all = await original<typeof import("../integration/application/index.js")>();
+    return {...all,createStarter:(...ports: Parameters<typeof all.createStarter>) => {
+        const made = all.createStarter(...ports);
+        queue = made;
+        return made;
+    }};
+});
 /** Real integration and engine. Stand-ins: Jira, the accounts, the preparation of folders and the sessions. */
 const token = "tok-1", report = vi.fn();
 let home: string, clock: number, project: string, checkout: string, tracker: Awaited<ReturnType<typeof jira>>, context: FeatureContext;
@@ -58,7 +69,7 @@ beforeEach(async () => {
     await map("TMF *");
 });
 async function serve() {
-    integration = createIntegrationFeature(context,{timeoutMs:2000,tickMs:50});
+    integration = createIntegrationFeature(context,{timeoutMs:2000,tickMs:50,answerMs:2 * waitLimit});
     s = createAutomations(context,() => clock);
     await integration.start!();
     await s.open();
@@ -82,7 +93,15 @@ const wait: StepDefinition = {id:"wait",type:"session.wait",input:{session:"{{st
 const begin = async (of: string, key: string) => { const {run} = s.start(of,randomUUID(),{key}); await s.engine.idle(); clock++; return run; };
 const shown = (run: string) => { const {status:now,wait} = status(s.run(run)); return [now,wait?.cause]; };
 const opened = () => sessions.map(x => x.prompt?.split(" ")[1]);
-const looks = () => new Promise(done => setTimeout(done,400)); // several looks of the queue
+/** The queue looks twice at everything as it is now, and what it began by that has ended. A preparation that a test holds up would never end. */
+const looks = async () => {
+    for (let n = 0; n < 2; n++) {
+        await queue.pump();
+        const busy = async () => ((await call("State",{})) as unknown as {records: {state: string; reason?: string}[]}).records.filter(r => r.state === "starting" && r.reason === undefined);
+        await vi.waitFor(async () => expect(await busy()).toEqual([]));
+        await s.engine.idle();
+    }
+};
 const over = async (n: number) => { sessions[n].state = "exited"; context.events.publish({type:"session.ended",project,session:sessions[n].id,data:{}}); await s.engine.idle(); };
 /** Real files, servers and timers take part, and a busy computer needs longer than the usual second. */
 const until = (check: () => unknown) => vi.waitFor(check,{timeout:20000});
