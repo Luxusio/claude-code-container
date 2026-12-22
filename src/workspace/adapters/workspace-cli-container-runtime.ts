@@ -1,4 +1,5 @@
-import { bindNativeRuntimeInvocation, getRuntimeInvocation, runtimeCli } from "../../container-runtime.js";
+import { bindNativeRuntimeInvocation, getRuntimeInvocation, runtimeCli, type BoundNativeSpawnSync, type RuntimeName } from "../../container-runtime.js";
+import { rescueWork } from "../../credentials/adapters/kept-work.js";
 import type { WorkspaceCliContainerRuntime } from "../ports/cli-removal.js";
 
 export interface WorkspaceCliRemovalRunner {
@@ -10,6 +11,7 @@ export interface WorkspaceCliRemovalRunner {
 export function createNativeWorkspaceCliContainerRuntime(
     runner?: WorkspaceCliRemovalRunner,
     cli?: string,
+    force = false,
 ): WorkspaceCliContainerRuntime {
     let execute: WorkspaceCliRemovalRunner;
     let command: string;
@@ -48,6 +50,8 @@ export function createNativeWorkspaceCliContainerRuntime(
             return undefined;
         },
         remove(id) {
+            const spawnSync = ((args: string[], options: Parameters<WorkspaceCliRemovalRunner>[2]) => execute(command, args, options)) as BoundNativeSpawnSync;
+            rescueWork(spawnSync, id, command as RuntimeName, force);
             const result = execute(command, ["rm", id], { stdio: "ignore" });
             if (result.error || result.status !== 0) throw new Error("Failed to remove workspace container.");
             return undefined;
