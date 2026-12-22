@@ -220,8 +220,10 @@ it("waits with the reason while there is no container, login, limit or room, for
     expect(notices.size).toBe(0);
     refusal = {code:"environment-not-ready"};
     expect(state(s,await start(s,manual([step("go","session.start",{runtime:"claude",environment:"docker"})])))).toMatchObject({status:"limit",wait:{cause:"container"}});
-    refusal = {code:"runtime-missing"};
-    expect(state(s,await start(s,manual([job()]))).status).toBe("failed");
+    for (const [code,status] of [["runtime-missing","limit"],["unsupported","failed"]]) {
+        refusal = {code};
+        expect(state(s,await start(s,manual([job()]))).status,code).toBe(status);
+    }
 });
 
 it("starts nothing in a preview, and nothing after a run was cancelled before the start", async () => {
