@@ -31,7 +31,7 @@ export function coreOperations(context: Pick<FeatureContext,"projects" | "sessio
         "sessions.list":async (_extension,{project}) => (await sessions.list(project)).sessions.map(s => ({id:s.id,title:s.title,state:s.state,runtime:s.refs.runtime,parent:s.parent})),
         "git.summary":(_extension,{project,checkout}) => services.git?.summary(project,checkout) ?? absent(),
         "sessions.start":async (_extension,{prompt,...input}) => {
-            const {id} = await sessions.start({...input,client,cols:80,rows:24,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
+            const {id} = await sessions.start({...input,origin:"automation",client,cols:80,rows:24,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})});
             return {id};
         },
         // Prefixed, so an extension cannot replace or close a notice of something else. As one origin it cannot push the others out either.

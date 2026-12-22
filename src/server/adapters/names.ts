@@ -8,13 +8,15 @@ const entry = z.object({project:z.uuid(),at:z.number(),
     wanted:z.literal(true).optional(),
     auto:z.string().optional(),
     /** The user's own name, which always wins. */
-    own:z.string().optional()});
+    own:z.string().optional(),
+    /** An agent started it, and the user wants it in the list all the same. */
+    pinned:z.literal(true).optional()});
 const content = z.record(z.uuid(),entry);
 type Names = z.infer<typeof content>;
 /** A session that just started may be missing in a list that was read before. */
 const settled = 60000;
 
-/** Names of sessions, by session. The terminal owner keeps only the name that a session was started with. */
+/** Names of sessions and which ones the user pinned, by session. The terminal owner keeps only the name that a session was started with. */
 export function sessionNames(options: {enabled(): boolean; report(error: unknown): void; now?(): number}) {
     const {report,now = Date.now} = options;
     const store = jsonStore<Names>({file:"sessions/names.json",version:1,schema:content,initial:() => ({})});
@@ -71,6 +73,14 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
                 else delete known.own;
             });
         },
+        pin(project: string, session: string, pinned: boolean) {
+            store.update(names => {
+                const known = names[session] ??= {project,at:now()};
+                if (pinned) known.pinned = true;
+                else delete known.pinned;
+            });
+        },
+        pinned: (project: string) => new Set(safely(() => Object.entries(store.read()),[]).flatMap(([id,n]) => n.project === project && n.pinned ? [id] : [])),
         /** `listed`: every session of the project, if that is known for certain. The names of others are removed. */
         read(project: string, listed?: Set<string>): Map<string,string> {
             return safely(() => {

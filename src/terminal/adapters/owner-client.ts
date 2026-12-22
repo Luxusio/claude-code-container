@@ -4,7 +4,7 @@ import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
+import { earlierReferences, recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
@@ -193,6 +193,16 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
     catch (error) {
         if (!ownerIsAbsent(error)) throw error;
         return owner.leftovers(project).map(({cleanup:_cleanup,started:_started,...s}) => ({...s,exited:s.state !== "running"}));
+    }
+}
+/** Starts a session, if necessary with a new owner. An owner of an earlier version that still runs refuses what it does not know
+ *  before it starts anything. It then keeps the session without that. */
+export async function startTerminal(owner: Pick<OwnerClient,"call">, request: OwnerRequests["start"]): Promise<OwnerReplies["start"]> {
+    try { return await owner.call("start",request,true); }
+    catch (error) {
+        const {refs} = request, unknown = refs.origin !== undefined || refs.forkOf !== undefined;
+        if (!unknown || !(error instanceof TerminalError) || error.code !== "bad-request") throw error;
+        return owner.call("start",{...request,refs:earlierReferences(refs)},true);
     }
 }
 /** Without an owner, only a request about a session that was left behind may start a new one. */

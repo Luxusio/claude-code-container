@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import type { Origin } from "./origin.js";
 
 // "lost": the owner died and the process is gone. "unknown": it may still run,
 // but nobody holds its terminal. Neither state is ever restarted implicitly.
@@ -13,7 +14,13 @@ export interface SessionReferences {
     profile: string;
     runtime: string;
     parent?: string;
+    /** Missing in sessions of an earlier version. Nobody knows who asked for those. */
+    origin?: Origin;
+    /** The session whose conversation the user copied into this one. */
+    forkOf?: string;
 }
+/** The same without what owners of earlier versions refuse. */
+export function earlierReferences({origin: _origin,forkOf: _forkOf,...refs}: SessionReferences): SessionReferences { return refs; }
 
 /** Everything the owner persists. No environment, argv, input or output. */
 export interface SessionRecord {
