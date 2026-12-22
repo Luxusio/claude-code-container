@@ -3,14 +3,14 @@ import type { App } from "../../web/app/contract.js";
 import type { Session } from "../../web/app/store.js";
 
 const terminal = vi.hoisted(() => ({stop:vi.fn(async () => undefined),forget:vi.fn()}));
-const listed = vi.hoisted(() => ({now:[] as Session[]}));
+const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop}),forget:terminal.forget}));
-vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => undefined,sessions:() => listed.now}})}));
+vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => listed.one,sessions:() => listed.now}})}));
 import { stopLabel, stopSession } from "../../web/sessions/stop.js";
 
 const session = (state: string, runtime = "codex") => ({id:"s",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
 let app: {confirm: ReturnType<typeof vi.fn>; request: ReturnType<typeof vi.fn>; failed: ReturnType<typeof vi.fn>};
-beforeEach(() => { vi.clearAllMocks(); listed.now = []; app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),failed:vi.fn()}; });
+beforeEach(() => { vi.clearAllMocks(); listed.now = []; listed.one = undefined; app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),failed:vi.fn()}; });
 const act = (value: Session) => stopSession(app as unknown as App,value);
 
 it("ends a running session without removing its output or its place", async () => {
@@ -54,6 +54,18 @@ it("removes an entry without a terminal, and says when nobody knows whether it e
     const [unknown,ended] = app.confirm.mock.calls.map(([question]) => question.text);
     expect(unknown).toContain("끝났는지 모르며");
     expect(ended).not.toContain("모르며");
+});
+
+it("explains a failure of the removal that follows an end nobody could confirm", async () => {
+    const refused = Object.assign(new Error("no"),{code:"invalid"});
+    listed.one = session("unknown");
+    terminal.stop.mockRejectedValueOnce(Object.assign(new Error(),{code:"unconfirmed"}));
+    app.request.mockRejectedValueOnce(refused);
+    expect(await act(session("running"))).toBe(false);
+    expect(app.confirm.mock.calls[1][0]).toMatchObject({action:"목록에서만 제거",danger:true});
+    expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionForget",{project:"p",id:"s"});
+    expect(app.failed).toHaveBeenCalledExactlyOnceWith(refused);
+    expect(terminal.forget).not.toHaveBeenCalled();
 });
 
 it("says how much work goes on below a session that ends or is removed, also when that work is all that is left of it", async () => {
