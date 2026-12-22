@@ -26,6 +26,7 @@ let home: string, features: Feature[] = [];
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
+    vi.stubEnv("CCC_DOCKER_SOCKET","");
     // Never asks the Docker of this computer.
     vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
     vi.stubEnv("GIT_CONFIG_GLOBAL",join(home,"gitconfig"));
@@ -55,7 +56,7 @@ function server() {
     const projects = nativeProjects(), events = createEvents(Date.now,vi.fn()), made: Feature[] = [];
     const sessions = {list:async () => ({sessions:[]})};
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "",report:vi.fn(),
-        beforeDisconnect:(project: string, checkout: string) => askBeforeDisconnect(made,project,checkout)} as unknown as FeatureContext;
+        beforeRemove:(path: string) => askBeforeDisconnect(made,path)} as unknown as FeatureContext;
     made.push(...[createRepositoryFeature,gitFeature(async () => 0),environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})].map(create => create(context)));
     features.push(...made);
     const api = sessionApi({projects,sessions,events,features:made,changed:async () => undefined} as unknown as Parameters<typeof sessionApi>[0]);
@@ -94,6 +95,46 @@ it("neither cleaning a working copy nor removing a worktree takes a running cont
     expect(connected()).toHaveLength(2);
 });
 
+it.each([
+    ["nobody can look at",{state:"unavailable",reason:"engine-unavailable",kept:true},"environment-unknown"],
+    ["runs on",{state:"running",id,kept:true},"environment-running"],
+])("deletes no disconnected folder whose container %s", async (_title,seen,code) => {
+    const {ask,projects} = server(), project = projects.open(repository("app")).project.id;
+    const {repositories:[{id:source}]} = await ask("repositoryList",{project});
+    const {checkout,path} = await ask("repositoryFork",{project,requestId:randomUUID(),repository:source,branch:"one",offline:true});
+    keep(project,checkout,path);
+    container({state:"unavailable",reason:"engine-unavailable",kept:true,claims:[]});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    container({...seen,claims:[]});
+    const {copy} = (await ask("repositoryList",{project})).others.find((c: {path: string}) => c.path === path);
+    const head = git(join(home,"app"),"rev-parse","HEAD");
+    const clean = () => ask("repositoryClean",{project,requestId:randomUUID(),copy,head});
+    expect((await clean()).refused).toBe(code);
+    const main = projects.list()[0].checkouts[0].id, {worktrees} = await ask("gitReferences",{project,checkout:main});
+    const request = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === path).id};
+    const preview = () => ask("gitPreview",{project,checkout:main,request});
+    expect((await preview()).blocked).toMatchObject({code:"in-use",message:expect.stringContaining("컨테이너")});
+    expect(existsSync(path)).toBe(true);
+    container({state:"stopped",id,claims:[]});
+    expect((await preview()).blocked).toBeUndefined();
+    expect((await clean()).removed).toBe(path);
+    expect(existsSync(path)).toBe(false);
+});
+
+it("deletes no folder around one whose container runs on", async () => {
+    const {ask,projects} = server(), project = projects.open(repository("app")).project.id;
+    const {repositories:[{id:source}]} = await ask("repositoryList",{project});
+    const {path} = await ask("repositoryFork",{project,requestId:randomUUID(),repository:source,branch:"one",offline:true});
+    // A folder inside was connected and prepared, then disconnected.
+    keep(project,randomUUID(),join(path,"part"));
+    const copy = (await ask("repositoryList",{project})).folders.find((f: {path: string}) => f.path === path).copy;
+    const clean = () => ask("repositoryClean",{project,requestId:randomUUID(),copy,head:git(join(home,"app"),"rev-parse","HEAD")});
+    expect((await clean()).refused).toBe("environment-running");
+    expect(existsSync(path)).toBe(true);
+    container({state:"stopped",id,claims:[]});
+    expect((await clean()).removed).toBe(path);
+});
+
 it("tells other features where new sessions run and whether one could start there now", async () => {
     mkdirSync(join(home,"app"));
     mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
@@ -114,6 +155,15 @@ it("tells other features where new sessions run and whether one could start ther
     expect(await ready({project})).toEqual({environment:"local",profile:"default",ready:true});
     expect(await ready({project,environment:"docker"})).toEqual({environment:"docker",profile:"work",ready:true});
     await ask("environmentChoose",{project,choice:{environment:"docker"}});
+    // A container of an older version can control Docker. A start is refused, and so is its preparation.
+    for (const state of ["running","stopped"]) {
+        container({state,id,socket:true,claims:[]});
+        expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:false,reason:"replace-needed"});
+    }
+    container({state:"running",id,socket:true,claims:[]});
+    vi.stubEnv("CCC_DOCKER_SOCKET","1");
+    expect(await ready({project})).toMatchObject({ready:true});
+    vi.stubEnv("CCC_DOCKER_SOCKET","");
     // Without Docker it names what a start would be refused with.
     container({state:"unavailable",reason:"engine-missing",claims:[]});
     expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:false,reason:"unavailable",code:"engine-missing"});

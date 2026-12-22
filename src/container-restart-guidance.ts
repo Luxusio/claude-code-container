@@ -34,12 +34,17 @@ function copyable(shell: string, command: string) {
 }
 
 /** Why a container that can control Docker is refused, what is lost with it, and how to go on.
- *  `computer`: where the container is, seen from the user. `deleted`: what else is lost. `first`: what to do before the command. */
-function socketAccessGuidance({computer, deleted, first = "", command}: {computer: string; deleted: string; first?: string; command: string}) {
+ *  `computer`: where the container is, seen from the user. `deleted`: what else is lost. `first`: what to do before the command.
+ *  `recreated`: CCC replaces this container by itself when its image or settings changed, also with the access. */
+function socketAccessGuidance({computer, deleted, first = "", command, recreated}: {
+    computer: string; deleted: string; first?: string; command: string; recreated: boolean;
+}) {
     return `The existing container of this workspace can control Docker on ${computer}. CCC no longer gives this access by default, `
         + "and left the container unchanged.\n"
         + `Copy what you need from it first: ${deleted} are deleted with it. ${first}Then run in ${command}\n`
-        + "Then retry your original command. To keep this container and its access for trusted work, set CCC_DOCKER_SOCKET=1.";
+        + "Then retry your original command. To keep the access for trusted work, set CCC_DOCKER_SOCKET=1 instead."
+        + (recreated ? " Copy the files first in that case too: CCC recreates a container made with another image or other settings "
+            + "without asking, at the latest after it stopped." : "");
 }
 
 /** The same for `ccc remote`. That container is named after the folder on this computer, so `ccc rm` would not find it over there.
@@ -50,6 +55,8 @@ export function remoteSocketAccessGuidance(target: string, containerName: string
         deleted: "files outside the mounted settings, and changes to the project that are not synchronized yet,",
         first: "Close the other CCC sessions of this workspace. ",
         command: copyable("a terminal on this computer", `ssh ${target} "docker stop ${containerName} && docker rm ${containerName}"`),
+        // remoteContainerStartScript() only starts a container that exists.
+        recreated: false,
     });
 }
 
@@ -95,6 +102,7 @@ export function formatContainerStartupError(error: unknown, debug = false, platf
             command: formatContainerLifecycleCommandHint({
                 workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "rm",
             }, platform),
+            recreated: true,
         });
     }
     if (debug || !(error instanceof ContainerRestartRequiredError)) return error;

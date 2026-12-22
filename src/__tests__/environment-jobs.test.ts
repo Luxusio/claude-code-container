@@ -8,8 +8,8 @@ import { prepare } from "../environment/composition/container-jobs.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // The job with stand-ins for Docker and for the container start behind it. environment-container.mjs checks the real ones.
-const native = vi.hoisted(() => ({start:vi.fn()}));
-vi.mock("../environment/adapters/container.js",async original => ({...await original<object>(),observeContainer:() => ({state:"stopped",claims:[]})}));
+const native = vi.hoisted(() => ({start:vi.fn(),container:{state:"stopped",claims:[]} as object}));
+vi.mock("../environment/adapters/container.js",async original => ({...await original<object>(),observeContainer:() => native.container}));
 vi.mock("../container-runtime.js",async original => ({...await original<object>(),
     getRuntimeInvocation:() => ({}),runWithNativeRuntimeInvocation:(_:object,run: () => unknown) => run()}));
 vi.mock("../container/composition/container-exec.js",async original => ({...await original<object>(),
@@ -43,6 +43,18 @@ it("never lets a preparation replace a container, whatever guard the start has",
     });
     await expect(prepare(job,() => {},() => {})).resolves.toBeUndefined();
     expect(recreate).not.toHaveBeenCalled();
+});
+
+it("prepares no container that controls Docker, also none that the page kept, unless the user allows it", async () => {
+    native.container = {state:"running",kept:true,socket:true,claims:[]};
+    const ready = vi.fn();
+    vi.stubEnv("CCC_DOCKER_SOCKET","");
+    await expect(prepare(job,() => {},ready)).rejects.toMatchObject({code:"replace-needed"});
+    expect(ready).not.toHaveBeenCalled();
+    vi.stubEnv("CCC_DOCKER_SOCKET","1");
+    await prepare(job,() => {},ready);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(native.start).not.toHaveBeenCalled();
 });
 
 it("runs without the entry point of the command line", () => {

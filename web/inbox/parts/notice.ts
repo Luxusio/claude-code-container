@@ -1,5 +1,7 @@
 import "./notice.css";
-import { dot, h, time, type Tone } from "../../ui";
+import { dot, type Tone } from "../../ui/atoms/badge";
+import { time } from "../../ui/atoms/time";
+import { h } from "../../ui/element";
 
 export type NoticeKind = "question" | "approval" | "conflict" | "limit" | "completed" | "failed" | "unknown";
 /** How far the answer to a question got. */

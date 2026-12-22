@@ -17,6 +17,7 @@ import { sessionEnd } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
+import { foldersBeingRemoved } from "../../git/adapters/lock.js";
 import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
 import { createPageFeature } from "../../web/presentation/feature.js";
@@ -61,7 +62,7 @@ async function become(entry: string, folder?: string) {
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
-    const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,accounts,started,
+    const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,foldersBeingRemoved,accounts,started,
         extended:(request,hold) => extendedCommand(services.extensions,request,hold)});
     services.delegation = work.service(hosted,hosting);
 
@@ -70,9 +71,10 @@ async function become(entry: string, folder?: string) {
     const replaced = new Promise<void>(done => { replace = done; });
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
         events,operations:nativeOperations(),services,origin:() => page.origin,report,
-        async beforeDisconnect(project,checkout) {
-            if (sessions.isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
-            await askBeforeDisconnect(features,project,checkout);
+        async beforeRemove(path) {
+            const at = projects.find(path);
+            if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
+            await askBeforeDisconnect(features,path);
         },
         holdFolder:sessions.holdFolder,
     };

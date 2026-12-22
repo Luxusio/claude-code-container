@@ -1,3 +1,4 @@
+import type { Blocked } from "../../account/domain/index.js";
 import type { Registry } from "../../agent/application/registry.js";
 import type { Contributions, Contributed } from "@ccc/extension-sdk";
 
@@ -63,7 +64,7 @@ export interface EnvironmentService {
      *  `busy`: the user is preparing, stopping or replacing the container. `environment.changed` reports the end.
      *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
     ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
-        | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
+        | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing" | "replace-needed"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
 }
 
 /** src/extension */
@@ -82,8 +83,9 @@ export interface ExtensionService {
     changed(listener: () => void): () => void;
 }
 
-/** `state` is that of the latest lookup. `windows` can be older if it failed. With `account` the row is a connected account and `profile` its alias. */
-export interface UsageRow { provider: string; profile: string; state: string; account?: string; windows: {label: string; remaining: number; reset?: number}[] }
+/** `state` is that of the latest lookup. `windows` can be older if it failed. With `account` the row is a connected account and `profile` its alias.
+ *  `blocked`: why a session cannot use that account now, whatever the numbers say. */
+export interface UsageRow { provider: string; profile: string; state: string; account?: string; blocked?: Blocked; windows: {label: string; remaining: number; reset?: number}[] }
 export interface AccountAssignment { account: string; label: string; env: Record<string, string>; started(pid: number): void; failed(): void }
 /** src/account */
 export interface AccountService {
@@ -91,7 +93,7 @@ export interface AccountService {
     /** Undefined unless the account of this session is really known. Never a guess. */
     accountOf(session: string): {account: string; label: string; runtime: string} | undefined;
     /** Chooses and counts the account of a new agent session in Docker. Undefined: the profile's own login applies as before.
-     *  Give `env` to its process, then report the process or the failure. Refuses with `account-login`, `account-renewal` or `account-limit`. `resumeOf` keeps the account of the conversation. */
+     *  Give `env` to its process, then report the process or the failure. Refuses with `account-<reason>` and the rest of `Blocked` in the details. `resumeOf` keeps the account of the conversation. */
     assign(request: {session: string; profile: string; runtime: "claude" | "codex" | "antigravity"; account?: string; resumeOf?: string; signIn?: boolean}): Promise<AccountAssignment | undefined>;
     /** A CLI reported the conversation it shows now. `place` says whose login may be in use: of a profile in Docker, or without one of this computer. */
     conversation?(session: string, id: string, place?: {profile?: string; runtime: string}): void;
@@ -101,8 +103,8 @@ export interface AccountService {
     freshen?(profile: string): Promise<void>;
     /** The conversation each session showed last. Sessions whose CLI never reported one are missing. */
     conversationsOf?(sessions: string[]): Map<string, string>;
-    /** Room for one more session, or why work has to wait. Never calls a model. `login` with `retryAt`: only the renewal failed, which may pass. */
-    capacity(profile: string, runtime: string): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
+    /** Room for one more session, or why work has to wait. Never calls a model. */
+    capacity(profile: string, runtime: string): Promise<{available: true} | ({available: false} & Blocked)>;
     /** Remaining limits of one connected account, as `accountOf` names it. Undefined if they cannot be read now. */
     usageOf?(account: string): Promise<Pick<UsageRow, "state" | "windows"> | undefined>;
     /** Remaining limits for the usage widget. Never calls a model. Without it the widget reads the default profiles. */

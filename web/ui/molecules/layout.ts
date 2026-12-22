@@ -1,5 +1,6 @@
-import { button, dot, type Tone } from "../atoms";
+import { dot, type Tone } from "../atoms/badge";
 import { h, newId, type Child } from "../element";
+import "./layout.css";
 
 /** One entry of a list. With `open` the whole line is a button, with `href` a link to a page outside of CCC, which opens in a new tab.
  *  An address that is no web page is not linked. Other actions stand behind it, never inside it.
@@ -19,11 +20,6 @@ export function row({title,detail,lead,tone,state,selected,expanded,tip,data,ope
 /** What an action will do, before the user agrees to it. */
 export const effects = (items: {text: string; tone?: Tone}[], title = "이렇게 바뀝니다") =>
     h("div",{class:"ui-effects"},h("strong",{},title),h("ul",{},...items.map(({text,tone = "off"}) => h("li",{},dot(tone),h("span",{},text)))));
-/** Nothing is there. Says what would be, and offers the way to get it. */
-export const empty = (text: string, {title,action}: {title?: string; action?: {label: string; run(): unknown}} = {}) =>
-    h("div",{class:"ui-empty"},title && h("strong",{},title),h("p",{},text),action && button(action.label,() => action.run()));
-export const loading = (text = "불러오는 중") => h("div",{class:"ui-empty",attrs:{role:"status"}},h("i",{class:"ui-spinner",attrs:{"aria-hidden":"true"}}),
-    h("p",{},text));
 export function section(title: string, content: Child[], {hint,actions = []}: {hint?: string; actions?: Child[]} = {}) {
     const heading = h("h3",{id:newId()},title);
     return h("section",{class:"ui-section",attrs:{"aria-labelledby":heading.id}},h("header",{},heading,...actions),

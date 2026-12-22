@@ -3,7 +3,7 @@ import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { relations, workShown } from "../app/tree";
 import { h } from "../ui";
-import { helperCard, subtaskCard, workToggle } from "./parts/session";
+import { helperCard, subtaskCard, workToggle } from "./parts/work";
 import { isJob, nameOf } from "./parts/state";
 import { goesOn, stopSession } from "./stop";
 

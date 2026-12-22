@@ -41,6 +41,7 @@ describe.skipIf(process.platform === "win32")("multi workspace registry discover
         writeFileSync(engineLog, "");
         writeFileSync(join(bin, "git"), [
             "#!/bin/sh",
+            '[ "$2" = core.fsmonitor=false ] && shift 2',
             'printf "%s | %s\\n" "$PWD" "$*" >> "$CCC_REUSE_GIT_LOG"',
             'if [ "$PWD" = "$CCC_REUSE_FAIL_REPOSITORY" ] && [ "$1" = worktree ] && [ "$2" = list ]; then',
             '  printf "injected registry inspection failure\\n" >&2',

@@ -12,7 +12,7 @@ import {
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
-import { ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, showsLife, socketAnswers, type OwnerDescriptor } from "./state.js";
+import { assertPrivateDirectory, ownerDirectory, ownerProcess, preparePrivateDirectory, protocol, readDescriptor, readJournal, showsLife, socketAnswers, type OwnerDescriptor } from "./state.js";
 
 export interface OwnerReplies {
     /** `release` is missing in owners of earlier versions. */
@@ -85,8 +85,9 @@ type Status = {kind:"live" | "incompatible"; owner:OwnerDescriptor} | {kind:"abs
 
 export async function ownerStatus(directory: string): Promise<Status> {
     let owner: OwnerDescriptor | undefined;
-    try { owner = readDescriptor(directory); }
-    catch (error) { if ((error as Error).message.startsWith("Expected a private")) throw error; }
+    // An unsafe folder is refused. A damaged address is not: its owner may still live and repair it.
+    if (existsSync(directory)) assertPrivateDirectory(directory);
+    try { owner = readDescriptor(directory); } catch { /* It counts as missing. */ }
     if (!owner) return {kind:showsLife("terminals") || await socketAnswers(directory) ? "hidden" : "absent"};
     try {
         const hello = await exchange(owner,"hello",{},3000) as OwnerReplies["hello"];

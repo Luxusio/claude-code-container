@@ -65,7 +65,9 @@ describe("container restart guidance", () => {
         const error = new ContainerSocketAccessError("/projects/a b", "docker", "work"), message = formatContainerStartupError(error, false, "linux");
         expect(posixCommand(message)).toBe("(cd '/projects/a b' && CCC_PROFILE='work' ccc --runtime docker rm)");
         expect(message).toContain("Copy what you need from it first");
-        expect(message).toContain("CCC_DOCKER_SOCKET=1");
+        // The variable keeps the access and not the container: a later start may recreate it.
+        expect(message).toMatch(/To keep the access .*CCC_DOCKER_SOCKET=1 instead\. Copy the files first in that case too/);
+        expect(message).not.toMatch(/keep this container/);
         expect(message).not.toContain("--force");
         expect(formatContainerStartupError(error, true, "linux")).toBe(error);
     });
@@ -80,7 +82,10 @@ describe("container restart guidance", () => {
         expect(message).toContain("can control Docker on me@mini");
         expect(message).toContain("not synchronized yet");
         const local = String(formatContainerStartupError(new ContainerSocketAccessError("/projects/a", "docker"), false, "linux"));
-        expect(message.split("\n").at(-1)).toBe(local.split("\n").at(-1));
+        const access = "To keep the access for trusted work, set CCC_DOCKER_SOCKET=1 instead.";
+        expect(local).toContain(access);
+        // `ccc remote` only starts a container that exists, so nothing is recreated there.
+        expect(message.endsWith(access)).toBe(true);
     });
 
     it("labels PowerShell and statically preserves literal location, profile presence/value and finally restoration", () => {

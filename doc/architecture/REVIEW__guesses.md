@@ -22,8 +22,8 @@ Sorted by damage. Unless another file is named, the tests are in `src/__tests__/
 | 6 | `src/mcp-forward.ts` | A damaged `claude.json` of a shared profile is empty. | The next start overwrites it. Project history and trust of that profile are lost. | The start still works, but the unreadable content is kept beside it as `claude.json.unreadable-<time>`. | test |
 | 7 | `src/credentials/adapters/login.ts` and its callers | Any failure of `security` means that there is no login. | With a locked Keychain the page says "로그인 필요". The user signs in again, which ends the valid login. | Exit code 44 of `security` is "no such item". Everything else is `unreadable`, and a session start waits instead of asking for a login. | test, run |
 | 7a | `src/account/application/accounts.ts` `usageRows` | A missing usage answer means that a sign-in is needed. | With a locked Keychain the dashboard says "로그인 필요". | "login" only if the place answered that there is none, otherwise "failed". | test |
-| 7b | same | The last answer of the provider still describes the present login. | The user signs out on the Mac. The dashboard row keeps "ready" with the old number while the server runs. | What the place says now comes first. The old windows stay as old numbers only. The widget must still show the state, see the proposal below. | test |
-| 7c | same, `list` and starts | An account whose login lies in a profile with a missing folder has no login. | The dashboard and a start ask for a sign-in, although CCC still holds the login. | A saved source without a folder is a place that gave no answer: `unread:true` with `missingSources`, "failed" for the usage, `account-renewal` for a start. | test |
+| 7b | same | The last answer of the provider still describes the present login. | The user signs out on the Mac. The dashboard row keeps "ready" with the old number while the server runs. | What the place says now comes first. The old windows stay as old numbers only, and the widget says what is wrong beside them. | test |
+| 7c | same, `list` and starts | An account whose login lies in a profile with a missing folder has no login. | The dashboard and a start ask for a sign-in, although CCC still holds the login. | A saved source without a folder is a place that gave no answer: `blocked:{reason:"missing",profiles}`, "failed" for the usage, `account-missing` for a start. | test |
 | 7d | `src/account/adapters/forget.ts` | The source "mac" is a profile named mac. | `ccc profile rm mac` says "removed" and changes nothing. | As a source, "mac" is always the login of this computer. `index-command-dispatch.test.ts` | test |
 | 8 | `src/credentials/domain/session-account.ts` | The word `login` or `logout` anywhere in the arguments is the command. | `codex exec logout` is a prompt. CCC gave back the held login and used the wrong account. | The command is found by the options of Codex that CCC already lists. | test |
 | 9 | `src/inbox/adapters/agents.ts`, `presentation/feature.ts` | A question that the coordinator does not know is over. | The coordinator lost its records. The question of a running agent closes, and the agent waits for ever. | The question closes only if the session list says that the session ended or does not exist. Without an answer, and while the session runs, it stays and is checked again. `inbox-delivery.test.ts` | test |
@@ -31,37 +31,19 @@ Sorted by damage. Unless another file is named, the tests are in `src/__tests__/
 | 11 | `src/environment/adapters/mise.ts` | The output lacks "untrusted", so the files are trusted. | A new version of mise words it differently. The panel says that an untrusted file is trusted. | Every line has to end with `: trusted`. Anything else is not trusted. `environment-prepared.test.ts` | test |
 | 12 | `src/system/adapters/login-item.ts` | launchd did not answer, so the start at login is on. | The page says "on" although the user turned it off in the system settings. | A failed question gives `unknown`, which the page can already show. `system-login.test.ts` | test |
 | 13 | `src/session` (cleanup) | From the text of an error: a successor is still responsible. | Changing the wording changes who cleans up. | The error has a class of its own, `CleanupResponsibilityIncomplete`. `architecture/session-cleanup.test.ts` | read |
+| 14 | `src/terminal/composition/owner-process.ts` `shutdown` | A journal that cannot be read belongs to this owner. | A successor's journal is unreadable for a moment. The old owner deletes it, and the list of running shells is lost. | Missing, unreadable and the ID of an owner are three answers. Only the own journal is written or deleted. An unreadable one is set aside, never deleted. `terminal-facts.test.ts` | test |
+| 15 | `src/terminal/adapters/node-pty.ts` | Every error of `process.kill` means that the process is gone. | A job started with `sudo` gives `EPERM`. The session counts as ended while the job runs. | Only `ESRCH` is gone. No answer of `ps` is unknown. `terminal-facts.test.ts` | test |
+| 16 | `src/terminal/adapters/owner-client.ts` `ownerStatus` | From the text of an error: the folder is unsafe. | Another wording makes CCC go on in a folder that other users can write to. | The folder is checked by itself, before anything is read. `terminal-facts.test.ts` | test |
+| 17 | `src/server/adapters/jobs.ts` | A session that five looks do not show never started. | The user starts the job again and it runs twice. | The job waits until the owner confirms the start or shows that nothing was opened (`61f23360`). | test |
+| 18 | `src/account/application/accounts.ts` and every screen that shows an account | Each place derived the cause again: from `state`, `unread`, a missing number, or the code of a refusal. | A missing profile folder was "로그인 필요" in two places and a network problem in a third. A signed-out account showed a bare 70%. | The server says the cause once, as `Blocked` in `src/account/domain/blocked.ts`. `web/accounts/parts/blocked.ts` is the only place of the page that words it. | test, page |
 
 Common cause of 3, 5, 6, 7, 9, 10 and 12: one value stood for "there is nothing" and for "nobody could tell". These functions
 now return or throw the two apart, so a caller cannot mix them up by accident.
 
 ## 2. Open, in files that another worktree has changed
 
-Sorted by damage. All of them are read, not run.
-
-### 2.1 `src/terminal/composition/owner-process.ts` `shutdown` (worktrees `messages`, `system`)
-
-- Guess: `(journalOwner(directory) ?? id) === id`. A journal that cannot be read belongs to this owner.
-- Wrong: a successor's journal is damaged or unreadable for a moment. The old owner deletes or overwrites it, and the list
-  of running shells is lost.
-- Proposal: `journalOwner` returns `{state:"missing"} | {state:"unreadable"} | {state:"owner",id}`. Write or delete only for
-  `missing` and for the own `id`. Rename an `unreadable` one to `<name>.unreadable-<time>` and never delete it.
-
-### 2.2 `src/terminal/adapters/node-pty.ts` `signal`, `foreground`, `hangUp` (worktrees `acceptance2`, `messages`, `system`)
-
-- Guess: every error of `process.kill` means that the process is gone, and a failed `ps` means that there is no foreground job.
-- Wrong: a job started with `sudo` gives `EPERM`. The session is reported as ended while the job runs.
-- Proposal: `signal` returns `"sent" | "gone" | "unknown"`, and only `ESRCH` is `gone`. `foreground` returns
-  `{job?: number} | undefined`, undefined if `ps` gave no answer. `hangUp` returns true only if the shell exited, the job was
-  known and it is `gone`. False already means "not confirmed" for its caller.
-
-### 2.3 `src/server/adapters/jobs.ts` `settleStart` (worktree `system`): solved there
-
-- Guess: five looks, one second apart, do not show the session, so it never started.
-- Wrong: the owner is busy for longer. The job is reported as failed and its account is given back, then the CLI starts. The
-  user starts the job again and it runs twice.
-- Commit `61f23360` of `claude/ccc-system` removes the function. The job now waits until the owner confirms the start or
-  shows that nothing was opened. Nothing is left to do after that branch is merged.
+Sorted by damage. All of them are read, not run. 2.1, 2.2, 2.3 and 2.8 are solved, see rows 14 to 17 above. The others keep
+their numbers. On 2026-12-22 at 19:10 none of them was solved in the branches `claude/ccc-git` and `claude/ccc-repository`.
 
 ### 2.4 `src/git/adapters/remotes.ts` push (worktree `git`)
 
@@ -148,22 +130,12 @@ Test, in a temporary repository: a folder without a repository gives `{}`. A det
 - Proposal: accept only exit code 1 of `config --get`, `symbolic-ref --quiet` and `merge-base --is-ancestor` as "no". Throw
   the usual failure for every other code.
 
-### 2.8 `src/terminal/adapters/owner-client.ts` `ownerStatus` (worktrees `acceptance2`, `messages`, `system`)
-
-- Guess: `message.startsWith("Expected a private")` tells an unsafe folder from a damaged address.
-- Wrong: another wording of that message makes CCC go on in a folder that other users can write to.
-- Proposal: call `if (existsSync(directory)) assertPrivateDirectory(directory);` before the `try`. The `catch` then needs no text.
-
 ### 2.9 Smaller ones
 
 | Where | Guess and result | Proposal |
 |---|---|---|
-| `web/accounts/panel.ts` (`panel-dashboard`) | Shows "로그인 필요" for a login that could not be read. | The list now has `unread:true`. Show "로그인을 읽지 못함" and no button to sign in. With `missingSources`, name those profiles and say that their folder is missing. Otherwise give the hint to unlock the Keychain. |
-| `web/dashboard/widgets.ts` `usageOf` | Shows the state only if there are no numbers. After a sign-out the server answers "login" with the old windows, and the widget still shows only "70%". | Draw the meters and the state: `...meters,...(state !== "ready" \|\| !meters.length ? [h("p",{class:"ui-quiet"},quota.get(state) ?? "잔여량 미제공")] : [])`. |
-| `web/sessions/create.ts` `drawAccounts` | Blocks every account that is not `ready` with "로그인 필요". | With `unread:true` show "로그인을 읽지 못함" as the reason. |
 | `src/terminal/application/sessions.ts` (`messages`, `system`) | 20 seconds of silence mean a closed window. Only the right to type moves. | Keep it. The lease is given back when the window answers. |
 | `src/server/adapters/session-folders.ts` (`messages`, `repository`) | A terminal of the user works in the first folder of the project. | Store the folder at the start, and show "unknown" without it. |
-| `scripts/real-tests/account-panel.mjs` line 172 (`panel-dashboard`) | Not a guess: it expects a start without `origin:"user"`, which the server adds now. | Add `origin:"user"` to the expected value. All other steps passed with that change. |
 
 ## 3. Unavoidable
 
