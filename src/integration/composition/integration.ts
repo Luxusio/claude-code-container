@@ -28,6 +28,7 @@ const recordFields = ["id","connection","key","earlier","title","origin","state"
 export type RecordView = Pick<IssueRecord,typeof recordFields[number]> & {main?: MainSession};
 export interface IntegrationOptions extends HttpOptions {
     tickMs?: number;
+    /** Length of a second between two looks at a service. Shorter in tests. */
     watchUnitMs?: number;
     /** A request of the page must not hang while a repository is cloned. Progress arrives as an event. */
     answerMs?: number;
@@ -60,6 +61,10 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         unchanged = new AbortController();
     }
     const pause = (milliseconds: number, signal: AbortSignal) => delay(milliseconds,undefined,{signal,ref:false}).then(() => undefined,() => undefined);
+    const unit = options.watchUnitMs ?? 1000;
+    /** Before the next look for a merge request whose creation had no answer. */
+    const beforeLook = (signal?: AbortSignal) => (milliseconds: number) =>
+        signal ? pause(milliseconds * unit / 1000,signal) : delay(milliseconds * unit / 1000);
 
     function connection(id: string) {
         const found = settings.read().connections.find(c => c.id === id);
@@ -225,7 +230,6 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         changed:notify,ended:() => ending.signal.aborted,report,now:Date.now,id:randomUUID,
     });
 
-    const unit = options.watchUnitMs ?? 1000;
     /** The only watch of issues, for the page and for the trigger of automations. */
     function watchIssues(watch: IssueWatch, signal: AbortSignal, found: (at: Connection, page: IssuePage) => Promise<void>, told: (state: WatchState) => void) {
         let current = signal;
@@ -386,7 +390,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         asker.requestId,JSON.stringify(["merge-request",c.id,JSON.stringify([request.repository,request.source,request.target])]),
         () => translated(async () => {
             await check?.();
-            return creation.ensure(c,request,asker,ms => delay(ms));
+            return creation.ensure(c,request,asker,beforeLook());
         }),
         () => translated(async () => {
             const unknown = "병합 요청이 만들어졌는지 아직 알 수 없습니다. ";
@@ -400,7 +404,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
 
     return {
         connection,choose,tracks,hosts,titleOf:(c: Connection) => added(c)?.title,open,wanted,repositories,starter,watchIssues,mergeRequest,forge,
-        creation,pause,
+        creation,beforeLook,
         config:() => settings.read(),
         eventId:(c: Connection, me: string | undefined, issue: Issue) => assignmentId(c,issue,me),
         /** What the event of this assignment was called before. Two services may have shared that name, so the connection of a run decides.

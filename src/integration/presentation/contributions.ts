@@ -34,7 +34,7 @@ export function localRegistry(): Pick<ExtensionService,"registerBuiltin" | "list
 }
 
 export function register(registry: Pick<ExtensionService,"registerBuiltin">, integration: Integration) {
-    const {choose,open,wanted,tracks,hosts,creation,pause} = integration;
+    const {choose,open,wanted,tracks,hosts,creation,beforeLook} = integration;
     const of = (...kinds: ConnectionKind[]) => (c: Connection) => kinds.includes(c.kind);
     function tracker(id: string, title: string, kinds: ConnectionKind[]): IssueTracker {
         const fit = of(...kinds);
@@ -58,7 +58,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             return found.find(m => m.state === "open") ?? found[0];
         }),
         createMergeRequest:(settings,request,signal) => translated(() =>
-            creation.ensure(find(settings.connection),request,undefined,ms => pause(ms,signal),signal))});
+            creation.ensure(find(settings.connection),request,undefined,beforeLook(signal),signal))});
     const each = (all: Connection[], title: (c: Connection) => string) => all.map(c => make(c.kind + ":" + c.id,title(c),() => choose(c.id,() => true)));
     /** One entry per connection, so a search that names only the provider knows which one is meant. */
     function providers(id: "github" | "gitlab", title: string): RepositoryProvider[] {
@@ -163,7 +163,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         // An open request for the same branches is looked up first, so a repetition adds nothing.
         async execute(input,context) {
             const {c,title,body,all} = proposed(input), {run,signal} = context;
-            const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),await all(),{title,body},ms => pause(ms,signal),signal);
+            const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),await all(),{title,body},beforeLook(signal),signal);
             if (held) return later(held.error,run,held.at ?? c);
             // It may have nothing to do with this issue, so it is only waited for when nothing else could be done.
             if (!requests.length && off) return later(off,run,c);

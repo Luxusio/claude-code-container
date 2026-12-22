@@ -967,7 +967,9 @@ it("looks again under the same request ID after a lost answer, and repeats a ref
     expect([sent(),stored().merges.length]).toEqual([2,1]);
 });
 const answering = (w: World, runs: () => Promise<any[]>) => async (choice: string) => {
-    const {id} = (await runs())[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity;
+    const {id} = (await runs())[0];
+    // The run looks again by itself now and then, and has no question meanwhile.
+    const wait = await until(async () => (await w.call("automationRun",{run:id})).steps[1].activity.wait,"question to answer");
     await w.call("automationAnswer",{run:id,wait:wait.id,choice});
     await until(async () => (await w.call("automationRun",{run:id})).steps[1].activity.wait?.id !== wait.id && !["running","queued","resumed"].includes((await runs())[0].status),"outcome of " + choice);
     return (await runs())[0].status as string;
