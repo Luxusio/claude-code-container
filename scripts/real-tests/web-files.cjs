@@ -1,7 +1,7 @@
 // The file list follows what a shell or another program does in the folder, without losing what the user opened there.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-files.cjs
 const assert = require("node:assert/strict");
-const { mkdirSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
@@ -40,6 +40,40 @@ sandbox(async t => {
     await at("c.txt").click();
     await page.locator('[data-panel="editor"]').getByText("c.txt").first().waitFor();
     console.log("PASS the file list follows changes of other programs and keeps open folders and the focus");
+
+    // Unsaved text of a file that another program deletes, also with its folder, can become a file again.
+    const status = page.locator('[data-panel="editor"] .file-status'), action = name => status.locator(`[data-action="${name}"]`), text = page.locator(".document:not([hidden]) .cm-content");
+    // Read again without edits: the user hears about it.
+    writeFileSync(join(one,"c.txt"),"outside\n");
+    await status.getByText("다른 프로그램의 변경을 다시 읽었습니다.").waitFor();
+    assert.match(await text.innerText(),/outside/);
+    mkdirSync(join(one,"gone"));
+    write("gone/d.txt");
+    await at("gone").click();
+    await at("gone/d.txt").click();
+    await page.locator('[data-panel="editor"] .file-bar').getByText("gone/d.txt").waitFor();
+    await text.click();
+    await page.keyboard.insertText("mine ");
+    rmSync(join(one,"gone"),{recursive:true});
+    await page.keyboard.press("ControlOrMeta+s");
+    await status.getByText(/삭제되었거나 이름이 바뀌었습니다/).waitFor();
+    assert.equal(await action("keep").isVisible(),false);
+    await action("recreate").click();
+    await status.getByText(/디스크 내용을 확인/).waitFor();
+    assert.match(readFileSync(join(one,"gone/d.txt"),"utf8"),/mine /);
+    assert.equal(await action("recreate").isVisible(),false);
+    // It came back with other text before the user decided. Nothing is overwritten without a second look.
+    await text.click();
+    await page.keyboard.insertText("more ");
+    rmSync(join(one,"gone/d.txt"));
+    await action("recreate").waitFor();
+    writeFileSync(join(one,"gone/d.txt"),"theirs\n");
+    await page.evaluate(() => document.querySelector('[data-action="recreate"]').click());
+    await status.getByText(/다른 프로그램이 이 파일을/).waitFor();
+    assert.equal(readFileSync(join(one,"gone/d.txt"),"utf8"),"theirs\n");
+    await action("reread").click();
+    await status.getByText("디스크 내용을 다시 읽었습니다.").waitFor();
+    console.log("PASS the editor tells about files that others changed or deleted, and creates one again");
 
     // A long list stays where the user scrolled to while the focus is on a row in it.
     for (let n = 10; n < 100; n++) write(`long-${n}`);
