@@ -1,7 +1,9 @@
 import type { AgentHost, Finish, TerminalRequest, WorkPlace } from "../ports/host.js";
 import { follow, type Activity, type ActivityEvent } from "../domain/activity.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, operator, type Delivered } from "../domain/message.js";
-import { common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission } from "../domain/permission.js";
+import {
+    common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
+} from "../domain/permission.js";
 import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
 import { createMessages, type SavedMessages } from "./messages.js";
 
@@ -370,7 +372,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             // What has not been read yet falls under the withdrawn permission as well.
             if (!enabled) messages.give("unlinked",m => (m.from === id && m.to === other) || (m.from === other && m.to === id));
             if (changed(id)) return;
-            if (!enabled) throw new AgentError("not-saved","The link is removed, but CCC could not store that yet. A crash before it can would bring the link back.");
+            if (!enabled) throw new AgentError("not-saved","The link is removed, but CCC could not store that yet. "
+                + "A crash before it can would bring the link back.");
             for (const {session,peers,unlinked} of before) {
                 session.peers = peers;
                 if (unlinked) session.unlinked = true;
@@ -392,7 +395,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             narrow(session);
             const widened = !covered(allowed,before), narrowed = !covered(before,allowed);
             if (widened && !narrowed) throw new AgentError("unavailable","CCC could not store this permission, so nothing was changed.");
-            throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. A crash before it can would bring the earlier permission back. Nothing more was allowed.");
+            throw new AgentError("not-saved","What this takes back applies now, but CCC could not store that yet. "
+                + "A crash before it can would bring the earlier permission back. Nothing more was allowed.");
         },
         list(caller?: string) {
             messages.expire();
