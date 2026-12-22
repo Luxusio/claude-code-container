@@ -1,4 +1,4 @@
-import { button, setButton } from "../atoms";
+import { button, setButton } from "../atoms/button";
 import { showTip } from "../atoms/tip";
 import { h, mark, newId, type Child } from "../element";
 import "./dialog.css";
@@ -60,38 +60,45 @@ export interface FormOptions extends DialogOptions {
     action: string;
     danger?: boolean;
     body: Child[];
-    /** Keeps the dialog open by throwing. `leave` lets the user close it, or no longer, while something runs that is of no
-     *  harm without the dialog. Whoever uses it has to stop when the dialog is closed. */
-    submit?(leave: (allowed: boolean) => void): unknown;
-    /** What is shown inside when `submit` fails. Nothing if the field itself says it. */
+    /** What `submit` waits for, if that can take long. The dialog can be closed meanwhile, and then `submit` does not run. */
+    prepare?(): unknown;
+    /** Keeps the dialog open by throwing. */
+    submit?(): unknown;
+    /** What is shown inside when `prepare` or `submit` fails. Nothing if the field itself says it. */
     failed(error: unknown): Child;
     /** Gets the way to change the main button while the dialog is open. */
     opened?(main: (state: {label?: string; blocked?: string}) => void): void;
 }
 /** A dialog with one form. Resolves with true after `submit` went well.
- *  It cannot be closed while `submit` runs, unless that allows it: the change may already happen, and its failure has to be seen. */
-export function form({title,action,danger = false,wide = false,body,submit,failed,opened,signal,back}: FormOptions): Promise<boolean> {
+ *  It cannot be closed while `submit` runs: the change may already happen, and its failure has to be seen. */
+export function form({title,action,danger = false,wide = false,body,submit,failed,prepare,opened,signal,back}: FormOptions): Promise<boolean> {
     return dialog<true>(title,close => {
         const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
         const cancel = button("취소",() => close());
-        const leave = (allowed: boolean) => {
-            setButton(cancel,{blocked:allowed ? "" : sendingNow});
-            // Also keeps Escape from closing it. Refusing the `cancel` event does not stop a second Escape.
-            mark(accept.closest("dialog")!,"closedby",allowed ? undefined : "none");
-        };
         const sending = (on: boolean) => {
-            setButton(accept,{busy:on});
-            leave(!on);
+            setButton(cancel,{blocked:on ? sendingNow : ""});
+            // Also keeps Escape from closing it. Refusing the `cancel` event does not stop a second Escape.
+            mark(accept.closest("dialog")!,"closedby",on ? "none" : undefined);
         };
+        async function run() {
+            if (prepare) {
+                await prepare();
+                if (!accept.closest("dialog")!.open) return;
+            }
+            sending(true);
+            try { await submit?.(); }
+            finally { sending(false); }
+            close(true);
+        }
         opened?.(state => setButton(accept,state));
         return [h("form",{method:"dialog",async onsubmit(event: SubmitEvent) {
             event.preventDefault();
             if (accept.ariaBusy === "true") return;
-            sending(true);
+            setButton(accept,{busy:true});
             problem.replaceChildren();
-            try { await submit?.(leave); close(true); }
+            try { await run(); }
             catch (error) { const shown = failed(error); if (shown) problem.append(shown); }
-            finally { sending(false); }
+            finally { setButton(accept,{busy:false}); }
         }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
     },{wide,signal,back}).then(value => value === true);
 }

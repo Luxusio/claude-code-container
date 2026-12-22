@@ -1,7 +1,9 @@
+import { blockedBy, blockedText, type Blocked, type BlockedReason } from "../../account/domain/index.js";
 import { refusal } from "../../automation/domain/index.js";
 import type { IssueRecord, StartPlan, WaitReason } from "./issue.js";
 
-export interface Obstacle { reason: Extract<WaitReason,"mapping" | "copy" | "environment" | "account">; text: string; bases?: IssueRecord["bases"]; onlyNew?: boolean }
+export interface Obstacle { reason: Extract<WaitReason,"mapping" | "copy" | "environment" | "account">; text: string;
+    account?: BlockedReason; bases?: IssueRecord["bases"]; onlyNew?: boolean }
 /** What the mapping can correct. Everything else is told in the words of the shared table. */
 const mapping: Record<string,string> = {
     "unknown-repository":"매핑의 저장소가 이 프로젝트에 연결되어 있지 않습니다. 매핑을 확인하세요.",
@@ -11,9 +13,9 @@ const mapping: Record<string,string> = {
     "default-missing":"원격 저장소의 기본 브랜치를 알 수 없습니다. 서버에서 기본 브랜치를 지정하거나, 매핑에서 작업 폴더를 이슈마다 따로 만들고 기준 브랜치를 정하세요.",
     "no-shared":"저장소의 원래 폴더가 연결되어 있지 않습니다. 저장소 화면에서 다시 연결하거나, 매핑에서 작업 폴더를 이슈마다 따로 만들도록 바꾸세요.",
 };
-const account = {limit:"계정 사용 한도가 풀리면 시작합니다.",login:"계정에 다시 로그인하세요.",renewal:"계정 로그인을 갱신하지 못했습니다. 잠시 뒤 다시 시도합니다."};
-/** With a time for the next attempt the login itself is still good, only its renewal failed. */
-export const accountText = (reason: "limit" | "login", retryAt?: number) => account[reason === "login" && retryAt !== undefined ? "renewal" : reason];
+/** The issue waits for an account of its profile. */
+export const accountObstacle = (blocked: Blocked): Pick<Obstacle,"text"> & {reason: "account"; account: BlockedReason} =>
+    ({reason:"account",text:blockedText(blocked,"매핑의 프로필에 연결된 계정"),account:blocked.reason});
 const text = (value: unknown) => typeof value === "string" ? value : undefined;
 /** The shortest name that stands for exactly this ref. */
 const exact = (ref: string) => ref.startsWith("refs/remotes/") ? ref.slice(13) : ref;
@@ -32,7 +34,8 @@ export function obstacle(code: string | undefined, details: unknown, plan: Start
     if (code === "branch-in-use" && project === plan.project && text(checkout)) return {reason:"copy",text:branch + "의 작업 폴더가 이미 있습니다: " + text(path) + " 그 폴더에서 계속하거나 새 사본을 만드세요."};
     if (code === "branch-in-use" || code === "folder-in-way") return {reason:"copy",onlyNew:true,text:(text(path) ? branch + "의 작업 폴더를 만들 수 없습니다. 이 위치를 이미 쓰고 있습니다: " + text(path) : branch + "의 작업 폴더를 만들 수 없습니다.") + " 그 폴더를 정리하고 다시 확인하거나 새 사본을 만드세요."};
     if (code === "environment-not-ready") return {reason:"environment",text:"작업 폴더의 컨테이너가 실행 중이 아닙니다. " + (text(path) ? text(path) + " 폴더" : "그 폴더") + "에서 ccc를 실행해 컨테이너를 시작하세요."};
-    if (code === "account-login" || code === "account-limit" || code === "account-renewal") return {reason:"account",text:account[code.slice(8) as keyof typeof account]};
+    const account = blockedBy(code,details);
+    if (account) return accountObstacle(account);
     if (code !== undefined && Object.hasOwn(mapping,code)) return {reason:"mapping",text:mapping[code]};
     const known = refusal(code);
     return known?.about === "environment" || known?.about === "container" ? {reason:"environment",text:known.text} : undefined;

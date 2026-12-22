@@ -29,7 +29,7 @@ export const codes = {
         "review-needed","running","same","sessions","several-addresses","source-missing","staged","stale-lease","state-newer","step-missing",
             "stopped","submodule-work",
         "target-folder","unavailable","unfinished","unknown-copy","unknown-provider","unknown-session","unpushed","untrusted","up-to-date","whole-file"],
-    outside:["abort-failed","account-limit","account-login","account-renewal","activation-failed","activation-timeout","branch-failed",
+    outside:["abort-failed","account-changed","account-limit","account-login","account-missing","account-renewal","account-unread","activation-failed","activation-timeout","branch-failed",
         "cancel-ignored","commit-failed","crashed","disk",
         "engine-missing","engine-unavailable","engine-unsupported","events-dropped","extension-error","failed","fetch-failed","flood","git-failed",
             "git-missing",

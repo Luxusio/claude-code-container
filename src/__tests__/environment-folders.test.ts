@@ -26,6 +26,7 @@ let home: string, features: Feature[] = [];
 beforeEach(() => {
     home = temporaryHome();
     vi.stubEnv("HOME",home);
+    vi.stubEnv("CCC_DOCKER_SOCKET","");
     // Never asks the Docker of this computer.
     vi.stubEnv("DOCKER_HOST","unix:///nonexistent");
     vi.stubEnv("GIT_CONFIG_GLOBAL",join(home,"gitconfig"));
@@ -114,6 +115,15 @@ it("tells other features where new sessions run and whether one could start ther
     expect(await ready({project})).toEqual({environment:"local",profile:"default",ready:true});
     expect(await ready({project,environment:"docker"})).toEqual({environment:"docker",profile:"work",ready:true});
     await ask("environmentChoose",{project,choice:{environment:"docker"}});
+    // A container of an older version can control Docker. A start is refused, and so is its preparation.
+    for (const state of ["running","stopped"]) {
+        container({state,id,socket:true,claims:[]});
+        expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:false,reason:"replace-needed"});
+    }
+    container({state:"running",id,socket:true,claims:[]});
+    vi.stubEnv("CCC_DOCKER_SOCKET","1");
+    expect(await ready({project})).toMatchObject({ready:true});
+    vi.stubEnv("CCC_DOCKER_SOCKET","");
     // Without Docker it names what a start would be refused with.
     container({state:"unavailable",reason:"engine-missing",claims:[]});
     expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:false,reason:"unavailable",code:"engine-missing"});

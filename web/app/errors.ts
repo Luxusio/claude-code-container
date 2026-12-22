@@ -40,6 +40,11 @@ function registered(action: string | undefined, code: string): Entry | undefined
     const found = texts && Object.hasOwn(texts,code) ? texts[code] : undefined;
     return found === undefined || typeof found === "object" ? found : {text:found};
 }
+/** Only what the texts for `action` say about this refusal. Undefined if they do not know it: then the general text is right. */
+export function ownText({code,details}: RequestError, action: string) {
+    const words = registered(action,code)?.text;
+    return typeof words === "function" ? words((details ?? {}) as Record<string,unknown>) : words;
+}
 
 /** Places in the scripts of this page, without the private address and without the message, which can hold what the user typed. */
 function placesOf(error: unknown) {

@@ -81,8 +81,7 @@ export function createContainer(app: App, target: () => {project: string; checko
             show(next);
         });
     }
-    /** `accepted`: from now on the work goes on without this dialog. */
-    function prepare(accepted: () => void) {
+    function prepare() {
         show({state:"working",label:"준비 중",text:working.prepare},instead());
         // Pressing again after a lost answer repeats the same request.
         request ??= crypto.randomUUID();
@@ -90,7 +89,7 @@ export function createContainer(app: App, target: () => {project: string; checko
         // Whoever closes the dialog knows that the preparation goes on, but not that it failed.
         const asked = app.change({about:"컨테이너 준비",of:{project:params.project},shown:() => root.isConnected,done:() => undefined,
             run:send => send("environmentPrepare",params)});
-        void ask(asked,() => { request = undefined; accepted(); follow(); });
+        void ask(asked,() => { request = undefined; follow(); });
     }
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
@@ -122,18 +121,15 @@ export function createContainer(app: App, target: () => {project: string; checko
             leave();
             if (docker) look(); else tell.changed({...checking,label:""});
         },
-        /** Prepares the container once if that is needed. Fails without a message if the state on the screen says why.
-         *  This can take minutes. `leave` lets the user close the dialog, except while the request is on its way: a refusal has to be seen. */
-        async ensure(leave: (allowed: boolean) => void) {
-            leave(true);
+        /** Prepares the container once if that is needed. Fails without a message if the state on the screen says why. */
+        async ensure() {
             for (let prepared = false; ; prepared = true) {
                 await settled();
                 if (state.state === "ready") return;
                 if (state.state === "blocked") throw said;
                 if (prepared) throw new RequestError("environment-not-ready","The container was prepared but cannot be used.",undefined,
                     {original:"컨테이너를 준비했지만 사용할 수 없습니다. 실행 환경에서 상태를 확인하세요."});
-                leave(false);
-                prepare(() => leave(true));
+                prepare();
             }
         },
         end:leave,

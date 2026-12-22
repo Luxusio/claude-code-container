@@ -53,7 +53,7 @@ describe("a change that outlives its panel", () => {
     }
     const change = (more: Partial<Change<unknown>> = {}) =>
         panel.change({about:"로그인 저장소",of:{project:"p1"},done:() => "추가했습니다.",run:send => send("repositoryAdd"),...more});
-    const about = {about:"로그인 저장소 (프로젝트 shop):"};
+    const about = {about:"로그인 저장소 (프로젝트 shop):",scope:{project:"p1"}};
 
     it("cancels what a closed panel was reading, and never what it was changing", async () => {
         const host = await open(), read = panel.request("repositoryList"), write = change();

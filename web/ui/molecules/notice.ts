@@ -1,4 +1,4 @@
-import { button } from "../atoms";
+import { button } from "../atoms/button";
 import { h, type Child } from "../element";
 
 /** What a failure means for the user, and `info` for what is no failure. */
@@ -13,7 +13,7 @@ export interface NoticeContent {
     copy?: string;
 }
 /** What the user can do about it. */
-export interface NoticeStep { label: string; run(pressed: Element): unknown; data?: Record<string,string> }
+export interface NoticeStep { label: string; run(): unknown; data?: Record<string,string> }
 export interface NoticeActions {
     /** Repeats the same thing. Offered only where that is safe: never when it may have taken effect. */
     again?(): unknown;
@@ -31,7 +31,7 @@ export function notice(content: NoticeContent, {again,check,next,close}: NoticeA
     const {kind,title,text,incident,copy} = content;
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const actions: Child[] = [
-        ...[next ?? []].flat().map(({label,run,data}) => button(label,event => run(event.currentTarget as Element),{data})),
+        ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
         again && kind === "outside" && button("다시 시도",again),
         check && (kind === "unsure" || kind === "defect") && button("상태 확인",check),
         copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => { copied.textContent = "복사했습니다."; },

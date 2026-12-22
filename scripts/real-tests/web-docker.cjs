@@ -176,9 +176,24 @@ else{console.error("Error: No such object");process.exit(1)}`);
     assert.deepEqual(wanted[0][1],{project:project.id,checkout:project.checkouts[0].id,profile:"default"});
     await page.unroute("**/api");
     await page.keyboard.press("Escape");
+    // The container was found to control Docker only at the start. The dialog looks again and does not go on calling it ready.
+    let seen = false;
+    await page.route("**/api",route => {
+        const {action} = route.request().postDataJSON() ?? {};
+        if (action === "sessionStart") { seen = true; return route.fulfill({status:409,json:{code:"replace-needed",kind:"state",message:"The container can control Docker."}}); }
+        if (action === "environmentReady") return route.fulfill({json:{environment:"docker",profile:"default",...(seen ? {ready:false,reason:"replace-needed"} : {ready:true})}});
+        return route.continue();
+    });
+    await dialog();
+    await box.getByText("바로 시작할 수 있습니다.").waitFor();
+    await l("dialog button[type=submit]").click();
+    await l("dialog .ui-notice").getByText(/실행 환경에서 교체하세요/).waitFor();
+    await box.getByText(/계속하려면 교체하세요/).waitFor();
+    await page.unroute("**/api");
+    await page.keyboard.press("Escape");
     console.log("PASS the dialog prepares the container or leads to the execution environments of its project and profile");
 
-    // A refusal is seen, whichever request is refused: until it is answered, nothing in the dialog closes it.
+    // A refusal is seen, whichever request is refused. The dialog may be left while the container is prepared, and the page tells it then.
     let held, answer, ready = false;
     const refuse = code => { answer({status:409,json:{code,message:"refused"}}); };
     await page.route("**/api",async route => {
@@ -191,11 +206,11 @@ else{console.error("Error: No such object");process.exit(1)}`);
     held = "environmentPrepare";
     await dialog();
     await prepare();
-    await staysOpen(page);
-    refuse("engine-unavailable");
-    await box.getByText("Docker가 꺼져 있거나 응답하지 않습니다.").waitFor();
+    await t.until(() => answer,"the preparation is asked for");
     await page.keyboard.press("Escape");
     await l("dialog").waitFor({state:"detached"});
+    refuse("engine-unavailable");
+    await l(".ui-toast").getByText(/컨테이너 준비/).waitFor();
 
     held = "sessionStart";
     ready = true;
@@ -212,7 +227,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await l('dialog .further [data-action="environments"]').click();
     await l("dialog").waitFor({state:"detached"});
     await page.unroute("**/api");
-    console.log("PASS a refused preparation and a refused start are shown in the dialog that asked");
+    console.log("PASS a refused preparation and a refused start are shown, also after the dialog was left");
 
     const {captureBindMountSourceIdentity,bindMountSourceIdentityDigest} = await import(join(process.cwd(),"dist/container/adapters/container-mount-observations.js"));
     const names = t.content("docker.log").match(/ccc-two-[a-z0-9]+/);
