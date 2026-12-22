@@ -194,7 +194,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // A failed renewal needs a sign-in only if the login does not work any more, but the user can do it before.
         const helps = problem?.signIn || (there && failed);
         const status = !there ? badge(problem.badge,"wait") : failed ? badge(text,"wait") : problem && badge(problem.badge,"wait");
-        const origin = [there && !failed && text,account.sources.map(place).join(", ") || "로그인 위치 없음",account.renewal && renewals[account.renewal]];
+        // Said once: a failed renewal is in the badge, unless a worse problem stands there.
+        const origin = [failed !== there && text,account.sources.map(place).join(", ") || (!account.blocked?.profiles && "로그인 위치 없음"),account.renewal && renewals[account.renewal]];
         return h("div",{class:"acct-item"},h("div",{class:"acct-head"},dot(problem || failed ? "wait" : "good"),h("b",{},account.alias),
             h("span",{class:"ui-quiet"},names[account.runtime] + (account.sessions ? " · 세션 " + account.sessions + "개 실행 중" : "")),status,
             h("span",{class:"acct-grow"}),

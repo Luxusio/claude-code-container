@@ -227,7 +227,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog select[name=environment]").selectOption("docker");
     await l("dialog .further summary").click();
     await l("dialog select[name=profile]").selectOption("work");
-    await l("dialog .ui-problem",{hasText:/프로필 gone의 폴더를 찾을 수 없습니다/}).waitFor();
+    await l("dialog").getByText(/프로필 gone의 폴더를 찾을 수 없습니다/).waitFor();
     assert.deepEqual(await choice.locator("option").allTextContents(),["자동 선택","분리 (프로필 폴더 없음)"]);
     if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + "/form-missing.png"});
     answers.accountList = listed;
@@ -272,7 +272,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog button[type=submit]").click();
     await l("dialog").waitFor({state:"detached"});
     assert.deepEqual([requests.length,new Set(requests).size,(await sessions("two")).length],[2,1,before + 1]);
-    // Cancelled while the answer was on its way.
+    // The user wants to cancel while the answer is on its way.
     let release;
     const held = new Promise(done => { release = done; });
     answers.sessionStart = async route => { const response = await route.fetch(); await held; await route.fulfill({response}); };
@@ -281,9 +281,12 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await l("dialog select[name=environment]").selectOption("local");
     await l("dialog button[type=submit]").click();
     await t.until(async () => (await sessions("two")).length === before + 2,"the start arrived");
-    await l("dialog").getByRole("button",{name:"취소"}).click();
+    // The start may already have happened, so the dialog waits for its answer.
+    assert.equal(await l("dialog").getByRole("button",{name:"취소"}).getAttribute("aria-disabled"),"true");
+    await page.keyboard.press("Escape");
+    assert.equal(await l("dialog").count(),1);
     release();
-    await l("#alert").getByText(/취소하기 전에 Shell \d+ 세션이 시작되었습니다/).waitFor();
+    await l("dialog").waitFor({state:"detached"});
     // Messages that wait for an agent mark its session in the tree, and the mark goes when they are delivered.
     let queued = 2;
     answers.sessionList = async route => {

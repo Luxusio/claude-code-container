@@ -53,9 +53,11 @@ request("projectList").then(({projects}) => { window.panel = mount(document.getE
         await addStep("session.start");
         // Applying an incomplete rule names the missing values and starts nothing.
         await click("적용하고 켜기");
-        await page.getByText("runtime: 값이 필요합니다.").waitFor();
+        await page.getByText("도구: 값이 필요합니다.").waitFor();
         await page.getByLabel("도구 *",{exact:true}).selectOption("shell");
         await page.getByLabel("실행 환경 *",{exact:true}).selectOption("local");
+        await page.getByText("함께 쓸 폴더",{exact:true}).first().scrollIntoViewIfNeeded();
+        await shot("step");
         await addStep("session.wait");
         const offered = await page.getByLabel("세션 * 연결").locator("option").allTextContents();
         assert(offered.some(o => o.includes("session")) && !offered.some(o => o.includes("dirty")));

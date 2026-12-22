@@ -18,6 +18,6 @@ export const accountsNext = {label:"프로필과 계정 열기",panel:"accounts"
  *  `whose` ends with "계정" and says how the user knows it at that place. */
 export function accountProblem(blocked: Blocked, whose = "이 계정") {
     const {reason,retryAt} = blocked, {badge,signIn = false,usable = false} = ways[reason];
-    const until = reason === "limit" && retryAt !== undefined ? " 초기화: " + timeText(retryAt) : "";
+    const until = reason === "limit" && retryAt !== undefined ? " 초기화: " + timeText(retryAt) + "." : "";
     return {badge,signIn,usable,text:blockedText(blocked,whose) + until};
 }

@@ -2,7 +2,7 @@
 // Run: PW=<playwright-core> BIN=<chromium> node --import tsx scripts/real-tests/account-panel.mjs [screenshot folder]
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -169,7 +169,7 @@ try {
     await page.evaluate(() => panel.setVisible(true));
     await office.getByRole("button",{name:"로그인",exact:true}).click();
     await page.waitForFunction(() => selected.length === 1);
-    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30});
+    assert.deepEqual({...starts[0],client:0,requestId:0},{project,environment:"docker",runtime:"codex",profile:"company",signIn:true,client:0,requestId:0,cols:100,rows:30,origin:"user"});
     logins.codex("company","E",hour);
     assert.equal(await page.evaluate(() => asked.signal.aborted),false);
     await page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
@@ -178,6 +178,31 @@ try {
     await button("적용").click();
     await office.getByText("로그인 저장됨").waitFor();
     console.log("ok failed renewal, missing login with sign-in, pool variable and a login that cannot be connected");
+
+    // The folder of the profile with the login is away. A sign-in cannot help, so none is offered.
+    const elsewhere = page.locator("section",{has:page.getByRole("heading",{name:"other",exact:true})}), folder = join(home,".ccc/profiles/company");
+    await elsewhere.getByRole("button",{name:"계정 연결"}).click();
+    await dialog.getByLabel("연결할 로그인").selectOption("codex:company");
+    // It is known already and keeps its name.
+    await dialog.getByLabel("계정 별칭").fill("other");
+    await button("계속").click();
+    await preview.waitFor();
+    await button("적용").click();
+    const borrowed = elsewhere.locator(".acct-item",{has:page.locator("b",{hasText:"회사"})}), again = () => page.evaluate(() => { panel.setVisible(false); panel.setVisible(true); });
+    await borrowed.getByText("로그인 저장됨").waitFor();
+    renameSync(folder,folder + ".away");
+    await again();
+    await borrowed.getByText("프로필 폴더 없음",{exact:true}).waitFor();
+    await borrowed.getByText(/프로필 company의 폴더를 찾을 수 없습니다.*디스크를 연결하세요/).waitFor();
+    assert.equal(await borrowed.getByText("로그인 필요").count() + await borrowed.getByRole("button",{name:"로그인",exact:true}).count(),0);
+    await shot("missing-folder");
+    renameSync(folder + ".away",folder);
+    await again();
+    await borrowed.getByText("로그인 저장됨").waitFor();
+    await choose(elsewhere,"회사 메뉴","연결 해제");
+    await button("연결 해제").click();
+    await borrowed.waitFor({state:"detached"});
+    console.log("ok a missing profile folder is named, and signing in is not offered for it");
 
     // The list changes while a menu or a dialog is open.
     const focused = () => page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
