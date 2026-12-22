@@ -201,28 +201,36 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
     const at = async (place: Place) => (await locate(place)).repo;
+    /** Changes nothing. A folder that goes away meanwhile lets Git fail in many ways, so the registry looks at it again. */
+    const question = <P extends Place, T>(schema: z.ZodType<P>, run: (input: P) => Promise<T>) => action(schema,async input => {
+        try { return await run(input); }
+        catch (error) {
+            projects.resolve(input.project,input.checkout);
+            throw error;
+        }
+    });
     return {
         actions:{
-            gitStatus:action(schemas.gitStatus,gitStatus),
-            gitDiff:action(schemas.gitDiff,gitDiff),
+            gitStatus:question(schemas.gitStatus,gitStatus),
+            gitDiff:question(schemas.gitDiff,gitDiff),
             gitRepositories:action(schemas.gitRepositories,gitRepositories),
-            gitGraph:action(schemas.gitGraph,async input => graphPage(await at(input),input)),
-            gitSearch:action(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
-            gitCommitDetail:action(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
-            gitCompare:action(schemas.gitCompare,async input => { const repo = await at(input); return compare(repo,await requireCommit(repo,input.from),await requireCommit(repo,input.to)); }),
-            gitCommitDiff:action(schemas.gitCommitDiff,async input => {
+            gitGraph:question(schemas.gitGraph,async input => graphPage(await at(input),input)),
+            gitSearch:question(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
+            gitCommitDetail:question(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
+            gitCompare:question(schemas.gitCompare,async input => { const repo = await at(input); return compare(repo,await requireCommit(repo,input.from),await requireCommit(repo,input.to)); }),
+            gitCommitDiff:question(schemas.gitCommitDiff,async input => {
                 const repo = await at(input), to = await requireCommit(repo,input.to), from = input.from && await requireCommit(repo,input.from);
                 return commitDiff(repo,from,to,input.path,input.earlier,input.whitespace);
             }),
-            gitReferences:action(schemas.gitReferences,async input => {
+            gitReferences:question(schemas.gitReferences,async input => {
                 const {id,repo} = await locate(input), [refs,list] = await Promise.all([references(repo),around(input.project,id).worktrees(repo)]);
                 return {...refs,worktrees:list};
             }),
-            gitReflog:action(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
-            gitLost:action(schemas.gitLost,async input => lostCommits(await at(input))),
+            gitReflog:question(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
+            gitLost:question(schemas.gitLost,async input => lostCommits(await at(input))),
             gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
-            gitConflict:action(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
+            gitConflict:question(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
             gitPreview:action(schemas.gitPreview,gitPreview),
             gitRun:action(schemas.gitRun,gitRun),
             gitPointAdd:action(schemas.gitPointAdd,gitPointAdd),
