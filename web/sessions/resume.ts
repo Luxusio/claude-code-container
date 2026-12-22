@@ -7,7 +7,6 @@ import { startSession, type StartChoice } from "./start";
 
 const reasons = register("resume",{
     "conversation-unknown":"이 세션의 CLI가 대화 ID를 알려 주지 않아 이어갈 대화를 알 수 없습니다. 새 세션을 열고 CLI의 목록에서 직접 고르세요.",
-    "conversation-gone":"컨테이너가 교체되어 이 대화가 함께 삭제되었습니다. 이어갈 수 없습니다. 새 세션을 여세요.",
     "conversation-open":"이 대화는 다른 세션에서 이미 열려 있습니다. 그 세션을 사용하거나 먼저 종료하세요.",
     "unknown-account":"이 대화를 시작한 계정이 프로필에 연결되어 있지 않습니다. 설정의 프로필과 계정에서 다시 연결하세요. 다른 계정으로 이어갈 수 있는지는 확인되지 않아 열지 않았습니다.",
     "conversation-account":"이 대화를 어느 계정으로 시작했는지 확인하지 못해 열지 않았습니다. 새 세션을 열고 CLI의 목록에서 직접 고르세요.",
@@ -49,7 +48,7 @@ export const placeOf = ({project,refs:{cwdRef,environment,profile}}: Session): S
 
 const notVerified = {title:"대화가 남아 있는지 알 수 없습니다",action:"그래도 열기",
     text:"이 대화는 Docker 컨테이너 안에만 있습니다. 그 뒤 컨테이너가 교체되었는지 확인할 기록이 없습니다. "
-        + "교체되었다면 대화는 이미 삭제되었고, CLI는 빈 대화를 새로 시작합니다."};
+        + "교체되었다면 이 대화는 이어갈 수 없고, CLI는 빈 대화를 새로 시작합니다."};
 /** The server says it if it does not know whether the conversation still exists. Then the user decides. Undefined: they declined. */
 async function openAgain(app: App, session: Session) {
     const choice: StartChoice = {...samePlace(session),resumeOf:session.id};

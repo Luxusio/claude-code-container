@@ -414,7 +414,7 @@ describe('workspace profile container discovery', () => {
       identityProbe,
       () => true,
     )
-    const runner = vi.fn(() => ({ status: 0 })) as any
+    const runner = vi.fn(() => ({ status: 0, stdout: '' })) as any
 
     const completed = removeWorkspaceThenContainers(
       () => {
@@ -438,7 +438,7 @@ describe('workspace profile container discovery', () => {
       { stdio: 'ignore' },
     )
     expect(runner).toHaveBeenNthCalledWith(
-      2,
+      3,
       'docker',
       ['rm', 'captured123456'],
       { stdio: 'ignore' },
@@ -534,7 +534,7 @@ describe('workspace profile container discovery', () => {
 
 describe('managed workspace container identity fencing', () => {
   it('passes the exact workspace path into the managed identity probe before stop/rm', () => {
-    const runner = vi.fn(() => ({ status: 0 })) as any
+    const runner = vi.fn(() => ({ status: 0, stdout: '' })) as any
     const identityProbe = vi.fn(() => ({ containerId: 'managed123456', running: true }))
 
     expect(removeManagedWorkspaceContainerByIdentity(
@@ -549,7 +549,7 @@ describe('managed workspace container identity fencing', () => {
       '/projects/repo--feature',
     )
     expect(runner).toHaveBeenNthCalledWith(1, 'docker', ['stop', 'managed123456'], { stdio: 'ignore' })
-    expect(runner).toHaveBeenNthCalledWith(2, 'docker', ['rm', 'managed123456'], { stdio: 'ignore' })
+    expect(runner).toHaveBeenNthCalledWith(3, 'docker', ['rm', 'managed123456'], { stdio: 'ignore' })
   })
 
   it('preserves an existing foreign or mislabeled container when managed identity fails', () => {
@@ -569,22 +569,21 @@ describe('managed workspace container identity fencing', () => {
 
 describe('workspace container cleanup identity fencing', () => {
   it('stops and removes only the captured running container ID', () => {
-    const runner = vi.fn(() => ({ status: 0 })) as any
+    const runner = vi.fn(() => ({ status: 0, stdout: '' })) as any
     const probe = vi.fn(() => ({ containerId: 'pinned123456', running: true }))
 
     expect(removeWorkspaceContainerByIdentity('ccc-worktree', probe, runner, 'docker')).toBe(true)
     expect(runner).toHaveBeenNthCalledWith(1, 'docker', ['stop', 'pinned123456'], { stdio: 'ignore' })
-    expect(runner).toHaveBeenNthCalledWith(2, 'docker', ['rm', 'pinned123456'], { stdio: 'ignore' })
+    expect(runner).toHaveBeenNthCalledWith(3, 'docker', ['rm', 'pinned123456'], { stdio: 'ignore' })
     expect(runner.mock.calls.flat()).not.toContain('ccc-worktree')
   })
 
   it('removes a captured stopped ID without issuing stop', () => {
-    const runner = vi.fn(() => ({ status: 0 })) as any
+    const runner = vi.fn(() => ({ status: 0, stdout: '' })) as any
     const probe = vi.fn(() => ({ containerId: 'stopped12345', running: false }))
 
     expect(removeWorkspaceContainerByIdentity('ccc-worktree', probe, runner, 'docker')).toBe(true)
-    expect(runner).toHaveBeenCalledOnce()
-    expect(runner).toHaveBeenCalledWith('docker', ['rm', 'stopped12345'], { stdio: 'ignore' })
+    expect(runner.mock.calls.map((call: any[]) => call[1])).toEqual([['diff', 'stopped12345'], ['rm', 'stopped12345']])
   })
 
   it('preserves the container when identity inspection fails', () => {
@@ -613,7 +612,7 @@ describe('workspace container cleanup identity fencing', () => {
   })
 
   it('reports removal failure for a captured stopped container', () => {
-    const runner = vi.fn(() => ({ status: 1 })) as any
+    const runner = vi.fn((_cli: string, args: string[]) => ({ status: args[0] === 'rm' ? 1 : 0, stdout: '' })) as any
     const probe = () => ({ containerId: 'stopped12345', running: false })
 
     expect(() => removeWorkspaceContainerByIdentity('ccc-worktree', probe, runner, 'docker'))

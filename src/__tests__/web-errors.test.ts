@@ -124,8 +124,8 @@ const withoutText = `
     abort-failed activation-failed activation-timeout branch-failed cancel-ignored cancelled changing code commit-failed confirm conflicts
     container contribution-refused crashed delivery-missing disabled diverged
     duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first flood git-refused git-slow gone hang
-    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited links-not-saved login login-renewing lost-commits main
-    manifest-invalid merge-commit messages-unreadable missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
+    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing lost-commits main
+    manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
     not-allowed not-configured not-connected not-linked not-permitted not-saved nothing nothing-staged options
     others-staged output outside overlap overwrites package-invalid package-too-large package-unsafe permission-denied permission-review
     place-unknown project-needed protocol push-refused raced redirected refused replay repository-invalid resolve-failed review-needed running
@@ -133,7 +133,9 @@ const withoutText = `
     target-folder time-limit timeout too-large unauthorized uncertain unknown-operation unknown-session unknown-state unreachable unstage-failed
     untrusted up-to-date upload-incomplete whole-file worktree-failed
 `.trim().split(/\s+/);
+/** No request is answered with them, so the page never shows them. */
+const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
-    expect(Object.values(codes).flat().filter(code => code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
+    expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
     expect(withoutText.length).toBeLessThanOrEqual(117);
 });
