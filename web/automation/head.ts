@@ -1,4 +1,4 @@
-import { button, h, iconButton, input, menu, notice, select, tabs, toggle, type Child } from "../ui";
+import { button, h, iconButton, input, menu, notice, select, tabs, toggle, type Child, type NoticeKind, type NoticeStep } from "../ui";
 import type { RuleDetail } from "./model";
 import type { View, Work } from "./work";
 
@@ -14,11 +14,11 @@ export interface HeadPorts {
     moved(w: Work): void;
     turnTo(next: View): void;
     runList(): void;
-    save(): Promise<unknown>;
-    apply(): Promise<unknown>;
-    enable(rule: RuleDetail): Promise<unknown>;
+    save(w: Work): Promise<unknown>;
+    apply(w: Work): Promise<unknown>;
+    enable(w: Work, rule: RuleDetail): Promise<unknown>;
     start(w: Work, rule: RuleDetail): Promise<unknown>;
-    remove(rule: RuleDetail): void;
+    remove(w: Work, rule: RuleDetail): void;
 }
 
 /** Name, state and actions of what is open. */
@@ -33,7 +33,9 @@ export function workHead(ports: HeadPorts) {
     const nameOf = (e: Element) => e.getAttribute("aria-label") ?? e.closest("button,label")?.textContent;
     const naming = () => document.activeElement instanceof HTMLInputElement && names.contains(document.activeElement);
     /** Something to correct, beside the buttons that need it. */
-    const tell = (message = "") => told.replaceChildren(...message ? [notice({kind:"input",text:message})] : []);
+    const tell = (message = "", next?: NoticeStep, kind: NoticeKind = "input") =>
+        told.replaceChildren(...message ? [notice({kind,text:message},{next})] : []);
+    const waiting = notice({kind:"state",text:"이 자동화의 앞선 요청이 끝난 뒤 다시 누르세요. 이번에 누른 것은 실행하지 않았습니다."});
     /** Follows the list, because the form itself is not drawn again while somebody works in it. */
     function drawTrouble() {
         const reason = ports.now().trouble, message = reason ? "이 자동화는 지금 스스로 시작하지 못합니다. " + reason : "";
@@ -70,17 +72,22 @@ export function workHead(ports: HeadPorts) {
             : `적용한 버전 ${rule.active}${rule.draft ? " · 적용 전 변경 있음" : ""}`;
         const actions: Child[] = rule?.enabled ? starting(w,rule,options) : [];
         // Among the runs nothing is edited, and the main button is the one that a run waits for.
-        if (view !== "runs") actions.push(button("저장",ports.save),button("적용하고 켜기",ports.apply,{kind:"main"}));
+        if (view !== "runs") actions.push(button("저장",() => ports.save(w)),button("적용하고 켜기",() => ports.apply(w),{kind:"main"}));
         const more = rule && iconButton("more","자동화 메뉴");
         const {root:shown} = tabs("자동화 보기",views,{selected:view,panel:ports.panel,onselect:id => ports.turnTo(id as View),
             onagain() { if (run) ports.runList(); }});
-        controls.replaceChildren(h("div",{class:"auto-bar"},!!rule?.active && toggle("켜짐",{checked:rule.enabled,onchange:() => ports.enable(rule)}),
+        controls.replaceChildren(h("div",{class:"auto-bar"},!!rule?.active && toggle("켜짐",{checked:rule.enabled,onchange:() => ports.enable(w,rule)}),
             h("span",{class:"ui-quiet"},version),h("div",{class:"auto-actions"},...actions,more)),told,trouble,shown);
-        if (more) menu(more,() => [{label:"삭제",danger:true,run:() => ports.remove(rule)}]);
+        if (more) menu(more,() => [{label:"삭제",danger:true,run:() => ports.remove(w,rule)}]);
         drawTrouble();
     }
     return {
         root,tell,drawTrouble,
+        /** Whether the user has to wait for an earlier request about the same rule. */
+        wait(on: boolean) {
+            if (on) told.replaceChildren(waiting);
+            else waiting.remove();
+        },
         /** The keyboard stays on the control that led to the new state. After an answer of the server (`answer`) the name is also left
          *  alone while somebody types it. */
         draw(answer = false) {

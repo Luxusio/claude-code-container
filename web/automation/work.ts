@@ -18,14 +18,22 @@ export interface Work {
     formats: Map<StepDefinition,string>;
     sample?: string;
     startIn?: string;
+    /** What the server was asked to create, while nobody knows whether it did. It answers the same request again with the rule of the first one. */
+    asked?: Snapshot;
+    /** Of the webhook. The server says it only once, so it stays until the rule is left. */
+    secret?: {text: string; shown: boolean};
 }
+/** What the user had at one moment. */
+export interface Snapshot { value: Pick<Work,"name" | "project" | "draft">; text: string }
 export interface Opened { rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[] }
 
 export const blank = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
 export const content = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
-/** `before`: the same rule as it was open until now. Its example and the project to start in stay. */
+export const snapshot = (w: Work): Snapshot => ({value:structuredClone({name:w.name,project:w.project,draft:w.draft}),text:content(w)});
+/** `before`: the same rule as it was open until now. Its example, the project to start in and the secret stay. */
 export function begin(value: Opened, before?: Work): Work {
-    const w: Work = {requestId:crypto.randomUUID(),problems:[],formats:new Map(),...value,saved:"",sample:before?.sample,startIn:before?.startIn};
+    const w: Work = {requestId:crypto.randomUUID(),problems:[],formats:new Map(),...value,saved:"",
+        sample:before?.sample,startIn:before?.startIn,secret:before?.secret};
     if (value.rule) w.saved = content(w);
     return w;
 }
@@ -37,20 +45,20 @@ export function answered(w: Work, rule: RuleDetail, sent: string) {
 }
 export const edited = (w: Work) => content(w) !== w.saved || !!unreadIn(w);
 
-const unreadStep = ({formats,draft}: Work) => draft.steps.find(s => formats.has(s));
+const unreadSteps = ({formats,draft}: Work) => draft.steps.filter(s => formats.has(s)).map(s => s.id).join(", ");
 /** Which typed text the draft does not have, in words for the user. */
 export function unreadIn(w: Work) {
     if (w.unread !== undefined) return "자동화 문서의 JSON을 확인하세요. 아직 반영하지 않았습니다.";
-    const step = unreadStep(w);
-    return step && `단계 ${step.id}의 출력 형식 JSON을 확인하세요. 아직 반영하지 않았습니다.`;
+    const steps = unreadSteps(w);
+    return steps ? `단계 ${steps}의 출력 형식 JSON을 확인하세요. 아직 반영하지 않았습니다.` : undefined;
 }
 /** The form and the whole document are two views of the draft. Text that only one of them has cannot go along to the other.
  *  Among the runs it waits. */
 export function leftBehind(w: Work, next: View) {
     const lost = (where: string) => where + "의 JSON이 올바르지 않아 마지막에 고친 내용을 반영하지 못했습니다. 그 내용을 버릴까요?";
     if (w.unread !== undefined) return next === "edit" || next === "preview" ? lost("전체 코드") : undefined;
-    const step = unreadStep(w);
-    return step && next === "code" ? lost("단계 " + step.id + "의 출력 형식") : undefined;
+    const steps = unreadSteps(w);
+    return steps && next === "code" ? lost("단계 " + steps + "의 출력 형식") : undefined;
 }
 export function giveUp(w: Work) {
     w.unread = undefined;

@@ -128,6 +128,7 @@ if (program === 'mutagen') {
       out('sha256:fixture\n');
     }
     else if (command.includes('docker run -d')) out('ccc-container-id=' + state.containerId + '\n');
+    else if (command.includes('docker exec -i ')) out('ccc-env=/tmp/ccc-env.Ab12\n');
     else if (command.includes('docker stop') && state.busy) { out('ccc-remote-sessions-active\n'); process.exit(42); }
     else if (!command.includes('docker stop') && /rm -f.*\$_ccc_sessions\/[a-f0-9]{32}/.test(command) && state.releaseFailure) fail('fixture reservation release denied');
   }

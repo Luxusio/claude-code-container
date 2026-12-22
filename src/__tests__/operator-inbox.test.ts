@@ -10,8 +10,8 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); 
 /** The settings of a computer whose config.json holds `config`. */
 const saved = (config: object) => { writeFileSync(join(home,".ccc/config.json"),JSON.stringify(config)); return portableSettings(); };
 
-it("opens the web panel with legacy Gemini defaults", () => {
-    expect(saved({defaultTool:"gemini"}).defaultTool).toBe("agy");
+it("keeps Gemini CLI as the default tool", () => {
+    expect(saved({defaultTool:"gemini"}).defaultTool).toBe("gemini");
 });
 
 it("exports only whitelisted portable fields", () => {

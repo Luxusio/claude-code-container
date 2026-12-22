@@ -48,6 +48,10 @@ export interface Session extends Beginning {
     request?: {id: string; meaning: string};
     /** Messages whose text was missing after a server change. */
     lost?: number;
+    /** The user removed its session from the list for good. Relations and results stay for the sessions that belong to it. */
+    removed?: boolean;
+    /** Its process is gone, or never existed. Known from the terminal owner, also when nobody knows what it did (`phase` unknown). */
+    over?: boolean;
     /** What the hooks of the CLI said last. Missing: they said nothing yet. */
     activity?: Activity;
     /** When the user last gave this session a prompt. Questions from before that no longer wait. */
