@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
@@ -147,6 +147,18 @@ export function fillPlace(place: string, common: string, files: PrivateFiles) {
 
 const views = new Map<string,number>(), unusedMs = 10 * 60000;
 let root: string | undefined;
+/** Removes the settings that a killed process left behind: they can hold a login. */
+function clearViews() {
+    for (const name of readdirSync(tmpdir())) {
+        const pid = Number(/^ccc-git-view-(\d+)-/.exec(name)?.[1]);
+        if (!pid) continue;
+        try { process.kill(pid,0); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
+            try { rmSync(join(tmpdir(),name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
+        }
+    }
+}
 /**
  * How Git reads this folder from now on: with the settings of this very moment, and without commands that are not
  * allowed. A command that is added a moment later has no effect. The place of the settings is kept for the next question.
@@ -154,7 +166,8 @@ let root: string | undefined;
 export function viewOf({directory,common}: {directory: string; common: string}, cwd: string, own: Setting[], refused: Setting[]): NodeJS.ProcessEnv {
     const kept = without(own,refused).filter(([key]) => !/^include(if\..*)?\.path$/s.test(key) && !["core.worktree","extensions.worktreeconfig"].includes(key));
     if (!root) {
-        const made = root = mkdtempSync(join(tmpdir(),"ccc-git-view-"));
+        clearViews();
+        const made = root = mkdtempSync(join(tmpdir(),`ccc-git-view-${process.pid}-`));
         process.once("exit",() => rmSync(made,{recursive:true,force:true}));
     }
     const links = ["objects","reftable","logs","worktrees","info","lfs"].filter(name => existsSync(join(common,name)));

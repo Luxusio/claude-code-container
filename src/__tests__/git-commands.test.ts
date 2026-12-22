@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { References, Request } from "../git/domain/model.js";
 import { ask } from "../git/adapters/process.js";
 import { readRepository } from "../extension/adapters/git-source.js";
@@ -227,4 +227,19 @@ it("deletes another name of a branch and not the branch itself", async () => {
     expect(await blocked({kind:"branch-delete",branch:"refs/heads/also"})).toBe("branch-in-use");
     expect(await blocked({kind:"branch-delete",branch:"refs/heads/work"})).toBe("branch-in-use");
     expect(existsSync(join(box.root,"b"))).toBe(true);
+});
+
+it("removes the settings that a killed process left, and leaves those of a running one", async () => {
+    const temporary = join(box.home,"temporary"), dead = spawnSync(process.execPath,["-e",""]).pid;
+    const left = join(temporary,`ccc-git-view-${dead}-abc`), used = join(temporary,`ccc-git-view-${process.ppid}-abc`);
+    for (const folder of [left,used]) mkdirSync(join(folder,"x"),{recursive:true});
+    vi.stubEnv("TMPDIR",temporary);
+    vi.stubEnv("TEMP",temporary);
+    try {
+        vi.resetModules();
+        const {viewOf} = await import("../git/adapters/settings.js"), common = join(box.root,".git");
+        viewOf({directory:common,common},box.root,[],[]);
+    } finally { vi.unstubAllEnvs(); }
+    expect([existsSync(left),existsSync(used)]).toEqual([false,true]);
+    expect(readdirSync(temporary).some(name => name.startsWith(`ccc-git-view-${process.pid}-`))).toBe(true);
 });
