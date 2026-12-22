@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
 import { hashPath, getProjectId, IMAGE_NAME, CONTAINER_PID_LIMIT, MISE_VOLUME_NAME } from "../../utils.js";
 import { IDENTITY_CONTRACT_VERSION } from "../../container-identity.js";
+import { hostSocketAllowed } from "../../container-restart-guidance.js";
 import { getContainerName } from "../../docker.js";
 import { DEFAULT_PROFILE_MARKER, DEFAULT_PROFILE_NAME, normalizeProfile } from "../../home-layout.js";
 
@@ -619,7 +620,7 @@ export function remoteContainerStartScript(projectPath: string, profile?: string
     const projectId = getProjectId(projectPath);
     const containerName = getContainerName(projectPath, profile);
     const resolveRemoteClaudeDir = remoteClaudeDirScript(profile);
-    const managerSocket = process.env.CCC_DOCKER_SOCKET === "1";
+    const managerSocket = hostSocketAllowed();
     const verifyMounts = managerSocket ? "" : `
         _ccc_mounts=$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$_ccc_container_id") || exit 1
         while IFS= read -r _ccc_destination; do
