@@ -74,8 +74,7 @@ local("shows a session until its end is confirmed, also if the owner dies meanwh
     await until(client,job.id,"ready");
     const waiting = client.call("settled",{project:"a",id:job.id,wait:15000});
     const stopping = client.call("stop",{project:"a",id:job.id,client:me});
-    await new Promise(next => setTimeout(next,400));
-    expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{id:job.id,state:"running",ending:true}]);
+    await vi.waitFor(async () => expect((await client.call("list",{project:"a"})).sessions).toMatchObject([{id:job.id,state:"running",ending:true}]));
     await expect(type(client,job.id,"x")).rejects.toMatchObject({code:"exited"});
     let answered = false;
     void waiting.then(() => { answered = true; });
@@ -88,7 +87,7 @@ local("shows a session until its end is confirmed, also if the owner dies meanwh
     const second = await start(client,"a",{label:"Task",command:{...localShell(home),args:["-c","trap '' TERM; echo ready; while :; do sleep 1; done"],mode:"pipe"}});
     await until(client,second.id,"ready");
     client.call("stop",{project:"a",id:second.id,client:me}).catch(() => undefined);
-    await new Promise(next => setTimeout(next,300));
+    await vi.waitFor(async () => expect((await client.call("list",{project:"a"})).sessions).toContainEqual(expect.objectContaining({id:second.id,ending:true})));
     process.kill(ownerPid(home)!,"SIGKILL");
     await gone(ownerPid(home)!);
     expect(client.leftovers("a")).toMatchObject([{id:job.id,state:"exited"},{id:second.id,state:"unknown"}]);

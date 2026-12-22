@@ -8,7 +8,7 @@ import type { LoginHost } from "../../credentials/adapters/login.js";
 export interface Refresh { account: string; started: number; ended: number; accepted: boolean }
 export async function standinLogins(home: string, delay = 300) {
     const refreshes: Refresh[] = [], valid = new Map<string,string>();
-    let number = 0, failing = false;
+    let number = 0, failing = false, held: Promise<void> | undefined;
     const server = createServer((req,res) => void (async () => {
         let text = "";
         for await (const part of req) text += part;
@@ -18,7 +18,7 @@ export async function standinLogins(home: string, delay = 300) {
         // Like the real services, a refresh token works once.
         const next = "refresh-" + ++number;
         if (entry.accepted) valid.set(account,next);
-        await new Promise(done => setTimeout(done,delay));
+        await (held ?? new Promise(done => setTimeout(done,delay)));
         entry.ended = Date.now();
         res.writeHead(entry.accepted ? 200 : 400).end(JSON.stringify(entry.accepted ? {access:"access-" + number,refresh:next} : {}));
     })());
@@ -39,7 +39,7 @@ const file=${JSON.stringify(keychain)},k=JSON.parse(fs.readFileSync(file));
 renew(k.account,k.refresh).then(n=>fs.writeFileSync(file,JSON.stringify({...k,...n,expiresAt:Date.now()+3600000})));`);
     const jwt = `const jwt=(a,exp,id)=>"x."+Buffer.from(JSON.stringify({exp,iat:exp-3600,jti:id,"https://api.openai.com/auth":{chatgpt_account_id:a,chatgpt_user_id:a}})).toString("base64url")+".x";\n`;
     script("codex",renew + jwt + `const file=path.join(process.env.CODEX_HOME||path.join(process.env.HOME,".codex"),"auth.json"),d=JSON.parse(fs.readFileSync(file)),a=d.tokens.account_id;
-if(fs.existsSync(${JSON.stringify(join(home,"lazy"))})&&JSON.parse(Buffer.from(d.tokens.access_token.split(".")[1],"base64url")).exp*1000>Date.now())process.exit(0);
+if(fs.existsSync(${JSON.stringify(join(home,"lazy"))})&&JSON.parse(Buffer.from(d.tokens.access_token.split(".")[1],"base64url")).exp*1000>Date.now()+Number(fs.readFileSync(${JSON.stringify(join(home,"lazy"))},"utf8")))process.exit(0);
 renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/1000)+3600,n.access);fs.writeFileSync(file,JSON.stringify({tokens:{account_id:a,access_token:t,id_token:t,refresh_token:n.refresh}}));});`);
 
     const host: LoginHost = {platform:"darwin",home,username:"tester",security:join(bin,"security"),binaries:[bin]};
@@ -50,8 +50,14 @@ renew(a,d.tokens.refresh_token).then(n=>{const t=jwt(a,Math.floor(Date.now()/100
     return {
         host,refreshes,
         fail(value: boolean) { failing = value; },
-        /** Codex renews only what has expired. */
-        lazy() { writeFileSync(join(home,"lazy"),""); },
+        /** Codex renews only what has expired by its clock, which is `ahead` milliseconds ahead. */
+        lazy(ahead = 0) { writeFileSync(join(home,"lazy"),String(ahead)); },
+        /** The OAuth server answers no request until the returned function is called. So a test sees what happens during a renewal, however long that takes. */
+        hold() {
+            let release!: () => void;
+            held = new Promise(done => { release = done; });
+            return () => { held = undefined; release(); };
+        },
         /** From now on the OAuth server needs this long. */
         slow(milliseconds: number) { delay = milliseconds; },
         /** The Claude login of the stand-in Mac. */

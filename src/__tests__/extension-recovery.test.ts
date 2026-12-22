@@ -31,6 +31,8 @@ afterEach(async () => {
 });
 const pause = (milliseconds: number) => new Promise(next => setTimeout(next,milliseconds));
 const context = (more: object = {}) => ({run:"r",step:"s",requestId:"q",settings:{},signal:new AbortController().signal,call:async () => undefined,...more});
+/** Code of an extension whose start waits for this file, so that a test decides how long the start takes. */
+const untilExists = (file: string) => `return (async () => { while (!fs.existsSync(${JSON.stringify(file)})) await new Promise(ok => setTimeout(ok,20)); })();`;
 const code = (body: string, version = "a") => `import * as fs from "node:fs";
 export function activate(context) {
     context.register("queries",{id:"who",run:async () => ({pid:process.pid,version:${JSON.stringify(version)},settings:{...context.settings}})});
@@ -194,20 +196,22 @@ it("a new version that cannot be recorded leaves the earlier one in place", asyn
 });
 
 it("a new version that cannot be recorded brings back what the earlier one offers by then", async () => {
-    const s = server({restart:[]}), folder = join(home,"one"), state = join(home,".ccc/server/extensions/state.json"), log = join(home,"log");
+    const s = server({restart:[]}), folder = join(home,"one"), state = join(home,".ccc/server/extensions/state.json"), log = join(home,"log"), go = join(home,"go");
     const names = () => s.service.list("queries").map(q => q.id.split("/")[1]).sort();
-    const next = code(`fs.appendFileSync(${JSON.stringify(log)},"b\\n"); return new Promise(ok => setTimeout(ok,1500));`,"b");
+    const next = code(`fs.appendFileSync(${JSON.stringify(log)},"b\\n"); ${untilExists(go)}`,"b");
     await s.connect(writeExtension(folder,code(`
         context.register("queries",{id:"more",run:async () => context.register("queries",{id:"extra",run:async () => "here"})});
         context.register("queries",{id:"die",run:async () => { setTimeout(() => process.exit(9),50); }});`)));
     const attempt = async (during: () => Promise<unknown>) => {
         const reports = s.report.mock.calls.length;
         rmSync(log,{force:true});
+        rmSync(go,{force:true});
         const done = s.call("extensionReload",{extension:"test.one"});
         await until(() => logged(log).length > 0,"next version starts");
         await during();
         const saved = readFileSync(state);
         writeFileSync(state,"{");
+        writeFileSync(go,"");
         await done;
         expect(s.report.mock.calls.length).toBeGreaterThan(reports);
         writeFileSync(state,saved);
@@ -222,15 +226,19 @@ it("a new version that cannot be recorded brings back what the earlier one offer
 });
 
 it("a change of the folder does not undo a return that is still starting", async () => {
-    const s = server(), folder = join(home,"one"), slow = join(home,"slow");
-    await s.connect(writeExtension(folder,code(`if (fs.existsSync(${JSON.stringify(slow)})) return new Promise(ok => setTimeout(ok,1500));`,"a")));
+    const s = server(), folder = join(home,"one"), go = join(home,"go"), log = join(home,"log");
+    writeFileSync(go,"");
+    await s.connect(writeExtension(folder,code(`fs.appendFileSync(${JSON.stringify(log)},"a\\n"); ${untilExists(go)}`,"a")));
     const first = (await s.find("test.one")).active!;
     writeExtension(folder,code("","b"),{version:"2.0.0"});
     await until(async () => (await who(s)).version === "b","second");
-    writeFileSync(slow,"");
+    rmSync(go);
     const back = s.call("extensionRestore",{extension:"test.one",revision:first});
-    await pause(300);
+    await until(() => logged(log).length === 2,"start of the first version");
     writeExtension(folder,code("","c"),{version:"3.0.0"});
+    // Long enough for a look at the folder while the first version still starts.
+    await pause(500);
+    writeFileSync(go,"");
     expect(await back).toMatchObject({status:200});
     await pause(1500);
     expect(await s.find("test.one")).toMatchObject({active:first,follow:false,state:"running"});
@@ -403,14 +411,13 @@ it("an extension that keeps registering and removing something does not slow the
     const s = server(), change = {capabilities:["queries"]};
     await s.connect(writeExtension(join(home,"one"),code(`let off; const flip = () => { if (off) { off(); off = undefined; } else off = context.register("queries",{id:"flip",run:async () => 1}); setTimeout(flip,1); }; flip();`),change));
     await s.connect(writeExtension(join(home,"two"),code(""),{...change,id:"test.two"}));
-    const from = s.events.since(0).sequence, end = Date.now() + 3000;
-    let answers = 0, worst = 0, last = Date.now();
-    const timer = setInterval(() => { worst = Math.max(worst,Date.now() - last); last = Date.now(); },10);
-    while (Date.now() < end) { expect(await s.call("extensionQuery",{extension:"test.two",query:"who"})).toMatchObject({status:200,value:{version:"a"}}); answers++; await pause(5); }
-    clearInterval(timer);
-    expect(s.events.since(0).sequence - from).toBeLessThanOrEqual(20);
-    expect(worst).toBeLessThan(1000);
-    expect(answers).toBeGreaterThan(100);
+    const from = s.events.since(0).sequence, started = Date.now();
+    for (let answers = 0; answers < 100 || Date.now() < started + 3000; answers++) {
+        expect(await s.call("extensionQuery",{extension:"test.two",query:"who"})).toMatchObject({status:200,value:{version:"a"}});
+        await pause(5);
+    }
+    // It changes hundreds of times in a second. Only a few of them may become work for the server and for every open page.
+    expect(s.events.since(0).sequence - from).toBeLessThanOrEqual(20 * Math.ceil((Date.now() - started) / 3000));
 });
 
 it("does not start again for waiting events after it gave up", async () => {

@@ -236,7 +236,7 @@ it("contains a crash, a flood, an endless loop and an ignored cancellation, and 
 
 it("does not take a process that still starts for a hanging one", async () => {
     // Loads much longer than two unanswered signs of life take. Only the time to start is limited.
-    const s = server({ping:50}), folder = writeExtension(join(home,"one"),reporter("a",`for (const end = Date.now() + 1000; Date.now() < end;);`));
+    const s = server({ping:1000}), folder = writeExtension(join(home,"one"),reporter("a",`for (const end = Date.now() + 2500; Date.now() < end;);`));
     await s.connect(folder);
     expect(await s.find("test.one")).toMatchObject({state:"running"});
     expect((await s.find("test.one")).problem).toBeUndefined();
@@ -324,7 +324,6 @@ it("triggers follow a reload and end when the watcher or the extension stops", a
     seen.length = 0;
     await until(() => seen.includes("b"),"event after crash");
     stop.abort();
-    await new Promise(next => setTimeout(next,100));
     seen.length = 0;
     await new Promise(next => setTimeout(next,200));
     expect(seen).toEqual([]);
@@ -348,7 +347,6 @@ it("a trigger that is registered after the start is watched again after a crash"
     expect(next).not.toBe(pid);
     await until(() => seen.has(next),"event after the crash");
     stop.abort();
-    await new Promise(done => setTimeout(done,100));
     seen.clear();
     await new Promise(done => setTimeout(done,150));
     expect([...seen]).toEqual([]);

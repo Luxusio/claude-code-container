@@ -8,8 +8,10 @@ if (process.platform !== "win32") {
 }
 
 // A test that forgets its own HOME must not find the user's projects, logins or CCC state.
+// Files of one run must not find each other's state either, so the HOME that scripts/test-regression.mjs gives to all of them counts the same.
 // Kept short: a Unix socket path below it is limited to about 100 bytes.
-if (process.platform !== "win32" && require("node:os").homedir() === require("node:os").userInfo().homedir) {
+const commonHomes = [require("node:os").userInfo().homedir, process.env.CCC_TEST_SHARED_HOME];
+if (process.platform !== "win32" && commonHomes.includes(require("node:os").homedir())) {
     const { mkdtempSync, rmSync } = require("node:fs");
     const home = mkdtempSync("/tmp/ccc-home-");
     process.env.HOME = home;

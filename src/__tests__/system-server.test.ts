@@ -123,16 +123,15 @@ local("the first process starts each successor and passes one stop on",async () 
     const server = join(home,"server.mjs"), log = join(home,"log");
     writeFileSync(server,`import fs from "node:fs";
 const [mode,parent] = process.argv.slice(2), log = ${JSON.stringify(log)};
+process.on("SIGTERM",() => { fs.appendFileSync(log,"stopped\\n"); process.exit(0); });
 fs.appendFileSync(log,mode + (Number(parent) === process.ppid) + "\\n");
 if (fs.readFileSync(log,"utf8").split("\\n").length < 4) process.exit(75);
-process.on("SIGTERM",() => { fs.appendFileSync(log,"stopped\\n"); process.exit(0); });
 setInterval(() => {},1000);
 `);
     const supervisor = new URL("../system/adapters/supervisor.ts",import.meta.url).href;
     const first = spawn(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",
         `import {superviseServers} from ${JSON.stringify(supervisor)};process.exit(await superviseServers(${JSON.stringify(server)}));`],{stdio:"ignore"});
     await vi.waitFor(() => expect(readFileSync(log,"utf8")).toBe("servetrue\n".repeat(3)),{timeout:10000});
-    await new Promise(next => setTimeout(next,150));
     first.kill("SIGTERM");
     expect((await once(first,"exit"))[0]).toBe(0);
     expect(readFileSync(log,"utf8")).toContain("stopped");

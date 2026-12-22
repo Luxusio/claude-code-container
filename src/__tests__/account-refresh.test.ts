@@ -15,7 +15,7 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 // Real processes and the real lock. Keychain, CLIs and the OAuth server are stand-ins.
 let home: string, logins: StandinLogins;
 beforeEach(async () => { home = temporaryHome(); vi.stubEnv("HOME",home); logins = await standinLogins(home,800); });
-afterEach(() => { logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+afterEach(() => { logins.close(); vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
 const program = ["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("helpers/login-process.ts",import.meta.url))];
 const input = (tool: Tool, account: string, tenant: string, sources: string[], at: number) =>
@@ -27,6 +27,8 @@ async function session(...request: Parameters<typeof input>) {
 /** The official CLI runs outside the process group of CCC. */
 const cli = () => { const folder = join(home,".ccc/run/logins"), name = readdirSync(folder).find(n => n.endsWith(".renewal"))!; return Number(readFileSync(join(folder,name),"utf8").split("\n")[0]); };
 const soon = () => Date.now() + 60_000, together = () => Date.now() + 4000;
+/** Moves the clock of this process on. */
+const {now} = Date, later = (milliseconds: number) => { vi.spyOn(Date,"now").mockImplementation(() => now() + milliseconds); };
 
 it("ten sessions of one expiring account cause exactly one refresh", {timeout:60000}, async () => {
     logins.claude("A",Date.now() - 1000);
@@ -41,12 +43,13 @@ it("renews different accounts in parallel, each once", {timeout:60000}, async ()
     logins.codex("mac","A",soon());
     logins.codex("work","B",soon());
     takeLogin("work",loginIdentity("B","B"));
-    const at = together();
-    const results = await Promise.all([1,2,3].flatMap(() => [session("codex","A","A",["mac"],at),session("codex","B","B",["work"],at)]));
-    expect(results.every(r => r.state === "ready" && r.leaked === false)).toBe(true);
-    expect(logins.refreshes.map(r => r.account).sort()).toEqual(["A","B"]);
-    const [first,second] = logins.refreshes;
-    expect(Math.max(first.started,second.started)).toBeLessThan(Math.min(first.ended,second.ended));
+    const at = together(), release = logins.hold();
+    const sessions = Promise.all([1,2,3].flatMap(() => [session("codex","A","A",["mac"],at),session("codex","B","B",["work"],at)]));
+    // Neither has an answer yet, so neither waits for the other.
+    await vi.waitFor(() => expect(logins.refreshes.map(r => r.account).sort()).toEqual(["A","B"]));
+    release();
+    expect((await sessions).every(r => r.state === "ready" && r.leaked === false)).toBe(true);
+    expect(logins.refreshes).toHaveLength(2);
 });
 
 it("uses a fresh copy of the same account instead of refreshing another copy", async () => {
@@ -75,10 +78,11 @@ it("recovers when the refreshing process and its CLI were killed", {timeout:6000
 
 it("refuses the new account when the user signs in to another one during the refresh", {timeout:60000}, async () => {
     logins.claude("A",soon());
-    const waiting = [1,2,3].map(() => session("claude","A","org",["mac"],together()));
-    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:15000,interval:10});
+    const release = logins.hold(), waiting = [1,2,3].map(() => session("claude","A","org",["mac"],together()));
+    await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1));
     // The stand-in CLI then writes tokens for whatever account it read. The account file already names B.
     logins.claude("B",Date.now() + 3600_000);
+    release();
     for (const result of await Promise.all(waiting)) expect(result).toEqual({state:"changed"});
     expect(logins.refreshes.map(r => r.account)).toEqual(["A"]);
 });
@@ -175,10 +179,10 @@ it("leaves access for Codex inside Claude sessions and shells of the profile, an
 });
 
 it("a login that ended leaves no useless copy, so Codex asks for a sign-in", async () => {
-    logins.codex("work","B",Date.now() + 1200);
+    logins.codex("work","B",Date.now() + 3600_000);
     takeLogin("work",loginIdentity("B","B"));
     logins.fail(true);
-    await new Promise(done => setTimeout(done,1300));
+    later(2 * 3600_000);
     await plainLogin("work",undefined,[],logins.host);
     expect(inProfile("work")).toBeUndefined();
 });
@@ -193,11 +197,13 @@ it("gives the complete login back, also for a sign-out, but not during its renew
     expect(await plainLogin("work","codex",["logout"],logins.host)).toBeUndefined();
     expect(inProfile("work")).toEqual(before);
     expect(existsSync(keptDirectory("work"))).toBe(false);
-    logins.codex("work","B",soon()); logins.slow(1500);
+    logins.codex("work","B",soon());
+    const release = logins.hold();
     takeLogin("work",identity);
     const renewing = readLogin("codex",identity,["work"],logins.host);
     await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:10000,interval:10});
     expect(() => giveLogin("work")).toThrow("being renewed");
+    release();
     await renewing;
     giveLogin("work");
     expect(inProfile("work")!.refresh_token).toBe("refresh-" + 3);
@@ -233,15 +239,15 @@ it("a sign-out of a newer sign-in to the same account leaves no older login in u
 });
 
 it("a hanging renewal holds up no start of another program, and still ends in the copy", {timeout:40000}, async () => {
-    logins.slow(6000);
+    const release = logins.hold();
     logins.codex("work","B",Date.now() - 1000);
     takeLogin("work",loginIdentity("B","B"));
     for (const tool of ["claude",undefined]) {
-        const started = Date.now();
+        // Goes on although the renewal has no answer.
         await plainLogin("work",tool,[],logins.host);
-        expect(Date.now() - started).toBeLessThan(4500);
         expect(inProfile("work")).toBeUndefined();
     }
+    release();
     await vi.waitFor(() => expect(inProfile("work")).toMatchObject({refresh_token:""}),{timeout:20000});
     expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
 });
@@ -264,12 +270,14 @@ it("changes the profile's file only under the lock of the login, so a copy never
 });
 
 it("does not replace a held login while that is being renewed", {timeout:20000}, async () => {
-    logins.codex("work","A",soon()); logins.slow(1500);
+    logins.codex("work","A",soon());
+    const release = logins.hold();
     takeLogin("work",loginIdentity("A","A"));
     const renewing = readLogin("codex",loginIdentity("A","A"),["work"],logins.host);
     await vi.waitFor(() => expect(logins.refreshes).toHaveLength(1),{timeout:10000,interval:10});
     logins.codex("work","B",Date.now() + 3600_000);
     expect(() => takeLogin("work",loginIdentity("B","B"))).toThrow("being renewed");
+    release();
     await renewing;
     takeLogin("work",loginIdentity("B","B"));
     expect(keptLogin("work")?.identity).toBe(loginIdentity("B","B"));
@@ -301,12 +309,13 @@ it("tries the next copy of an account when the first one cannot be renewed", {ti
 
 it("does not call it a failure that a CLI leaves a valid login alone, and tries again once it expired", {timeout:20000}, async () => {
     logins.lazy();
-    logins.codex("mac","A",Date.now() + 4000);
+    logins.codex("mac","A",soon());
     const identity = loginIdentity("A","A"), read = () => readLogin("codex",identity,["mac"],logins.host), {expiresAt} = await readLoginSnapshot("codex","mac",logins.host);
     expect(await read()).toMatchObject({state:"ready"});
     expect(logins.refreshes).toEqual([]);
     expect(failedRenewal("codex","mac",{identity,expiresAt})).toBeUndefined();
-    await new Promise(done => setTimeout(done,expiresAt - Date.now() + 100));
+    later(120_000);
+    logins.lazy(120_000);
     expect(await read()).toMatchObject({state:"ready"});
     expect(logins.refreshes.map(r => r.accepted)).toEqual([true]);
 });

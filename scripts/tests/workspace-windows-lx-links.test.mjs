@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isWindowsLxWorkspaceLink, removeWindowsLxWorkspaceLink } from "../windows-lx-workspace-link.mjs";
-import { buildWorkspacePackages } from "../workspace-build.mjs";
+import { buildWorkspacePackages, runtimePackages } from "../workspace-build.mjs";
 
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
 const lstat = fs.lstatSync;
@@ -107,7 +107,7 @@ function workspace(t, { otherPhysical = false, tag = "0xa000001d", platform = "w
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const scope = join(root, "node_modules", "@ccc");
     fs.mkdirSync(scope, { recursive: true });
-    for (const name of ["hyper-v", "device-lab"]) {
+    for (const name of runtimePackages) {
         const pkg = join(root, "packages", name);
         fs.mkdirSync(join(pkg, "dist"), { recursive: true });
         fs.writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: `@ccc/${name}` }));
@@ -167,7 +167,7 @@ test("Windows LX entries become junctions before compilation; targets survive", 
     buildWorkspacePackages(w.root);
     assert.equal(fs.realpathSync(w.link), fs.realpathSync(w.source));
     assert.deepEqual(w.events.slice(0, 4), [["query", w.link], ["query", w.link], ["delete", w.link], ["link", w.link, "junction"]]);
-    assert.equal(w.events.filter(e => e[0] === "compiler").length, 2);
+    assert.equal(w.events.filter(e => e[0] === "compiler").length, runtimePackages.length);
     assert.equal(fs.existsSync(w.source), true);
     assert.equal(fs.readFileSync(join(w.source, "target-sentinel"), "utf8"), "target survives");
 });

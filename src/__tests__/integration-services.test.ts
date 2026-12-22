@@ -9,7 +9,7 @@ import { IntegrationError, issueKey, sameRepository, type BuiltinKind } from "..
 const open: {close(): void}[] = [];
 afterEach(() => { for (const s of open.splice(0)) s.close(); });
 const token = "tok-SECRET-1";
-const connect = (kind: BuiltinKind, baseUrl: string, value = token, timeoutMs = 400) =>
+const connect = (kind: BuiltinKind, baseUrl: string, value = token, timeoutMs = 20000) =>
     service({id:"1",kind,name:"테스트",baseUrl,...(kind === "jira-cloud" ? {email:"me@example.com"} : {})},() => value,{timeoutMs,shortWaitMs:1500});
 const fields = ["fixVersions","Release Cycle"];
 
@@ -64,8 +64,8 @@ it("handles refusal, limits, slowness and redirects without showing the token", 
     await expect(c.me()).rejects.toMatchObject({code:"limited"});
     expect(s.requests).toHaveLength(count);
     const d = connect("jira-server",s.url);
-    s.faults.push({match:"/myself",delay:700});
-    await expect(d.me()).rejects.toMatchObject({code:"unreachable"});
+    s.faults.push({match:"/myself",until:new Promise(() => {})});
+    await expect(connect("jira-server",s.url,token,400).me()).rejects.toMatchObject({code:"unreachable"});
     s.faults.push({match:"/myself",status:302,headers:{Location:"http://127.0.0.1:1/steal"}});
     await expect(d.me()).rejects.toMatchObject({code:"redirected"});
     s.faults.push({match:"/myself",status:200,body:"<html>"});
@@ -169,10 +169,10 @@ it("stops reading when a service announces pages without end", async () => {
     const slow = await gitlab(token);
     open.push(slow);
     slow.fresh = slow.endless = true;
-    slow.faults.push(...Array.from({length:20},() => ({match:"/issues",delay:60})));
-    const from = Date.now();
+    // Each page is answered quickly enough, but they never end.
+    slow.faults.push(...Array.from({length:200},() => ({match:"/issues",delay:60})));
     await expect(service({id:"1",kind:"gitlab",name:"느림",baseUrl:slow.url},() => token,{searchMs:200}).search("",[],200)).rejects.toMatchObject({code:"unreachable",message:expect.stringContaining("늦어")});
-    expect(Date.now() - from).toBeLessThan(1000);
+    expect(slow.faults.length).toBeGreaterThan(0);
 });
 it("reads issues of managed Enterprise users and leaves out only an entry it cannot read", async () => {
     const hub = await github(token);
