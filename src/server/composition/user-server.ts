@@ -28,6 +28,7 @@ import { savedAddress, saveAddress } from "../../web/adapters/address.js";
 import { createPageFeature } from "../../web/presentation/feature.js";
 import { pastedImage } from "../../web/presentation/images.js";
 import { received, reply, startPage } from "../../web/presentation/server.js";
+import { agentLinks } from "./agent-links.js";
 import { delegation } from "./delegation.js";
 import { features as factories } from "./features.js";
 import { nativeOperations } from "./operations.js";
@@ -46,10 +47,11 @@ async function become(entry: string, folder?: string) {
     const hosts = new Map<string,Host>();
     let closing = false;
 
+    const links = agentLinks({name:id => projects.list(true).find(p => p.id === id)?.name ?? "",inbox:() => services.inbox,report:error => report(error)});
     async function host(project: string, root: string) {
         if (await folderIsServed(root)) return;
         const jobs = delegatedJobs(owner,project,client);
-        const saved = readCoordinator(project);
+        const {saved,known} = links(project);
         // An earlier version did not store where its agents run. What they may start depends on it.
         if (saved?.sessions.some(s => !s.environment || !s.place)) {
             const {sessions:listed} = await sessions.list(project).catch(error => { if (saved.sessions.every(s => s.environment)) return {sessions:[]}; throw error; });
@@ -63,7 +65,7 @@ async function become(entry: string, folder?: string) {
         const agents = work.coordinate(project,jobs,saved,() => port);
         // Running agents know this port. Keep it, or say that they lost messaging.
         const listen = async (wanted: number) => { agents.server.listen(wanted,"127.0.0.1"); await once(agents.server,"listening"); };
-        if (saved) await listen(saved.port).catch(async () => {
+        if (known !== undefined) await listen(known).catch(async () => {
             console.error("Agents that already run in " + root + " cannot exchange messages: their port is in use. They keep running.");
             await listen(0);
         });
@@ -84,6 +86,10 @@ async function become(entry: string, folder?: string) {
         }
         publishCoordinator(root,{port,admin:agents.admin});
     }
+    function hasAgents(project: string) {
+        try { return readCoordinator(project)?.sessions.some(s => s.phase === "open" || s.phase === "running") ?? false; }
+        catch { return false; } // the file stays as it is until the project is used again
+    }
     /** One coordinator per project. */
     let refreshing = Promise.resolve();
     const refresh = () => refreshing = refreshing.catch(() => undefined).then(async () => {
@@ -93,7 +99,7 @@ async function become(entry: string, folder?: string) {
             if (closing || !checkout) continue;
             if (!known) {
                 // Archiving hides a project. Agents that still work in it keep their connection.
-                if (project.archived && !readCoordinator(project.id)?.sessions.some(s => s.phase === "open" || s.phase === "running")) continue;
+                if (project.archived && !hasAgents(project.id)) continue;
                 await host(project.id,checkout.path).catch(error => console.error("Agents are unavailable in " + checkout.path + ": " + (error as Error).message));
             } else if (known.root !== checkout.path && !await folderIsServed(checkout.path)) {
                 withdrawCoordinator(known.root,known.coordinator.admin);
@@ -121,6 +127,7 @@ async function become(entry: string, folder?: string) {
         if (found) return found;
         const root = projects.resolve(project).checkout.path;
         if (await folderIsServed(root)) throw new ServerError("older-server","An earlier CCC server still serves this project. Stop it, then try again.");
+        readCoordinator(project); // says it if a newer version wrote the links
         throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
     }
     const names = sessionNames({enabled:namesFromPrompt,report});
@@ -141,7 +148,7 @@ async function become(entry: string, folder?: string) {
         async beforeDisconnect(project,checkout) {
             if (sessions.isStarting(project,checkout)) throw new ProjectError("in-use","End the sessions in this folder first.");
             await askBeforeDisconnect(features,project,checkout);
-        }};
+        },holdFolder:sessions.holdFolder};
     const features: Feature[] = [createPageFeature(),createFileFeature,...factories].map(create => create(context));
     // A feature may have connected, moved or removed a folder.
     events.subscribe(event => { if (event.type === "project.changed" && !closing) refresh().catch(report); });
@@ -166,8 +173,13 @@ async function become(entry: string, folder?: string) {
         const [,name,path] = /^\/hooks\/([a-z-]{1,40})\/([A-Za-z0-9-]{1,100})$/.exec(req.url ?? "") ?? [];
         const handle = hooks.get(name);
         if (!handle) return void res.writeHead(403).end();
-        const content = Number(req.headers["content-length"] ?? 0) > 262144 ? undefined : await received(req,262144).catch(() => undefined);
-        if (!content) { res.setHeader("Connection","close"); return reply(res,413,{code:"too-large"}); }
+        let large = Number(req.headers["content-length"] ?? 0) > 262144;
+        const content = large ? undefined : await received(req,262144).catch((error: {code?: string}) => { large = error.code === "request-large"; return undefined; });
+        if (!content) {
+            if (large) for (const {hookTooLarge} of features) try { hookTooLarge?.[name]?.(path); } catch (error) { report(error); }
+            res.setHeader("Connection","close");
+            return reply(res,413,{code:"too-large"});
+        }
         const {status,body} = await handle({path,headers:req.headers,body:content});
         reply(res,status,body);
     }

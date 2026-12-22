@@ -1,0 +1,141 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ruleActions, type ActionPorts } from "../../web/automation/actions.js";
+import type { RuleDetail } from "../../web/automation/model.js";
+import { answered, begin, blank, type Work } from "../../web/automation/work.js";
+import { RequestError } from "../../web/app/contract.js";
+
+const rule = (id: string, more: Partial<RuleDetail> = {}) => ({id,name:id,enabled:false,revision:1,versions:[],reviewed:[],since:0,problems:[],unread:[],
+    definition:blank(),...more}) as unknown as RuleDetail;
+const saved = (id: string, more?: Partial<RuleDetail>) => begin({rule:rule(id,more),name:id,draft:blank()});
+const created = (name: string) => begin({name,draft:blank()});
+
+interface Call { action: string; params: Record<string,any>; answer(value: unknown): void; refuse(error: unknown): void }
+let calls: Call[], onScreen: Work | undefined, used: number, listed: string[];
+const told = {tell:vi.fn(), wait:vi.fn(), draw:vi.fn()}, showProblems = vi.fn(), started = vi.fn(), renewed = vi.fn(), failed = vi.fn(), say = vi.fn();
+beforeEach(() => {
+    calls = [];
+    used = 0;
+    listed = [];
+    onScreen = undefined;
+});
+afterEach(() => { vi.clearAllMocks(); });
+/** Every request but the one for the list waits until the test answers it. */
+function setup() {
+    const request = (action: string, params: object) => new Promise((answer,refuse) => { calls.push({action,params:structuredClone(params),answer,refuse}); });
+    return ruleActions({
+        app:{request,say,confirm:async () => true}, head:told, question:{next:() => new AbortController().signal},
+        onScreen:(w: Work) => w === onScreen, used:() => used, listed:() => listed, stored:answered,
+        showProblems,started,renewed,moved:vi.fn(),removed:vi.fn(),list:async () => undefined,refresh:vi.fn(),failed,
+    } as unknown as ActionPorts);
+}
+const next = (action: string, at = 0) => vi.waitFor(() => {
+    const call = calls.filter(c => c.action === action)[at];
+    if (!call) throw new Error("No " + action);
+    return call;
+});
+const settledNow = async (promise: Promise<unknown>) => {
+    let ended = false;
+    void promise.then(() => { ended = true; });
+    await new Promise(done => setTimeout(done,5));
+    return ended;
+};
+
+it("lets requests of two rules run at the same time, and says that a second one of the same rule has to wait", async () => {
+    const actions = setup(), a = saved("a"), b = saved("b");
+    onScreen = a;
+    const first = actions.save(a);
+    await actions.apply(a);
+    expect(told.wait).toHaveBeenLastCalledWith(true);
+    onScreen = b;
+    const second = actions.save(b);
+    expect(calls.map(c => c.params.rule)).toEqual(["a","b"]);
+    calls[1].answer(rule("b",{revision:2}));
+    await second;
+    calls[0].answer(rule("a",{revision:2}));
+    await first;
+    expect([a.rule!.revision,b.rule!.revision]).toEqual([2,2]);
+});
+
+it("waits for a new rule that may be the one to open, and not for the sake of a rule that was there before", async () => {
+    const actions = setup(), w = created("새 자동화");
+    listed = ["old"];
+    const applying = actions.apply(w), known = actions.known("new");
+    expect(await settledNow(actions.known("old"))).toBe(true);
+    expect(await settledNow(known)).toBe(false);
+    (await next("automationCreate")).answer(rule("new"));
+    await known;
+    // Now the rule belongs to the Work, and the rest of the request changes it once more.
+    const settled = actions.settled("new");
+    expect(await settledNow(settled)).toBe(false);
+    expect(await settledNow(actions.settled("old"))).toBe(true);
+    (await next("automationRead")).answer(rule("new"));
+    (await next("automationActivate")).answer(rule("new",{enabled:true,revision:2}));
+    await Promise.all([settled,applying]);
+    expect(w.rule).toMatchObject({enabled:true,revision:2});
+});
+
+it("asks for the same rule again after a lost answer, and saves what was changed since over it", async () => {
+    const actions = setup(), w = created("새 자동화");
+    let running = actions.save(w);
+    calls[0].refuse(new RequestError("unconfirmed","",undefined,{kind:"unsure"}));
+    await running;
+    w.draft.limit = 9;
+    running = actions.save(w);
+    expect(calls[1]).toMatchObject({action:"automationCreate",params:{requestId:calls[0].params.requestId,draft:{limit:3}}});
+    calls[1].answer(rule("new"));
+    const second = await next("automationSave");
+    expect(second.params).toMatchObject({rule:"new",revision:1,draft:{limit:9}});
+    second.answer(rule("new",{revision:2}));
+    await running;
+    expect(w.rule!.revision).toBe(2);
+});
+
+it("creates the corrected rule after a refusal", async () => {
+    const actions = setup(), w = created("새 자동화"), running = actions.save(w);
+    calls[0].refuse(new RequestError("invalid","",undefined,{kind:"input"}));
+    await running;
+    w.draft.limit = 9;
+    void actions.save(w);
+    expect(calls[1]).toMatchObject({action:"automationCreate",params:{draft:{limit:9}}});
+});
+
+it("keeps a secret in the Work that asked, whatever is open when it comes", async () => {
+    const actions = setup(), w = saved("a",{webhook:{url:"u",ready:false}});
+    onScreen = w;
+    const running = actions.renew(w);
+    onScreen = saved("b");
+    (await next("automationWebhook")).answer({url:"u",secret:"s"});
+    await running;
+    expect(w).toMatchObject({secret:{text:"s",shown:false},rule:{webhook:{ready:true}}});
+    expect(renewed).toHaveBeenCalledWith(w);
+});
+
+it("says whether the user did something since the request, so that an answer does not open another view then", async () => {
+    const actions = setup(), w = saved("a",{enabled:true}), problems = [{text:"x"}];
+    onScreen = w;
+    for (const [does,free] of [[() => undefined,true],[() => { used++; },false]] as const) {
+        calls = [];
+        let running = actions.start(w,w.rule!);
+        const start = await next("automationStart");
+        does();
+        start.answer({run:"r"});
+        await running;
+        expect(started).toHaveBeenLastCalledWith("r",free);
+        running = actions.save(w);
+        const save = await next("automationSave");
+        does();
+        save.refuse(new RequestError("invalid","",{problems}));
+        await running;
+        expect(showProblems).toHaveBeenLastCalledWith(w,problems,free);
+    }
+});
+
+it("tells the outcome of a rule that was left", async () => {
+    const actions = setup(), w = saved("a",{problems:[{text:"x"}] as RuleDetail["problems"]});
+    await actions.apply(w);
+    expect(say).toHaveBeenCalledWith(expect.stringContaining("‘a’ 자동화는 고칠 문제가 있어 적용하지 않았습니다."));
+    const running = actions.save(w);
+    calls[0].refuse(new RequestError("changed",""));
+    await running;
+    expect(failed).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({about:expect.stringContaining("‘a’")}));
+});

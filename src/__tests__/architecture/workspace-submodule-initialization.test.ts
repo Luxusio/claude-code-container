@@ -32,6 +32,7 @@ function fixture(entries: WorkspaceEntry[] = [repository("repo-a")]) {
         localBranchExists: vi.fn<WorkspaceSubmoduleInitializationPorts["localBranchExists"]>((_path, branch) => state.branches.has(branch)),
         currentBranch: vi.fn<WorkspaceSubmoduleInitializationPorts["currentBranch"]>(() => state.current),
         originUrl: vi.fn<WorkspaceSubmoduleInitializationPorts["originUrl"]>(() => state.origin),
+        reportLoginLeftOut: vi.fn<WorkspaceSubmoduleInitializationPorts["reportLoginLeftOut"]>(() => undefined),
         addSubmodule: vi.fn<WorkspaceSubmoduleInitializationPorts["addSubmodule"]>(() => undefined),
         configureSubmodule: vi.fn<WorkspaceSubmoduleInitializationPorts["configureSubmodule"]>(() => undefined),
         stage: vi.fn<WorkspaceSubmoduleInitializationPorts["stage"]>(() => undefined),
@@ -59,6 +60,28 @@ describe("generated workspace submodule initialization", () => {
         expect(f.ports.localBranchExists.mock.calls).toEqual(probes.map(branch => ["/resolved/repo-a", branch]));
         expect(f.ports.currentBranch.mock.calls).toEqual(branches.length ? [] : [["/resolved/repo-a"]]);
     });
+
+    it.each([
+        ["https://user:token@example.invalid/a.git", "https://example.invalid/a.git"],
+        ["https://token@example.invalid:8443/a.git", "https://example.invalid:8443/a.git"],
+        ["https://user:p@ss@example.invalid/a.git", "https://example.invalid/a.git"],
+        ["ssh://git:secret@example.invalid:22/a.git", "ssh://git@example.invalid:22/a.git"],
+    ])("keeps the login of %s out of the committed address and says so", (origin, address) => {
+        const f = fixture();
+        f.state.origin = origin;
+        f.initialize();
+        expect(f.ports.addSubmodule).toHaveBeenCalledExactlyOnceWith("/resolved", "repo-a", address, "master");
+        expect(f.ports.reportLoginLeftOut).toHaveBeenCalledExactlyOnceWith("repo-a");
+    });
+
+    it.each(["git@example.invalid:team/a.git", "ssh://git@example.invalid/a.git", "https://example.invalid/a@b.git", "/srv/a:b@c.git"])(
+        "keeps the address %s as it is", origin => {
+            const f = fixture();
+            f.state.origin = origin;
+            f.initialize();
+            expect(f.ports.addSubmodule).toHaveBeenCalledExactlyOnceWith("/resolved", "repo-a", origin, "master");
+            expect(f.ports.reportLoginLeftOut).not.toHaveBeenCalled();
+        });
 
     it("registers every repository in scan order before configuring submodules and committing", () => {
         const f = fixture([repository("repo-b"), repository("shared", false), repository("repo-a")]);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { composed } from "../../repository/adapters/places.js";
 import { typed } from "../../server/presentation/feature.js";
 import type { Request } from "../domain/model.js";
 
@@ -8,6 +9,8 @@ const row = z.string().regex(/^[0-9a-f]{24}$/);
 const ref = z.string().regex(/^refs\/(heads|remotes)\/[^\0-\x20\x7f~^:?*[\\]+$/).max(500);
 const point = z.union([sha,ref]);
 const name = typed(z.string().min(1).max(250),"이름은 1자부터 250자까지 쓸 수 있습니다.");
+// The name that Git will answer with, for every later comparison.
+const branch = name.transform(composed);
 const files = z.array(row).min(1).max(1000);
 // A path inside a commit. It is only compared with entries of that commit.
 const path = z.string().min(1).max(4096).refine(p => !p.includes("\0"));
@@ -19,16 +22,16 @@ const request: z.ZodType<Request> = z.discriminatedUnion("kind",[
     z.strictObject({kind:z.literal("commit"),message:typed(z.string().trim().min(1).max(60000).refine(m => !m.includes("\0")),"커밋 메시지를 60,000자 안으로 입력하세요."),
         amend:flag,rewrite:flag}),
     z.strictObject({kind:z.literal("fetch"),remote:name}),
-    z.strictObject({kind:z.literal("push"),remote:name,target:name,upstream:flag,rewrite:flag}),
-    z.strictObject({kind:z.literal("branch-create"),name,from:sha,track:ref.optional(),switch:flag,loose:flag}),
-    z.strictObject({kind:z.literal("branch-rename"),branch:ref,name}),
+    z.strictObject({kind:z.literal("push"),remote:name,target:branch,upstream:flag,rewrite:flag}),
+    z.strictObject({kind:z.literal("branch-create"),name:branch,from:sha,track:ref.optional(),switch:flag,loose:flag}),
+    z.strictObject({kind:z.literal("branch-rename"),branch:ref,name:branch}),
     z.strictObject({kind:z.literal("branch-delete"),branch:ref,unmerged:flag}),
     z.strictObject({kind:z.literal("switch"),branch:ref,loose:flag}),
     z.strictObject({kind:z.literal("merge"),source:point,mode:z.enum(["ff","no-ff","ff-only"])}),
     z.strictObject({kind:z.literal("rebase"),onto:point,published:flag}),
     z.strictObject({kind:z.enum(["continue","skip","abort"]),hidden:flag}),
     z.strictObject({kind:z.literal("resolve"),file:row,choice:z.enum(["ours","theirs","file","content","delete"]),content:z.string().max(100000).optional(),markers:flag}),
-    z.strictObject({kind:z.literal("worktree-add"),from:sha,branch:name.optional(),detach:flag}),
+    z.strictObject({kind:z.literal("worktree-add"),from:sha,branch:branch.optional(),detach:flag}),
     z.strictObject({kind:z.literal("worktree-remove"),worktree:row,ignored:flag,missing:flag}),
     z.strictObject({kind:z.literal("worktree-lock"),worktree:row,locked:z.boolean()}),
     z.strictObject({kind:z.literal("worktree-connect"),worktree:row}),

@@ -21,17 +21,19 @@ async function loose(repo: Repository, now: Snapshot, next: string): Promise<{fa
     return !only?.total ? {facts:{},confirm:{}} : {facts:{lost:only.commits,commitCount:only.total},
         confirm:{confirm:{field:"loose",message:`어느 브랜치에도 없는 커밋 ${only.total}개가 남겨집니다. 계속 쓰려면 먼저 그 커밋에 브랜치를 만드세요.`}}};
 }
-async function switchTo(repo: Repository, ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
-    const before = await snapshot(repo), written = await write(repo.cwd,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
+/** The branch itself, if this is only another name of it. */
+export const realBranch = async (repo: Repository, ref: string) => await maybe(repo,["rev-parse","--verify","--quiet","--symbolic-full-name",ref]) || ref;
+async function switchTo(repo: Context["repo"], ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
+    const before = await snapshot(repo), written = await write(repo,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
     // Of a branch that is another name, Git answers with the real one.
     const now = await symbolic(repo);
-    if (now !== ref && now !== (await aliases(repo)).get(ref)) throw refused("switch-refused",failure + await aftermath(repo,before),written);
+    if (now !== ref && now !== await realBranch(repo,ref)) throw refused("switch-refused",failure + await aftermath(repo,before),written);
     return {state:"done",head:await headOf(repo),branch:short(ref)};
 }
 export async function switchBranch({repo,now,around}: Context, {branch}: Of<"switch">): Promise<Plan> {
-    const [target,sessions,list,outside,links] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.outside(repo.cwd),
-        aliases(repo)]);
-    const elsewhere = list.filter(w => !w.here), other = usedBy(elsewhere,branch) ?? usedBy(elsewhere,links.get(branch) ?? branch);
+    const [target,sessions,list,outside,real] = await Promise.all([commitOf(repo,branch),around.sessions(),around.worktrees(repo),around.outside(repo.cwd),
+        realBranch(repo,branch)]);
+    const elsewhere = list.filter(w => !w.here), other = usedBy(elsewhere,branch) ?? usedBy(elsewhere,real);
     const reason = unfinished(now) ?? (!branch.startsWith("refs/heads/") ? blocked("invalid","로컬 브랜치를 선택하세요.") : !target ? blocked("missing","브랜치가 더 이상 없습니다.")
         : short(branch).startsWith("-") ? blocked("invalid-name","-로 시작하는 브랜치는 Git이 옵션으로 읽습니다. 먼저 이름을 바꾸세요.")
         : other ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + other.path) : now.branch === short(branch) ? blocked("same","이미 이 브랜치에서 작업 중입니다.")
@@ -54,7 +56,7 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
     return plan({from:from ?? "gone",name:taken ?? "free",...(request.switch ? {head:now.head,branch:now.branch,sessions:sessionIds(sessions)} : {})},
         {...left?.facts,target:name,targetSha:from},async () => {
             await must(repo,["branch","--no-track",name,from!],"branch-failed","브랜치를 만들지 못했습니다.");
-            if (remote) { await write(repo.cwd,["config","branch." + name + ".remote",remote]); await write(repo.cwd,["config","branch." + name + ".merge","refs/heads/" + tracked!.slice(remote.length + 1)]); }
+            if (remote) { await write(repo,["config","--replace-all","branch." + name + ".remote",remote]); await write(repo,["config","--replace-all","branch." + name + ".merge","refs/heads/" + tracked!.slice(remote.length + 1)]); }
             if (!request.switch) return {state:"done",head:from,branch:name};
             return switchTo(repo,ref,"브랜치는 만들었지만 전환하지 못했습니다. ");
         },{...reason,...left?.confirm,warnings:request.switch ? [...sessionWarning(sessions),...carried(now)] : []});
@@ -85,10 +87,9 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
     const warnings = [...(real ? [`${short(real)} 브랜치의 다른 이름입니다. 이 이름만 지우고 ${short(real)} 브랜치는 그대로 둡니다.`] : []),
         ...(others.length ? ["이 브랜치의 다른 이름은 더 이상 쓸 수 없게 됩니다: " + names(others.map(short))] : [])];
     return plan({branch:sha ?? "gone",alias:real ?? ""},{branch:short(branch),targetSha:sha,lost:only.commits,commitCount:only.total},async () => {
-        // The expected commit is part of the deletion, so a branch that moved meanwhile stays. Without --no-deref Git
-        // would delete the branch behind another name instead of the name.
-        await must(repo,["update-ref","--no-deref","-d",branch,sha!],"branch-failed","브랜치를 지우지 못했습니다.");
-        await write(repo.cwd,["config","--remove-section","branch." + short(branch)]);
+        // The expected commit is part of the deletion, so a branch that moved meanwhile stays.
+        await must(repo,["update-ref","-d",branch,sha!],"branch-failed","브랜치를 지우지 못했습니다.");
+        await write(repo,["config","--remove-section","branch." + short(branch)]);
         return {state:"done",head:sha,branch:short(branch)};
     },{warnings,...(!sha || !branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : user ? blocked("branch-in-use","작업 사본에서 사용 중이거나 rebase 중인 브랜치입니다: " + user.path) : {}),
         ...(only.total ? {confirm:{field:"unmerged",message:`이 브랜치에만 있는 커밋 ${only.total}개를 더 이상 브랜치로 찾을 수 없게 됩니다.`}} : {})});
@@ -102,7 +103,7 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
     const run = async (): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
-        return settle(repo,await write(repo.cwd,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]));
+        return settle(repo,await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]));
     };
     if (!sha || !now.head) return plan(ids,{target:short(source)},run,blocked("missing","병합할 커밋이 없습니다."));
     const [base,incoming] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[sha,"--not",now.head])]);
@@ -126,7 +127,7 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
 export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,onto),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,onto:sha ?? "gone"};
-    const run = async () => settle(repo,await write(repo.cwd,["rebase","--no-autostash","--no-update-refs","--no-stat",sha!]));
+    const run = async () => settle(repo,await write(repo,["rebase","--no-autostash","--no-update-refs","--no-stat",sha!]));
     if (!sha || !now.head) return plan(ids,{target:short(onto)},run,blocked("missing","rebase할 커밋이 없습니다."));
     const [base,moved,merges] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[now.head,"--not",sha]),text(repo,["rev-list","--count","--merges",now.head,"--not",sha,"--"])]);
     // The oldest commit that moves is on a remote as soon as any of them is.
@@ -172,8 +173,9 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     const confirm = quiet.length ? {confirm:{field:"hidden",message:`Git에 숨긴 수정(assume-unchanged) ${quiet.length}개도 함께 사라지고 되돌릴 수 없습니다: ${names(quiet)}.`}} : {};
     return plan(ids,facts,async () => {
         // After another commit Git refuses to skip. Its --continue leaves the first commit of the list out as well.
-        let written = await write(repo.cwd,[active!.kind,...(retry ? [...options!,coming!.first!] : ["--" + (kind === "skip" && committed ? "continue" : kind)])],apart);
-        if (retry && written.code === 0 && await series(repo)) written = await write(repo.cwd,[active!.kind,"--continue"],apart);
+        const goOn = (...args: string[]) => write(repo,[active!.kind,...args],apart);
+        let written = await (retry ? goOn(...options!,coming!.first!) : goOn("--" + (kind === "skip" && committed ? "continue" : kind)));
+        if (retry && written.code === 0 && await series(repo)) written = await goOn("--continue");
         if (kind !== "abort") return settle(repo,written,kind === "continue" && single ? now.head : undefined);
         const gone = !["rebase-merge","rebase-apply","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD",...(single ? ["sequencer"] : [])].some(name => existsSync(join(repo.gitDir,name)));
         if (!gone) throw refused("abort-failed","중단하지 못했습니다. 다른 작업은 하지 않았습니다.",written);

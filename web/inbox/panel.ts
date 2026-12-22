@@ -106,8 +106,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App): Panel 
         }
         for (const id of cards.keys()) if (!rows.some(n => n.id === id)) cards.delete(id);
         if (!rows.length) wanted.push(none(show.value === "attention" ? "확인할 알림이 없습니다." : "조건에 맞는 알림이 없습니다."));
+        // First what is gone. Otherwise the cards after it would be taken out and put in again.
+        for (const element of [...list.childNodes]) if (!wanted.includes(element)) element.remove();
         for (const [i,element] of wanted.entries()) if (list.childNodes[i] !== element) list.insertBefore(element,list.childNodes[i] ?? null);
-        while (list.childNodes.length > wanted.length) list.lastChild!.remove();
         const text = "확인 필요 " + notices.filter(n => n.attention).length + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);

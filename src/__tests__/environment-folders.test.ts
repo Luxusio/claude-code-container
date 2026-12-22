@@ -50,7 +50,7 @@ function repository(name: string) {
 /** The real environment, repository and Git features together, connected as in the server. The container is a stand-in. */
 function server() {
     const projects = nativeProjects(), events = createEvents(Date.now,vi.fn()), made: Feature[] = [];
-    const sessions = {list:async () => ({sessions:[]}),isStarting:() => false,startingIn:() => 0,vacate:(_path: string,work: () => Promise<unknown>) => work()};
+    const sessions = {list:async () => ({sessions:[]})};
     const context = {projects,sessions,events,operations:nativeOperations(),services:{},origin:() => "",report:vi.fn(),
         beforeDisconnect:(project: string, checkout: string) => askBeforeDisconnect(made,project,checkout)} as unknown as FeatureContext;
     made.push(...[createRepositoryFeature,gitFeature(async () => 0),environmentFeature({command:process.execPath,args:[join(home,"worker.mjs")]})].map(create => create(context)));

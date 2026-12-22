@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { decodePackage, encodePackage } from "../extension/adapters/copies.js";
+import { copies, decodePackage, encodePackage } from "../extension/adapters/copies.js";
 import { checkRepository } from "../extension/adapters/git-source.js";
 import { compatible, parseManifest, readOperations } from "../extension/domain/index.js";
 import { copySample, manifest, serverWith, until, writeExtension } from "./helpers/extensions.js";
@@ -61,15 +61,26 @@ it("installs from a Git server without running anything of the repository, updat
     vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null");
     git("commit","-qam","two"); git("tag","-f","v1"); git("push","-qf",join(root,"ext.git"),"v1","main");
     vi.stubEnv("GIT_CONFIG_GLOBAL",join(home,"gitconfig"));
-    await s.call("extensionReload",{extension:"test.one"});
-    expect(await who(s)).toBe("git 2");
     const commits = git("rev-list","HEAD").trim().split("\n");
+    await s.call("extensionReload",{extension:"test.one"});
+    // Looking for it runs nothing. The user sees what changed first.
+    expect(await who(s)).toBe("git 1");
+    const offered = await s.find("test.one");
+    expect(offered).toMatchObject({state:"running",source:{commit:commits[1]},
+        waiting:{version:"1.1.0",from:"1.0.0",base:expect.stringMatching(/^[a-f0-9]{64}$/),commit:commits[0],added:[],files:[{path:"ccc-extension.json",change:"changed"},{path:"main.mjs",change:"changed"}]}});
+    await s.call("extensionApprove",{extension:"test.one",revision:offered.waiting!.revision,permissions:[]});
+    expect(await who(s)).toBe("git 2");
     expect(await s.find("test.one")).toMatchObject({source:{commit:commits[0]}});
     const old = (await s.find("test.one")).versions.find(v => v.version === "1.0.0")!;
     await s.call("extensionRestore",{extension:"test.one",revision:old.revision});
     expect(await who(s)).toBe("git 1");
     // The commit that runs, not the one that was read last.
     expect(await s.find("test.one")).toMatchObject({source:{url,ref:"v1",commit:commits[1]}});
+
+    // An earlier confirmation is no answer to a check for updates either.
+    await s.call("extensionReload",{extension:"test.one"});
+    expect(await who(s)).toBe("git 1");
+    expect(await s.find("test.one")).toMatchObject({waiting:{version:"1.1.0"}});
 
     vi.stubEnv("GIT_CONFIG_GLOBAL","/dev/null");
     symlinkSync("/etc/hosts",join(work,"link"));
@@ -107,11 +118,62 @@ it("installs a package file made on another computer, and refuses damage and uns
     expect(await upload(t,"not json")).toMatchObject({status:400,code:"package-invalid"});
     expect(await t.call("extensionInstallFile",{upload:randomUUID(),name:"x"})).toMatchObject({status:400,code:"upload-incomplete"});
     // A new package of the same extension is always shown first. The active one keeps running.
-    const files = decodePackage(content).map(f => f.path === "ccc-extension.json" ? {path:f.path,bytes:Buffer.from(Buffer.from(f.bytes).toString().replace("1.0.0","1.1.0"))} : f);
+    const files = decodePackage(content).files.map(f => f.path === "ccc-extension.json" ? {path:f.path,bytes:Buffer.from(Buffer.from(f.bytes).toString().replace("1.0.0","1.1.0"))} : f);
     expect((await upload(t,encodePackage(files))).extensions[0]).toMatchObject({state:"running",active,waiting:{version:"1.1.0",added:[]}});
     const folder = join(other,"same");
     copySample(folder);
     expect(await t.call("extensionConnect",{path:folder})).toMatchObject({status:400,code:"duplicate"});
+});
+
+const key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n";
+const secrets = {".env":"API_KEY=abc",".env.local":"A=1","config/prod.env":"A=1",".npmrc":"//r/:_authToken=x","id_ed25519":key,"tls/server.key":"x","tls/own.pem":key,"deploy":key,
+    "credentials.json":"{}",".aws/config":"x","account.json":JSON.stringify({private_key:key}),
+    "credentials.csv":"id,key","aws-credentials.csv":"id,key",".env-production":"A=1",".env_prod":"A=1","config/.env/production":"A=1","secrets/prod.json":"{}","credentials/token":"x",
+    "aws.secret":"x","node_modules/x/credentials.json":"{}","node_modules/x/secrets":"x","node_modules/x/credentials.csv":"id,key",
+    ".secrets":"x",".vault-token":"x",".s3cfg":"x",".my.cnf":"x","key.txt":"\n" + key,"noted.txt":"# mine\n" + key,"conf.yaml":"tls:\n  key: |\n    " + key.replaceAll("\n","\n    "),
+    "conf.json":JSON.stringify({tls:key.replace("abc","A".repeat(64))})};
+const harmless = {".env.example":"API_KEY=","tls/ca.pem":"-----BEGIN CERTIFICATE-----\n","id_ed25519.pub":"ssh-ed25519 x","lib/secrets.mjs":"export const header = '-----BEGIN PRIVATE KEY-----';",
+    ".env-example":"A=","secrets/index.mjs":"","secrets/README.md":"```\n" + key + "```","texts.json":JSON.stringify({hint:"-----BEGIN PRIVATE KEY----- 로 시작하는 값"}),
+    "node_modules/credentials/package.json":"{}","node_modules/one/secrets/list.json":"[]",
+    // Programs and definitions, also in packages, where nobody can rename them.
+    "lib/read-secret.sh":"","lib/credentials.py":"","secrets/scan.py":"","secrets/q.sql":"","bin/secret.ps1":"","api/credentials.proto":"","api/secret.graphql":"",
+    "node_modules/g/v3/secret.proto":"","node_modules/x/lib/credentials.py":"","node_modules/x/lib/secrets.pem.gz":"","node_modules/x/secret.node":""};
+
+it("keeps private files out of copies and packages, and says which ones", async () => {
+    const s = server(), folder = writeExtension(join(home,"one"),code("a"),{},{...secrets,...harmless});
+    const kept = ["ccc-extension.json","main.mjs",...Object.keys(harmless)].sort(), omitted = Object.keys(secrets).map(name => name.replace(/(\.aws|\.env)\/.+/,"$1/")).sort();
+    await s.connect(folder);
+    const {active,omitted:named} = await s.find("test.one") as unknown as {active: string; omitted: string[]};
+    expect(named).toEqual(omitted);
+    const copy = copies.directory("test.one",active);
+    expect(readdirSync(copy,{recursive:true,withFileTypes:true}).filter(f => f.isFile()).map(f => join(f.parentPath,f.name).slice(copy.length + 1)).sort()).toEqual(kept);
+    // What the page lists before a package is saved is what the package holds.
+    const listed = await s.call("extensionFiles",{extension:"test.one",revision:active}) as unknown as {files: {path: string}[]};
+    const {content} = await s.call("extensionExport",{extension:"test.one",revision:active}) as unknown as {content: string};
+    expect(listed.files.map(f => f.path).sort()).toEqual(kept);
+    expect(decodePackage(content).files.map(f => f.path).sort()).toEqual(kept);
+    // A copy or package that an earlier CCC made may hold them.
+    const old = Object.entries({...secrets,...harmless}).map(([path,text]) => ({path,bytes:Buffer.from(text)}));
+    expect(JSON.parse(encodePackage(old)).files.map((f: {path: string}) => f.path).sort()).toEqual(Object.keys(harmless).sort());
+});
+
+it("marks copied files whose names may stand for secrets, before the first start, in later copies and before saving", async () => {
+    const s = server(), folder = writeExtension(join(home,"one"),code("a"),{},{"api-token.json":"{}","lib/tokens.mjs":"","data.json":"{}",
+        "secrets.sh":"export KEY=x","node_modules/x/secret.proto":""});
+    const marked = (files: {path: string; doubtful: boolean}[]) => files.filter(f => f.doubtful).map(f => f.path);
+    await s.call("extensionConnect",{path:folder});
+    const {waiting} = await s.find("test.one");
+    // A script is copied, because the extension may need it, but it often sets such values.
+    expect(marked(waiting!.files!)).toEqual(["api-token.json","secrets.sh"]);
+    await s.call("extensionApprove",{extension:"test.one",revision:waiting!.revision,permissions:[]});
+    expect((await s.find("test.one")).doubtful).toEqual(["api-token.json","secrets.sh"]);
+    // Copied without another review.
+    writeExtension(folder,code("b"),{},{"config/passwords.txt":"x"});
+    await until(async () => await who(s) === "b","the changed folder");
+    const {active,doubtful} = await s.find("test.one");
+    expect(doubtful.sort()).toEqual(["api-token.json","config/passwords.txt","secrets.sh"]);
+    const {files} = await s.call("extensionFiles",{extension:"test.one",revision:active}) as unknown as {files: {path: string; doubtful: boolean}[]};
+    expect(marked(files).sort()).toEqual(["api-token.json","config/passwords.txt","secrets.sh"]);
 });
 
 it("refuses links, incompatible versions and unclear manifests before running anything", async () => {

@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { sessionCommands } from "../../web/app/commands.js";
+import { keys, search } from "../../web/app/search.js";
+
+const item = (label: string, hint = "") => ({label,hint});
+const labels = (query: string, items: {label: string; hint: string}[]) => search(items,query).map(i => i.label);
+
+describe("search", () => {
+    it("matches a Korean word at every moment of its composition", () => {
+        const items = [item("터미널","도구"),item("프로젝트 추가","폴더 연결")];
+        // What an input method shows between the first key and the finished word.
+        for (const step of ["ㅍ","프","플","프로","프롲","프로제","프로젝","프로젝트"]) expect(labels(step,items)).toEqual(["프로젝트 추가"]);
+        expect(labels("ㅌㅓ",items)).toEqual(["터미널"]);
+        // A final consonant moves to the next syllable, also one of two.
+        expect(keys("닭이")).toBe("ㄷㅏㄹㄱㅇㅣ");
+        expect(keys("과")).toBe("ㄱㅗㅏ");
+        // Decomposed names, as macOS writes them.
+        expect(labels("설정",[item("설정".normalize("NFD"))])).toHaveLength(1);
+    });
+    it("needs every word, in the name or the hint, and puts names that begin with it first", () => {
+        const items = [item("Claude 1","shop-api"),item("새 세션","shop-api"),item("shop-api","프로젝트"),item("Codex 2","shop-web")];
+        expect(labels("SHOP api",items)).toEqual(["shop-api","Claude 1","새 세션"]);
+        expect(labels("claude shop",items)).toEqual(["Claude 1"]);
+        expect(labels("zzz",items)).toEqual([]);
+        expect(labels("  ",items)).toHaveLength(4);
+    });
+});
+
+it("offers the sessions of the current project first and leaves out archived projects", () => {
+    const session = (id: string) => ({session:{id,title:"Claude " + id,source:"ccc",phase:"running",refs:{runtime:"claude"}},depth:0});
+    const shown: unknown[] = [], made: string[] = [];
+    const store = {
+        view:() => ({project:"b"}),show:(view: unknown) => { shown.push(view); },
+        projects:() => [{id:"a",name:"alpha",archived:false},{id:"b",name:"beta",archived:false},{id:"c",name:"old",archived:true}],
+        rows:(project: string) => ({active:[session(project + "1")],archived:[]}),
+    } as unknown as Parameters<typeof sessionCommands>[0];
+    const list = sessionCommands(store,project => made.push(project));
+    expect(list.map(c => c.label)).toEqual(["Claude b1","Claude a1","새 세션","새 세션","beta","alpha"]);
+    list[1].run();
+    list[2].run();
+    expect(shown).toEqual([{project:"a",session:"a1"}]);
+    expect(made).toEqual(["b"]);
+});

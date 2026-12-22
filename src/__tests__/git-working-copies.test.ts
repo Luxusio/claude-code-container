@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import type { Surroundings } from "../git/adapters/plan.js";
+import { openRepository } from "../git/adapters/repository.js";
+import { addedWorktree } from "../git/adapters/worktrees.js";
 import type { References } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -36,7 +39,7 @@ it("keeps working folders and clones inside a working copy", async () => {
     // Its session counts too.
     const checkout = f.projects.connect(f.base.project,inner).checkouts.find(c => c.path === inner)!.id;
     box.running.push({id:randomUUID(),title:"x",state:"running",refs:{checkouts:[checkout],cwdRef:checkout}});
-    expect((await nested())?.code).toBe("in-use");
+    expect((await nested())?.code).toBe("sessions");
     box.running.length = 0;
     f.projects.disconnect(f.base.project,checkout);
     expect(readFileSync(join(inner,"work.txt"),"utf8")).toBe("mine");
@@ -136,28 +139,88 @@ function tagged(git: ReturnType<typeof at>, tag: string) {
     git("checkout","-q",start);
 }
 
-it("keeps a commit that only a tag in a submodule holds, and names the tag", async () => {
-    const {path,sub,modules} = await copyWithSubmodule(), remove = await removal(path);
-    expect((await f.preview(remove)).blocked).toBeUndefined();
+it("names a tag in a submodule that alone holds a commit, and removes it only after the user agreed", async () => {
+    const {path,sub,modules} = await copyWithSubmodule(), remove = {...await removal(path),ignored:undefined};
+    const before = await f.preview(remove);
+    expect([before.blocked,before.confirm]).toEqual([undefined,undefined]);
     tagged(sub,"keep");
-    expect((await f.preview(remove)).blocked).toMatchObject({code:"submodule-work",message:expect.stringMatching(/: lib \(tag: keep\)$/)});
-    expect(await code(f.go(remove))).toBe("submodule-work");
+    expect(await code(f.run(remove,before.ids))).toBe("changed");
+    const look = await f.preview(remove), named = [expect.stringMatching(/^lib: keep \([0-9a-f]{8}\)$/)];
+    expect(look).toMatchObject({confirm:{field:"ignored",message:expect.stringContaining("(1건)")},facts:{tags:named}});
+    expect(look.blocked).toBeUndefined();
+    expect(await code(f.run(remove,look.ids))).toBe("confirm");
     at(path)("submodule","--quiet","deinit","-f","lib");
-    expect((await f.preview(remove)).blocked?.message).toContain("lib (tag: keep)");
+    expect((await f.preview(remove)).facts.tags).toEqual(named);
     expect(existsSync(modules)).toBe(true);
-    execFileSync("git",["--git-dir=" + modules,"tag","-d","keep"],{stdio:"ignore"});
-    await f.go(remove);
+    await f.go({...remove,ignored:true});
     expect(existsSync(path)).toBe(false);
 },60000);
 
-it("keeps a clone in an ignored folder for its tag, and for a further worktree of it", async () => {
+it("still refuses for a branch, the stash and HEAD in a submodule, also beside a tag", async () => {
+    const {path,sub} = await copyWithSubmodule(), remove = await removal(path), start = sub("rev-parse","HEAD");
+    const refused = {code:"submodule-work",message:expect.stringMatching(/: lib$/)};
+    tagged(sub,"keep");
+    sub("branch","mine","keep");
+    expect((await f.preview(remove)).blocked).toMatchObject(refused);
+    sub("branch","-D","mine");
+    sub("commit","-q","--allow-empty","-m","detached");
+    at(path)("submodule","--quiet","deinit","-f","lib");
+    expect((await f.preview(remove)).blocked).toMatchObject(refused);
+    at(path)("submodule","--quiet","update","--init");
+    expect(sub("rev-parse","HEAD")).toBe(start);
+    writeFileSync(join(path,"lib/a"),"2\n");
+    sub("stash","-q");
+    expect((await f.preview(remove)).blocked).toMatchObject(refused);
+},60000);
+
+it("removes an untouched copy although its library has releases outside of every branch", async () => {
+    const lib = join(box.home,"lib"), inLib = at(lib);
+    mkdirSync(lib);
+    inLib("init","-q");
+    inLib("commit","-q","--allow-empty","-m","start");
+    for (let i = 0; i < 8; i++) tagged(inLib,"v" + i);
+    inLib("switch","-q","main");
+    box.git("submodule","--quiet","add",lib,"lib");
+    // As usual, the recorded commit is one of a release.
+    at(join(box.root,"lib"))("checkout","-q","v7");
+    box.git("add","lib");
+    box.git("commit","-qm","sub");
+    const head = box.git("rev-parse","HEAD");
+    const fresh = async (branch: string) => {
+        const path = await copy(branch,head);
+        at(path)("submodule","--quiet","update","--init");
+        return {path,remove:{...await removal(path),ignored:undefined}};
+    };
+    const one = await fresh("one"), look = await f.preview(one.remove);
+    expect([look.blocked,look.confirm,look.facts.tags]).toEqual([undefined,undefined,[]]);
+    // A tag of the user on the same commit loses nothing, one on an own commit does.
+    at(join(one.path,"lib"))("tag","same","v3");
+    expect((await f.preview(one.remove)).facts.tags).toEqual([]);
+    tagged(at(join(one.path,"lib")),"own");
+    expect((await f.preview(one.remove)).facts.tags).toEqual([expect.stringMatching(/^lib: own /)]);
+    at(join(one.path,"lib"))("tag","-d","own");
+    await f.run(one.remove,(await f.preview(one.remove)).ids);
+    expect(existsSync(one.path)).toBe(false);
+
+    // The repository itself does not have the library, so all releases are named and nothing is refused.
+    const two = await fresh("two");
+    rmSync(join(box.root,".git/modules"),{recursive:true});
+    const all = await f.preview(two.remove);
+    expect([all.blocked,all.confirm?.field]).toEqual([undefined,"ignored"]);
+    expect(all.facts.tags).toEqual([0,1,2,3,4,5,6,7].map(i => expect.stringMatching("^lib: v" + i + " \\([0-9a-f]{8}\\)$")));
+    await f.go({...two.remove,ignored:true});
+    expect(existsSync(two.path)).toBe(false);
+},60000);
+
+it("names the tag of a clone in an ignored folder, and keeps the clone for a further worktree of it", async () => {
     const {path} = await copyWithSubmodule(), own = join(path,"vendor/own"), inOwn = at(own), away = join(box.home,"away");
     writeFileSync(join(box.root,".git/info/exclude"),"vendor/\n");
     at(box.home)("clone","-q",join(box.home,"lib"),own);
     const remove = await removal(path), blocked = async () => (await f.preview(remove)).blocked;
     expect(await blocked()).toBeUndefined();
     tagged(inOwn,"keep");
-    expect(await blocked()).toMatchObject({code:"nested",message:expect.stringMatching(/: vendor\/own \(tag: keep\)$/)});
+    const look = await f.preview(remove);
+    expect([look.blocked,look.confirm?.field,look.facts.tags]).toEqual([undefined,"ignored",[expect.stringMatching(/^vendor\/own: keep \(/)]]);
     inOwn("tag","-d","keep");
     inOwn("worktree","add","-q","--detach",away);
     expect(await blocked()).toMatchObject({code:"nested",message:expect.stringMatching(`: vendor/own \\(worktree: ${away}\\)$`)});
@@ -184,7 +247,11 @@ it("does not clean up a missing copy while its registration holds work of a subm
     sub("fetch","-q");
     renameSync(path,moved);
     const look = await f.preview(remove);
-    expect([look.blocked,look.confirm?.field]).toEqual([undefined,"missing"]);
+    expect([look.blocked,look.confirm?.field,look.facts.tags]).toEqual([undefined,"missing",[]]);
+    renameSync(moved,path);
+    tagged(sub,"keep");
+    renameSync(path,moved);
+    expect(await f.preview(remove)).toMatchObject({confirm:{field:"missing",message:expect.stringContaining("(1건)")},facts:{tags:[expect.stringMatching(/^lib: keep /)]}});
     await f.go(remove);
     expect(existsSync(modules)).toBe(false);
 },60000);
@@ -230,21 +297,135 @@ it("runs the hook of the user in a new copy like Git does, also with a Git that 
         const done = await f.go({kind:"worktree-add",from:head,branch:"two"});
         expect(done.note).toBeUndefined();
     } finally { process.env.PATH = saved; }
-    expect(readFileSync(log,"utf8")).toBe(head + " " + head + " 1 1\n");
+    expect(readFileSync(log,"utf8")).toBe("0".repeat(40) + " " + head + " 1 1\n");
 });
 
-it("keeps a copy in which a session started after the last look", async () => {
-    const head = save("a","1\n"), path = await copy("late",head), remove = await removal(path);
-    const checkout = f.projects.find(path)!.checkout.id, {ids} = await f.preview(remove), has = box.outside.has.bind(box.outside);
-    box.outside.has = folder => {
-        // The last question of the look. The session appears right after it.
-        if (folder === path && !box.running.length) box.running.push({id:randomUUID(),title:"Shell",state:"running",refs:{checkouts:[checkout],cwdRef:checkout}});
-        return has(folder);
-    };
-    expect(await code(f.run(remove,ids))).toBe("in-use");
-    expect([existsSync(join(path,"a")),f.projects.find(path)?.checkout.id]).toEqual([true,checkout]);
-    box.running.length = 0;
-    box.outside.has = has;
-    await f.go(remove);
+/** The hook also works in a second repository, which is returned. */
+function hookWithTools(body: string) {
+    const tools = join(box.home,"tools"), inTools = at(tools), count = join(box.home,"count");
+    mkdirSync(tools);
+    inTools("init","-q");
+    writeFileSync(join(tools,"a"),"1\n");
+    inTools("add",".");
+    inTools("commit","-qm","tools");
+    inTools("branch","stable");
+    // The guard ends a hook that starts itself again.
+    const guard = `echo "GIT_DIR=$GIT_DIR GIT_WORK_TREE=$GIT_WORK_TREE" >> "${count}"\n[ $(wc -l < "${count}") -gt 5 ] && exit 0\n`;
+    box.put(".git/hooks/post-checkout","#!/bin/sh\n" + guard + body.replace("TOOLS",tools) + "\n");
+    chmodSync(join(box.root,".git/hooks/post-checkout"),0o755);
+    return {inTools,runs:() => readFileSync(count,"utf8")};
+}
+
+it("lets the hook of a new copy work in another repository, as `git worktree add` does", async () => {
+    const head = save("a","1\n"), {inTools,runs} = hookWithTools("cd TOOLS && git switch -q stable && echo new >> a && git add a && git commit -qm 'log checkout'");
+    const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
+    expect(done).toMatchObject({state:"done",branch:"job",head});
+    expect(done.note).toBeUndefined();
+    const panel = runs();
+    expect([inTools("branch","--show-current"),inTools("log","-1","--format=%s"),inTools("status","--porcelain")]).toEqual(["stable","log checkout",""]);
+    expect([box.git("rev-parse","job"),(await list()).find(w => !w.main)?.branch]).toEqual([head,"refs/heads/job"]);
+    // Git itself gives the same.
+    rmSync(join(box.home,"count"));
+    inTools("switch","-q","main");
+    rmSync(join(box.home,"count"),{force:true});
+    box.git("worktree","add","-q","-b","plain",join(box.home,"plain"));
+    expect(panel).toBe(runs());
+},60000);
+
+it("says where a hook moved the new copy", async () => {
+    const head = save("a","1\n");
+    hookWithTools("git switch -q -c elsewhere && git commit -q --allow-empty -m 'by hook'");
+    const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
+    expect(done).toMatchObject({state:"done",branch:"elsewhere",head:box.git("rev-parse","elsewhere"),checkout:expect.any(String)});
+    expect(done.note).toContain("post-checkout 훅이 다른 곳으로 옮겼습니다. 지금 위치: elsewhere " + done.head!.slice(0,8));
+},60000);
+
+it("keeps a new copy without files if a filter of the user fails", async () => {
+    save("a","1\n");
+    const head = save(".gitattributes","a filter=broken\n");
+    // Git reads a file again that is as new as its index.
+    box.git("config","--global","filter.broken.clean","cat");
+    box.git("config","--global","filter.broken.smudge","false");
+    box.git("config","--global","filter.broken.required","true");
+    const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
+    expect(done).toMatchObject({state:"done",branch:"job",head,note:expect.stringContaining("git reset --hard")});
+    expect((await list()).map(w => w.branch)).toEqual(["refs/heads/main","refs/heads/job"]);
+},60000);
+
+it("names no hook if Git only calls the branch of a new copy by another name", async () => {
+    const head = save("a","1\n"), hook = expect.not.stringContaining("훅");
+    box.git("branch","real");
+    box.git("symbolic-ref","refs/heads/alias","refs/heads/real");
+    box.git("symbolic-ref","refs/heads/second","refs/heads/alias");
+    const request = {kind:"worktree-add" as const,from:head,branch:"second"}, look = await f.preview(request);
+    const done = await f.run(request,look.ids);
+    expect([done.branch,done.note]).toEqual(["real",undefined]);
+    // Git refuses the real branch in a second folder, so the panel says it first.
+    expect((await f.preview({...request,branch:"alias"})).blocked).toMatchObject({code:"branch-in-use"});
+    const nfd = "한글".normalize("NFD"), other = await f.go({...request,branch:nfd});
+    expect(other.note ?? "").toEqual(hook);
+    expect((other.branch ?? "").normalize("NFC")).toBe("한글");
+    // The list and the answers use the same name everywhere.
+    const switched = await f.go({kind:"branch-create",name:"새 가지".replace(" ","-").normalize("NFD"),from:head,switch:true});
+    expect(switched).toMatchObject({state:"done",branch:(await f.status()).branch});
+    box.git("switch","-q","main");
+    expect((await f.go({kind:"switch",branch:(await f.api<References>("gitReferences")).branches.find(b => b.name.startsWith("새"))!.ref})).state).toBe("done");
+},60000);
+
+it("recognises a copy of a branch with a second name after a lost answer", async () => {
+    const head = save("a","1\n");
+    box.git("branch","real");
+    box.git("symbolic-ref","refs/heads/alias","refs/heads/real");
+    const path = await copy("alias",head), repo = await openRepository(box.root);
+    const around = {connect:() => ({checkout:"c"})} as unknown as Surroundings;
+    const answer = (branch: string) => addedWorktree(repo,around,{kind:"worktree-add",from:head,branch},{path,from:head});
+    expect(await answer("alias")).toMatchObject({state:"done",branch:"real"});
+    expect(await answer("main")).toBeUndefined();
+},60000);
+
+it("asks about the recorded commit of a submodule that no branch holds, and still refuses for one made there", async () => {
+    const lib = join(box.home,"lib"), inLib = at(lib);
+    mkdirSync(lib);
+    inLib("init","-q");
+    inLib("commit","-q","--allow-empty","-m","start");
+    box.git("submodule","--quiet","add",lib,"lib");
+    const inSub = at(join(box.root,"lib"));
+    inLib("switch","-q","-c","topic");
+    inLib("commit","-q","--allow-empty","-m","topic");
+    inSub("fetch","-q");
+    inSub("checkout","-q","origin/topic");
+    box.git("add","lib");
+    box.git("commit","-qm","sub");
+    inLib("switch","-q","main");
+    inLib("branch","-D","topic");
+    inLib("config","uploadpack.allowAnySHA1InWant","true");
+    inSub("fetch","-q","--prune");
+    const path = await copy("job",box.git("rev-parse","HEAD")), pinned = inSub("rev-parse","HEAD");
+    at(path)("submodule","--quiet","update","--init");
+    const sub = at(join(path,"lib")), remove = {...await removal(path),ignored:undefined}, look = () => f.preview(remove);
+    expect(sub("rev-parse","HEAD")).toBe(pinned);
+    // The submodule of the repository itself has the same commit checked out.
+    const kept = await look();
+    expect([kept.blocked,kept.confirm,kept.facts.tags]).toEqual([undefined,undefined,[]]);
+    inSub("checkout","-q","main");
+    const named = await look();
+    expect([named.blocked,named.confirm?.field,named.facts.tags]).toEqual([undefined,"ignored",["lib: " + pinned.slice(0,8)]]);
+    expect(await code(f.run(remove,named.ids))).toBe("confirm");
+    // Also without the folder.
+    renameSync(path,path + "-moved");
+    expect(await f.preview({...remove,missing:true})).toMatchObject({confirm:{field:"missing"},facts:{tags:["lib: " + pinned.slice(0,8)]}});
+    renameSync(path + "-moved",path);
+
+    const refused = {code:"submodule-work"};
+    sub("branch","mine");
+    expect((await look()).blocked).toMatchObject(refused);
+    sub("branch","-D","mine");
+    sub("commit","-q","--allow-empty","-m","made here");
+    at(path)("add","lib");
+    at(path)("commit","-qm","newer lib");
+    expect((await look()).blocked).toMatchObject(refused);
+    at(path)("reset","-q","--hard","HEAD^");
+    sub("checkout","-q",pinned);
+    await f.go({...remove,ignored:true});
     expect(existsSync(path)).toBe(false);
-});
+},60000);

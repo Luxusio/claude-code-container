@@ -51,7 +51,7 @@ export function parseManifest(content: string, host: {sdk: string; platform: str
     if (!/^\d+\.\d+$/.test(sdk)) refuse("sdk는 1.0 형식으로 작성하세요.");
     if (!compatible(sdk,host.sdk)) throw new ExtensionError("incompatible","SDK " + sdk + "가 필요하지만 이 CCC는 " + host.sdk + "를 제공합니다.");
     if (value.platforms !== undefined && !choices(value.platforms,"platforms",["darwin","linux","win32"]).includes(host.platform as "linux"))
-        throw new ExtensionError("incompatible","이 운영체제를 지원하지 않는 Extension입니다.");
+        throw new ExtensionError("incompatible","이 운영체제를 지원하지 않는 확장입니다.");
     const main = text(value.main,"main",400);
     checkPath(main);
     if (!/\.m?js$/.test(main)) refuse("main은 .js 또는 .mjs 파일이어야 합니다.");

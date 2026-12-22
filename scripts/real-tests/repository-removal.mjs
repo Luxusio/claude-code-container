@@ -143,7 +143,7 @@ await sandbox(async t => {
         answers.push(await next.api("sessionStart",request).then(() => "runs",error => error.code));
         await delay(50);
     }
-    assert.ok(answers.includes("busy"),"Git had ended before the next server was asked");
+    assert.ok(answers.includes("in-use"),"Git had ended before the next server was asked");
     assert.ok(!answers.includes("runs"),"a session started in a folder that is being deleted");
     assert.ok(!existsSync(large.path));
     console.log("ok  the server after a crash starts nothing in a folder that Git still deletes (" + answers.length + " starts refused)");

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RequestError } from "../../web/app/contract.js";
+import { explain } from "../../web/app/errors.js";
 import { connectArrangement } from "../../web/dashboard/arrangement.js";
 import { chosenSizes, sameStructure, adopt, buildGraph, checkLayout, fromDock, frontPanel, groupOf, layoutGraph, movePanel, node, panelsOf, parseCode, removePanel, toDock, type EdgeKind, type GraphSession, type LayoutNode } from "../dashboard/domain/index.js";
 
@@ -109,10 +111,11 @@ it("200 sessions in five projects are laid out without overlap on a few screens"
 function arranged() {
     const titles = new Map([["session","세션"],["git","Git"],["acme/board","판"]]), off = new Set<string>(), layout = (first: number): LayoutNode => ({split:"row",sizes:[first,1 - first],children:[{tabs:["session"]},{tabs:["git"]}]});
     const item = {id:"default",revision:1,doc:{schemaVersion:1 as const,id:"default",root:layout(.5)}}, asked: string[] = [], said: string[] = [];
-    let screen = toDock(item.doc.root,titles,1000,800)!, listing = 0, down = false, notify: (events: object[], gap: boolean) => void = () => {};
+    let screen = toDock(item.doc.root,titles,1000,800)!, listing = 0, down = false, refusal: RequestError | undefined, notify: (events: object[], gap: boolean) => void = () => {};
     const app = {
         async request(action: string, p: any) {
-            if (action === "dashboardList") { if (listing) await new Promise(next => setTimeout(next,listing)); if (down) throw new Error("offline"); return {items:[structuredClone(item)],selected:"default"}; }
+            if (action === "dashboardList") { if (listing) await new Promise(next => setTimeout(next,listing)); if (down) throw new RequestError("offline","x",undefined,{kind:"outside"}); return {items:[structuredClone(item)],selected:"default"}; }
+            if (refusal) throw refusal;
             const refused = p.base !== item.revision;
             asked.push(refused ? "refused" : "saved");
             if (refused) throw Object.assign(new Error("x"),{code:"changed"});
@@ -121,10 +124,15 @@ function arranged() {
         },
         onEvents(_types: string[], handle: typeof notify) { notify = handle; return () => {}; },
         say(text: string) { said.push(text); },
+        failed(error: unknown, {about}: {about?: string} = {}) {
+            const {title,text} = explain(error,about)!;
+            said.push(title + ": " + text);
+        },
     };
     const link = connectArrangement(app as never,{titles:() => new Map([...titles].filter(([id]) => !off.has(id))),state:() => fromDock(screen),apply(root) { screen = toDock(root,new Map([...titles].filter(([id]) => !off.has(id))),1000,800)!; }});
     return {link,item,asked,said,layout,off,panels:() => panelsOf(fromDock(screen)!),saved:() => panelsOf(item.doc.root),
         screen(root: LayoutNode) { screen = toDock(root,titles,1000,800)!; },
+        refuse(error: RequestError) { refusal = error; },
         slow(ms: number) { listing = ms; }, offline(value: boolean) { down = value; },
         drag(first: number) { screen = toDock(layout(first),titles,1000,800)!; link.changed(); },
         first: () => (item.doc.root as {sizes: number[]}).sizes[0], shown: () => Math.round(((fromDock(screen) as {sizes: number[]}).sizes[0]) * 10) / 10,
@@ -165,10 +173,26 @@ it("a server that is away during a conflict or at the start does not end the sav
     // Nobody had seen the saved arrangement, so it is shown instead of being replaced.
     expect([a.asked,a.shown(),a.said.length]).toEqual([[],.2,1]);
     a.other(.3); a.offline(true); a.drag(.7); await vi.advanceTimersByTimeAsync(700);
-    expect(a.said.at(-1)).toContain("다음에 배치를 바꿀 때");
+    expect(a.said.at(-1)).toBe("서버 연결이 끊겼습니다: 화면 배치를 저장하지 못했습니다. 다음에 배치를 바꿀 때 다시 저장합니다."
+        + " CCC 서버에 연결되어 있지 않습니다. 다시 연결하는 중입니다.");
     a.offline(false); a.drag(.8); await vi.advanceTimersByTimeAsync(700);
     a.drag(.9); await vi.advanceTimersByTimeAsync(700);
     expect([a.asked,a.first()]).toEqual([["refused","refused","saved"],.9]);
+});
+
+it("every failure of a save names the arrangement, also an error of CCC", async () => {
+    const told = async (kind: "outside" | "unsure" | "defect", uncertain = false) => {
+        const a = arranged();
+        await a.link.load();
+        a.refuse(new RequestError("internal","",undefined,{kind,uncertain,incident:"1234-5678",original:"CCC failed."}));
+        a.drag(.6);
+        await vi.advanceTimersByTimeAsync(700);
+        return a.said;
+    };
+    expect(await told("outside")).toEqual([expect.stringMatching(/: 화면 배치를 저장하지 못했습니다\./)]);
+    expect(await told("unsure")).toEqual([expect.stringMatching(/: 화면 배치가 저장됐는지 확인하지 못했습니다\./)]);
+    expect(await told("defect")).toEqual([expect.stringMatching(/^CCC 내부 오류: 화면 배치를 저장하지 못했습니다\. .*이 번호로/)]);
+    expect(await told("defect",true)).toEqual([expect.stringMatching(/: 화면 배치가 저장됐는지 확인하지 못했습니다\. .*일부 적용/)]);
 });
 
 it("a panel comes back to its place when its extension is turned on again", async () => {

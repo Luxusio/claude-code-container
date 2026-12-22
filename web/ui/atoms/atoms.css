@@ -1,9 +1,12 @@
 .ui-button{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--target);padding:4px 11px;border:1px solid var(--border-strong);border-radius:var(--radius);
     background:none;color:var(--text);font:inherit;text-align:center;white-space:nowrap;cursor:pointer}
 .ui-button:hover{background:var(--hover)}
-.ui-button.main{background:var(--main);border-color:var(--main);color:var(--on-main);font-weight:550}.ui-button.main:hover{background:var(--main-hover)}
-.ui-button.danger{background:var(--danger);border-color:var(--danger);color:var(--on-danger);font-weight:550}.ui-button.danger:hover{background:var(--danger-hover)}
+.ui-button.main{background:var(--main);border-color:var(--main);color:var(--on-main);font-weight:550}
+.ui-button.main:not([aria-disabled=true]):hover{background:var(--main-hover)}
+.ui-button.danger{background:var(--danger);border-color:var(--danger);color:var(--on-danger);font-weight:550}
+.ui-button.danger:not([aria-disabled=true]):hover{background:var(--danger-hover)}
 .ui-button.quiet{border-color:transparent}
+.ui-button[aria-pressed=true]{background:var(--active);border-color:var(--muted);color:var(--text-strong)}
 .ui-button.icon{width:var(--target);padding:0;border-color:transparent;color:var(--text-soft)}
 .ui-button[aria-disabled=true]{background:none;border:1px dashed var(--border-strong);color:var(--muted);font-weight:400;cursor:not-allowed}
 .ui-button[aria-busy=true]{cursor:progress}
@@ -11,7 +14,7 @@
 .ui-button[aria-busy=true]:after{content:"";position:absolute;width:12px;height:12px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:ui-turn .8s linear infinite}
 @keyframes ui-turn{to{rotate:1turn}}
 @media(prefers-reduced-motion:reduce){.ui-button[aria-busy=true]:after,.ui-spinner{animation-duration:4s!important}}
-:is(.ui-button,.ui-input,.ui-toggle input,.ui-tab,.ui-row-main,.ui-menu button,.ui-details summary):focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+:is(.ui-button,.ui-input,.ui-toggle input,.ui-check input,.ui-tab,.ui-row-main,.ui-menu button,.ui-details summary):focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .ui-input:is(input,select,textarea){min-height:var(--target);padding:5px 9px;border:1px solid var(--border-field);border-radius:var(--radius);background:var(--bg-field);color:var(--text);font:inherit;min-width:0}
 .ui-input:is(textarea){width:100%;resize:vertical}
 .ui-input.code{font-family:var(--mono);font-size:var(--size-small)}
@@ -22,10 +25,11 @@
 .ui-toggle input:after{content:"";position:absolute;inset:3px auto auto 3px;width:12px;height:12px;border-radius:50%;background:var(--text-strong);transition:translate .12s}
 .ui-toggle input:checked{background:var(--green)}.ui-toggle input:checked:after{translate:12px;background:var(--on-main)}
 .ui-toggle input[aria-busy=true]{opacity:.6;cursor:progress}
+.ui-check{display:inline-flex;align-items:center;gap:7px;min-height:var(--target);cursor:pointer}.ui-check input{flex:none;width:15px;height:15px;margin:0;accent-color:var(--main);cursor:pointer}
 .ui-badge{display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:var(--radius-small);background:var(--chip);color:var(--text-soft);font-size:var(--size-small);white-space:nowrap}
-.ui-badge.good{color:var(--green)}.ui-badge.wait{background:var(--yellow-soft);color:var(--yellow)}.ui-badge.bad{background:var(--alert);color:var(--on-alert)}
+.ui-badge.good{color:var(--green)}.ui-badge.wait{background:var(--yellow-soft);color:var(--yellow)}.ui-badge.bad{background:var(--alert);color:var(--on-alert)}.ui-badge.new{color:var(--blue)}
 .ui-dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--off)}
-.ui-dot.good{background:var(--green)}.ui-dot.wait{background:var(--yellow)}.ui-dot.bad{background:var(--red)}
+.ui-dot.good{background:var(--green)}.ui-dot.wait{background:var(--yellow)}.ui-dot.bad{background:var(--red)}.ui-dot.new{background:var(--blue)}
 .ui-quiet{color:var(--muted);font-size:var(--size-small)}
 .ui-tip{position:fixed;inset:auto;margin:0;max-width:min(340px,100vw - 16px);padding:6px 10px;border:1px solid var(--border-strong);border-radius:var(--radius);
     background:var(--bg-raised);color:var(--text);font-size:var(--size-small);box-shadow:var(--shadow-small);pointer-events:none;overflow-wrap:anywhere}

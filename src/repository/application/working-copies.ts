@@ -1,9 +1,7 @@
-import { inUse, RepositoryError, type GitLink } from "../domain/index.js";
-import type { Copy } from "../domain/records.js";
-import type { Ports, ProjectView } from "../ports/index.js";
+import { objections, releaseFirst, RepositoryError, type Copy, type GitLink } from "../domain/index.js";
+import type { Ports } from "../ports/index.js";
 
-type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "startingIn" | "vacate" | "outsideUsers">;
-type Connected = Pick<ProjectView["checkouts"][number],"id" | "path" | "state"> & {project: string};
+type Needed = Pick<Ports,"git" | "places" | "store" | "projects" | "sessionsIn" | "outsideUsers" | "holdFolder">;
 export interface LookOptions {
     /** Leave out what is behind the links, for example of a folder that is not the expected one. */
     links?: Extract<GitLink,{kind: "repository" | "worktree"}>;
@@ -14,19 +12,74 @@ export interface LookOptions {
     /** Connection of the folder, if it may be gone from the project already. */
     checkout?: {project: string; id: string};
 }
-/** Place, inspection and removal of working copies, for the Git panel and the repositories alike. */
-export function createWorkingCopies({git,places,store,projects,sessionsIn,startingIn,vacate,outsideUsers}: Needed) {
+/** Not exported, so nothing but `look` can answer with it. */
+const looked = Symbol();
+/** What becomes of a branch when its copy goes. `unknown`: Git could not answer, so CCC leaves the branch as it is. */
+export type BranchEnd = "deleted" | "kept" | "unknown";
+/** Proof that a branch made by CCC still points at the commit that was checked with its copy, that nothing else uses it and
+ *  that another ref holds its commits too. Only `checkBranch` makes one. */
+class Spare {
+    protected readonly spare = true;
+    constructor(readonly common: string, readonly name: string, readonly at: string) {}
+}
+/** `end` is undefined if there is no such branch. */
+export interface BranchCheck { end?: BranchEnd; deletion?: Spare }
+/** Proof that a folder was looked at, that nothing speaks against its removal and that the user saw what goes with it.
+ *  Only `clear` makes one. */
+class Cleared {
+    /** An object that only looks the same is refused. */
+    protected readonly cleared = true;
+    constructor(readonly common: string, readonly path: string, readonly folder?: {force: boolean}, readonly deletion?: Spare) {}
+}
+export type Removal = Cleared;
+/** What the user was shown before agreeing. */
+export interface Agreed { head?: string; contents?: string; missing?: boolean; deletesBranch?: boolean }
+export interface ClearOptions {
+    /** Git calls the rest of an unfinished checkout a change. */
+    unfinished?: boolean;
+    /** The removal was cut off and has already changed the folder. */
+    begun?: boolean;
+    /** Deletes this branch with the folder. */
+    deletion?: Spare;
+}
+type Decision = {removal: Removal; refused?: undefined} | {removal?: undefined; refused: {code: string; message: string}};
+/** Place, making, inspection and removal of working copies, for the Git panel and the repositories alike. */
+export function createWorkingCopies({git,places,store,projects,sessionsIn,outsideUsers,holdFolder}: Needed) {
     const place = (common: string, branch: string) => places.beside(common,branch);
-    const connected = () => projects.list(true).flatMap(p => p.checkouts.map((c): Connected & {alone: boolean} =>
-        ({...c,project:p.id,alone:p.checkouts.length === 1})));
-    const inside = (all: Connected[], path: string) => all.filter(c => c.state !== "missing" && places.below(path,c.path));
-    /** How many sessions and containers use this folder, anything below it or its connection. `folders` are those that can have a container. */
-    async function users(path: string, folders: string[], checkout?: LookOptions["checkout"]) {
-        // Asked before the list: a start that ends in between is in the list then.
-        let count = startingIn(path,checkout);
-        count += (await sessionsIn(path,checkout)).length;
-        for (const folder of new Set(folders)) count += await outsideUsers(folder);
-        return count;
+    /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
+    async function look(path: string, {links,gone,branch,checkout}: LookOptions) {
+        const missing = !places.exists(path);
+        const all = projects.list(true).flatMap(p => p.checkouts.map(c => ({...c,name:p.name,archived:p.archived,alone:p.checkouts.length === 1})));
+        const status = links ? await git.status(path) : undefined;
+        const newBranch = branch !== undefined && (!status || status.branch === branch);
+        const rest = status ? await git.leftovers(path,newBranch ? branch : undefined) : undefined;
+        const registered = gone && !rest ? await git.registeredWork(gone,path) : undefined;
+        const submoduleWork = rest?.submoduleWork ?? registered?.work ?? [];
+        // Other tasks may work further down, for example in .claude/worktrees.
+        const here = all.filter(c => c.path === path || c.id === checkout?.id);
+        const below = missing ? [] : all.filter(c => c.state !== "missing" && places.below(path,c.path));
+        const worktrees = links ? (await git.worktrees(links.common)).map(w => w.path).filter(p => places.below(path,p) && places.exists(p)) : [];
+        const folders = [...new Set([...below.map(c => c.path),...worktrees])], known = new Set(folders.map(folder => folder.slice(path.length + 1)));
+        const sessions = await sessionsIn(path,checkout);
+        let outside = 0;
+        if (!missing) for (const folder of [path,...below.map(c => c.path)]) outside += await outsideUsers(folder);
+        const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.tags ?? registered?.tags ?? []].sort();
+        return {[looked]:true as const,path,registration:registered !== undefined,
+            status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
+            /** Edited files that Git was told not to look at. */
+            hidden:rest?.hidden ?? [],
+            /** Files that Git ignores, and tags that hold commits alone. The user has to see the names, and `contents`
+             *  changes with any of them. */
+            ignored,tags,contents:places.digest(JSON.stringify([ignored,tags])),
+            /** Sessions of CCC. `facts` counts those of others too. */
+            sessions,
+            /** How the connected folders below can be released, and the project that has no other folder than this one. */
+            release:releaseFirst(below),onlyOf:here.find(c => c.alone)?.name,
+            facts:{missing,unfinished:false,replaced:false,remains:false,broken:false,
+                locked:!!links && git.locked(links.directory),operation:links && git.operation(links.directory),changes:(status?.changes ?? 0) + (rest?.hidden.length ?? 0),
+                unpushed:rest?.unpushed ?? 0,submoduleWork,
+                nested:[...folders,...(rest?.nested ?? []).filter(name => !known.has(name))],
+                sessions:sessions.length + outside,lastFolder:here.some(c => c.alone)}};
     }
     const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });
     /** The record of the copy at this path. Undefined for a folder of the user, also if a copy was there before. */
@@ -47,6 +100,44 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,starti
     }
     /** Whether Git still knows this folder and no file of its commit is missing. */
     const isWhole = (path: string) => git.link(path).kind === "worktree" ? git.status(path).then(s => s.changes === s.edits,() => false) : false;
+    /**
+     * The record of a copy says that its removal began, whichever panel asked, so the repositories panel can finish one that breaks off.
+     * `last`: the commit of the branch that the caller deletes afterwards.
+     */
+    async function removeFolder(common: string, path: string, force: boolean, last?: string) {
+        const copy = await recordOf(common,path);
+        if (!copy) return git.removeWorktree(common,path,force);
+        const {id,state} = copy;
+        const begun = {state:"removing" as const,last:last ?? await safeEnd(copy),identity:places.identity(path)};
+        // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
+        if (state !== "planned") patch(id,begun);
+        try { await git.removeWorktree(common,path,force); }
+        catch (error) {
+            // Only a copy that Git left whole is what it was. Everything else is a removal that has to go on.
+            if (await isWhole(path)) patch(id,{state,last:copy.last});
+            else if (git.link(path).kind !== "worktree") patch(id,begun);
+            throw error;
+        }
+        // The user removed only the folder, so its branch stays.
+        if (last === undefined && state !== "planned") patch(id,{state:"ready",last:undefined});
+    }
+    /** What becomes of this branch without the copy at `path`. `checked`: the commit that the check of the copy found there, if the
+     *  branch may go at all. Asked anew every time, because the other places of its commits can be gone since an earlier look. */
+    async function checkBranch(common: string, name: string, path: string, checked?: string): Promise<BranchCheck> {
+        if (!places.exists(common)) return {end:"unknown"};
+        try {
+            const commit = await git.branch(common,name);
+            if (commit === undefined) return {};
+            // What stays in any case needs no further question, which could fail.
+            if (commit !== checked) return {end:"kept"};
+            const isUsed = (await git.worktrees(common)).some(w => w.branch === name && w.path !== path);
+            if (isUsed || !await git.heldElsewhere(common,name,commit)) return {end:"kept"};
+            return {end:"deleted",deletion:new Spare(common,name,commit)};
+        } catch (error) {
+            if (!(error instanceof RepositoryError)) throw error;
+            return {end:"unknown"};
+        }
+    }
     return {
         place,
         /** The same place, or the next one that nobody uses. */
@@ -56,56 +147,70 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,starti
             for (let n = 2; places.exists(path) || taken.includes(path); n++) path = first + "-" + n;
             return path;
         },
-        /** Everything that a removal of this folder could destroy or disturb. `objections` decides on `facts`. */
-        async look(path: string, {links,gone,branch,checkout}: LookOptions) {
-            const missing = !places.exists(path);
-            const all = connected();
-            const status = links ? await git.status(path) : undefined;
-            const newBranch = branch !== undefined && (!status || status.branch === branch);
-            const rest = status ? await git.leftovers(path,newBranch ? branch : undefined) : undefined;
-            const submoduleWork = rest?.submoduleWork ?? (gone ? await git.registeredWork(gone,path) : []);
-            // Other tasks may work further down, for example in .claude/worktrees.
-            const here = all.filter(c => c.path === path || c.id === checkout?.id);
-            const below = missing ? [] : inside(all,path);
-            const registered = links ? (await git.worktrees(links.common)).map(w => w.path).filter(p => places.below(path,p) && places.exists(p)) : [];
-            const folders = [...new Set([...below.map(c => c.path),...registered])], known = new Set(folders.map(folder => folder.slice(path.length + 1)));
-            const sessions = await users(path,missing ? [] : [path,...below.map(c => c.path)],checkout);
-            const ignored = [...rest?.ignored ?? []].sort();
-            return {status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
-                /** Edited files that Git was told not to look at. */
-                hidden:rest?.hidden ?? [],
-                /** Files that Git ignores. The user has to see the names, and `contents` changes with any of them. */
-                ignored,contents:places.digest(JSON.stringify(ignored)),
-                facts:{missing,unfinished:false,replaced:false,remains:false,broken:false,
-                    locked:!!links && git.locked(links.directory),operation:links && git.operation(links.directory),changes:(status?.changes ?? 0) + (rest?.hidden.length ?? 0),
-                    unpushed:rest?.unpushed ?? 0,submoduleWork,
-                    nested:[...folders,...(rest?.nested ?? []).filter(name => !known.has(name))],sessions,lastFolder:here.some(c => c.alone)}};
+        look,
+        checkBranch,
+        /** No session starts in this folder or below it while `work` looks at it once more and removes it. Refused while one is starting. */
+        async vacate<T>(path: string, work: () => Promise<T>): Promise<T> {
+            const release = holdFolder?.(path);
+            try { return await work(); }
+            finally { release?.(); }
         },
-        /** Git itself refuses changed and untracked files, unless `force`. It cannot do that for submodules.
-         *  The record of a copy says that its removal began, whichever panel asked, so the repositories panel can finish one that breaks off.
-         *  `cleaning`: the caller deletes the branch, if it is still at `last`, and the record afterwards. */
-        remove:(common: string, path: string, force: boolean, cleaning?: {last?: string}) => vacate(path,async () => {
-            // Sessions may have started since the user, or this server, looked.
-            const missing = !places.exists(path), below = missing ? [] : inside(connected(),path);
-            const connection = connected().find(c => c.path === path);
-            if (await users(path,missing ? [] : [path,...below.map(c => c.path)],connection)) throw new RepositoryError("in-use",inUse);
-            const copy = await recordOf(common,path);
-            if (!copy) return git.removeWorktree(common,path,force);
-            const {id,state} = copy, identity = places.identity(path);
-            const {last} = cleaning ?? {last:await safeEnd(copy)};
-            const begun = {state:"removing" as const,last,identity};
-            // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
-            if (state !== "planned") patch(id,begun);
-            try { await git.removeWorktree(common,path,force); }
-            catch (error) {
-                // Only a copy that Git left whole is what it was. Everything else is a removal that has to go on.
-                if (await isWhole(path)) patch(id,{state,last:copy.last});
-                else if (git.link(path).kind !== "worktree") patch(id,begun);
-                throw error;
-            }
-            // Without `cleaning` the user removed only the folder, so its branch stays.
-            if (!cleaning && state !== "planned") patch(id,{state:"ready",last:undefined});
-        }),
+        /** Turns a look into the permission to remove, or says why not. */
+        clear(common: string, seen: Awaited<ReturnType<typeof look>>, agreed: Agreed, options: ClearOptions = {}): Decision {
+            const {unfinished = false,begun = false,deletion} = options;
+            const {facts,status,path} = seen;
+            const [objection] = objections(facts);
+            if (objection) return {refused:objection};
+            const otherwise = agreed.missing !== undefined && facts.missing !== agreed.missing;
+            // Without a status nobody has looked into the folder.
+            const moved = !facts.missing && (!status || (!begun && status.head !== agreed.head));
+            // Ignored files and some tags are deleted with the folder, so the user must have seen the names of all of them.
+            const unseen = seen.ignored.length + seen.tags.length > 0 && seen.contents !== agreed.contents;
+            // The user was told that the branch stays.
+            const untold = agreed.deletesBranch === false && deletion !== undefined;
+            if (otherwise || moved || unseen || untold)
+                return {refused:{code:"changed",message:"This working copy changed since you looked at it. Check it again."}};
+            // Git itself refuses changed and untracked files, unless forced. It cannot do that for submodules, which `look` checked.
+            const force = seen.submodules || unfinished || begun;
+            const folder = facts.missing && !seen.registration ? undefined : {force};
+            return {removal:new Cleared(common,path,folder,deletion)};
+        },
+        /** Deletes the folder, and its branch only with the permission for that. Answers what became of that branch. */
+        async remove({common,path,folder,deletion}: Removal): Promise<BranchEnd | undefined> {
+            if (folder) await removeFolder(common,path,folder.force,deletion?.at);
+            if (!deletion) return undefined;
+            // Removing the folder can take minutes, so the other places of the commits are looked up again.
+            const now = await checkBranch(common,deletion.name,path,deletion.at);
+            if (!now.deletion) return now.end;
+            return await git.deleteBranch(common,now.deletion.name,now.deletion.at) ? "deleted" : "kept";
+        },
+        /** Makes a new branch and folder, and can take back exactly what it made. */
+        maker(common: string) {
+            let branch: {name: string; at: string} | undefined, folder: string | undefined;
+            return {
+                async addBranch(name: string, at: string) {
+                    await git.createBranch(common,name,at);
+                    branch = {name,at};
+                },
+                /** `by`: the branch, or what makes the folder in another way. */
+                async addFolder(path: string, by: string | (() => Promise<void>)) {
+                    // Git also fills an empty folder of somebody else.
+                    if (places.exists(path)) throw new RepositoryError("folder-in-way","A folder is already at " + path + ". Move it or choose another branch name.",{path});
+                    if (typeof by === "string") await git.addWorktree(common,path,by);
+                    else await by();
+                    folder = path;
+                },
+                madeFolder:() => folder !== undefined,
+                /** `force`: the files are not complete. The caller has checked that nobody used the folder. */
+                async takeBack(force: boolean) {
+                    if (folder !== undefined) await removeFolder(common,folder,force,branch?.at);
+                    folder = undefined;
+                    if (branch) await git.deleteBranch(common,branch.name,branch.at);
+                    branch = undefined;
+                },
+            };
+        },
     };
 }
 export type WorkingCopies = ReturnType<typeof createWorkingCopies>;
+export type Seen = Awaited<ReturnType<WorkingCopies["look"]>>;

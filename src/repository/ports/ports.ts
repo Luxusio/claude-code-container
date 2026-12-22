@@ -17,6 +17,8 @@ export interface Leftovers {
     ignored: string[];
     submodules: boolean;
     submoduleWork: string[];
+    /** Tags in submodules and nested clones that hold commits alone, each with its repository and commit. */
+    tags: string[];
     /** Edited files that Git was told to skip. */
     hidden: string[];
     /** Repositories in ignored directories that hold work of their own. */
@@ -35,7 +37,7 @@ export interface Git {
     /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
     leftovers(path: string, branch?: string): Promise<Leftovers>;
     /** Work in submodules that only the registration of a worktree still holds, for a folder that is gone. */
-    registeredWork(common: string, path: string): Promise<string[]>;
+    registeredWork(common: string, path: string): Promise<{work: string[]; tags: string[]}>;
     /** Files that are not as in the commit, also for a checkout that broke off. A new checkout would keep those that were added and overwrite the changed ones. */
     foreign(path: string, commit: string): Promise<{added: string[]; changed: string[]}>;
     /** Git holds the index of this worktree, as during its first checkout. */
@@ -52,8 +54,10 @@ export interface Git {
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
     worktrees(common: string): Promise<{path: string; branch?: string}[]>;
-    /** A local branch. `kept`: another branch, remote branch or tag holds its commits too. */
-    branch(common: string, name: string): Promise<{sha: string; kept: boolean} | undefined>;
+    /** The commit of a local branch. Undefined only if there is none: a damaged one is refused. */
+    branch(common: string, name: string): Promise<string | undefined>;
+    /** Whether another branch, a remote branch or a tag holds this commit of the branch too. Refused if any of them cannot be read. */
+    heldElsewhere(common: string, name: string, commit: string): Promise<boolean>;
     createBranch(common: string, name: string, start: string): Promise<void>;
     follow(common: string, name: string, upstream: string): Promise<void>;
     /** Only if the branch still points at `at`. */
@@ -80,7 +84,7 @@ export interface Places {
     digest(text: string): string;
 }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
-export interface ProjectView { id: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
     connect(project: string, path: string): ProjectView;
@@ -96,19 +100,17 @@ export interface Ports {
     exclusive<T>(name: string, work: () => Promise<T>): Promise<T>;
     /** The lock that every CCC change of this shared Git directory takes, also from the Git panel. */
     guard<T>(common: string, work: () => Promise<T>): Promise<T>;
-    operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
+    operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
     /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */
     sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
-    /** How many are being started there that `sessionsIn` does not name yet. */
-    startingIn(path: string, checkout?: {project: string; id: string}): number;
-    /** Refuses new sessions at this path and below it until `work` has ended. */
-    vacate<T>(path: string, work: () => Promise<T>): Promise<T>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this connected folder. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
+    holdFolder?(path: string): () => void;
     changed(project: string): void;
     clock: {id(): string; now(): number};
 }

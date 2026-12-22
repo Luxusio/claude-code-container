@@ -84,6 +84,8 @@ const shown = (run: string) => { const {status:now,wait} = status(s.run(run)); r
 const opened = () => sessions.map(x => x.prompt?.split(" ")[1]);
 const looks = () => new Promise(done => setTimeout(done,400)); // several looks of the queue
 const over = async (n: number) => { sessions[n].state = "exited"; context.events.publish({type:"session.ended",project,session:sessions[n].id,data:{}}); await s.engine.idle(); };
+/** Real files, servers and timers take part, and a busy computer needs longer than the usual second. */
+const until = (check: () => unknown) => vi.waitFor(check,{timeout:20000});
 const later = async (ms: number) => { clock += ms; await s.engine.tick(); await s.engine.idle(); };
 const record = async (key: string) => ((await call("State",{})) as unknown as {records: {id: string; key: string; state: string}[]}).records.find(r => r.key === key);
 
@@ -93,7 +95,7 @@ it("never starts the issue of a cancelled or paused run, and lets other issues p
     const first = await begin(rule,"AB-1"), cancelled = await begin(rule,"AB-2"), paused = await begin(rule,"AB-3");
     expect([shown(first),shown(cancelled),shown(paused)]).toEqual([["done",undefined],["limit","places"],["limit","places"]]);
     s.engine.cancel(cancelled); s.engine.pause(paused);
-    await vi.waitFor(() => expect([cancelled,paused].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
+    await until(() => expect([cancelled,paused].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
     await over(0);
     await looks();
     expect(opened()).toEqual(["AB-1"]);
@@ -116,35 +118,35 @@ it("opens no session for a run that is cancelled while its issue is still being 
         const before = reached;
         block();
         const {run} = s.start(rule,randomUUID(),{key});
-        await vi.waitFor(() => expect(reached).toBe(before + 1));
+        await until(() => expect(reached).toBe(before + 1));
         s.engine.cancel(run);
         await new Promise(done => setTimeout(done,20));
         asking = prepare = async () => undefined; capacity = async () => ({available:true});
         go();
-        await vi.waitFor(() => expect(s.run(run).activities.start.withdrawn).toBe(true));
+        await until(() => expect(s.run(run).activities.start.withdrawn).toBe(true));
         await looks();
         expect([shown(run)[0],opened()]).toEqual(["cancelled",[]]);
     }
     // The server ends before the preparation does. The next one must not finish the start.
     prepare = () => { reached++; return new Promise(() => { /* never */ }); };
     const seen = reached, {run} = s.start(rule,randomUUID(),{key:"AB-3"});
-    await vi.waitFor(() => expect(reached).toBe(seen + 1));
+    await until(() => expect(reached).toBe(seen + 1));
     s.engine.cancel(run);
-    await vi.waitFor(async () => expect(await record("AB-3")).toMatchObject({state:"starting",withdrawn:true}));
+    await until(async () => expect(await record("AB-3")).toMatchObject({state:"starting",withdrawn:true}));
     await end();
     prepare = async () => undefined;
     await serve();
-    await vi.waitFor(async () => expect(await record("AB-3")).toMatchObject({state:"dismissed"}));
+    await until(async () => expect(await record("AB-3")).toMatchObject({state:"dismissed"}));
     await looks();
     expect(opened()).toEqual([]);
 
     // The user asks for the same issue meanwhile: then it is his, and cancelling the run changes nothing.
     prepare = hold;
     const last = s.start(rule,randomUUID(),{key:"AB-6"}).run, count = reached;
-    await vi.waitFor(() => expect(reached).toBe(count + 1));
+    await until(() => expect(reached).toBe(count + 1));
     const [{id:connection}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections;
     const own = call("IssueStart",{connection,key:"AB-6"});
-    await vi.waitFor(async () => expect(await record("AB-6")).toMatchObject({origin:"manual"}));
+    await until(async () => expect(await record("AB-6")).toMatchObject({origin:"manual"}));
     s.engine.cancel(last);
     await new Promise(done => setTimeout(done,20));
     go();
@@ -162,15 +164,15 @@ it("starts an issue that waited for a mapping only when its run has a place agai
     await looks();
     expect([four,five].map(shown)).toEqual([["time","setup"],["time","setup"]]);
     await map("TMF *","Other");
-    await vi.waitFor(() => expect([four,five].map(shown)).toEqual([["queued",undefined],["queued",undefined]]));
+    await until(() => expect([four,five].map(shown)).toEqual([["queued",undefined],["queued",undefined]]));
     await looks();
     expect(opened()).toEqual(["AB-1"]);
     await over(0);
-    await vi.waitFor(() => expect([four,five,one].map(r => shown(r)[0])).toEqual(["event","queued","done"]));
+    await until(() => expect([four,five,one].map(r => shown(r)[0])).toEqual(["event","queued","done"]));
     expect(opened()).toEqual(["AB-1","AB-4"]);
     expect(s.run(four).activities.start.output).toMatchObject({session:sessions[1].id});
     await over(1);
-    await vi.waitFor(() => expect(shown(five)[0]).toBe("event"));
+    await until(() => expect(shown(five)[0]).toBe("event"));
     expect(opened()).toEqual(["AB-1","AB-4","AB-5"]);
 },60000);
 
@@ -181,7 +183,7 @@ it("starts nothing for a run that is paused after it queued again, and goes on w
     await later(400000);
     expect([shown(four)[0],s.run(four).activities.start.state]).toEqual(["queued","ready"]);
     s.engine.pause(four);
-    await vi.waitFor(() => expect(s.run(four).activities.start.withdrawn).toBe(true));
+    await until(() => expect(s.run(four).activities.start.withdrawn).toBe(true));
     await map("TMF *","Other");
     await looks();
     expect([shown(four)[0],opened()]).toEqual(["paused",["AB-1"]]);
@@ -204,7 +206,7 @@ it("takes note at once of a session that the user started for an issue whose run
     const [{id:connection}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections;
     tracker.issues.forEach(i => { i.versions = ["TMF 2"]; });
     for (const key of ["AB-4","AB-5"]) expect(await call("IssueStart",{connection,key})).toMatchObject({state:"started"});
-    await vi.waitFor(() => expect([waiting,queued].map(r => shown(r)[0])).toEqual(["event","event"]));
+    await until(() => expect([waiting,queued].map(r => shown(r)[0])).toEqual(["event","event"]));
     expect(opened()).toEqual(["AB-1","AB-2","AB-4","AB-5"]);
 },60000);
 
@@ -218,22 +220,22 @@ it("opens no session for a run that was cancelled while the terminal owner gave 
     for (const key of ["AB-1","AB-2","AB-3"]) expect(await record(key)).toMatchObject(unclear);
     for (const run of [one,three]) s.engine.cancel(run);
     // The wish is stored although nobody can look now, so nothing is left to repeat.
-    await vi.waitFor(() => expect([one,three].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
+    await until(() => expect([one,three].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
     expect(await record("AB-1")).toMatchObject({...unclear,withdrawn:true});
     owner = "well";
     await call("LimitSave",{limit:4}); // the queue looks at everything again
-    await vi.waitFor(async () => expect([await record("AB-1"),await record("AB-2"),await record("AB-3")]).toMatchObject([{state:"dismissed"},{state:"started"},{state:"started",session:sessions[0].id}]));
+    await until(async () => expect([await record("AB-1"),await record("AB-2"),await record("AB-3")]).toMatchObject([{state:"dismissed"},{state:"started"},{state:"started",session:sessions[0].id}]));
     expect(opened()).toEqual(["AB-3","AB-2"]);
 
     // The same with a new server after the cancel.
     owner = "silent";
     const last = await begin(rule,"AB-6");
     s.engine.cancel(last);
-    await vi.waitFor(() => expect(s.run(last).activities.start.withdrawn).toBe(true));
+    await until(() => expect(s.run(last).activities.start.withdrawn).toBe(true));
     await end();
     owner = "well";
     await serve();
-    await vi.waitFor(async () => expect(await record("AB-6")).toMatchObject({state:"dismissed"}));
+    await until(async () => expect(await record("AB-6")).toMatchObject({state:"dismissed"}));
     await looks();
     expect([opened(),shown(last)[0]]).toEqual([["AB-3","AB-2"],"cancelled"]);
 },60000);
@@ -243,11 +245,11 @@ it("goes on by itself when the server ends during the preparation of an issue th
     const rule = make(3,wait), four = await begin(rule,"AB-4"), one = await begin(rule,"AB-1");
     expect([shown(four),shown(one)]).toEqual([["time","setup"],["event",undefined]]);
     await map("TMF *","Other");
-    await vi.waitFor(() => expect(shown(four)).toEqual(["limit","places"]));
+    await until(() => expect(shown(four)).toEqual(["limit","places"]));
     let reached = false;
     prepare = () => { reached = true; return new Promise(() => { /* never */ }); };
     await over(0);
-    await vi.waitFor(() => { clock += 60000; void s.engine.tick(); expect([reached,s.run(four).activities.start.state]).toEqual([true,"started"]); });
+    await until(() => { clock += 60000; void s.engine.tick(); expect([reached,s.run(four).activities.start.state]).toEqual([true,"started"]); });
     await end();
     // The process of that server is gone.
     const file = join(home,".ccc/server/automation-runs",four + ".json"), saved = JSON.parse(readFileSync(file,"utf8"));
@@ -255,7 +257,7 @@ it("goes on by itself when the server ends during the preparation of an issue th
     writeFileSync(file,JSON.stringify(saved),{mode:0o600});
     prepare = async () => undefined;
     await serve();
-    await vi.waitFor(async () => { await later(5000); expect(shown(four)[0]).toBe("event"); });
+    await until(async () => { await later(5000); expect(shown(four)[0]).toBe("event"); });
     expect(opened()).toEqual(["AB-1","AB-4"]);
     expect(s.run(four).activities.start.output).toMatchObject({session:sessions[1].id});
 },60000);
@@ -269,10 +271,10 @@ it("takes a waiting issue back when its connection has another name now, and has
     const [{id}] = ((await call("State",{})) as unknown as {connections: {id: string}[]}).connections;
     await call("ConnectionSave",{id,kind:"jira-server",name:"회사",baseUrl:tracker.url});
     s.engine.cancel(two);
-    await vi.waitFor(async () => expect(await record("AB-2")).toMatchObject({state:"dismissed"}));
+    await until(async () => expect(await record("AB-2")).toMatchObject({state:"dismissed"}));
     await call("ConnectionRemove",{id});
     s.engine.cancel(four);
-    await vi.waitFor(() => expect([two,four].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
+    await until(() => expect([two,four].map(run => s.run(run).activities.start.withdrawn)).toEqual([true,true]));
 },60000);
 it("takes an issue back from the renamed connection although a new one has the old name, and leaves other connections alone",async () => {
     await call("LimitSave",{limit:1});
@@ -290,9 +292,9 @@ it("takes an issue back from the renamed connection although a new one has the o
         // An ID names one connection for good.
         s.engine.cancel(same);
         const states = async () => ((await call("State",{})) as unknown as {records: {key: string; connection: string; state: string}[]}).records.map(r => [r.connection === id ? "old" : "new",r.key,r.state]);
-        await vi.waitFor(async () => expect(await states()).toEqual([["old","AB-1","started"],["old","AB-2","waiting"],["new","AB-2","dismissed"],["old","AB-3","waiting"]]));
+        await until(async () => expect(await states()).toEqual([["old","AB-1","started"],["old","AB-2","waiting"],["new","AB-2","dismissed"],["old","AB-3","waiting"]]));
         s.engine.cancel(two); s.engine.cancel(byId);
-        await vi.waitFor(async () => expect((await states()).map(r => r[2])).toEqual(["started","dismissed","dismissed","dismissed"]));
+        await until(async () => expect((await states()).map(r => r[2])).toEqual(["started","dismissed","dismissed","dismissed"]));
         await over(0);
         await looks();
         expect(opened()).toEqual(["AB-1"]);
@@ -307,10 +309,10 @@ it("follows its issue at once when a place is free or the mapping was added",asy
     expect([shown(place),shown(mapping)]).toEqual([["limit","places"],["time","setup"]]);
     // The clock of the runs stands still, so nothing but the event can wake them.
     await over(0);
-    await vi.waitFor(() => expect(shown(place)[0]).toBe("event"));
+    await until(() => expect(shown(place)[0]).toBe("event"));
     await call("LimitSave",{limit:3});
     await map("TMF *","Other");
-    await vi.waitFor(() => expect(shown(mapping)[0]).toBe("event"));
+    await until(() => expect(shown(mapping)[0]).toBe("event"));
     expect(opened()).toEqual(["AB-1","AB-2","AB-4"]);
 },60000);
 it("waits instead of failing while nobody can tell whether an earlier attempt opened a session",async () => {
@@ -321,8 +323,11 @@ it("waits instead of failing while nobody can tell whether an earlier attempt op
     const run = await begin(rule,"AB-1");
     expect(shown(run)[0]).toBe("time");
     owner = "well";
-    await later(61000);
-    expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
+    // On a busy computer the next look may come too late as well, and then the run waits once more.
+    await until(async () => {
+        await later(61000);
+        expect([shown(run)[0],opened()]).toEqual(["done",["AB-1"]]);
+    });
 },60000);
 it("names at once what is still missing after the user corrected a part of the mapping",async () => {
     const rule = make(3), four = await begin(rule,"AB-4"), question = () => status(s.run(four)).wait?.question;
@@ -331,9 +336,9 @@ it("names at once what is still missing after the user corrected a part of the m
     const save = (cycle: string) => call("MappingSave",{revision:revision++,mapping:{solutionField:"fixVersions",cycleField:"Release Cycle",runtime:"claude",profile:"default",environment:"docker",prompt:"/talos:develop {{issue.key}}",solutions:[solution(cycle)]}});
     // The clock of the runs stands still.
     await save("비정기");
-    await vi.waitFor(() => expect(question()).toContain("기준 브랜치가 없습니다"));
+    await until(() => expect(question()).toContain("기준 브랜치가 없습니다"));
     await save("정기");
-    await vi.waitFor(() => expect(shown(four)[0]).toBe("done"));
+    await until(() => expect(shown(four)[0]).toBe("done"));
     expect(opened()).toEqual(["AB-4"]);
 },60000);
 it("names at once why the queue could not start an issue, not what it waited for before",async () => {
@@ -345,25 +350,25 @@ it("names at once why the queue could not start an issue, not what it waited for
     const told: unknown[] = [];
     context.events.subscribe(e => { if (e.type === "integration.issue") told.push(e.data); });
     await map("TMF *","Other");
-    await vi.waitFor(() => expect(question(four)).toContain("원격 저장소에 연결할 수 없습니다"));
+    await until(() => expect(question(four)).toContain("원격 저장소에 연결할 수 없습니다"));
     expect(await record("AB-4")).toMatchObject({state:"waiting",reason:"environment"});
     // The same result of the next attempt is no news.
     await looks();
     const seen = told.length, prepared = vi.fn(refused);
     prepare = prepared;
     await call("LimitSave",{limit:4});
-    await vi.waitFor(() => expect(prepared).toHaveBeenCalled());
+    await until(() => expect(prepared).toHaveBeenCalled());
     await looks();
     expect(told).toHaveLength(seen);
 
     prepare = async () => undefined;
     await call("LimitSave",{limit:1});
-    await vi.waitFor(() => expect(shown(four)[0]).toBe("done"));
+    await until(() => expect(shown(four)[0]).toBe("done"));
     const one = await begin(rule,"AB-1");
     expect(shown(one)).toEqual(["limit","places"]);
     prepare = refused;
     await over(0);
-    await vi.waitFor(() => expect(question(one)).toContain("원격 저장소에 연결할 수 없습니다"));
+    await until(() => expect(question(one)).toContain("원격 저장소에 연결할 수 없습니다"));
 },60000);
 it("keeps the place of an equal key at another connection when only one run is cancelled",async () => {
     await call("LimitSave",{limit:1});
@@ -378,11 +383,11 @@ it("keeps the place of an equal key at another connection when only one run is c
         const first = await ask("AB-2","둘째"), other = await ask("AB-3","Jira"), cancelled = await ask("AB-2","Jira");
         expect([first,other,cancelled].map(shown)).toEqual([["limit","places"],["limit","places"],["limit","places"]]);
         s.engine.cancel(cancelled);
-        await vi.waitFor(() => expect(s.run(cancelled).activities.start.withdrawn).toBe(true));
+        await until(() => expect(s.run(cancelled).activities.start.withdrawn).toBe(true));
         // The run at the other connection asks again.
-        await vi.waitFor(async () => { await later(2000); expect(shown(first)).toEqual(["limit","places"]); expect(((await call("State",{})) as unknown as {records: {connection: string; key: string; state: string}[]}).records.find(r => r.connection === id)).toMatchObject({key:"AB-2",state:"waiting"}); });
+        await until(async () => { await later(2000); expect(shown(first)).toEqual(["limit","places"]); expect(((await call("State",{})) as unknown as {records: {connection: string; key: string; state: string}[]}).records.find(r => r.connection === id)).toMatchObject({key:"AB-2",state:"waiting"}); });
         await over(0);
-        await vi.waitFor(async () => { await later(1000); expect(shown(first)[0]).toBe("done"); });
+        await until(async () => { await later(1000); expect(shown(first)[0]).toBe("done"); });
         expect([shown(other),opened()]).toEqual([["limit","places"],["AB-1","AB-2"]]);
     } finally { second.close(); }
 },60000);

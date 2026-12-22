@@ -121,8 +121,10 @@ export function writeFileAtomically(file: string, value: string | NodeJS.ArrayBu
     publication.write(file, value);
 }
 
-export function writeJsonFileAtomically(file: string, value: unknown): void {
-    publication.writeJson(file, value);
+/** `keepLeftovers`: does not list the folder to remove temporary files of writers that crashed. For folders with thousands of files,
+ *  whose owner removes them itself. */
+export function writeJsonFileAtomically(file: string, value: unknown, { keepLeftovers = false }: { keepLeftovers?: boolean } = {}): void {
+    (keepLeftovers ? unlistedPublication : publication).writeJson(file, value);
 }
 
 export function copyFileAtomically(
@@ -282,6 +284,7 @@ const publicationPorts: StateFilePublicationPorts<DirectoryIdentity[], AtomicSta
     stateError: code => new DeviceLabStateFileError(code),
 };
 const publication = createStateFilePublication(publicationPorts);
+const unlistedPublication = createStateFilePublication({ ...publicationPorts, entries: () => [] });
 const lockPorts: SharedMutationLockPorts<DirectoryIdentity[]> = {
     variant: "typescript",
     ownerContext,

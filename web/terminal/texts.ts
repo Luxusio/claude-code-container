@@ -1,0 +1,24 @@
+import { kindOf, type Kind } from "../../src/failure/domain/index.js";
+import { RequestError } from "../app/contract";
+import { explain, register } from "../app/errors";
+import type { NoticeContent } from "../ui";
+import type { InputProblem } from "./input";
+
+register("sessionRead",{offline:"프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 확인합니다."});
+register("sessionInput",{
+    undelivered:"마지막 입력이 전달되지 않았습니다. 화면을 확인한 뒤 다시 입력하세요.",
+    unconfirmed:"마지막 입력이 전달되었는지 확인하는 중입니다. 자동으로 다시 보내지 않습니다.",
+    offline:"연결이 끊겨 입력을 보내지 않았습니다.",
+    "too-large":"입력이 너무 큽니다. 나눠서 붙여넣으세요.",
+});
+const failure = (code: string, kind: Kind, action: string) => new RequestError(code,"",undefined,{kind,action});
+/** Why the output cannot be read. A lost answer means only that the server is away: reading changes nothing. */
+export const readProblem = (error: unknown) =>
+    explain(error instanceof RequestError && error.code === "unconfirmed" ? failure("offline","outside","sessionRead") : error);
+/** Input that did not arrive for sure. Why the server refused it says less than what happened to the input, and that says it all. */
+export function inputProblem(kind: InputProblem, error?: unknown): NoticeContent | undefined {
+    if (kind === "image") return explain(error);
+    const code = kind === "unknown" ? "unconfirmed" : kind;
+    const shown = explain(failure(code,kindOf(code) ?? "state","sessionInput"));
+    return shown && {kind:shown.kind,text:shown.text};
+}

@@ -52,8 +52,7 @@ async function world(folders: string[], issues: {key: string; cycle?: string}[])
     const refusal: {code?: string} = {};
     const registry = localRegistry(), services = {extensions:registry} as unknown as Services;
     const context = {projects,owner:{},events:createEvents(Date.now,error => { throw error; }),operations:nativeOperations(),report:(error: unknown) => { throw error; },origin:() => "",services,
-        sessions:{list:async () => ({sessions:list}),isStarting:() => false,startingIn:() => 0,
-            vacate:(_path: string,work: () => Promise<unknown>) => work(),start:async (request: StartSession) => {
+        sessions:{list:async () => ({sessions:list}),start:async (request: StartSession) => {
             if (refusal.code) throw Object.assign(new Error(refusal.code),refusal);
             starts.push(request);
             const made = {id:randomUUID(),requestId:request.requestId,state:"running",refs:{checkouts:[request.checkout!,...request.checkouts ?? []]}};

@@ -129,6 +129,13 @@ describe("tool-detect.ts", () => {
             expect(tool.name).toBe("agy");
         });
 
+        it("starts Gemini for users who chose it", () => {
+            mockExistsSync.mockReturnValue(true);
+            mockReadFileSync.mockReturnValue(JSON.stringify({ defaultTool: "gemini" }));
+            expect(resolveTool({}).binary).toBe("gemini");
+            expect(resolveTool({ CCC_TOOL: "gemini" }).binary).toBe("gemini");
+        });
+
         it("CCC_TOOL env var takes precedence over saved preference", () => {
             mockExistsSync.mockReturnValue(true);
             mockReadFileSync.mockReturnValue(JSON.stringify({ defaultTool: "codex" }));

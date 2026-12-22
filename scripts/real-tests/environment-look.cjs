@@ -14,11 +14,20 @@ exports.contrast = (page, selector) => page.evaluate(selector => {
     }
     return found;
 },selector);
-/** Rules outside of the own style sheet that name a class used in `selector`. Own class names start with `own`. */
+/** Rules of other panels that name a class used in `selector`. `own` are the starts of the own class names, also of domain parts. */
 exports.foreign = (page, selector, own) => page.evaluate(([selector,own]) => {
-    const view = document.querySelector(selector), root = view.parentElement, names = new Set([view,...view.querySelectorAll("[class]")].flatMap(e => [...e.classList]));
-    const found = [...names].filter(n => !n.startsWith(own)).map(n => "class " + n);
-    const visit = rules => { for (const rule of rules) { if (rule.cssRules) visit(rule.cssRules); for (const name of names) if (rule.selectorText?.match(new RegExp("\\." + name + "(?![\\w-])"))) found.push(rule.selectorText); } };
-    for (const sheet of document.styleSheets) if (!root.contains(sheet.ownerNode)) visit(sheet.cssRules);
+    const view = document.querySelector(selector), names = [...new Set([view,...view.querySelectorAll("[class]")].flatMap(e => [...e.classList]))];
+    // The shared parts of web/ui, with the short words that say how a part of them is shown.
+    const shared = /^(ui-|glyph$|icon$)/, state = ["plain","main","danger","quiet","off","good","wait","bad","low","state","outside","unsure","defect","info","end"];
+    const mine = names.filter(n => own.some(o => n.startsWith(o))), found = names.filter(n => !mine.includes(n) && !shared.test(n) && !state.includes(n)).map(n => "class " + n);
+    const named = (rule, name) => new RegExp("\\." + name + "(?![\\w-])").test(rule);
+    const visit = rules => { for (const rule of rules) {
+        if (rule.cssRules) visit(rule.cssRules);
+        for (const part of (rule.selectorText ?? "").split(",")) {
+            // A rule that starts at another panel does not reach this one.
+            if (mine.some(n => named(part,n)) && !own.some(o => part.includes("." + o))) found.push(part);
+        }
+    } };
+    for (const sheet of document.styleSheets) visit(sheet.cssRules);
     return found;
 },[selector,own]);

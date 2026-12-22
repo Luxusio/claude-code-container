@@ -9,7 +9,7 @@ import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../
 import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
 import {getProjectId} from "../../utils.js";
-import {chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
+import {chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {basename, join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -1372,9 +1372,7 @@ describe("native clipboard session handoff", () => {
         const calls = stoppedNative.spawnSync.mock.calls.map(call => normalizeNativeRuntimeCall(call));
         expect(calls).toHaveLength(2);
         expectAssetChecker(calls[0][1] as string[]);
-        expect(calls[1][1]).toEqual(["exec", "-d", "-e", `CCC_CLIPBOARD_URL=${connection.url}`,
-            "-e", `CCC_CLIPBOARD_TOKEN=${connection.token}`, "-e", `CCC_CLIPBOARD_GENERATION=${connection.generation}`,
-            "exact-container-id", "/usr/local/bin/ccc-x11-bridge"]);
+        expect(calls[1][1]).toEqual(["exec", "-d", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge"]);
     });
 
     it.each(["asset-check", "detached-launch"])("still rejects arbitrary-command startup when %s fails", stage => {
@@ -1387,11 +1385,22 @@ describe("native clipboard session handoff", () => {
 
     it("waits for a finite first sync using the same selected endpoint and credentials as its detached bridge", () => {
         const ports = nativePorts();
-        stoppedNative.spawnSync.mockReset().mockReturnValue({status: 0, signal: null, stdout: "", stderr: ""});
+        const files: string[] = [];
+        stoppedNative.spawnSync.mockReset().mockImplementation((...call: unknown[]) => {
+            const args = normalizeNativeRuntimeCall(call)[1] as string[];
+            const file = args[args.indexOf("--env-file") + 1];
+            if (args.includes("--env-file")) files.push(`${statSync(file).mode & 0o77}\n${readFileSync(file, "utf8")}`);
+            return {status: 0, signal: null, stdout: "", stderr: ""};
+        });
         ports.startClipboardBridge("exact-container-id", connection);
         const calls = stoppedNative.spawnSync.mock.calls.map(call => normalizeNativeRuntimeCall(call));
-        const environment = ["-e", `CCC_CLIPBOARD_URL=${connection.url}`, "-e", `CCC_CLIPBOARD_TOKEN=${connection.token}`,
-            "-e", `CCC_CLIPBOARD_GENERATION=${connection.generation}`];
+        const file = (calls[1][1] as string[])[3];
+        const environment = ["--env-file", file];
+        // Every user of the computer can read arguments. The token is only in a private file that is gone afterwards.
+        expect(JSON.stringify(calls.map(call => call[1]))).not.toContain(connection.token);
+        const content = `CCC_CLIPBOARD_URL=${connection.url}\nCCC_CLIPBOARD_TOKEN=${connection.token}\nCCC_CLIPBOARD_GENERATION=${connection.generation}\n`;
+        expect(files).toEqual([`0\n${content}`, `0\n${content}`]);
+        expect(existsSync(file)).toBe(false);
         expect(calls).toHaveLength(3);
         expectAssetChecker(calls[0][1] as string[]);
         expect(calls[0][2]).toMatchObject({input: expect.any(String), stdio: ["pipe", "ignore", "ignore"], timeout: 15000});
@@ -1455,10 +1464,8 @@ describe("native clipboard session handoff", () => {
         ports.startClipboardBridge("exact-container-id", {url: connection.url, token: connection.token});
         const calls = stoppedNative.spawnSync.mock.calls.map(call => normalizeNativeRuntimeCall(call));
         expect(calls).toHaveLength(2);
-        expect(calls[0][1]).toEqual(["exec", "-d", "-e", `CCC_CLIPBOARD_URL=${connection.url}`,
-            "-e", `CCC_CLIPBOARD_TOKEN=${connection.token}`, "exact-container-id", "/usr/local/bin/ccc-x11-bridge"]);
-        expect(calls[1][1]).toEqual(["exec", "-e", `CCC_CLIPBOARD_URL=${connection.url}`,
-            "-e", `CCC_CLIPBOARD_TOKEN=${connection.token}`, "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--wait-ready"]);
+        expect(calls[0][1]).toEqual(["exec", "-d", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge"]);
+        expect(calls[1][1]).toEqual(["exec", "--env-file", expect.any(String), "exact-container-id", "/usr/local/bin/ccc-x11-bridge", "--wait-ready"]);
     });
 });
 

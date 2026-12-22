@@ -1,0 +1,14 @@
+.repos{display:flex;flex-direction:column;height:100%;min-height:0;container-type:inline-size}
+.repos-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border)}.repos-bar>:last-child{margin-left:auto}
+.repos-status{flex:none;max-height:45%;overflow:auto;padding:0 12px;overflow-wrap:anywhere}.repos-status p:empty{display:none}
+.repos-status>p{margin:10px 0 0;color:var(--text-soft)}.repos-status>div>.ui-notice{margin:10px 0 8px}
+.repos-body{flex:1;min-height:0;overflow:auto;padding:0 12px 12px}.repos-body>*{max-width:860px}
+.repos-list:focus{outline:none}
+.repos-form{border-color:var(--border-strong);background:var(--bg-bar)}
+.repos-form .ui-field{margin:0}.repos-form p{margin:8px 0 0}
+.repos-fields{display:grid;gap:10px}
+.repos-search{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.repos-folder{padding:11px 0}.repos-folder+.repos-folder{border-top:1px solid var(--border)}.repos-folder:last-child{padding-bottom:0}
+.repos-folder>p{margin:4px 0 0}.repos-folder>.ui-actions{margin-top:8px}
+.repos-apart{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+@container(min-width:520px){.repos-fields.two{grid-template-columns:1fr 1fr}}

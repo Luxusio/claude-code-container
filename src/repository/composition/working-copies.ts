@@ -4,7 +4,7 @@ import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
 import { nativeStore } from "../adapters/store.js";
 import { outsideUsers } from "../adapters/users.js";
-import { createWorkingCopies } from "../application/working-copies.js";
+import { createWorkingCopies, type WorkingCopies } from "../application/working-copies.js";
 
 type Sources = Pick<FeatureContext,"projects" | "sessions">;
 /** Checkouts that a session may still use, once for every session. */
@@ -14,8 +14,6 @@ export const busySessions = ({projects,sessions}: Sources) => async (project: st
     return (await sessions.list(project)).sessions.filter(s => s.state !== "exited" && s.state !== "lost").flatMap(s =>
         [...new Set("checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first])].filter(id => id !== undefined));
 };
-export const nativeWorkingCopies = ({projects,sessions}: Sources, users = outsideUsers) =>
-    createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,
-        sessionsIn:(path,checkout) => sessionsIn(projects,sessions,path,checkout),
-        startingIn:(path,checkout) => sessions.startingIn(path,checkout),
-        vacate:(path,work) => sessions.vacate(path,work)});
+export const nativeWorkingCopies = ({projects,sessions,holdFolder}: Sources & Pick<FeatureContext,"holdFolder">, users = outsideUsers): WorkingCopies =>
+    createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,
+        sessionsIn:(path,checkout) => sessionsIn(projects,sessions,path,checkout)});

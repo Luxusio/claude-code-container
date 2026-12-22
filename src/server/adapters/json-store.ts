@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ZodType } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome } from "../../home-layout.js";
@@ -14,7 +14,8 @@ export function featureDirectory(name: string) {
     for (const path of [persistentDirectory(),directory]) {
         mkdirSync(path,{recursive:true,mode:0o700});
         const stat = lstatSync(path);
-        if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) throw new ServerError("state-unreadable","Expected a private directory: " + path);
+        if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
+            throw new ServerError("state-unreadable","Expected a private directory: " + path,{file:path});
         if (process.platform !== "win32") chmodSync(path,0o700);
     }
     return directory;
@@ -26,9 +27,18 @@ export interface JsonStoreOptions<T> {
     version: number;
     schema: ZodType<T>;
     initial(): T;
+    /** Its folder holds thousands of files. Taking a lock and replacing a file list their folder, so the locks get a small one of
+     *  their own, and the feature itself removes temporary files that a crash left behind. */
+    crowded?: boolean;
     /** Turns the content of an older version into the current one. */
     migrate?(content: unknown, version: number): unknown;
 }
+/** Folder of the locks of a crowded folder. */
+export const lockDirectory = (name: string) => {
+    const directory = join(featureDirectory(name),"locks");
+    mkdirSync(directory,{recursive:true,mode:0o700});
+    return directory;
+};
 /** Versioned state with an exclusive read-modify-write. Damaged or newer files are refused and kept. */
 export function jsonStore<T>(options: JsonStoreOptions<T>) {
     const path = () => join(persistentDirectory(),options.file);
@@ -36,7 +46,7 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
         const file = path();
         const found = readPrivateJson(file);
         if (found.kind === "missing") return options.initial();
-        const damaged = () => new ServerError("state-unreadable","This saved state is damaged. It was left unchanged: " + file);
+        const damaged = () => new ServerError("state-unreadable","This saved state is damaged. It was left unchanged: " + file,{file});
         if (found.kind !== "value") throw damaged();
         const value = found.value as {version?: unknown; content?: unknown} | null;
         const version = value?.version;
@@ -51,12 +61,14 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
         read,
         update<R>(change: (content: T) => R): R {
             const file = path();
-            featureDirectory(dirname(options.file) === "." ? "shared" : dirname(options.file));
-            return withSharedMutationLock(file + ".lock",() => {
+            const folder = dirname(options.file) === "." ? "shared" : dirname(options.file);
+            featureDirectory(folder);
+            const locks = options.crowded ? lockDirectory(folder) : dirname(file);
+            return withSharedMutationLock(join(locks,basename(file) + ".lock"),() => {
                 const content = read();
                 const before = JSON.stringify(content);
                 const result = change(content);
-                if (JSON.stringify(content) !== before || !existsSync(file)) writeJsonFileAtomically(file,{version:options.version,content:options.schema.parse(content)});
+                if (JSON.stringify(content) !== before || !existsSync(file)) writeJsonFileAtomically(file,{version:options.version,content:options.schema.parse(content)},{keepLeftovers:options.crowded});
                 return result;
             },{waitMs:15000,reclaimStale:true});
         },
