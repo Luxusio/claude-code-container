@@ -4,7 +4,7 @@
 .auto-list .ui-row-main{padding-block:6px}.auto-none{padding:8px;line-height:1.6}
 .auto-main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .auto-top{flex:none;display:grid;gap:10px;padding:12px 16px 0}.auto-top h2{font-size:var(--size-title);padding-bottom:10px;border-bottom:1px solid var(--border)}
-.auto-top>div:empty{display:none}.auto-top>.auto-back{display:none;justify-self:start}
+.auto-controls{display:contents}.auto-controls>div:empty{display:none}.auto-top>.auto-back{display:none;justify-self:start}
 .auto-body{flex:1;min-height:0;overflow:auto;padding:12px 16px 24px}.auto-body>:not(pre){max-width:960px}
 .auto-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.auto-list>.auto-bar{padding:0 0 8px}
 .auto-bar h3{margin:0;min-width:0;overflow-wrap:anywhere;font-size:var(--size-title);font-weight:600}

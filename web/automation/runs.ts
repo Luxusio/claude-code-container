@@ -75,9 +75,12 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
     function failure({error}: Activity, lost: unknown): Child[] {
         if (!error) return [];
         const {code,message:original,details:more} = error;
-        const shown = explain(new RequestError(code,"",more,{kind:kindOf(code) ?? "outside",action:"automationRun",original})), next = shown?.next;
+        // The program of the user may speak Korean too, and must not be taken for CCC.
+        const program = code === "code", failed = {kind:kindOf(code) ?? "outside",action:"automationRun",original:program ? "" : original} as const;
+        const words = explain(new RequestError(code,"",more,failed)), next = words?.next;
+        const shown = words && (program ? {...words,title:"TypeScript 코드 오류"} : words);
         // What a program or an extension said itself is not in the words of CCC, and the user may need it.
-        const foreign = original && !shown?.text.includes(original), given = more !== undefined && lost === undefined;
+        const foreign = original && (program || !shown?.text.includes(original)), given = more !== undefined && lost === undefined;
         return [shown && notice(shown,next && {next:{label:next.label,run:() => app.open(next.panel,next.scope)}}),
             (foreign || given) && details("자세한 내용",[foreign && raw("받은 오류",original),given && raw("내용",more)],!!foreign)];
     }

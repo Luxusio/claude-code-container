@@ -12,6 +12,12 @@ const words: Record<string,Record<string,string>> = {
     environment:{local:"이 컴퓨터",docker:"Docker 컨테이너"},
 };
 const isObject = (v: Json | undefined): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
+function objectFrom(source: string) {
+    try {
+        const value = JSON.parse(source) as Json;
+        return isObject(value) ? value : undefined;
+    } catch { return undefined; }
+}
 const written = (value: Json | undefined) => value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value);
 const optionsOf = (list: {id: string; label: string}[]): Option[] => list.map(({id,label}) => ({value:id,label}));
 /** A value that is no longer offered stays visible instead of silently becoming another one. */
@@ -24,7 +30,14 @@ export function problemNotices(problems: Problem[]) {
     return [wrong && notice({kind:"input",text:wrong}),doubtful && notice({kind:"state",text:doubtful})];
 }
 
-export interface EditorPorts { catalog: Catalog; choices: Choices; problems: Problem[]; changed(): void }
+export interface EditorPorts {
+    catalog: Catalog;
+    choices: Choices;
+    problems: Problem[];
+    /** Output formats that are not valid now, as they were typed. They survive a new form. */
+    formats: Map<StepDefinition,string>;
+    changed(): void;
+}
 
 /** Form for one definition. It changes `d` in place and keeps everything it does not show. */
 export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPorts) {
@@ -208,19 +221,26 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
                 changed();
             }});
         const allowed = details(granted(),[h("div",{class:"auto-grants"},...usable.map(grant))]);
-        const schema = textarea({rows:5,code:true,value:step.output ? JSON.stringify(step.output,null,2) : "",oninput(v) {
-            try { if (v.trim()) step.output = JSON.parse(v) as Schema; else delete step.output; }
-            catch { return output.error(notJson); }
+        const typed = ports.formats.get(step), stored = step.output ? JSON.stringify(step.output,null,2) : "";
+        const schema = textarea({rows:5,code:true,value:typed ?? stored,oninput(v) {
+            const next = v.trim() ? objectFrom(v) : undefined;
+            if (v.trim() && !next) {
+                ports.formats.set(step,v);
+                return output.error(notJson);
+            }
+            ports.formats.delete(step);
+            if (next) step.output = next as Schema; else delete step.output;
             output.error();
             changed();
         }}), output = field("출력 형식",schema);
+        if (typed !== undefined) output.error(notJson);
         return [
             catalog.codeError && notice({kind:"state",text:catalog.codeError}),
             h("p",{class:"ui-quiet"},"ccc.input, ccc.event, ccc.now와 await ccc.call(\"작업\", 입력)을 쓸 수 있습니다. 파일, 네트워크, 환경변수는 쓸 수 없습니다."),
             host,
             allowed,
             group("코드에 전달할 입력",named(step.input,from)),
-            details("출력 형식(JSON Schema)",[output.root]),
+            details("출력 형식(JSON Schema)",[output.root],typed !== undefined),
         ];
     }
 

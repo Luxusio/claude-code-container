@@ -25,8 +25,18 @@ interface Work {
     draft: Definition;
     saved: string;
     problems: Problem[];
+    /** Typed text that is not valid now, so that `draft` still has what was there before: the whole document, and output formats by step. */
+    unread?: string;
+    formats: Map<StepDefinition,string>;
     sample?: string;
     startIn?: string;
+}
+
+/** Which typed text the draft does not have, in words for the user. */
+function unreadIn({unread,formats,draft}: Work) {
+    if (unread !== undefined) return "자동화 문서의 JSON을 확인하세요. 아직 반영하지 않았습니다.";
+    const step = draft.steps.find(s => formats.has(s));
+    return step && `단계 ${step.id}의 출력 형식 JSON을 확인하세요. 아직 반영하지 않았습니다.`;
 }
 
 /** Until the user writes an example, it follows the chosen event. */
@@ -51,6 +61,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let visible = false, disposed = false, turn = 0, stale = true, busy = false;
     let rules: RuleSummary[] = [], listed = false, projects: {id: string; name: string}[] = [], catalog: Catalog | undefined, choices = noChoices;
     let work: Work | undefined, view: View = "edit", run: string | undefined, importing = false;
+    /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
+    let opening: object | undefined;
     let editor: {dispose(): void; show?(problems: Problem[]): void} | undefined;
     /** The run on screen as it was read, so that an unchanged one is not drawn again. */
     let shownRuns = "";
@@ -60,7 +72,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let accountsKnown = false;
 
     const side = h("nav",{class:"auto-list",attrs:{"aria-label":"자동화 목록"}});
-    const head = h("header",{class:"auto-top"}), body = h("div",{class:"auto-body"}), main = h("div",{class:"auto-main"},head,body);
+    const head = h("header",{class:"auto-top"}), names = h("div",{class:"auto-bar auto-names"}), controls = h("div",{class:"auto-controls"});
+    const body = h("div",{class:"auto-body"}), main = h("div",{class:"auto-main"},head,body);
     const trouble = h("div",{attrs:{role:"status"}}), told = h("div");
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
     const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);
@@ -69,26 +82,34 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const fill = (host: HTMLElement, ...content: Child[]) => host.replaceChildren(...content.filter((c): c is Node | string => !!c));
 
     const text = (w: Work) => JSON.stringify([w.name,w.project,w.draft]);
-    const dirty = () => !!work && text(work) !== work.saved;
+    const dirty = () => !!work && (text(work) !== work.saved || !!unreadIn(work));
+    const onScreen = (w: Work | undefined) => work === w && !opening;
     const failed = (error: unknown, actions?: Parameters<App["failed"]>[1]) => { if (!disposed) app.failed(error,actions); };
     /** Something to correct, beside the buttons that need it. */
     const tell = (message = "") => fill(told,message && notice({kind:"input",text:message}));
+    /** Nothing is saved or tried without all that was typed. */
+    function refused(w: Work) {
+        const reason = unreadIn(w);
+        if (reason) tell(reason);
+        return !!reason;
+    }
     function showProblems(problems: Problem[]) {
         if (!work) return;
         work.problems = problems;
         if (view === "edit") editor?.show?.(problems);
-        else if (problems.some(p => !p.warning)) choose("edit");
+        else if (work.unread === undefined && problems.some(p => !p.warning)) choose("edit");
         body.querySelector(".ui-notice.input")?.scrollIntoView({block:"nearest"});
     }
     /** One click, one request. */
     async function once(act: () => Promise<unknown>) {
         if (busy) return;
+        const w = work;
         busy = true;
         tell();
         try { await act(); }
         catch (error) {
             const problems = error instanceof RequestError ? (error.details as {problems?: Problem[]} | undefined)?.problems : undefined;
-            if (problems) showProblems(problems);
+            if (problems && onScreen(w)) showProblems(problems);
             failed(error,{check:refresh});
         } finally { busy = false; }
     }
@@ -130,6 +151,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         editor?.dispose();
         editor = undefined;
         work = undefined;
+        opening = undefined;
         importing = false;
         view = "runs";
         run = undefined;
@@ -137,13 +159,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         drawList();
         drawHead();
     }
-    function openWork(value: {rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]}, keep = false) {
+    function openWork(value: {rule?: RuleDetail; name: string; project?: string; draft: Definition; problems?: Problem[]}) {
         const before = work?.rule?.id === value.rule?.id ? work : undefined;
-        const w: Work = {requestId:crypto.randomUUID(),problems:[],...value,saved:"",sample:before?.sample,startIn:before?.startIn};
+        const w: Work = {requestId:crypto.randomUUID(),problems:[],formats:new Map(),...value,saved:"",sample:before?.sample,startIn:before?.startIn};
         w.saved = value.rule ? text(w) : "";
         work = w;
+        opening = undefined;
         importing = false;
-        if (!keep) { view = "edit"; run = undefined; }
+        view = "edit";
+        run = undefined;
+        turn++;
         drawList();
         show("main");
         // What is on screen still belongs to the rule before.
@@ -158,11 +183,21 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         problems:rule.problems});
     /** A slower answer for something the user already left is dropped. */
     async function open(id: string) {
-        const mine = ++turn;
+        const mine = opening = {};
+        // Nothing may be typed into what is about to be replaced.
+        main.inert = true;
         try {
             const rule = await app.request<RuleDetail>("automationRead",{rule:id});
-            if (!disposed && mine === turn) adopt(rule);
-        } catch (error) { if (mine === turn) failed(error,{again:() => open(id)}); }
+            if (!disposed && opening === mine) adopt(rule);
+        } catch (error) {
+            if (disposed || opening !== mine) return;
+            opening = undefined;
+            main.inert = false;
+            // An answer for the rule on screen may have come meanwhile.
+            drawHead();
+            void draw();
+            failed(error,{again:() => leave(() => { void open(id); })});
+        }
     }
 
     /** `sent` is what the server has now. Typing may have gone on meanwhile, so the form is drawn again only if it says the same. */
@@ -170,11 +205,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         w.rule = rule;
         w.problems = rule.problems;
         w.saved = sent;
-        const active = document.activeElement, naming = active instanceof HTMLInputElement && head.contains(active);
-        if (!dirty()) {
-            drawHead();
-            void draw();
-        } else if (!naming) drawHead();
+        if (opening) return;
+        drawHead(naming());
+        if (!dirty()) void draw();
     }
     async function save() {
         const w = work!, {name,project,draft} = w, sent = text(w);
@@ -186,10 +219,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     async function apply() {
         const w = work!;
+        if (refused(w)) return;
         let rule = dirty() || !w.rule ? await save() : w.rule;
         const sent = w.saved;
         if (rule.problems.some(p => !p.warning)) {
-            if (work !== w) return;
+            if (!onScreen(w) || refused(w)) return;
             showProblems(rule.problems);
             tell("표시된 문제를 먼저 고치세요.");
             return;
@@ -204,9 +238,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const applied = await app.request<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision});
         // Shown last, because a click on the new buttons does nothing while this one still works.
         await list();
-        if (work === w) {
-            if (dirty()) stored(w,applied,sent); else adopt(applied);
-        }
+        if (work === w) stored(w,applied,sent);
         app.say("적용하고 켰습니다.");
     }
     async function enable(rule: RuleDetail) {
@@ -216,7 +248,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             await list();
         });
         // Also after a refusal: the switch shows what is true.
-        if (work?.rule === rule) drawHead();
+        if (work?.rule === rule) drawHead(naming());
     }
     async function start(w: Work, rule: RuleDetail) {
         const content = example(w);
@@ -226,17 +258,21 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const sure = await app.confirm({title:"직접 시작",text:"적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + content.slice(0,2000),action:"실행"});
         if (!sure) return;
         const place = rule.needsProject ? {project:w.startIn} : {};
-        ({run} = await app.request<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place}));
-        choose("runs",run);
+        const started = await app.request<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place});
+        if (onScreen(w)) choose("runs",started.run);
     }
     async function remove(rule: RuleDetail) {
+        const w = work;
         const sure = await app.confirm({title:"자동화 삭제",text:"새 이벤트를 받지 않습니다. 이미 시작한 실행과 기록은 남습니다.",action:"삭제",danger:true});
         if (!sure) return;
         await app.request("automationDelete",{rule:rule.id});
-        close();
-        show("list");
+        const left = !onScreen(w);
+        if (!left) {
+            close();
+            show("list");
+        }
         await list();
-        void draw();
+        if (!left && !work) void draw();
     }
 
     function choose(next: View, opened?: string) {
@@ -245,27 +281,44 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         drawHead();
         void draw();
     }
+    /** Among the runs the unread text waits. The form and the preview need a document. */
+    async function turnTo(next: View) {
+        const w = work;
+        if (w?.unread !== undefined && next !== "code" && next !== "runs") {
+            const sure = await app.confirm({title:"저장하지 않은 변경",action:"버리기",danger:true,
+                text:"전체 코드의 JSON이 올바르지 않아 마지막에 고친 내용을 반영하지 못했습니다. 그 내용을 버릴까요?"});
+            if (!onScreen(w)) return;
+            if (!sure) { drawHead(); return; }
+            w.unread = undefined;
+        }
+        choose(next);
+    }
     const back = () => {
         const made = button("← 자동화 목록",() => show("list"),{kind:"quiet"});
         made.classList.add("auto-back");
         return made;
     };
     const nameOf = (e: Element) => e.getAttribute("aria-label") ?? e.closest("button,label")?.textContent;
-    /** The keyboard stays on the control that led to the new state. */
-    function drawHead() {
+    const naming = () => document.activeElement instanceof HTMLInputElement && names.contains(document.activeElement);
+    /** The keyboard stays on the control that led to the new state. `keepNames` leaves the name alone while somebody types it. */
+    function drawHead(keepNames = false) {
         const active = document.activeElement, focused = active && head.contains(active) ? nameOf(active) : undefined;
-        buildHead();
+        buildHead(keepNames);
         if (focused) [...head.querySelectorAll<HTMLElement>("button,input,select")].find(e => nameOf(e) === focused)?.focus();
     }
-    function buildHead() {
+    function buildHead(keepNames: boolean) {
         tell();
         if (!work) return fill(head,back(),h("h2",{},importing ? "자동화 가져오기" : "전체 실행 기록"));
         const w = work, {rule} = w, options = projects.map(p => ({value:p.id,label:p.name}));
-        const name = input({label:"자동화 이름",value:w.name,max:200,oninput(v) { w.name = v; }});
-        const place = select([everyProject,...options],{label:"프로젝트",value:w.project ?? "",onchange(v) {
-            w.project = v || undefined;
-            void loadChoices().then(() => { if (view === "edit") void draw(); });
-        }});
+        if (!keepNames) {
+            const name = input({label:"자동화 이름",value:w.name,max:200,oninput(v) { w.name = v; }});
+            const place = select([everyProject,...options],{label:"프로젝트",value:w.project ?? "",onchange(v) {
+                w.project = v || undefined;
+                void loadChoices().then(() => { if (view === "edit") void draw(); });
+            }});
+            fill(names,name,place);
+            fill(head,back(),names,controls);
+        }
         const version = !rule ? "저장하지 않음" : !rule.active ? "아직 적용하지 않았습니다." : `적용한 버전 ${rule.active}${rule.draft ? " · 적용 전 변경 있음" : ""}`;
         const actions: Child[] = [];
         if (rule?.enabled) {
@@ -279,11 +332,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 onchange(v) { w.startIn = v; tell(); }}),go);
         }
         // Among the runs nothing is edited, and the main button is the one that a run waits for.
-        if (view !== "runs") actions.push(button("저장",() => once(save)),button("적용하고 켜기",() => once(apply),{kind:"main"}));
+        if (view !== "runs") {
+            const keep = async () => { if (!refused(w)) await save(); };
+            actions.push(button("저장",() => once(keep)),button("적용하고 켜기",() => once(apply),{kind:"main"}));
+        }
         const more = rule && iconButton("more","자동화 메뉴");
-        const {root:shown} = tabs("자동화 보기",views,{selected:view,panel:body,onselect:id => choose(id as View),
+        const {root:shown} = tabs("자동화 보기",views,{selected:view,panel:body,onselect:id => { void turnTo(id as View); },
             onagain() { if (run) choose("runs"); }});
-        fill(head,back(),h("div",{class:"auto-bar auto-names"},name,place),
+        fill(controls,
             h("div",{class:"auto-bar"},!!rule?.active && toggle("켜짐",{checked:rule.enabled,onchange:() => enable(rule)}),h("span",{class:"ui-quiet"},version),
                 h("div",{class:"auto-actions"},...actions,more)),told,trouble,shown);
         if (more) menu(more,() => [{label:"삭제",danger:true,run:() => void once(() => remove(rule))}]);
@@ -318,16 +374,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     function codeView(w: Work) {
         const problem = h("div"), host = h("div",{class:"auto-code whole"}), mine = turn;
-        let wrong = false;
+        const mark = () => fill(problem,w.unread !== undefined && notice({kind:"input",text:unreadIn(w)!}));
+        mark();
         fill(body,h("p",{class:"ui-quiet"},"화면 편집과 같은 문서입니다. 여기서 복사하거나 고칠 수 있습니다."),problem,host);
         import("../editor").then(({edit}) => {
             if (disposed || mine !== turn || !host.isConnected) return;
-            const made = edit(host,"automation.json",JSON.stringify(w.draft,null,2),() => {
-                const next = parsed(made.text());
+            const made = edit(host,"automation.json",w.unread ?? JSON.stringify(w.draft,null,2),() => {
+                const source = made.text(), next = parsed(source), before = w.unread;
                 if (next) w.draft = next;
-                if (wrong === !next) return;
-                wrong = !next;
-                fill(problem,wrong && notice({kind:"input",text:"자동화 문서의 JSON을 확인하세요. 아직 반영하지 않았습니다."}));
+                w.unread = next ? undefined : source;
+                if ((before === undefined) !== !!next) mark();
             });
             editor = made;
         }).catch(failed);
@@ -355,6 +411,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const sample = textarea({rows:8,code:true,value:example(w),oninput(v) { w.sample = v; content.error(); }});
         const content = field("예시 이벤트 내용",sample,{hint:"이 이벤트로 실행할 내용을 보여줍니다. 세션을 시작하거나 외부에 쓰지 않습니다."});
         async function look() {
+            if (refused(w)) return;
             let data: Json;
             try { data = JSON.parse(sample.value) as Json; }
             catch { content.error("올바른 JSON이 아닙니다."); return; }
@@ -403,7 +460,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const mine = ++turn;
         editor?.dispose();
         editor = undefined;
-        main.inert = false;
+        main.inert = !!opening;
         if (view === "runs" || !work) return drawRuns(mine);
         const w = work, scroll = shownRuns ? 0 : body.scrollTop;
         shownRuns = "";
@@ -411,7 +468,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (view === "preview") return preview(w);
         const form = h("div");
         fill(body,webhook(w),catalog ? form : loading());
-        if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,changed:() => undefined});
+        if (catalog) editor = visualEditor(form,w.draft,{catalog,choices,problems:w.problems,formats:w.formats,changed:() => undefined});
         body.scrollTop = scroll;
     }
     async function loadChoices() {

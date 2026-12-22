@@ -23,6 +23,10 @@ sandbox(async t => {
     const throwing = await make("던지기",[step("code","code",{},{code:"export default async function () { throw new Error('boom 42'); }",grants:[]})]);
     await run(first);
     await run(throwing);
+    const korean = await make("한글 오류",[step("code","code",{},{code:"export default async function () { throw new Error('잔액이 부족합니다'); }",grants:[]})]);
+    await run(korean);
+    // Has a field for JSON in the form.
+    const schema = await make("형식",[step("code","code",{},{code:"export default async function () { return {}; }",grants:[]})]);
 
     const {browser} = await t.browser();
     const context = await browser.newContext({viewport:{width:1280,height:860}});
@@ -48,6 +52,15 @@ sandbox(async t => {
         });
     }
     const late = time => async route => { await t.delay(time); await route.fallback(); };
+    const name = page.getByLabel("자동화 이름"), source = page.locator(".auto-code.whole .cm-content");
+    const chosen = () => page.locator('.auto-main [role="tab"][aria-selected="true"]').textContent();
+    /** Goes on typing at the end of the whole document. */
+    async function append(text) {
+        await source.click();
+        await page.keyboard.press("ControlOrMeta+End");
+        await page.keyboard.insertText(text);
+    }
+    const keeps = async text => assert.ok((await source.textContent()).includes(text),"the editor still shows " + text);
     const cut = route => route.abort("connectionreset");
     const parts = {
         "a run that could not be loaded says so and leads back": async () => {
@@ -113,6 +126,117 @@ sandbox(async t => {
             await main.locator("pre").getByText("boom 42",{exact:true}).first().waitFor();
             await shot("thrown");
         },
+        "a program that throws in Korean is not called a mistake in the form either": async () => {
+            await rule("한글 오류");
+            await tab("실행 기록");
+            await runs.first().click();
+            await main.getByText("TypeScript 코드가 오류로 끝났습니다.",{exact:false}).waitFor();
+            await main.locator("pre").getByText("잔액이 부족합니다",{exact:true}).first().waitFor();
+            assert.equal(await main.getByText("입력을 확인하세요").count(),0);
+            assert.ok(!(await main.locator(".ui-notice").first().textContent()).includes("잔액이"),"the words of the program stand apart");
+            await shot("thrown-korean");
+        },
+        "an incomplete document survives the answer of a save": async () => {
+            await rule("첫째");
+            await tab("전체 코드");
+            await append(" ");
+            await source.press("ControlOrMeta+a");
+            await page.keyboard.insertText(JSON.stringify({trigger:manual,steps:[step("note","transform",{text:"안녕"})],limit:9}));
+            await next("automationSave",late(1000));
+            await press("저장");
+            await t.delay(200);
+            await append(" UNFINISHED");
+            await t.until(async () => (await read(first)).definition.limit === 9,"the save");
+            await t.delay(600);
+            await keeps("UNFINISHED");
+        },
+        "an incomplete document is neither saved, applied nor left without a question": async () => {
+            await rule("첫째");
+            const {revision} = await read(first);
+            await tab("전체 코드");
+            await append(" UNFINISHED");
+            for (const action of ["저장","적용하고 켜기"]) {
+                await press(action);
+                await page.locator(".auto-top .ui-notice.input").getByText("JSON",{exact:false}).waitFor();
+                await t.delay(500);
+                await keeps("UNFINISHED");
+            }
+            assert.equal((await read(first)).revision,revision);
+            await shot("unfinished");
+            await page.locator(".auto-rule",{hasText:"둘째"}).click();
+            await dialog.getByText("저장하지 않은 변경을 버릴까요?").waitFor();
+            await dialog.getByRole("button",{name:"취소"}).click();
+            await dialog.waitFor({state:"detached"});
+            await tab("실행 기록");
+            await runs.first().waitFor();
+            await tab("전체 코드");
+            await keeps("UNFINISHED");
+            await main.getByText("자동화 문서의 JSON을 확인하세요.",{exact:false}).waitFor();
+            await tab("화면 편집");
+            await dialog.getByRole("button",{name:"취소"}).click();
+            await dialog.waitFor({state:"detached"});
+            assert.equal(await chosen(),"전체 코드");
+            await keeps("UNFINISHED");
+            await tab("화면 편집");
+            await dialog.getByRole("button",{name:"버리기"}).click();
+            await limit.waitFor();
+            await press("저장");
+            await t.until(async () => (await read(first)).revision > revision,"a save after the text was given up");
+        },
+        "an incomplete output format in the form is not lost": async () => {
+            await rule("형식");
+            await main.locator("summary",{hasText:"출력 형식"}).click();
+            const output = page.getByLabel("출력 형식",{exact:true});
+            await output.fill('{"type":');
+            await press("저장");
+            await page.locator(".auto-top .ui-notice.input").getByText("출력 형식",{exact:false}).waitFor();
+            await t.delay(500);
+            assert.equal(await output.inputValue(),'{"type":');
+            await tab("미리보기");
+            await tab("화면 편집");
+            assert.equal(await output.inputValue(),'{"type":');
+            assert.ok(await output.isVisible(),"the field with the mistake is open");
+            await page.locator(".auto-rule",{hasText:"둘째"}).click();
+            await dialog.getByRole("button",{name:"취소"}).click();
+            await dialog.waitFor({state:"detached"});
+            await output.fill('{"type":"object"}');
+            await press("저장");
+            await t.until(async () => (await read(schema)).definition.steps[0].output?.type === "object","the save of the format");
+        },
+        "the switch works after the name was typed during a save": async () => {
+            await rule("첫째");
+            await limit.fill("5");
+            await next("automationSave",late(1000));
+            await press("저장");
+            await t.delay(200);
+            await name.fill("");
+            await name.pressSequentially("첫째 규칙",{delay:20});
+            await page.keyboard.press("ArrowLeft");
+            await t.until(async () => (await read(first)).definition.limit === 5,"the save");
+            await main.getByText("적용 전 변경 있음",{exact:false}).waitFor();
+            assert.deepEqual(await name.evaluate(e => [e.value,e === document.activeElement,e.selectionStart]),["첫째 규칙",true,4]);
+            const on = main.getByLabel("켜짐",{exact:true});
+            await on.click();
+            await t.until(async () => !(await read(first)).enabled,"the switch");
+            await t.delay(300);
+            await press("저장");
+            await t.until(async () => (await read(first)).name === "첫째 규칙","the save after the switch");
+            await name.fill("첫째");
+            await t.delay(300);
+            await press("저장");
+            await t.until(async () => (await read(first)).name === "첫째","the old name");
+        },
+        "a new rule that is named during its first save gets its menu": async () => {
+            await press("새 자동화");
+            await name.waitFor();
+            await next("automationCreate",late(1000));
+            await press("저장");
+            await t.delay(200);
+            await name.fill("새 이름");
+            await page.getByLabel("자동화 메뉴").waitFor();
+            await main.getByText("아직 적용하지 않았습니다.").waitFor();
+            assert.equal(await name.inputValue(),"새 이름");
+        },
         "what is typed during a save is not lost": async () => {
             await rule("첫째");
             await limit.fill("4");
@@ -120,7 +244,8 @@ sandbox(async t => {
             await press("저장");
             await t.delay(200);
             await limit.fill("7");
-            await main.getByText("적용 전 변경 있음",{exact:false}).waitFor();
+            await t.until(async () => (await read(first)).definition.limit === 4,"the first save");
+            await t.delay(500);
             assert.deepEqual([(await read(first)).definition.limit,await limit.inputValue()],[4,"7"]);
             await page.locator(".auto-rule",{hasText:"둘째"}).click();
             await dialog.getByText("저장하지 않은 변경을 버릴까요?").waitFor();
@@ -144,6 +269,7 @@ sandbox(async t => {
         },
         "a rule that is applied does not take the place of another one": async () => {
             await rule("둘째");
+            const {active = 0} = await read(second);
             await limit.fill("5");
             await press("저장");
             await t.until(async () => (await read(second)).definition.limit === 5,"the save");
@@ -152,9 +278,63 @@ sandbox(async t => {
             await press("적용하고 켜기");
             await t.delay(200);
             await rule("첫째");
-            await t.until(async () => (await read(second)).active === 2,"the second version");
+            await t.until(async () => (await read(second)).active === active + 1,"the second version");
             await t.delay(500);
             assert.equal(await page.getByLabel("자동화 이름").inputValue(),"첫째");
+        },
+        "a rule that is applied does not hold back one that is still being read": async () => {
+            await rule("둘째");
+            const {active = 0} = await read(second);
+            await limit.fill("6");
+            await press("저장");
+            await t.until(async () => (await read(second)).definition.limit === 6,"the save");
+            await t.delay(300);
+            await next("automationActivate",late(800));
+            await press("적용하고 켜기");
+            await t.delay(300);
+            await next("automationRead",late(1500));
+            await page.locator(".auto-rule",{hasText:"던지기"}).click();
+            await t.until(async () => (await read(second)).active === active + 1,"the new version");
+            await t.until(async () => await name.inputValue() === "던지기","the chosen rule");
+            await t.delay(500);
+            assert.equal(await name.inputValue(),"던지기");
+        },
+        "an update of the runs does not hold back a rule that is still being read": async () => {
+            await rule("첫째");
+            if (!(await read(first)).enabled) await run(first);
+            await tab("실행 기록");
+            await runs.first().waitFor();
+            await next("automationRead",late(1500));
+            await page.locator(".auto-rule",{hasText:"둘째"}).click();
+            await server.api("automationStart",{rule:first.id,requestId:crypto.randomUUID()});
+            await t.until(async () => await name.inputValue() === "둘째","the chosen rule");
+            await limit.waitFor();
+        },
+        "a rule that cannot be read leaves the one on screen usable": async () => {
+            await rule("첫째");
+            await next("automationRead",cut);
+            await page.locator(".auto-rule",{hasText:"둘째"}).click();
+            await page.locator(".auto-main:not([inert])").waitFor();
+            await t.delay(500);
+            assert.equal(await name.inputValue(),"첫째");
+            await limit.fill("8");
+            await tab("미리보기");
+        },
+        "a rule that is applied leaves the chosen tab open": async () => {
+            await rule("둘째");
+            const {active = 0} = await read(second);
+            await limit.fill("9");
+            await press("저장");
+            await t.until(async () => (await read(second)).definition.limit === 9,"the save");
+            await t.delay(300);
+            await next("automationActivate",late(1000));
+            await press("적용하고 켜기");
+            await t.delay(200);
+            await tab("실행 기록");
+            await t.until(async () => (await read(second)).active === active + 1,"the new version");
+            await main.getByText("적용한 버전 " + (active + 1),{exact:true}).waitFor();
+            await t.delay(500);
+            assert.equal(await chosen(),"실행 기록");
         },
         "the number of permissions follows the boxes": async () => {
             await press("새 자동화");
