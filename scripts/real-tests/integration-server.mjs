@@ -13,8 +13,10 @@ import { gitlab, jira } from "./integration-standins.mjs";
 
 const home = realpathSync(mkdtempSync("/tmp/ccc-i-")), bin = join(home,"bin"), app = join(home,"app"), lib = join(home,"lib");
 const token = "tok-SECRET-" + randomUUID();
+// /usr/bin/git of macOS searches the real one again for each new home folder, for more than a second a call.
+const gitFolder = execFileSync("git",["--exec-path"],{encoding:"utf8"}).trim();
 // Without CCC_PROFILE the quota bar of the page asks for the login of this Mac, whatever HOME says.
-const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",
+const env = {HOME:home,CCC_PROFILE:"default",PATH:[bin,gitFolder,"/usr/bin","/bin","/usr/sbin","/sbin"].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",
     GIT_AUTHOR_NAME:"T",GIT_AUTHOR_EMAIL:"t@example.invalid",GIT_COMMITTER_NAME:"T",GIT_COMMITTER_EMAIL:"t@example.invalid"};
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 /** A start that a busy computer did not confirm in time is looked at again after a minute, with the next look 30 seconds later at most. */
@@ -231,7 +233,7 @@ async function page({connection,project,close}) {
         tracker.issues.push(issue(21,{title:"<img src=x onerror=window.hacked=1><b>굵게</b>"}),issue(22,{versions:["QMS 2"],title:"QMS 이슈"}),issue(23,{versions:["BOTH"]}));
         await p.goto(server.url);
         await p.locator(".project").first().waitFor();
-        for (const name of ["Inbox","대시보드","자동화","세션 관계"]) { await p.locator("aside").getByRole("button",{name}).first().click(); await p.waitForTimeout(300); }
+        for (const id of ["inbox","dashboard","automation","graph"]) { await p.locator(`[data-key="v:${id}"]`).click(); await p.waitForTimeout(300); }
         await p.locator("#settings").click();
         for (const name of ["extensions","accounts","environments","system"]) { await p.locator('[data-section="' + name + '"]').click(); await p.waitForTimeout(300); }
         await open();
@@ -340,7 +342,7 @@ async function page({connection,project,close}) {
         await panel.getByLabel(/^주소/).fill("http://example.com");
         await press("저장");
         // It says so right in the form, which keeps what was entered.
-        await panel.locator(".ig-card .ui-notice.input").getByText(/https 주소만 사용할 수/).waitFor();
+        await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/https 주소만 사용할 수/).waitFor();
         assert.equal(await panel.getByLabel(/^주소/).inputValue(),"http://example.com");
         await press("취소");
 
@@ -351,6 +353,9 @@ async function page({connection,project,close}) {
         await press("연결 추가");
         await panel.locator("option",{hasText:"Forge (확장)"}).waitFor({state:"attached"});
         await panel.getByLabel(/^서비스/).selectOption({label:"Forge (확장)"});
+        await panel.getByLabel(/^주소/).fill("https://bob:pa55word@forge.example");
+        await press("저장");
+        await panel.locator(".ui-field",{has:p.getByLabel(/^주소/)}).locator(".ui-problem").getByText(/로그인 정보를 넣지 마세요/).waitFor();
         await panel.getByLabel(/^주소/).fill("https://forge.example");
         await panel.getByLabel(/^토큰/).fill(token);
         await panel.getByLabel(/^보드/).selectOption("B");
@@ -435,7 +440,8 @@ async function page({connection,project,close}) {
         // The repository panel names the entry that uses the connection.
         await item("AB-61").getByRole("button",{name:"세션 열기"}).click();
         await panel.waitFor({state:"hidden"});
-        await p.getByRole("navigation",{name:"세션 도구"}).getByRole("button",{name:"저장소"}).click();
+        await p.locator(".tools > button").last().click();
+        await p.locator('.tools [data-tool="repositories"]').click();
         const repos = p.locator(".repos"), services = repos.getByLabel("서비스에서 찾기");
         await repos.getByRole("button",{name:"원격 저장소 추가"}).click();
         await services.locator("option",{hasText:"Forge (연동)"}).waitFor({state:"attached"});
