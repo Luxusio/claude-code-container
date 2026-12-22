@@ -1,6 +1,5 @@
 import type { Connection } from "./connection";
 import { RequestError } from "./contract";
-import { known } from "./messages";
 import type { Session, Store } from "./store";
 import type { TerminalPorts } from "../terminal/terminal";
 
@@ -25,8 +24,8 @@ export async function load<T>(part: () => Promise<T>) {
     try { return await part(); }
     catch (error) {
         // Browsers have no other sign for a file that is gone. An error inside of the part is not meant.
-        if (error instanceof TypeError && /dynamically imported module|module script/i.test(error.message)) throw new RequestError("page-missing",
-            known["page-missing"],undefined,{kind:"state"});
+        if (error instanceof TypeError && /dynamically imported module|module script/i.test(error.message)) 
+            throw new RequestError("page-missing","A part of the page is gone.",undefined,{kind:"state"});
         throw error;
     }
 }

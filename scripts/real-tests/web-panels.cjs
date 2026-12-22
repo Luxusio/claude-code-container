@@ -30,7 +30,7 @@ sandbox(async t => {
     await page.waitForLoadState("networkidle").catch(() => undefined);
     await t.delay(300);
     const first = await t.transfer(page), firstHeap = await t.heap(page);
-    assert(!(await files()).some(n => /^(dock|view|editor|surface|terminal)/.test(n)));
+    assert(!(await files()).some(n => /^(screen|dock|view|editor|surface|terminal|messages|old-form|confirm)/.test(n)));
     assert(first < 32653,first + " bytes, smaller than the inline page before");
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");

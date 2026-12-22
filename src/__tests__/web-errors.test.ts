@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
-import { codes } from "../failure/domain/index.js";
+import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import { explain, hasText, register, setBuild } from "../../web/app/errors.js";
+import "../../web/app/messages.js";
 
 const secret = "ghp_VerySecretToken1234567890";
 const failure = (code: string, more: ConstructorParameters<typeof RequestError>[3] = {}, details?: unknown) => new RequestError(code,"",details,more);
@@ -73,6 +74,6 @@ const withoutText = `
     worktree-failed
 `.trim().split(/\s+/);
 it("lists the codes without a text of their own", () => {
-    expect(Object.values(codes).flat().filter(code => code !== "aborted" && !hasText(code)).sort()).toEqual(withoutText);
+    expect(Object.values(codes).flat().filter(code => code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
     expect(withoutText.length).toBeLessThanOrEqual(164);
 });

@@ -3,9 +3,8 @@ import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
 import { explain, setBuild } from "./errors";
-import { confirm, notice, toast } from "../ui";
-import type { Dock } from "./dock";
-import type { Command } from "./commands";
+import { notice, toast } from "../ui";
+import type { Dock, Toolbar, Usage } from "./screen";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
 import { createHost, type Host } from "./host";
@@ -15,8 +14,6 @@ import { panels } from "./panels";
 import { createSidebar } from "./sidebar";
 import { firstPlace, remember, remembered } from "./last";
 import { createStore, type Session } from "./store";
-import { createToolbar } from "./toolbar";
-import { createUsage } from "./usage";
 import { workspacePanels } from "./workspace";
 
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
@@ -69,7 +66,10 @@ const app: App = {
         if (kind === "error") alert.hidden = false;
         quiet = window.setTimeout(() => { setText(target,""); alert.hidden = true; },kind === "error" ? 12000 : 6000);
     },
-    confirm,
+    confirm(question) {
+        const back = document.activeElement;
+        return load(() => import("./confirm")).then(m => m.confirm({...question,back}));
+    },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
@@ -93,16 +93,16 @@ const newProject = (back?: Element | null) => create(m => m.createProject(app,ba
 const newSession = (project: string, like?: Session, back?: Element | null) => create(m => m.createSession(app,project,like,back));
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id)});
 
-const sidebar = createSidebar(app,store,{newProject,newSession});
-const attend = createAttention(app,store), usage = createUsage(app);
+const sidebar = createSidebar(app,store,{newProject:() => newProject(),newSession});
+const attend = createAttention(app,store);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
-const toolbar = createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset()});
+let toolbar: Toolbar | undefined, usage: Usage | undefined;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
 async function loadExternal() {
     external = await load(() => import("./extensions")).then(m => m.extensionPanels(app));
-    toolbar.extensions(external);
+    toolbar?.extensions(external);
     dock?.setEntries([...tools,...external]);
 }
 const pageRoot = h("div",{class:"pages"}), dockRoot = h("div",{id:"docks",hidden:true});
@@ -111,10 +111,10 @@ const state = h("i",{class:"dot unknown"}), link = h("span",{class:"clip"},"연�
 const reload = h("button",{type:"button",class:"plain",hidden:true,onclick:() => location.reload()},"새 버전으로 새로고침");
 const gone = h("div",{hidden:true},"이 주소에서 CCC 서버를 찾을 수 없습니다. 서버가 꺼졌거나 다른 주소에서 실행 중일 수 있습니다. 터미널에서 ccc agent serve를 실행하면 현재 링크가 나옵니다. 저장하지 않은 편집은 이 페이지를 닫기 전에 복사해 두세요.");
 gone.setAttribute("role","alert");
-document.body.append(sidebar.root,h("main",{},
-    h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place,toolbar.root),
-    h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockRoot)),
-    h("footer",{},h("span",{class:"line clip"},state,link),reload,message,...usage.nodes));
+const header = h("header",{},iconButton("menu","사이드바",() => document.body.classList.toggle("menu")),iconButton("sidebar","사이드바 접기",() => document.body.classList.toggle("compact")),title,place);
+const footer = h("footer",{},h("span",{class:"line clip"},state,link),reload,message);
+document.body.append(sidebar.root,h("main",{},header,
+    h("div",{class:"alerts"},gone,alert),h("div",{class:"content"},welcome,startRoot,pageRoot,dockRoot)),footer);
 
 /** Pages stay loaded after the first visit, hidden and silent. */
 const pageScopes = new Map<string,Scope>();
@@ -127,13 +127,17 @@ function openTool(id: string, scope?: Scope) {
 }
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
-    loadingDock ??= Promise.all([load(() => import("./dock")),load(() => import("../git/count")),loadExternal().catch(() => undefined)]).then(async ([module,count]) => {
-        const made = module.mountDock(dockRoot,app,[...tools,...external],id => { toolbar.front(id); drawNews(); });
+    loadingDock ??= Promise.all([load(() => import("./screen")),loadExternal().catch(() => undefined)]).then(async ([screen]) => {
+        const bar = toolbar ??= screen.createToolbar(tools,{open:id => openTool(id),reset:() => dock?.reset()});
+        bar.extensions(external);
+        header.append(bar.root);
+        if (!usage) footer.append(...(usage = screen.createUsage(app)).nodes);
+        const made = screen.mountDock(dockRoot,app,[...tools,...external],id => { bar.front(id); drawNews(); });
         // The saved arrangement comes before the first drawing. Without it the default is used.
         await made.restore().catch(() => app.say("저장한 화면 배치를 읽지 못해 기본 배치를 사용합니다."));
         dock = made;
         void loadFinder().catch(() => undefined);
-        showChanges = count.watchChanges(app,toolbar.changes);
+        showChanges = screen.watchChanges(app,bar.changes);
         draw();
     }).catch(error => { loadingDock = undefined; failed(error); });
 }
@@ -143,7 +147,7 @@ const news = new Set<string>();
 function drawNews() {
     const {session} = store.scope();
     if (session && document.querySelector('.dock-panel[data-panel="messages"]')?.checkVisibility()) news.delete(session);
-    toolbar.news(!!session && news.has(session));
+    toolbar?.news(!!session && news.has(session));
 }
 events.on(["message.changed"],list => {
     for (const e of list) if (e.session && e.data?.state === "queued" && e.data.from !== "operator") news.add(e.session);
@@ -193,8 +197,9 @@ function draw() {
     const usable = !!project && !unread;
     welcome.hidden = page !== undefined || usable || starting;
     if (!welcome.hidden) setText(welcome,unread ? "세션 목록을 불러오는 중입니다." : lists[opening && known ? "loading" : store.listed()]);
-    toolbar.root.hidden = dockRoot.hidden = !usable;
-    toolbar.session(!!session);
+    dockRoot.hidden = !usable;
+    if (toolbar) toolbar.root.hidden = !usable;
+    toolbar?.session(!!session);
     if (usable && "project" in view && (session || !view.session)) remember(view);
     pageRoot.hidden = page === undefined;
     if (shownPage !== undefined && !pages.has(shownPage)) {
@@ -218,7 +223,7 @@ function draw() {
     }
     showChanges?.(store.scope(),usable && !document.hidden);
     drawNews();
-    usage.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
+    usage?.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
 }
 store.on(draw);
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
@@ -244,17 +249,6 @@ type Finder = typeof import("./commands");
 let finder: Finder | undefined;
 /** Not part of the first screen, but there before the user can work in a session. */
 const loadFinder = () => load(() => import("./commands")).then(m => finder = m);
-/** Everything the command list offers now, after the sessions and projects. */
-function commands(): Command[] {
-    const go = (id: string) => () => store.show({page:id});
-    const usable = !toolbar.root.hidden;
-    const tool = (icon: string) => (t: PanelEntry) => ({label:t.title,hint:"도구",icon,run:() => openTool(t.id)});
-    return [...(usable ? [...tools.filter(t => toolbar.offers(t.id)).map(t => tool(t.id)(t)),...external.map(tool("extension"))] : []),
-        ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
-        {label:"프로젝트 추가",hint:"폴더 연결",icon:"plus",run:newProject},
-        {label:"기본 설정",hint:"설정",icon:"account",run:go("settings")},
-        ...panels.filter(p => p.entry === "settings").map(p => ({label:p.title,hint:"설정",icon:"account",run:go(p.id)}))];
-}
 /** With a Korean layout some systems name the letter on the key instead of K. */
 const isK = (event: KeyboardEvent) => event.key.toLowerCase() === "k" || event.code === "KeyK" && (event.key.charCodeAt(0) > 127 || event.key === "Process");
 document.addEventListener("keydown",event => {
@@ -267,7 +261,9 @@ document.addEventListener("keydown",event => {
         const back = document.activeElement;
         // What is typed before the list is there must not reach a terminal. This also completes an open syllable, which stays there.
         if (back instanceof HTMLElement) back.blur();
-        const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),...commands()],back);
+        const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
+        const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
+            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject})],back);
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }

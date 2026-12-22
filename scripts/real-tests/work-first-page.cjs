@@ -84,9 +84,10 @@ sandbox(async t => {
     assert.equal(await count.isVisible(),false);
     writeFileSync(join(root,"order.ts"),"changed\n");
     writeFileSync(join(root,"new.ts"),"new\n");
-    await count.getByText("2").waitFor({timeout:15000});
+    // A slow repository is asked less often, at most once a minute.
+    await count.getByText("2").waitFor({timeout:65000});
     assert.equal(await l('[data-tool="git"]').getAttribute("title"),"Git: 변경된 파일 2개");
-    assert.deepEqual(await l(".tools > .tool .label").allTextContents(),["Git","파일","터미널","더보기"]);
+    assert.deepEqual(await l(".tools > .tool .ui-label").allTextContents(),["Git","파일","터미널","더보기"]);
     await l(".tools > button").last().focus();
     await press("Enter");
     await t.until(async () => await focused() === "저장소","the first tool of the menu");
@@ -128,7 +129,7 @@ sandbox(async t => {
     await press("Escape");
     await press("Meta+k");
     await page.keyboard.type("없는 이름");
-    await l(".commands .empty").waitFor();
+    await l(".commands .none").waitFor();
     await press("Enter","Escape");
     await field.waitFor({state:"detached"});
     // Going to a session leads straight into its terminal.

@@ -2,10 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createConnection, type Change, type Connection } from "../../web/app/connection.js";
-import { explain } from "../../web/app/messages.js";
 import { builtAssets } from "../web/adapters/assets.js";
 import type { PageAddress } from "../web/adapters/address.js";
 import { startPage } from "../web/presentation/server.js";
@@ -16,7 +15,11 @@ const native = globalThis.fetch;
 beforeEach(() => {
     home = mkdtempSync(join(tmpdir(),"ccc-connection-"));
     mkdirSync(join(home,"assets"));
-    for (const name of ["app.js","app.css"]) { writeFileSync(join(home,"assets",name),""); writeFileSync(join(home,"assets",name + ".gz"),gzipSync("")); }
+    for (const name of ["app.js","app.css"]) {
+        writeFileSync(join(home,"assets",name),"");
+        writeFileSync(join(home,"assets",name + ".gz"),gzipSync(""));
+        writeFileSync(join(home,"assets",name + ".br"),brotliCompressSync(""));
+    }
     writeFileSync(join(home,"assets/manifest.json"),JSON.stringify({build:"0123456789abcdef",files:["app.js","app.css"]}));
     sent = []; closers = []; timers = [];
     place = {host:"",pathname:"",hash:"#p/1"};
@@ -91,8 +94,22 @@ it("notices a server that was replaced between two requests, and never says that
     expect(await outcome(connection.request("x"))).toBe("unconfirmed");
 });
 
-it("says when a limit ends, if the server knows it", () => {
-    const retryAt = new Date(2026,0,2,15,30).getTime();
-    expect(explain("account-limit","reached",{retryAt})).toMatch(/1월 2일.*3:30|1월 2일.*03:30|1월 2일.*15:30/);
-    expect(explain("account-limit","reached")).not.toMatch(/undefined|Invalid|초기화:/);
+it("finds the server again for a hidden page that still asks", async () => {
+    const first = await serve();
+    const {connection} = await visit(first);
+    vi.stubGlobal("document",{...document,hidden:true});
+    await first.end();
+    expect(await outcome(connection.request("x"))).toBe("unconfirmed");
+    expect(await outcome(connection.request("x")),"nobody answers").toBe("offline");
+    await serve(first.address);
+    expect(await outcome(connection.request("x"))).toBe("ok");
+});
+
+it("says when a limit ends, if the server knows it", async () => {
+    const {connection} = await visit(await serve());
+    const refused = (details: object) => vi.stubGlobal("fetch",async () => Response.json({code:"account-limit",message:"reached",...details},{status:409}));
+    refused({details:{retryAt:new Date(2026,0,2,15,30).getTime()}});
+    await expect(connection.request("x")).rejects.toThrow(/1월 2일.*(3:30|15:30)/);
+    refused({});
+    await expect(connection.request("x")).rejects.toThrow(/^(?!.*(undefined|Invalid|초기화:)).*한도/);
 });

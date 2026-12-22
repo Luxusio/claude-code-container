@@ -1,7 +1,7 @@
 import { rmSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { Projects } from "../project/application/projects.js";
@@ -53,6 +53,7 @@ it("answers the same way when the image route or the page server itself breaks",
     for (const name of ["app.js","app.css"]) {
         writeFileSync(join(home,"assets",name),"");
         writeFileSync(join(home,"assets",name + ".gz"),gzipSync(""));
+        writeFileSync(join(home,"assets",name + ".br"),brotliCompressSync(""));
     }
     writeFileSync(join(home,"assets/manifest.json"),JSON.stringify({build:"0123456789abcdef",files:["app.js","app.css"]}));
     const page = await startPage({assets:builtAssets(join(home,"assets"))});
