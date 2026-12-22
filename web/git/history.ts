@@ -84,6 +84,7 @@ export class History {
         ]);
     }
     private async reload(repeat = false) {
+        const {signal} = this.git.folder;
         this.missed = false;
         this.wait(true);
         const read = await this.git.attempt("graph",async current => {
@@ -97,7 +98,8 @@ export class History {
         if (read) return;
         this.reading = undefined;
         this.missed = true;
-        this.wait(false);
+        // What was cut off by hiding the panel is read again as soon as the state is known.
+        if (!signal.aborted) this.wait(false);
     }
     /** A search is a choice as well: what the user turns to while it runs takes its place. */
     private find() {

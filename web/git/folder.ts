@@ -114,7 +114,7 @@ export class Folder {
     }
     async loadRepositories() {
         if (!this.scope.project) return this.host.none("프로젝트를 선택하세요.");
-        const here = this.choices.now("folder");
+        const here = this.choices.now("folder"), {signal} = this;
         this.stale = false;
         const listed = await this.host.attempt("folders",async current => {
             const {repositories} = await this.read<{repositories: RepositorySummary[]}>("gitRepositories",{checkout:undefined});
@@ -127,13 +127,14 @@ export class Folder {
         if (!here()) return;
         this.stale ||= !listed;
         if (this.checkout) await this.poll();
-        else this.host.none(listed ? "연결된 폴더가 없습니다." : undefined);
+        // Cut off by hiding the panel, it is read again when the panel is shown.
+        else if (!signal.aborted) this.host.none(listed ? "연결된 폴더가 없습니다." : undefined);
     }
     /** Reads the real state. While the panel is visible it asks again, slower for repositories that need long to answer. */
     async poll() {
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
-        const here = this.choices.now("folder"), started = performance.now(), own = this.own, turn = ++this.looks;
+        const here = this.choices.now("folder"), {signal} = this, started = performance.now(), own = this.own, turn = ++this.looks;
         try {
             const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
             if (!here()) return;
@@ -142,7 +143,7 @@ export class Folder {
             const late = turn < this.seen;
             if (!late) this.seen = turn;
             if (!late) await ("unchanged" in next ? this.host.same() : this.apply(next));
-        } catch (error) { if (here()) this.host.failed(error); }
+        } catch (error) { if (here() && !signal.aborted) this.host.failed(error); }
         if (own && !this.writing) this.own = false;
         if (!here() || !this.visible) return;
         clearTimeout(this.timer);

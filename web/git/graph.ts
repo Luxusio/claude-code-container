@@ -78,10 +78,12 @@ export class GraphView {
     /** There is a history to draw, even if it is an old one. */
     get known() { return this.graph !== undefined; }
     /** Reads the history again. The selected commit and the place in the list stay. */
-    async reload(current: Choice) {
+    async reload(current: Choice): Promise<GraphPage | undefined> {
         const held = this.graph, locate = this.last;
         const first = await this.host.load({scope:this.scope,from:0,count:1,...(locate ? {locate} : {})});
         if (!current()) return;
+        // Another commit was chosen meanwhile. Its line in this history is needed as well.
+        if (this.last && this.last !== locate) return this.reload(current);
         const {list} = this, line = first.at === undefined ? undefined : first.at + 1;
         // Now, because the user may have scrolled meanwhile.
         const top = this.body.scrollTop, before = locate && this.lines.get(locate);
@@ -92,7 +94,7 @@ export class GraphView {
         this.forget();
         if (locate && line) this.lines.set(locate,line);
         list.reset(this.total + 1);
-        // The user went on to something else while this was being read.
+        // Nothing is chosen any more.
         if (this.last !== locate) return first;
         const {sought} = this;
         this.sought = false;
@@ -126,11 +128,15 @@ export class GraphView {
         this.changes = count;
         this.redraw();
     }
-    /** Marks one commit, two that are compared, or none. Only `Detail` decides which. */
+    /** Marks one commit, two that are compared, or none. Only `Detail` decides which. The keys go on from there. */
     mark(sha?: string, other?: string) {
+        const before = this.last;
         this.selected = sha;
         this.other = other;
-        this.sought = false;
+        // Turning to the commit that was found does not end the way to its line.
+        if (this.last !== before) this.sought = false;
+        const line = this.last && this.lines.get(this.last);
+        if (line) this.list.at = line;
         this.redraw();
     }
     /** The selected commit was chosen elsewhere. The next reading brings it into view. */
@@ -170,6 +176,8 @@ export class GraphView {
         const sha = i ? this.get(i - 1)?.sha : undefined;
         // A line that is still being loaded is nothing to choose yet.
         if (i && !sha) return this.redraw();
+        // It was chosen here, so it is in view.
+        this.sought = false;
         if (compare && sha && this.selected && this.selected !== sha) this.host.select(this.selected,sha,keys);
         else this.host.select(sha,undefined,keys);
     }

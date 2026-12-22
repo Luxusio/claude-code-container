@@ -57,16 +57,18 @@ shown commit again.
 chosen twice is no change for it, and it has no place for answers that open a menu or for pages of one history.
 
 Hiding the panel cuts off every reading. `attempt` remembers those and repeats the ones that are still wanted with the next
-look at the state, which then does not read the same thing a second time.
+look at the state, which then does not read the same thing a second time. This is no failure, so the history goes on saying
+that it is being read.
 
 A commit that is chosen outside the graph (`locate`) is selected at once. Its details and the history are read side by side,
 and a failed history belongs to the folder and not to the lookup. The next reading of the history,
 whatever caused it, finds its line or says that it is on no branch (`sought` in `graph.ts`). A commit without a line stays
-selected until the user chooses something else.
+selected until the user chooses something else. Opening one of its files does not end this, because the commit stays the same.
 
 When the history is read again, the lines in view stay in their place. `graph.ts` keeps the lines of the commits it has read.
 How far the list moves is the way of the commit chosen last, from its line in the former history to its line in the new one.
-If one of the two is not known, the list is not moved.
+If one of the two is not known, the list is not moved. If another commit was chosen while the history was read, it is read once
+more for that commit before it is drawn. The keyboard cursor follows the chosen commit wherever its line is known.
 
 A commit message belongs to one folder. Until the folder of a project is known, it belongs to that project, and it goes to the
 folder that is shown first for it. It never goes to another project or to a folder that was chosen since then.

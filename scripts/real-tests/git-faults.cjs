@@ -552,6 +552,41 @@ sandbox(async t => {
                 await v.context.close();
             }
         },
+        async "the history says that it is being read, also after the panel was hidden meanwhile"() {
+            const hide = (v, hidden) => v.page.evaluate(value => {
+                Object.defineProperty(document,"hidden",{configurable:true,value});
+                document.dispatchEvent(new Event("visibilitychange"));
+            },hidden);
+            for (const held of ["gitGraph","gitStatus","gitRepositories"]) {
+                const first = holding(), state = holding(), answers = {[held]:first.answer}, v = await open(answers);
+                const waiting = v.panel.getByText("커밋 기록을 읽는 중");
+                await v.tab("기록");
+                await t.until(() => first.waiting,"held");
+                await waiting.waitFor();
+                await hide(v,true);
+                await t.delay(300);
+                delete answers[held];
+                answers.gitStatus = state.answer;
+                await hide(v,false);
+                await t.until(() => state.waiting,"state held",patience);
+                assert(await waiting.isVisible(),held);
+                state.go();
+                first.go();
+                await v.subject("first of one").waitFor();
+                await waiting.waitFor({state:"hidden",timeout:5000});
+                await v.context.close();
+            }
+            // A state that cannot be read ends it.
+            const graph = holding(), answers = {gitGraph:graph.answer}, v = await open(answers), waiting = v.panel.getByText("커밋 기록을 읽는 중");
+            await v.tab("기록");
+            await t.until(() => graph.waiting,"held");
+            answers.gitStatus = fail;
+            await hide(v,true);
+            await hide(v,false);
+            await v.notice.getByRole("button",{name:"다시 시도"}).waitFor();
+            await waiting.waitFor({state:"hidden",timeout:5000});
+            graph.go();
+        },
         async "a failed look at the state does not hide that the history is being read"() {
             const gate = holding(), fault = breaking(), answers = {gitGraph:gate.answer}, v = await open(answers);
             const waiting = v.panel.getByText("커밋 기록을 읽는 중");
@@ -580,7 +615,11 @@ sandbox(async t => {
                 const list = v.panel.locator(".git-graph"), height = () => list.locator(".git-sizer").evaluate(e => e.offsetHeight);
                 const scroll = top => list.evaluate((e, to) => { e.scrollTop = to; },top);
                 const detail = v.panel.locator(".git-detail"), newest = git("log","-1","--format=%s"), line = v.subject("long 45.");
-                const place = async () => await line.count() ? (await line.boundingBox()).y : "not in view";
+                // In one step, because the lines are drawn again at any time.
+                const place = () => list.evaluate(e => {
+                    const drawn = [...e.querySelectorAll(".subject")].find(s => s.textContent === "long 45.");
+                    return drawn ? drawn.getBoundingClientRect().y : "not in view";
+                });
                 await v.tab("기록");
                 await v.subject(newest).click();
                 await detail.getByText(newest).waitFor();
@@ -602,7 +641,7 @@ sandbox(async t => {
                     await v.tab("기록");
                 }
                 const total = await height();
-                let before = await place();
+                let before = next === "scrolled meanwhile" ? undefined : await place();
                 git("commit","-q","--allow-empty","-m","made meanwhile, " + next);
                 if (next === "scrolled meanwhile") {
                     await t.until(() => graph.waiting,"held",patience);
@@ -611,12 +650,92 @@ sandbox(async t => {
                     before = await place();
                     graph.go();
                 }
+                assert.equal(typeof before,"number",next);
                 await t.until(async () => await height() > total,"the new history",patience);
                 await t.delay(700);
                 assert.equal(await place(),before,next);
                 details.go();
                 await v.context.close();
             }
+        },
+        async "a commit that was found is gone to, also when its file is opened before the history is there"() {
+            const {git,put} = long;
+            put("lost.txt","lost\n");
+            git("add","lost.txt");
+            git("commit","-qm","on no branch");
+            git("reset","-q","--hard","HEAD^");
+            for (const [subject,file] of [["first of long","a.txt"],["on no branch","lost.txt"]]) {
+                const answers = {}, v = await open(answers,"s:" + sessions.long.id), graph = holding();
+                const selected = v.panel.locator('.git-graph [aria-selected="true"]'), away = v.notice.getByText("어느 브랜치에도 없어");
+                await v.tab("기록");
+                await v.subject("long 150.").waitFor();
+                answers.gitGraph = graph.answer;
+                if (file === "a.txt") {
+                    const field = v.panel.getByRole("searchbox",{name:"커밋 찾기"});
+                    await field.fill(subject);
+                    await field.press("Enter");
+                } else {
+                    await v.panel.locator(".git-modes").getByRole("tab",{name:"복구"}).click();
+                    await v.panel.locator(".git-card",{hasText:subject}).first().getByRole("button",{name:"내용 보기"}).click();
+                }
+                await v.panel.locator(".git-detail").getByText(subject).waitFor();
+                await t.until(() => graph.waiting,"held");
+                await v.panel.locator(".git-chosen .git-row",{hasText:file}).click();
+                await v.panel.locator(".git-code .plus").first().waitFor();
+                graph.go();
+                if (file === "a.txt") {
+                    await t.until(async () => await selected.count() && (await selected.textContent()).includes(subject),"its line",5000);
+                    const [line,list] = [await selected.boundingBox(),await v.panel.locator(".git-graph").boundingBox()];
+                    // The height of the list is no whole number of pixels, but its scroll position is.
+                    assert(line.y > list.y - 1 && line.y + line.height < list.y + list.height + 1,"in view");
+                } else await away.waitFor({timeout:5000});
+                await v.context.close();
+            }
+        },
+        async "the keys go on from the selected commit"() {
+            const {git} = long, current = v => v.panel.locator(".git-graph").evaluate(e =>
+                document.getElementById(e.getAttribute("aria-activedescendant"))?.querySelector(".subject").textContent);
+            const selects = (v, subject) => t.until(async () => await v.panel.locator('.git-graph [aria-selected="true"] .subject')
+                .allTextContents().then(all => all.join() === subject),subject + " is selected",5000);
+            {
+                // Chosen while the history was read again.
+                const answers = {}, v = await open(answers,"s:" + sessions.long.id), graph = holding(), list = v.panel.locator(".git-graph");
+                await v.tab("기록");
+                await v.subject("long 150.").click();
+                await v.panel.locator(".git-detail").getByText("long 150.").waitFor();
+                await list.evaluate(e => { e.scrollTop = 2800; });
+                await v.subject("long 45.").waitFor();
+                const height = () => list.locator(".git-sizer").evaluate(e => e.offsetHeight), total = await height();
+                answers.gitGraph = graph.answer;
+                git("commit","-q","--allow-empty","-m","made before a choice");
+                await t.until(() => graph.waiting,"held",patience);
+                await v.subject("long 45.").click();
+                await v.panel.locator(".git-detail").getByText("long 45.").waitFor();
+                const {y} = await v.subject("long 45.").boundingBox();
+                graph.go();
+                await t.until(async () => await height() > total,"the new history",patience);
+                await selects(v,"long 45.");
+                assert.equal(await current(v),"long 45.");
+                assert.equal((await v.subject("long 45.").boundingBox()).y,y);
+                await list.press("ArrowDown");
+                await selects(v,"long 44.");
+                await v.context.close();
+            }
+            // Back to the shown commit, while another one was still being read.
+            const answers = {}, v = await open(answers,"s:" + sessions.long.id), details = holding(), list = v.panel.locator(".git-graph");
+            await v.tab("기록");
+            await v.subject("long 150.").waitFor();
+            await list.press("End");
+            await v.panel.locator(".git-detail").getByText("first of long").waitFor();
+            answers.gitCommitDetail = details.answer;
+            await v.subject("long 5.").click();
+            await t.until(() => details.waiting,"held");
+            await v.panel.locator(".git-chosen .git-row",{hasText:"a.txt"}).click();
+            await selects(v,"first of long");
+            assert.equal(await current(v),"first of long");
+            await list.press("ArrowUp");
+            await selects(v,"long 1.");
+            details.go();
         },
         async "another way to compare ends the earlier reading of a file"() {
             const {git,put} = one, gate = holding(true), answers = {}, v = await open(answers);
