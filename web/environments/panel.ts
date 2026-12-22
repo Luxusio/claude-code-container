@@ -136,11 +136,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const row = h("div",{class:"env-row"},placeField,profileField);
         /** A profile only if the user picked it here, and `null` to follow all projects again. CCC finds the one that applies otherwise. */
         async function save(choice: {environment: string; profile?: string | null} | null) {
-            const about = project, check = here(() => {
+            const at = own ? {project} : {}, about = project, check = here(() => {
                 if (own) showProject(about);
                 return load();
             });
-            try { await lists.during(() => app.request("environmentChoose",{...(own ? {project:about} : {}),choice})); }
+            try {
+                await app.change({about:"새 세션의 실행 위치",of:at,shown:() => !own || at.project === project,done:() => "저장했습니다.",
+                    run:send => lists.during(() => send("environmentChoose",{...at,choice}))});
+            }
             catch (error) {
                 app.failed(error,{check});
                 // Shows again what is saved.
@@ -259,7 +262,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function leftRow(item: Left) {
         const stopping = item.operation?.state === "running";
-        const send = (consent: Consent) => app.request("environmentStopLeft",{name:item.name,...consent});
+        const send = (consent: Consent) => app.change({about:named(item.path,item.profile) + " 컨테이너",done:() => "중지를 시작했습니다.",
+            run:request => request("environmentStopLeft",{name:item.name,...consent})});
         const look = async () => {
             await remaining.refresh();
             return remaining.value()?.find(l => l.name === item.name);
@@ -352,13 +356,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (signal.aborted) return;
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
-        const send = (consent: Consent) => app.request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent});
+        const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",
+            done:() => (purpose === "stop" ? "중지" : "교체") + "를 시작했습니다.",
+            run:request => request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent})});
         // Not awaited: the button that opened the question is not busy while the user reads.
         void confirmEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
     }
     async function start() {
-        const at = target(), check = here(load,at);
-        try { await states.during(() => app.request("environmentPrepare",{...at,requestId:crypto.randomUUID()})); }
+        const at = target(), check = here(load,at), folder = chosen()?.checkouts.find(c => c.id === at.checkout);
+        const shown = () => JSON.stringify(target()) === JSON.stringify(at), about = named(folder?.path ?? "프로젝트 폴더",at.profile) + " 컨테이너 준비";
+        try {
+            await app.change({about,of:{project:at.project},shown,done:() => "시작했습니다.",
+                run:send => states.during(() => send("environmentPrepare",{...at,requestId:crypto.randomUUID()}))});
+        }
         catch (error) { app.failed(error,{check}); }
     }
     return reading.panel({

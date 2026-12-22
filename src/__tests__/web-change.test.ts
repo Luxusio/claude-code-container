@@ -1,0 +1,202 @@
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+import ts from "typescript";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createChange } from "../../web/app/change.js";
+import { RequestError, type App, type Change, type PanelModule } from "../../web/app/contract.js";
+import { explain } from "../../web/app/errors.js";
+import { createHost } from "../../web/app/host.js";
+import { setPage } from "../../web/app/page.js";
+import { inPage, standInPage } from "./helpers/page-elements.js";
+
+const web = join(dirname(fileURLToPath(import.meta.url)),"../../web");
+
+/** An answer that comes when the test says so. */
+function later<T>() {
+    let done!: (value: T) => void, failed!: (error: unknown) => void;
+    const answer = new Promise<T>((yes,no) => { done = yes; failed = no; });
+    return {answer,done,failed};
+}
+const lost = () => new RequestError("unconfirmed","",undefined,{kind:"unsure"});
+
+describe("a change that outlives its panel", () => {
+    let signals: (AbortSignal | undefined)[], answers: ReturnType<typeof later<unknown>>[];
+    let failed: ReturnType<typeof vi.fn>, say: ReturnType<typeof vi.fn>, tell: ReturnType<typeof vi.fn>, base: App, panel: App;
+    beforeEach(() => {
+        standInPage();
+        setPage({connection:{reachable:async () => true}} as never);
+        panel = undefined as unknown as App;
+        signals = [];
+        answers = [];
+        failed = vi.fn();
+        say = vi.fn();
+        tell = vi.fn();
+        const send = (_action: string, _params?: object, signal?: AbortSignal) => {
+            const next = later<unknown>();
+            signals.push(signal);
+            answers.push(next);
+            return next.answer;
+        };
+        const ports = {failed,say} as unknown as Pick<App,"failed" | "say">;
+        base = {...ports,request:send,onEvents:() => () => undefined,
+            change:createChange({...ports,send:send as never,tell,projectName:id => id === "p1" ? "shop" : undefined})} as unknown as App;
+    });
+    afterEach(() => { vi.unstubAllGlobals(); });
+    async function open(over = base, scope = {project:"p1"}) {
+        const module: PanelModule = {mount(_root,app) { panel = app; return {setVisible() {},dispose() {}}; }};
+        const host = createHost({id:"x",load:async () => module},inPage(document.createElement("div")) as unknown as HTMLElement,over,scope);
+        host.setVisible(true);
+        await vi.waitFor(() => expect(panel).toBeDefined());
+        return host;
+    }
+    const change = (more: Partial<Change<unknown>> = {}) =>
+        panel.change({about:"로그인 저장소",of:{project:"p1"},done:() => "추가했습니다.",run:send => send("repositoryAdd"),...more});
+    const about = {about:"로그인 저장소 (프로젝트 shop):"};
+
+    it("cancels what a closed panel was reading, and never what it was changing", async () => {
+        const host = await open(), read = panel.request("repositoryList"), write = change();
+        host.dispose();
+        expect(signals[0]?.aborted).toBe(true);
+        expect(signals[1]).toBeUndefined();
+        answers[0].done({});
+        await expect(read).rejects.toMatchObject({code:"aborted"});
+        answers[1].done({name:"login"});
+        expect(await write).toEqual({value:{name:"login"},told:true});
+        expect(say.mock.calls).toEqual([["로그인 저장소 (프로젝트 shop): 추가했습니다."]]);
+    });
+    it("leaves the end to a panel that still shows the object", async () => {
+        await open();
+        const good = change(), bad = change(), error = lost();
+        answers[0].done(1);
+        expect(await good).toEqual({value:1,told:false});
+        answers[1].failed(error);
+        await expect(bad).rejects.toBe(error);
+        expect(explain(error)?.kind).toBe("unsure");
+        expect([say,failed,tell].map(f => f.mock.calls.length)).toEqual([0,0,0]);
+    });
+    it.each([["closed",(host: Awaited<ReturnType<typeof open>>) => host.dispose()],["hidden",host => host.setVisible(false)],
+        ["at another project",host => host.setScope({project:"p2"})],
+        ["hidden and at another project",host => { host.setVisible(false); host.setScope({project:"p2"}); }]] as
+        [string,(host: Awaited<ReturnType<typeof open>>) => void][])("tells a failure once if the panel is %s", async (_state,leave) => {
+        const host = await open(), write = change(), error = lost();
+        leave(host);
+        answers[0].failed(error);
+        await expect(write).rejects.toBe(error);
+        expect(failed.mock.calls).toEqual([[error,about]]);
+        // Whatever the panel does with it now, nobody reads it a second time.
+        expect(explain(error)).toBeUndefined();
+    });
+    it("believes the panel about its own choice, and waits for who looks at another tab of the browser", async () => {
+        const host = await open();
+        let chosen = "a";
+        const own = change({shown:() => chosen === "a"});
+        chosen = "b";
+        answers[0].done(1);
+        expect((await own).told).toBe(true);
+        const write = change();
+        (document as {hidden: boolean}).hidden = true;
+        host.setVisible(false);
+        answers[1].done(1);
+        expect((await write).told).toBe(false);
+    });
+    it("keeps a longer explanation on the page, and says nothing that nobody needs", async () => {
+        const host = await open(), refused = change({done:() => ({kind:"state",title:"정리할 수 없습니다",text:"세션이 있습니다."})}), quiet = change({done:() => undefined});
+        host.dispose();
+        for (const answer of answers) answer.done(1);
+        await refused;
+        await quiet;
+        expect(tell.mock.calls).toEqual([[{kind:"state",title:"정리할 수 없습니다",text:about.about + " 세션이 있습니다."},about.about + " "]]);
+        expect(say).not.toHaveBeenCalled();
+    });
+    it("counts also the host around the host, as in the settings", async () => {
+        const outer = await open(), around = panel;
+        panel = undefined as unknown as App;
+        const inner = await open(around), write = change({of:undefined});
+        inner.setVisible(true);
+        outer.setVisible(false);
+        answers[0].done(1);
+        expect((await write).told).toBe(true);
+        expect(say.mock.calls).toEqual([["로그인 저장소: 추가했습니다."]]);
+    });
+});
+
+describe("App.request", () => {
+    /** Others own these panels. Their changes still end with the panel. */
+    const waiting = ["git/","integrations/"];
+    /** Only looks for the user, but the server may change something of its own on the way: a login is renewed, a dead container is
+     *  forgotten. Nobody who closed the panel waits for that. */
+    const lookups = new Set(["accountUsage","environmentLeft"]);
+    let kinds: Map<string,"reading" | "action">;
+    /** What the server says about each request. The features are created but not started, in a home folder of their own. */
+    beforeAll(async () => {
+        const home = mkdtempSync(join(tmpdir(),"ccc-kinds-"));
+        vi.stubEnv("HOME",home);
+        vi.stubEnv("USERPROFILE",home);
+        const [{features},{createPageFeature},{createFileFeature},{requestKinds}] = await Promise.all([import("../server/composition/features.js"),
+            import("../web/presentation/feature.js"),import("../files/presentation/feature.js"),import("../server/presentation/api.js")]);
+        const nothing: unknown = new Proxy(() => undefined,{apply:() => nothing,
+            get:(_target,key) => key === Symbol.toPrimitive ? () => "" : key === "then" ? undefined : nothing});
+        kinds = requestKinds([createPageFeature(),createFileFeature,...features].map(create => create(nothing as never)));
+        return () => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); };
+    },60000);
+
+    /** Every use in the pages that is not proven to be a reading. */
+    function unproven() {
+        const {config} = ts.readConfigFile(join(web,"tsconfig.json"),ts.sys.readFile);
+        const {fileNames,options} = ts.parseJsonConfigFileContent(config,ts.sys,web);
+        const program = ts.createProgram(fileNames,options), checker = program.getTypeChecker(), found: string[] = [], followed = new Set<ts.Node>();
+        const contract = program.getSourceFile(join(web,"app/contract.ts"))!;
+        const isRequest = (symbol?: ts.Symbol) => !!symbol?.declarations?.some(d => d.getSourceFile() === contract
+            && ts.isMethodSignature(d) && (d.parent as ts.InterfaceDeclaration).name.text === "App" && d.name.getText() === "request");
+        const readings = (node: ts.Expression) => {
+            const type = checker.getTypeAtLocation(node);
+            return (type.isUnion() ? type.types : [type]).every(t => t.isStringLiteral() && (kinds.get(t.value) === "reading" || lookups.has(t.value)));
+        };
+        for (const file of program.getSourceFiles()) {
+            const path = file.fileName.slice(web.length + 1);
+            // The host is what adds the end of the panel.
+            if (!file.fileName.startsWith(web) || path === "app/host.ts") continue;
+            const report = (node: ts.Node, why: string) => found.push(path + ":" + (file.getLineAndCharacterOfPosition(node.getStart()).line + 1) + " " + why);
+            const calls = (use: ts.Expression) => {
+                const {parent} = use;
+                if (ts.isCallExpression(parent) && parent.expression === use) {
+                    if (!parent.arguments[0] || !readings(parent.arguments[0])) report(parent,parent.arguments[0]?.getText() ?? "");
+                    return;
+                }
+                const given = (call: ts.CallExpression) => checker.getResolvedSignature(call)?.parameters[call.arguments.indexOf(use)]?.valueDeclaration;
+                const taken = ts.isParameter(parent) ? parent : ts.isCallExpression(parent) ? given(parent) : undefined;
+                if (!taken || !ts.isParameter(taken) || !(taken.parent as ts.FunctionLikeDeclaration).body) report(use,"passed on");
+                else follow(taken);
+            };
+            /** A function that is given the way to send. What it sends has to be a reading too. */
+            const follow = (taken: ts.ParameterDeclaration) => {
+                if (followed.has(taken)) return;
+                followed.add(taken);
+                const name = checker.getSymbolAtLocation(taken.name);
+                const visit = (node: ts.Node) => {
+                    if (ts.isIdentifier(node) && node.parent !== taken && checker.getSymbolAtLocation(node) === name) calls(node);
+                    ts.forEachChild(node,visit);
+                };
+                visit(taken.parent);
+            };
+            const visit = (node: ts.Node) => {
+                if (ts.isPropertyAccessExpression(node) && isRequest(checker.getSymbolAtLocation(node.name))) calls(node);
+                else if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === "request"
+                    && isRequest(checker.getTypeAtLocation(node.parent).getProperty("request"))) report(node,"taken out");
+                ts.forEachChild(node,visit);
+            };
+            visit(file);
+        }
+        return found;
+    }
+    it("sends only what the server calls a reading, because the end of a panel cancels it", () => {
+        expect(kinds.get("repositoryAdd")).toBe("action");
+        expect(kinds.get("fileRead")).toBe("reading");
+        for (const name of lookups) expect(kinds.get(name)).toBe("action");
+        const found = unproven(), left = (path: string) => waiting.some(w => path.startsWith(w));
+        expect(found.filter(f => !left(f))).toEqual([]);
+        for (const w of waiting) expect(found.some(f => f.startsWith(w)),w + " has nothing left to move, so take it off the list").toBe(true);
+    },60000);
+});

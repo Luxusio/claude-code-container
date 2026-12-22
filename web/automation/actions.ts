@@ -1,9 +1,9 @@
 import type { questions } from "../accounts/parts/question";
-import { RequestError, type App } from "../app/contract";
+import { RequestError, type App, type Send } from "../app/contract";
 import type { workHead } from "./head";
 import type { Json, Problem, RuleDetail } from "./model";
 import { reviewing, sending } from "./review";
-import { content, example, snapshot, unreadIn, type Snapshot, type Work } from "./work";
+import { content, example, snapshot, unreadIn, type Asked, type Snapshot, type Work } from "./work";
 
 export interface ActionPorts {
     app: App;
@@ -24,11 +24,13 @@ export interface ActionPorts {
     renewed(w: Work): void;
     /** The server knows that the sender has the new address. */
     moved(w: Work): void;
-    removed(w: Work, rule: string): Promise<void>;
-    list(): Promise<void>;
+    removed(w: Work, rule: string, send: Send): Promise<void>;
+    list(send: Send): Promise<void>;
     refresh(): Promise<void>;
     failed(error: unknown, actions?: Parameters<App["failed"]>[1]): void;
 }
+/** How a request ended: for a user who looks at something else by then, and what to say if they are still here. */
+interface End { there: string; here?: string }
 /** Whether the server may have done it all the same. */
 const uncertain = (error: unknown) => !(error instanceof RequestError) || error.kind === "unsure" || error.uncertain
     || error.code === "aborted" || error.code === "offline";
@@ -43,7 +45,7 @@ export function ruleActions(ports: ActionPorts) {
     const free = (w: Work) => onScreen(w) && running.get(w)?.used === ports.used();
 
     /** One click, one request. While an earlier one about this Work runs, the user hears that this click did nothing. */
-    async function once(w: Work, act: () => Promise<unknown>) {
+    async function once(w: Work, act: (send: Send) => Promise<End | undefined>) {
         if (running.has(w)) {
             // A switch may show already what was not done.
             head.draw(true);
@@ -53,11 +55,14 @@ export function ruleActions(ports: ActionPorts) {
         let end!: () => void;
         running.set(w,{done:new Promise<void>(done => { end = done; }),used:ports.used()});
         head.tell();
-        try { await act(); }
+        try {
+            const {value,told} = await app.change({about:"‘" + w.name + "’ 자동화",shown:() => onScreen(w),done:end => end?.there,run:act});
+            if (!told && value?.here) app.say(value.here);
+        }
         catch (error) {
             const problems = error instanceof RequestError ? (error.details as {problems?: Problem[]} | undefined)?.problems : undefined;
             if (problems) ports.showProblems(w,problems,free(w));
-            failed(error,{check:refresh,...(onScreen(w) ? {} : {about:"‘" + w.name + "’ 자동화의 작업을 끝내지 못했습니다."})});
+            failed(error,{check:refresh});
         } finally {
             running.delete(w);
             end();
@@ -71,10 +76,9 @@ export function ruleActions(ports: ActionPorts) {
         return !!reason;
     }
     /** After a lost answer the server may have the rule already, as it was asked for then and not as it is now. */
-    async function create(w: Work, now: Snapshot) {
-        const {value,text} = w.asked ??= now;
+    async function create(w: Work, {value,text}: Asked, send: Send) {
         try {
-            const rule = await app.request<RuleDetail>("automationCreate",{requestId:w.requestId,...value});
+            const rule = await send<RuleDetail>("automationCreate",{requestId:w.requestId,...value});
             w.asked = undefined;
             stored(w,rule,text);
             return {rule,text};
@@ -83,97 +87,100 @@ export function ruleActions(ports: ActionPorts) {
             throw error;
         }
     }
-    async function save(w: Work) {
+    async function save(w: Work, send: Send) {
         const now = snapshot(w);
         let {rule} = w, has: string | undefined;
         if (!rule) {
-            const made = {others:ports.listed(),done:create(w,now)};
+            const asked = w.asked ??= {...now,others:ports.listed()};
+            const made = {others:asked.others,done:create(w,asked,send)};
             creating.add(made);
             try { ({rule,text:has} = await made.done); }
             finally { creating.delete(made); }
         }
         if (has !== now.text) {
-            rule = await app.request<RuleDetail>("automationSave",{rule:rule.id,revision:rule.revision,...now.value});
+            rule = await send<RuleDetail>("automationSave",{rule:rule.id,revision:rule.revision,...now.value});
             stored(w,rule,now.text);
         }
-        await list();
+        await list(send);
         return rule;
     }
-    async function apply(w: Work) {
+    async function apply(w: Work, send: Send): Promise<End | undefined> {
         // Ends when the user leaves the rule or the page. A question about it never opens over something else.
         const signal = question.next();
-        let rule = content(w) !== w.saved || !w.rule ? await save(w) : w.rule;
+        let rule = content(w) !== w.saved || !w.rule ? await save(w,send) : w.rule;
         const sent = w.saved;
         if (rule.problems.some(p => !p.warning)) {
-            if (!onScreen(w)) app.say("‘" + w.name + "’ 자동화는 고칠 문제가 있어 적용하지 않았습니다.");
-            else if (!refused(w)) ports.showProblems(w,rule.problems,free(w));
-            return;
+            if (onScreen(w) && !refused(w)) ports.showProblems(w,rule.problems,free(w));
+            return {there:"고칠 문제가 있어 적용하지 않았습니다."};
         }
         // The settings of an extension may have changed since the form was opened.
-        const latest = await app.request<RuleDetail>("automationRead",{rule:rule.id});
+        const latest = await send<RuleDetail>("automationRead",{rule:rule.id});
         if (latest.revision === rule.revision) rule = latest;
         for (const {step,sent:values,hash} of rule.unread) {
             const code = () => rule.definition!.steps.find(s => s.id === step)!;
             const agreed = await (values ? sending(w.name,values,signal) : reviewing(w.name,code(),signal));
             if (signal.aborted) {
-                app.say("‘" + w.name + "’ 자동화는 적용하지 않았습니다. 이 자동화를 열고 다시 적용하면 검토할 내용을 보여줍니다.");
-                return;
+                const text = "적용하지 않았습니다. 이 자동화를 열고 다시 적용하면 검토할 내용을 보여줍니다.";
+                return {there:text,here:text};
             }
-            if (!agreed) return;
-            rule = await app.request<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
+            if (!agreed) return undefined;
+            rule = await send<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
         }
-        const applied = await app.request<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision});
+        const applied = await send<RuleDetail>("automationActivate",{rule:rule.id,revision:rule.revision});
         // Shown last, because the new buttons would have to wait while this one still works.
-        await list();
+        await list(send);
         stored(w,applied,sent);
-        app.say(onScreen(w) ? "적용하고 켰습니다." : "‘" + w.name + "’ 자동화를 적용하고 켰습니다.");
+        return {there:"적용하고 켰습니다.",here:"적용하고 켰습니다."};
     }
-    async function start(w: Work, rule: RuleDetail) {
+    async function start(w: Work, rule: RuleDetail, send: Send): Promise<End | undefined> {
         const event = example(w);
         let input: Json;
         try { input = JSON.parse(event) as Json; }
-        catch { head.tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return; }
+        catch { head.tell("미리보기의 예시 이벤트 내용이 올바른 JSON이 아닙니다."); return undefined; }
         const sure = await app.confirm({title:"직접 시작",text:"적용된 버전을 이 내용으로 실제 실행합니다.\n\n" + event.slice(0,2000),action:"실행"});
-        if (!sure) return;
+        if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
-        const {run} = await app.request<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place});
+        const {run} = await send<{run: string}>("automationStart",{rule:rule.id,requestId:crypto.randomUUID(),input,...place});
         if (onScreen(w)) ports.started(run,free(w));
-        else app.say("‘" + w.name + "’ 자동화를 직접 시작했습니다. 전체 기록에서 볼 수 있습니다.");
+        return {there:"직접 시작했습니다. 전체 기록에서 볼 수 있습니다."};
     }
-    async function remove(w: Work, rule: RuleDetail) {
+    async function remove(w: Work, rule: RuleDetail, send: Send): Promise<End | undefined> {
         const sure = await app.confirm({title:"자동화 삭제",text:"새 이벤트를 받지 않습니다. 이미 시작한 실행과 기록은 남습니다.",action:"삭제",danger:true});
-        if (!sure) return;
-        await app.request("automationDelete",{rule:rule.id});
-        await ports.removed(w,rule.id);
+        if (!sure) return undefined;
+        await send("automationDelete",{rule:rule.id});
+        await ports.removed(w,rule.id,send);
+        return {there:"삭제했습니다."};
     }
-    async function enable(w: Work, rule: RuleDetail) {
+    async function enable(w: Work, rule: RuleDetail, send: Send): Promise<End> {
         try {
-            const next = await app.request<RuleDetail>("automationEnable",{rule:rule.id,enabled:!rule.enabled});
+            const next = await send<RuleDetail>("automationEnable",{rule:rule.id,enabled:!rule.enabled});
             Object.assign(rule,{enabled:next.enabled,revision:next.revision});
-            await list();
+            await list(send);
+            return {there:next.enabled ? "켰습니다." : "껐습니다."};
         } finally {
             // Also after a refusal: the switch shows what is true.
             if (onScreen(w)) head.draw(true);
         }
     }
-    async function renew(w: Work, {id,webhook}: RuleDetail) {
+    async function renew(w: Work, {id,webhook}: RuleDetail, send: Send) {
         const sure = !webhook!.ready
             || await app.confirm({title:"비밀 값 다시 만들기",text:"지금 쓰는 비밀 값은 바로 무효가 됩니다.",action:"다시 만들기",danger:true});
-        if (!sure) return;
-        const {url,secret} = await app.request<{url: string; secret: string}>("automationWebhook",{rule:id});
+        if (!sure) return undefined;
+        const {url,secret} = await send<{url: string; secret: string}>("automationWebhook",{rule:id});
         // Whoever gets the new secret gets the new address with it. The server sees it the same way.
         w.rule!.webhook = {url,ready:true};
         w.secret = {text:secret,shown:false};
+        // Tells by itself if nobody sees the secret.
         ports.renewed(w);
+        return undefined;
     }
-    async function moved(w: Work, {id}: RuleDetail) {
-        w.rule!.webhook = (await app.request<RuleDetail>("automationWebhookMoved",{rule:id})).webhook;
+    async function moved(w: Work, {id}: RuleDetail, send: Send): Promise<End> {
+        w.rule!.webhook = (await send<RuleDetail>("automationWebhookMoved",{rule:id})).webhook;
         ports.moved(w);
+        return {there:"새 주소로 바꾼 것을 기록했습니다."};
     }
     /** With a complete draft only. */
-    const whole = (act: (w: Work) => Promise<unknown>) => (w: Work) => once(w,async () => {
-        if (!refused(w)) await act(w);
-    });
+    const whole = (act: (w: Work, send: Send) => Promise<End | undefined>) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send));
     return {
         refused,
         /** Ends when it is known of every Work whether it is this rule. */
@@ -185,12 +192,15 @@ export function ruleActions(ports: ActionPorts) {
         async settled(rule: string) {
             await Promise.all([...running].filter(([w]) => w.rule?.id === rule).map(([,{done}]) => done));
         },
-        save:whole(save),
+        save:whole(async (w,send) => {
+            await save(w,send);
+            return {there:"저장했습니다."};
+        }),
         apply:whole(apply),
-        start:(w: Work, rule: RuleDetail) => once(w,() => start(w,rule)),
-        remove:(w: Work, rule: RuleDetail) => once(w,() => remove(w,rule)),
-        enable:(w: Work, rule: RuleDetail) => once(w,() => enable(w,rule)),
-        renew:(w: Work) => once(w,() => renew(w,w.rule!)),
-        moved:(w: Work) => once(w,() => moved(w,w.rule!)),
+        start:(w: Work, rule: RuleDetail) => once(w,send => start(w,rule,send)),
+        remove:(w: Work, rule: RuleDetail) => once(w,send => remove(w,rule,send)),
+        enable:(w: Work, rule: RuleDetail) => once(w,send => enable(w,rule,send)),
+        renew:(w: Work) => once(w,send => renew(w,w.rule!,send)),
+        moved:(w: Work) => once(w,send => moved(w,w.rule!,send)),
     };
 }
