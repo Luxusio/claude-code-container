@@ -233,6 +233,9 @@ it("tells the user about every input that was dropped because another window too
 it("tells keys of the user from what the terminal sends by itself", () => {
     const own = ["[I","[O","[?1;2c","[>0;276;0c","[0n","[?2026;2$y","[4;2$y","[8;24;80t","]11;rgb:1717/1717/1919\x1b\\","]4;1;rgb:0/0/0\x1b\\","P1$r0m\x1b\\","P0$r\x1b\\"];
     for (const data of own) expect(automaticAnswer("\x1b" + data),data).toBe(true);
+    // A mouse that only moves, also with a modifier key. Clicks, drags and the wheel are input.
+    for (const code of [35,39,51]) expect(automaticAnswer("\x1b[<" + code + ";12;3M")).toBe(true);
+    for (const mouse of ["0;1;1M","0;1;1m","32;1;1M","34;1;1M","64;1;1M","65;1;1M"]) expect(automaticAnswer("\x1b[<" + mouse)).toBe(false);
     // Shift+F3 looks like an answer about the cursor. It is a key.
     const keys = ["\x03","a","한","\r","\x1b","\x1b[A","\x1bOP","\x1b[1;2R","\x1b[15~","\x1b[1;5C","\x1b[200~x\x1b[201~","\x1b[<0;1;1M","\x1bc","\x1b[Z"];
     for (const data of keys) expect(automaticAnswer(data),data).toBe(false);

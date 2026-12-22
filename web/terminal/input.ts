@@ -178,10 +178,11 @@ export function pastedContent<T extends {name: string; type: string}>(text: stri
     return images.length && onlyNames ? {images} : {text};
 }
 
-/** What xterm sends by itself: answers to questions of the program and reports about the focus. Never a key.
+/** What xterm sends by itself: answers to questions of the program and reports about the focus
+ *  and about a mouse that moves without a pressed button. Never a key.
  *  The answer about the cursor is missing here, because Shift+F3 looks the same. */
 // eslint-disable-next-line no-control-regex
-const automatic = /^\x1b(?:\[[IO]|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
+const automatic = /^\x1b(?:\[[IO]|\[<(?:35|39|43|47|51|55|59|63);\d+;\d+M|\[[?>]?[\d;]*c|\[0n|\[\??\d+;\d+\$y|\[[468];\d+;\d+t|\]\d[\d;]*;rgb:.*|P[01]\$r.*)$/s;
 export const automaticAnswer = (data: string) => automatic.test(data);
 
 /** A path as terminals insert it for a dropped file. Programs that attach images recognise it. */
