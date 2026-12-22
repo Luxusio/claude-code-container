@@ -286,10 +286,14 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         // Two Claude accounts: known to be missing ----------------------------------------------------------------------
         await clause("Two Claude accounts that are both stored in CCC profiles can be used in one profile","stand-in",async () => {
             await settings("accounts");
-            const options = await card("work").getByLabel("work에 연결할 로그인").locator("option").evaluateAll(all => all.map(o => o.value));
-            assert(options.includes("claude:work"),"the login of the profile itself is offered");
-            const reason = await card("work").locator("small",{hasText:"여기에 연결할 수 없음"}).textContent().catch(() => "no reason is shown");
+            await card("work").getByRole("button",{name:"계정 연결"}).click();
+            const all = await dialog.getByLabel("연결할 로그인").locator("option")
+                .evaluateAll(list => list.map(o => ({value:o.value,text:o.textContent,disabled:o.disabled})));
             await picture("two-claude-accounts");
+            await dialog.getByRole("button",{name:"취소"}).click();
+            await dialog.waitFor({state:"detached"});
+            const options = all.filter(o => !o.disabled).map(o => o.value), reason = all.find(o => o.value === "claude:personal")?.text ?? "it is not listed";
+            assert(options.includes("claude:work"),"the login of the profile itself is offered: " + JSON.stringify(all));
             // The page has no button for it, so the refusal of the server is asked through the API.
             const answer = await post("accountPreview",{change:{kind:"connect",profile:"work",runtime:"claude",source:"personal",alias:"Claude 개인"}});
             assert(options.includes("claude:personal") && answer.stamp,"known unmet part. The page says: \"" + reason + "\" The server refuses with " + answer.code);
@@ -298,9 +302,15 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
 
         // Messages under the hands of the user --------------------------------------------------------------------------
         const messages = () => l(".msgs");
-        async function open(id) { await show(id); if (!await messages().isVisible()) await t.tool(page,"messages"); await messages().locator("h3").first().waitFor(); }
+        async function open(id) {
+            await show(id);
+            if (!await messages().isVisible()) await t.tool(page,"messages");
+            await messages().getByLabel("보낼 메시지").waitFor();
+        }
         async function link(id, other) {
             await open(id);
+            const part = messages().locator("details").filter({has:page.getByLabel("연결할 세션")});
+            if (!await part.evaluate(e => e.open)) await part.locator("summary").click();
             await messages().getByLabel("연결할 세션").locator(`option[value="${other}"]`).waitFor({state:"attached"});
             await messages().getByLabel("연결할 세션").selectOption(other);
             await messages().getByRole("button",{name:"연결",exact:true}).click();
@@ -333,7 +343,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
                 assert.equal(raw(id),typed.get(id));
             }
             assert(contextOf(one).includes("먼저 테스트를 고치세요") && ![two,three].some(id => contextOf(id).includes("먼저 테스트를 고치세요")));
-            await open(three); await messages().locator(".msgs-received").first().waitFor(); await picture("received-messages");
+            await open(three); await messages().locator(".msgs-item .ui-badge").getByText(/^(도구가 받음|처리함)$/).first().waitFor(); await picture("received-messages");
             return "32 messages of the sessions and one of the user, each once, in order. Every terminal got exactly the keys of the user, also with an open Korean syllable";
         },running);
 
@@ -400,7 +410,13 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             const hello = "hello-" + helper; await ready(helper); await until(() => log(helper).some(e => e.kind === "hello"),"first message of the child",20000);
             assert.equal(raw(again),typed.get(again)); const n = done(again); await letters(again,"쓴 글"); await enter(again);
             const line = await finished(again,n); assert.equal(line.text,"이건 내가 쓴 글"); assert(line.context.includes(hello) && line.context.includes("시작했습니다"));
-            const levels = await Promise.all([again,helper].map(id => l(`.tree [data-key="s:${id}"]`).getAttribute("aria-level"))); assert.equal(Number(levels[1]),Number(levels[0]) + 1,"the tree shows it below its parent");
+            // The page lists it in its parent. From there the user puts it on the left, where the next steps open it.
+            const work = l(center + " .work-toggle"), task = l(center + ` .work-card[data-session="${helper}"]`);
+            await work.waitFor();
+            if (await work.getAttribute("aria-expanded") !== "true") await work.click();
+            await task.waitFor();
+            await task.getByText("왼쪽에 표시",{exact:true}).click();
+            await l(`.tree [data-key="s:${helper}"]`).waitFor();
             assert.equal(log(helper).find(e => e.kind === "prompt").text,"Delegated task:\n재고 테스트를 고치고 통과하면 보고하세요");
             await usage(helper,"Codex · 회사"); await show(again); await picture("child");
             return "the child runs in the same container and profile, with the account " + log(helper).find(e => e.kind === "start").account;
