@@ -50,11 +50,23 @@ try {
     await page.keyboard.press("Enter");
     assert.equal(await dialog.getByRole("button",{name:"만들기"}).getAttribute("aria-busy"),null,"a blocked form is not sent with Enter");
     await name.fill("a b"); await page.keyboard.press("Enter");
+    assert.equal(await dialog.getByRole("button",{name:"만들기"}).getAttribute("aria-busy"),"true");
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await dialog.getByRole("button",{name:"취소"}).click({force:true});
+    assert.equal(await dialog.count(),1,"it stays open while the change is being sent");
     await dialog.getByText("예시: 저장소가 잠겨 있습니다.").waitFor();
     assert.equal(await name.getAttribute("aria-invalid"),"true");
     await shot(page,"dialog-open");
     await page.keyboard.press("Escape");
     assert.equal(await focused(),"입력 대화상자");
+    // What opened it is drawn again behind the dialog.
+    await opener.evaluate(e => { e.dataset.key = "opener"; });
+    await page.keyboard.press("Enter"); await dialog.waitFor();
+    await page.evaluate(() => { const old = document.querySelector("[data-key=opener]"); old.replaceWith(old.cloneNode(true)); });
+    await page.keyboard.press("Escape");
+    // Not by its role: a closed dialog has none, also before it is removed and gives the focus back.
+    await page.locator("dialog").waitFor({state:"detached"});
+    assert.equal(await focused(),"입력 대화상자","the focus goes to what replaced the opener");
     await part("dialog").getByRole("button",{name:"확인"}).click();
     assert.equal(await focused(),"취소","the safe answer has the focus");
     await shot(page,"confirm-open");
@@ -64,6 +76,8 @@ try {
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
     await more.focus(); await page.keyboard.press("Enter");
     await page.getByRole("menu").waitFor();
+    // The menu takes the focus a moment after it is shown.
+    await page.waitForFunction(() => document.activeElement.closest(".ui-menu"));
     assert.match(await focused(),/이름 바꾸기/);
     await page.keyboard.press("ArrowDown"); assert.match(await focused(),/마지막 폴더입니다/);
     await page.keyboard.press("Enter");
