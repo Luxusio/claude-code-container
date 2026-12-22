@@ -7,9 +7,9 @@ import { kindOf } from "../failure/domain/index.js";
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
-const notMigrated = ["accounts","app","automation","dashboard","environments","extensions","files","git","graph","integrations","messages",
-    "repositories","sessions","system","terminal"];
-const mostAreas = 15;
+const notMigrated = ["accounts","app","automation","dashboard","environments","extensions","git","graph","integrations","messages",
+    "repositories","sessions","system"];
+const mostAreas = 13;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,
@@ -34,8 +34,9 @@ function own(file: string, text: string): string[] {
         if (ts.isFunctionDeclaration(node) && node.name && partNames.has(node.name.text)) found.push("part " + node.name.text);
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && partNames.has(node.name.text)
             && isFunction(node.initializer)) found.push("part " + node.name.text);
-        // At least three entries, and at least half of them, are codes of failures with sentences.
-        if (ts.isObjectLiteralExpression(node)) {
+        // At least three entries, and at least half of them, are codes of failures with sentences. `register` is the place for them.
+        const registered = !!node.parent && ts.isCallExpression(node.parent) && node.parent.expression.getText() === "register";
+        if (ts.isObjectLiteralExpression(node) && !registered) {
             const entries = node.properties.filter(ts.isPropertyAssignment).map(p => [ts.isStringLiteralLike(p.name) || ts.isIdentifier(p.name)
                 ? p.name.text : "",p.initializer] as const);
             const codes = entries.filter(([name,value]) => kindOf(name) && ts.isStringLiteralLike(value));
@@ -121,6 +122,7 @@ it("notices each thing that a panel must not bring", () => {
     expect(code("const css = `.x{color:#fff}` + `${a} rgb(1,2,3) ${b}`")).toEqual(["color","color"]);
     expect(code("const link = '#p/1', label = '이슈 #12'")).toEqual([]);
     expect(code("const t = {busy:'x',changed:'y',conflict:'z',other:'w'}")).toEqual(["texts for codes"]);
+    expect(code("register('x',{busy:'x',changed:'y',conflict:'z'})")).toEqual([]);
     expect(code("const t = {question:'a',approval:'b',conflict:'c',limit:'d',completed:'e',failed:'f',unknown:'g'}")).toEqual([]);
     expect(code("say((error as Error).message); say(error.message); say(commit.message)")).toEqual(["error.message","error.message"]);
     expect(own("x/a.css","/* #fff */ .x{color:var(--text)}")).toEqual([]);

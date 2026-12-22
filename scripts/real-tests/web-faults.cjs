@@ -112,7 +112,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     assert.deepEqual([await bar(),(await text()).trim()],["two","two c.txt"]);
     // A copy chosen in the file panel, also while a session covers the editor.
     await show(s4); await show(s3);
-    await l("[data-panel=files] .file-bar select").selectOption({label:second});
+    await l("[data-panel=files] .file-bar select").selectOption({label:"two-b"});
     await file("c.txt"); await shown("c.txt");
     await t.until(async () => /copy c/.test(await text()),"the chosen copy");
     assert.equal(await bar(),"two-b");
@@ -290,11 +290,11 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     await server.end("SIGTERM");
     const taken = await stranger(origin);
     await l('[data-tool="git"]').click();
-    await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).waitFor();
+    await l('[data-panel="git"]').getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
     // Its program is there already, only its answer is missing.
     await l('[data-tool="files"]').click();
     await l("[data-panel=files] [aria-label='파일 목록 새로고침']").click();
-    await l("[data-panel=files] [role=status]").getByText(/서버에 연결되어 있지 않습니다/).waitFor();
+    await l("[data-panel=files] [role=status]").getByText(/서버에 연결되어 있지 않습니다/).first().waitFor();
     await l('[data-tool="git"]').click();
     await l(".alerts").getByText(/ccc agent serve/).waitFor({timeout:15000});
     assert.deepEqual([...new Set(taken.seen)],["POST /probe"]);

@@ -1,9 +1,12 @@
-import type { PanelModule, RequestError, Scope } from "../app/contract";
-import { h } from "../app/dom";
+import "./files.css";
+import { RequestError, type PanelModule, type Scope } from "../app/contract";
+import { explain, type Explained } from "../app/errors";
 import { load, page } from "../app/page";
+import { button, empty, h, notice, setButton, type NoticeContent, type NoticeStep } from "../ui";
+import { copyName } from "./copies";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
-import "./files.css";
+import "./texts";
 
 type Editor = ReturnType<typeof import("../editor").edit>;
 const same = (a: Scope, b: Scope) => a.project === b.project && a.checkout === b.checkout && a.session === b.session;
@@ -12,50 +15,74 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     saved: string; message: string;
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
     outside?: string | null;
-    /** Why the last decision about that could not be carried out. */
-    refused?: string }
+    /** Why the text could not be saved. */
+    refused?: NoticeContent;
+    /** Why the disk could not be compared. Gone as soon as that works again. */
+    unread?: Explained }
+interface Problem extends NoticeContent { steps?: NoticeStep[]; again?(): unknown; check?(): unknown }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
 const watchMs = 4000;
+const nothingToSave = "저장할 변경이 없습니다.", decideFirst = "아래에서 어느 내용을 남길지 먼저 고르세요.";
+const stillMissing: NoticeContent = {kind:"state",text:"이 위치에 만들지 못했습니다. 상위 폴더 자리에 다른 파일이나 링크가 있는지 확인하세요."};
 
 /** One open file per checkout. An unsaved text stays with its checkout while the user works elsewhere. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, busy = false, timer = 0, wanted = 0;
     const documents = new Map<string,Document>();
-    const name = h("strong",{class:"clip"}), copy = h("small",{class:"clip"}), save = h("button",{type:"button",class:"primary",data:{action:"save"}},"저장");
-    const buffer = h("div",{class:"buffer"}), empty = h("p",{class:"empty"},"파일 패널에서 편집할 파일을 선택하세요.");
-    const text = h("span",{}), reread = h("button",{type:"button",data:{action:"reread"}},"디스크 내용으로 바꾸기"), keep = h("button",{type:"button",data:{action:"keep"}},"내 편집으로 덮어쓰기");
-    const again = h("button",{type:"button",data:{action:"recreate"}},"다시 만들기");
-    const status = h("div",{class:"file-status"},text,reread,keep,again);
-    status.setAttribute("role","status");
-    root.append(h("div",{class:"editor"},h("div",{class:"file-bar"},name,copy,save),empty,buffer,status));
+    const name = h("strong",{class:"ui-clip"}), copy = h("small",{class:"ui-quiet ui-clip"});
+    const save = button("저장",() => store(),{kind:"main",data:{action:"save"}});
+    const bar = h("div",{class:"file-bar"},name,copy,save), buffer = h("div",{class:"buffer"});
+    const none = empty("파일 목록에서 파일을 고르면 여기에서 편집할 수 있습니다.",{title:"열린 파일이 없습니다",
+        action:{label:"파일 목록 열기",run() { page().open("files"); }}});
+    const status = h("div",{class:"file-status",attrs:{"aria-live":"polite"}});
+    let told = "";
+    root.append(h("div",{class:"editor"},bar,none,buffer,status));
 
     const current = () => documents.get(place(scope));
     const dirty = (d: Document) => d.editor.text() !== d.saved;
     /** Which working copy an open file belongs to, if the project has several. */
     function folder({project,checkout}: FileTarget) {
-        const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout)?.path;
-        const last = (path: string) => path.split(/[\\/]/).pop();
-        if (all.length < 2 || !own) return undefined;
-        return {path:own,label:all.filter(c => last(c.path) === last(own)).length > 1 ? own : last(own)!};
+        const all = page().store.project(project)?.checkouts ?? [], own = all.find(c => c.id === checkout);
+        return all.length > 1 && own ? {path:own.path,label:copyName(all,own)} : undefined;
+    }
+    /** What stands in the way, with every way out that is safe: what the disk has, then what went wrong. */
+    function problemsOf(d: Document): Problem[] {
+        const found: Problem[] = [], compare = () => check(d);
+        if (d.outside === null) found.push({kind:"state",text:"파일이 디스크에서 삭제되었거나 이름이 바뀌었습니다. 이 내용으로 다시 만들 수 있습니다.",
+            steps:[{label:"다시 만들기",run:recreate,data:{action:"recreate"}}]});
+        else if (d.outside !== undefined) found.push({kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다.",
+            steps:[{label:"디스크 내용으로 바꾸기",run:reread,data:{action:"reread"}},{label:"내 편집으로 덮어쓰기",run:keep,data:{action:"keep"}}]});
+        // Saving the same text over the same version again is harmless. With a decision to make, its buttons do that.
+        if (d.refused) found.push({...d.refused,...(found.length ? {} : {again:() => store()}),check:compare});
+        else if (d.unread) found.push({...d.unread,again:compare,check:compare});
+        return found;
+    }
+    /** Built anew only for other content, so the focus and a button that is busy stay. */
+    function tell(d?: Document) {
+        const problems = d ? problemsOf(d) : [], text = d?.message ?? "";
+        // The information to copy has the time in it, and every defect a new number.
+        const now = JSON.stringify([d?.target.path,problems.length ? problems.map(p => [p.kind,p.text]) : text]);
+        if (now === told) return;
+        told = now;
+        const focused = status.contains(document.activeElement);
+        status.hidden = !problems.length && !text;
+        status.replaceChildren(...problems.map(({again,check,steps,...content}) => notice(content,{again,check,next:steps},{strip:true})));
+        if (!problems.length) status.append(h("p",{class:"ui-quiet"},text));
+        if (focused) d?.editor.focus();
     }
     function draw() {
         const d = current(), place = d && folder(d.target);
         for (const other of documents.values()) other.root.hidden = other !== d;
-        empty.hidden = !!d;
-        save.hidden = !d;
-        save.disabled = busy || !d || !dirty(d);
+        bar.hidden = !d;
+        none.hidden = !!d;
+        buffer.hidden = !d;
+        setButton(save,{blocked:!d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
         name.textContent = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
         name.title = d?.target.path ?? "";
         copy.hidden = !place;
         copy.textContent = place?.label ?? "";
         copy.title = place?.path ?? "";
-        const gone = d?.outside === null, changed = !!d?.outside;
-        const problem = gone ? "파일이 디스크에서 삭제되었거나 이름이 바뀌었습니다. 이 내용으로 다시 만들 수 있습니다."
-            : changed ? "다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다." : undefined;
-        text.textContent = problem ? [problem,d?.refused].filter(Boolean).join(" ") : d?.message ?? "";
-        reread.hidden = keep.hidden = !changed;
-        again.hidden = !gone;
-        reread.disabled = keep.disabled = again.disabled = busy;
+        tell(d);
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
     const read = (target: FileTarget, known?: string) => app.request<Content>("fileRead",{...address(target),...(known ? {known} : {})});
@@ -63,13 +90,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (d.editor.text() !== next.text) d.editor.replace(next.text);
-        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,outside:undefined,message});
+        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,outside:undefined,refused:undefined,unread:undefined,message});
         draw();
     }
     /** The reason of a refusal stays only as long as the disk has what the user decided about. */
     function differs(d: Document, outside: Document["outside"]) {
         if (d.outside !== outside) d.refused = undefined;
         d.outside = outside;
+        d.unread = undefined;
         draw();
     }
     async function open(target: FileTarget) {
@@ -98,31 +126,43 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             buffer.append(element);
             const made: Document = {target,root:element,revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,
                 message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8 · ⌘/Ctrl + S로 저장",
-                editor:module.edit(element,target.path,next.text,() => { made.message = dirty(made) ? "저장하지 않은 변경" : ""; draw(); })};
+                editor:module.edit(element,target.path,next.text,() => {
+                    made.message = dirty(made) ? "저장하지 않은 변경" : "";
+                    if (!dirty(made)) made.refused = undefined;
+                    draw();
+                })};
             documents.set(key,made);
             show();
-        } catch (error) { if (!late()) { taken(); app.say((error as Error).message,"error"); } }
+        } catch (error) {
+            if (late()) return;
+            taken();
+            app.failed(error,{again:() => open(target)});
+        }
     }
     /** `over`: what the user decided to replace, also with text that was saved before. Null creates the file again. */
     async function store(over?: string | null) {
         const d = current(), decided = over !== undefined;
         if (!d || busy || (!decided && !dirty(d))) return;
         busy = true;
-        d.refused = undefined;
-        draw();
+        setButton(save,{busy});
         const snapshot = d.editor.text(), wantedText = encode(d,snapshot);
         try {
             const {revision} = await app.request<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
             // Believe the disk, not the answer.
             const after = await read(d.target);
-            if (after.revision !== revision || after.text !== wantedText) throw Object.assign(new Error("저장한 뒤 파일 내용이 다시 바뀌었습니다."),{code:"changed"});
-            Object.assign(d,{revision,saved:snapshot,outside:undefined,message:d.editor.text() === snapshot ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
+            if (after.revision !== revision || after.text !== wantedText) throw new RequestError("changed","");
+            Object.assign(d,{revision,saved:snapshot,outside:undefined,refused:undefined,unread:undefined,
+                message:d.editor.text() === snapshot ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
         } catch (error) {
-            const {code,message} = error as RequestError;
-            if (code === "changed" || code === "file-missing") await check(d,decided);
-            else if (decided) d.refused = message;
-            else d.message = message;
-        } finally { busy = false; draw(); }
+            const {code} = error as RequestError;
+            const seen = ["changed","file-missing","file-unreadable"].includes(code);
+            d.refused = seen ? undefined : explain(error);
+            if (seen) await check(d,decided);
+        } finally {
+            busy = false;
+            setButton(save,{busy});
+            draw();
+        }
     }
     /** Compares with the disk. Unsaved text is never replaced without a decision of the user. */
     async function check(d = current(), decided = false) {
@@ -130,21 +170,25 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         try {
             const content = await read(d.target,d.revision);
             if (content.text === undefined) {
-                if (d.outside !== undefined) differs(d,undefined);
-                return;
+                // The answer to a save was lost, and nothing was saved.
+                if (d.refused?.kind === "unsure") d.refused = undefined;
+                differs(d,undefined);
             }
-            if (decided || dirty(d)) differs(d,content.revision);
+            // Saved after all, or by somebody else.
+            else if (content.text === encode(d,d.editor.text())) adopt(d,content,"디스크에 같은 내용이 저장되어 있습니다.");
+            else if (decided || dirty(d)) differs(d,content.revision);
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
         } catch (error) {
-            const {code,message} = error as RequestError;
+            const {code} = error as RequestError;
             if (code === "offline" || code === "aborted") return;
             if (code === "file-missing") {
                 // The user asked for a new file and there is still none. Nothing else on the page would show that.
-                if (decided && d.outside === null)
-                    d.refused = "이 위치에 만들지 못했습니다. 상위 폴더 자리에 다른 파일이 있거나 접근 권한이 없는지 확인하세요.";
+                if (decided && d.outside === null) d.refused = stillMissing;
                 return differs(d,null);
             }
-            if (decided) d.refused = message; else d.message = message;
+            // It is there. What was known about its content is not certain any more.
+            if (code === "file-unreadable") d.outside = d.refused = undefined;
+            d.unread = explain(error);
             draw();
         }
     }
@@ -152,21 +196,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         clearTimeout(timer);
         if (visible) timer = window.setTimeout(() => void (busy ? Promise.resolve() : check()).finally(watch),watchMs);
     }
-    save.onclick = () => void store();
-    reread.onclick = async () => {
+    async function reread() {
         const d = current();
         if (!d) return;
         try { adopt(d,await read(d.target),"디스크 내용을 다시 읽었습니다."); }
-        catch (error) { app.say((error as Error).message,"error"); }
-    };
-    keep.onclick = () => {
-        const d = current();
-        if (!d?.outside) return;
-        // Overwrites exactly the version the user was told about, and no later one.
-        void store(d.outside);
-    };
-    // Only while there is still no such file. Otherwise the user has to compare again.
-    again.onclick = () => { if (current()?.outside === null) void store(null); };
+        catch (error) { app.failed(error,{again:reread}); }
+    }
+    /** Overwrites exactly the version the user was told about, and no later one. */
+    async function keep() {
+        const outside = current()?.outside;
+        if (outside) await store(outside);
+    }
+    /** Only while there is still no such file. Otherwise the user has to compare again. */
+    async function recreate() { if (current()?.outside === null) await store(null); }
     root.addEventListener("keydown",event => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void store(); }
     });

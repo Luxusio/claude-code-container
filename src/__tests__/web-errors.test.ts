@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { codes } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
+import "../../web/files/texts.js";
 import { explain, hasText, register, setBuild } from "../../web/app/errors.js";
 
 const secret = "ghp_VerySecretToken1234567890";

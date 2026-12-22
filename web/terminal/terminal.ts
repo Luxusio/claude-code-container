@@ -4,13 +4,16 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
-import { h } from "../app/dom";
-import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputProblem } from "./input";
+import { h, type NoticeContent } from "../ui";
+import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText } from "./input";
+import { inputProblem, readProblem } from "./texts";
+import { onTheme, terminalTheme } from "./theme";
 
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
 interface Output { data: string; cursor: number; gap: boolean; missing?: {from: number; to: number}; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
-export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean; /** Why nothing is known now. */ trouble: string; note: string }
+export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean; /** Why nothing is known now. */ trouble?: NoticeContent;
+    /** What happened to the last input or to the output. */ note?: NoticeContent }
 export interface TerminalPorts {
     request: App["request"];
     image(project: string, session: string, image: Blob): Promise<{path: string}>;
@@ -18,13 +21,7 @@ export interface TerminalPorts {
     client: string;
     ended(): void;
 }
-const problems: Record<InputProblem,string> = {
-    undelivered:"마지막 입력이 전달되지 않았습니다. 화면을 확인한 뒤 다시 입력하세요.",
-    unknown:"마지막 입력이 전달되었는지 확인하는 중입니다. 자동으로 다시 보내지 않습니다.",
-    "too-large":"입력이 너무 큽니다. 나눠서 붙여넣으세요.",
-    offline:"연결이 끊겨 입력을 보내지 않았습니다.",
-    image:"이미지를 전달하지 못했습니다.",
-};
+const notNow = (text: string): NoticeContent => ({kind:"state",text});
 /** How often a window asks for an input that another one may have left. */
 const askEvery = 4000;
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
@@ -34,11 +31,18 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     const root = h("div",{class:"term-screen",hidden:true});
     const term = new Terminal({allowProposedApi:false,disableStdin:true,scrollback:5000,cursorBlink:true,convertEol:!interactive,
         fontFamily:'"SFMono-Regular", Menlo, Consolas, monospace',fontSize:13,lineHeight:1.2,
-        theme:{background:"#171719",foreground:"#dedee3",cursor:"#eeeeef",selectionBackground:"#495367"}});
+        // Programs choose their colors for a black or a white terminal. Text stays readable in both themes.
+        theme:terminalTheme(),minimumContrastRatio:4.5});
+    const offTheme = onTheme(() => {
+        const next = terminalTheme();
+        if (JSON.stringify(next) !== JSON.stringify(term.options.theme)) term.options.theme = next;
+    });
     const fit = new FitAddon();
     term.loadAddon(fit);
     const listeners = new Set<() => void>();
-    let status: TerminalStatus = {state:"connecting",owner:false,connected:true,trouble:"",note:""};
+    let status: TerminalStatus = {state:"connecting",owner:false,connected:true};
+    /** Code of the failure that is shown. The same one again brings no news. */
+    let failure = "";
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
     let asked = 0, asking = false;
     let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
@@ -59,7 +63,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         image:async image => droppedPath((await ports.image(project,id,image)).path,term.modes.bracketedPasteMode),
         // Programs collect a paste for a moment. Two images in one collection would become one text.
         settle:() => wait(400),
-        problem:(kind,error) => tell({note:problems[kind] + (kind === "image" && error instanceof Error ? " " + error.message : "")}),
+        problem:(kind,error) => tell({note:inputProblem(kind,error)}),
         ask:() => { abort?.abort(); schedule(0); },
     });
     term.onData(data => {
@@ -67,7 +71,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
         // A program that prints without pause keeps this state, so keys must still get through.
         if (replaying && automaticAnswer(data)) return;
-        if (status.note) tell({note:""});
+        if (status.note) tell({note:undefined});
         input.push(data);
     });
     // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
@@ -76,7 +80,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",Array.from(event.clipboardData?.files ?? []));
         event.preventDefault();
         event.stopPropagation();
-        if (!status.owner || status.state !== "running") return tell({note:"입력권이 있는 실행 중인 세션에만 붙여넣을 수 있습니다."});
+        if (!status.owner || status.state !== "running") return tell({note:notNow("입력권이 있는 실행 중인 세션에만 붙여넣을 수 있습니다.")});
         if ("images" in content) {
             for (const image of content.images) input.push(image);
             return;
@@ -87,7 +91,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
-        if (types && status.state === "connecting") tell({note:"아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요."});
+        if (types && status.state === "connecting") tell({note:notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.")});
     },true);
 
     // xterm reads a completed syllable a moment later from its input field.
@@ -143,7 +147,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
             if (disposed) return;
             input.claimed(lease);
-            tell({owner:true,note:""});
+            tell({owner:true,note:undefined});
             void resize();
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
@@ -164,7 +168,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const current = mark === input.mark();
             if (output.owner && output.lease !== undefined) input.accept(mark,output.lease,output.sequence ?? 0);
             else input.revoke(mark);
-            tell({connected:true,trouble:"",...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             if (!status.owner && (term.cols !== output.cols || term.rows !== output.rows)) term.resize(output.cols,output.rows);
             if (output.gap) {
                 const lost = output.missing ? output.missing.to - output.missing.from : 0;
@@ -173,7 +177,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 // Styles set by the missing part must not colour what follows.
                 await write("\x1b[!p\x1b[0m\r\n\x1b[33m── " + range + " ──\x1b[0m\r\n");
                 root.dataset.missing = String(lost);
-                tell({note:range + "."});
+                tell({note:{kind:"info",text:range + "."}});
             }
             if (output.data) await write(output.data);
             cursor = output.cursor;
@@ -191,16 +195,18 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             else if (!output.data) delay = 40;
         } catch (error) {
             if (disposed || own.signal.aborted) return;
-            const {code,message} = error as RequestError;
+            const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
                 input.revoke(input.mark());
-                tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:""});
+                tell({state:code === "not-found" ? "gone" : "lost",owner:false,connected:true,trouble:undefined});
                 ports.ended();
                 return;
             }
             // The server may answer although the process that holds the terminal does not.
-            tell({connected:false,trouble:code === "offline" || code === "unconfirmed" ? "서버에 연결할 수 없습니다. 프로그램은 아직 실행 중일 수 있습니다. 다시 연결되면 확인합니다." : message});
+            const known = code === "unconfirmed" ? "offline" : code;
+            if (status.connected || known !== failure) tell({connected:false,trouble:readProblem(error)});
+            failure = known;
             delay = 1500;
         } finally {
             reading = false;
@@ -229,7 +235,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         async claim() {
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
             input.claimed(lease);
-            tell({owner:true,note:""});
+            tell({owner:true,note:undefined});
             void resize();
             term.focus();
         },
@@ -249,6 +255,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             cancelAnimationFrame(frame);
             abort?.abort();
             observer.disconnect();
+            offTheme();
             seen.disconnect();
             listeners.clear();
             term.dispose();

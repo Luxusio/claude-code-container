@@ -27,7 +27,7 @@ sandbox(async t => {
     // An open folder disappears.
     rmSync(join(one,"deep/er"),{recursive:true});
     await becomes(["deep","deep/more","deep/x.txt","shut","a.txt","new.txt"]);
-    assert.equal(await page.locator('[data-panel="files"] [role=status]').textContent(),"");
+    assert.equal(await page.locator('[data-panel="files"] .file-problem').textContent(),"");
     // While it is hidden nobody asks. It is current as soon as it is shown again.
     await page.locator('[data-tool="git"]').click();
     await t.delay(300);
@@ -89,7 +89,7 @@ sandbox(async t => {
     await edit("linked.txt");
     writeFileSync(join(one,"linked.txt"),"theirs\n");
     await action("keep").waitFor();
-    const plain = await status.locator("span").textContent();
+    const plain = await status.textContent();
     await action("keep").click();
     await status.getByText(/하드 링크/).waitFor();
     assert.match(await status.textContent(),conflict);
@@ -97,7 +97,7 @@ sandbox(async t => {
     await t.delay(4500);
     assert.match(await status.textContent(),/하드 링크/);
     writeFileSync(join(one,"linked.txt"),"theirs again\n");
-    await t.until(async () => await status.locator("span").textContent() === plain,"only the new conflict");
+    await t.until(async () => await status.textContent() === plain,"only the new conflict");
     rmSync(join(one,"second-name.txt"));
     await action("keep").click();
     await status.getByText(/디스크 내용을 확인/).waitFor();
@@ -108,11 +108,11 @@ sandbox(async t => {
     await edit("locked/e.txt");
     rmSync(join(one,"locked/e.txt"));
     await action("recreate").waitFor();
-    const missing = await status.locator("span").textContent();
+    const missing = await status.textContent();
     chmodSync(join(one,"locked"),0o555);
     try {
         await action("recreate").click();
-        await t.until(async () => (await status.locator("span").textContent()).length > missing.length,"the reason");
+        await status.getByText(/폴더에 쓸 수 없어 저장하지 않았습니다/).waitFor();
         assert.match(await status.textContent(),deleted);
     } finally { chmodSync(join(one,"locked"),0o755); }
     await action("recreate").click();
@@ -128,7 +128,7 @@ sandbox(async t => {
         rmSync(join(one,folder),{recursive:true});
         block(join(one,folder));
         await action("recreate").waitFor();
-        assert.equal(await status.locator("span").textContent(),missing);
+        assert.equal(await status.textContent(),missing);
         await action("recreate").click();
         await status.getByText(/상위 폴더/).waitFor();
         assert.match(await status.textContent(),deleted);
@@ -138,6 +138,70 @@ sandbox(async t => {
         assert.match(readFileSync(join(one,path),"utf8"),/mine /);
     }
     console.log("PASS the editor tells why it could not overwrite or create a file");
+
+    // A file and a folder that CCC may not read are not gone, and nobody offers to create them.
+    const save = page.locator('[data-action="save"]'), unread = /읽을 권한이 없습니다/;
+    write("secret.txt");
+    await at("secret.txt").waitFor();
+    await edit("secret.txt");
+    chmodSync(join(one,"secret.txt"),0);
+    chmodSync(join(one,"shut"),0);
+    try {
+        await status.getByText(unread).waitFor();
+        assert.doesNotMatch(await status.textContent(),deleted);
+        assert.equal(await status.getByRole("button").count(),0);
+        await save.click();
+        await t.delay(400);
+        assert.doesNotMatch(await status.textContent(),deleted);
+        assert.match(await status.textContent(),unread);
+        assert.match(await text.innerText(),/mine /,"the edits stay");
+        await at("shut").click();
+        const shut = list.locator('div:has(> .ui-row > [data-path="shut"])');
+        await shut.getByText(unread).waitFor();
+        // The notice is not built anew with every look at the disk, and the rest of the list still follows.
+        await shut.locator(".ui-notice").evaluate(n => { n.dataset.kept = "yes"; });
+        write("beside.txt");
+        await at("beside.txt").waitFor();
+        assert.equal(await shut.locator(".ui-notice").getAttribute("data-kept"),"yes");
+        assert.equal(await page.locator('[data-panel="files"] .file-problem').textContent(),"");
+        chmodSync(join(one,"shut"),0o755);
+        await shut.getByText("빈 폴더입니다.").waitFor();
+    } finally {
+        chmodSync(join(one,"secret.txt"),0o644);
+        chmodSync(join(one,"shut"),0o755);
+    }
+    await status.getByText("저장하지 않은 변경").waitFor();
+    await save.click();
+    await status.getByText(/디스크 내용을 확인/).waitFor();
+    assert.match(readFileSync(join(one,"secret.txt"),"utf8"),/mine /);
+    assert.equal(await save.getAttribute("aria-description"),"저장할 변경이 없습니다.");
+    // The folder is write-protected, the file is not.
+    await edit("locked/e.txt");
+    chmodSync(join(one,"locked"),0o555);
+    try {
+        await page.keyboard.press("ControlOrMeta+s");
+        await status.getByText(/폴더에 쓸 수 없어 저장하지 않았습니다/).waitFor();
+        // Looking at the disk again does not take the reason away.
+        await t.delay(4500);
+        assert.match(await status.textContent(),/폴더에 쓸 수 없어/);
+    } finally { chmodSync(join(one,"locked"),0o755); }
+    await save.click();
+    await status.getByText(/디스크 내용을 확인/).waitFor();
+    console.log("PASS unreadable is not deleted, and a write-protected folder is named");
+
+    // The answer to a save is lost. The page finds out by itself what the disk has.
+    await edit("c.txt");
+    await page.route("**/api",async route => {
+        if (route.request().postDataJSON().action !== "fileWrite") return route.continue();
+        await route.fetch();
+        await route.abort("connectionreset");
+    });
+    await save.click();
+    await status.getByText(/같은 내용이 저장되어 있습니다/).waitFor({timeout:12000});
+    await page.unroute("**/api");
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/mine /);
+    assert.equal(await save.getAttribute("aria-disabled"),"true");
+    console.log("PASS a save whose answer was lost is recognised and not called a change of somebody else");
 
     // A long list stays where the user scrolled to while the focus is on a row in it.
     for (let n = 10; n < 100; n++) write(`long-${n}`);
