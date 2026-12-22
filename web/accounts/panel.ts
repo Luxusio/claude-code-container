@@ -1,7 +1,7 @@
 import "./panel.css";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
-import { badge, button, details, dot, effects, empty, field, form, h, iconButton, input, loading, menu, notice, section, select, setButton, table, timeText,
+import { badge, button, details, dot, effects, empty, field, form, h, iconButton, input, loading, menu, notice, section, select, table, timeText,
     type Child, type Field, type MenuItem } from "../ui";
 import { profileName } from "./parts/profile";
 import { remainingUsage, type Remaining } from "./parts/usage";

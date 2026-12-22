@@ -18,9 +18,6 @@ export const usageProblems: Record<Exclude<UsageState,"ready">,[short: string, l
     login:["로그인 필요","다시 로그인해야 사용량을 조회할 수 있습니다."],
     limited:["조회가 잠시 제한됨","사용량을 너무 자주 조회했습니다. 잠시 뒤 다시 확인하세요."],
 };
-/** The window that ends first decides how much is left. */
-export const lowestWindow = (windows: UsageWindow[]) => 
-    windows.reduce<UsageWindow | undefined>((low,w) => !low || w.remaining < low.remaining ? w : low,undefined);
 
 /** What is left of an account. Below `warning` percent it is marked. */
 export function remainingUsage({state,windows,checkedAt,measuredAt}: Remaining, warning = 20) {
