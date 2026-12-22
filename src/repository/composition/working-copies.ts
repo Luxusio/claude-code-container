@@ -2,6 +2,7 @@ import { sessionsIn } from "../../server/adapters/session-folders.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
+import { nativeStore } from "../adapters/store.js";
 import { outsideUsers } from "../adapters/users.js";
 import { createWorkingCopies, type WorkingCopies } from "../application/working-copies.js";
 
@@ -14,5 +15,5 @@ export const busySessions = ({projects,sessions}: Sources) => async (project: st
         [...new Set("checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first])].filter(id => id !== undefined));
 };
 export const nativeWorkingCopies = ({projects,sessions,holdFolder}: Sources & Pick<FeatureContext,"holdFolder">, users = outsideUsers): WorkingCopies =>
-    createWorkingCopies({git:nativeGit,places:nativePlaces,projects,outsideUsers:users,holdFolder,
+    createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,
         sessionsIn:(path,checkout) => sessionsIn(projects,sessions,path,checkout)});

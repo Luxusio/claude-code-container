@@ -48,13 +48,26 @@ Only copies in the records can be removed, and only if the folder is still the o
 
 The Git panel uses the same service for the place, the inspection, the objections and the removal (`src/repository/application/working-copies.ts`), so both panels protect a folder in the same way. For a connected folder below the copy both say how to release it (`release`): the only folder of a project can be disconnected after another one is connected, and an archived project has to be restored for that.
 
-Both remove inside `vacate`: no session starts in the folder or below it, CCC looks at everything once more, and only then Git runs. A session, folder, worktree or ignored file that came after the user's look refuses the removal. `remove` takes nothing but the answer of `clear`, which compares that second look with what the user agreed to. A failed preparation is taken back by the `maker` that made its branch and folder, so it cannot name anything else.
+A start and a removal of the same copy exclude each other. Both panels remove inside `vacate`: it first closes the folder and everything below it to new sessions (`holdFolder` in `src/server/composition/sessions.ts`, refused as `in-use`, also while a session is starting there), then CCC looks at everything once more, and only then Git runs. A session, folder, worktree or ignored file that came after the user's look refuses the removal. Folders count, not only connections: a session of the main folder that was started in a subfolder keeps a worktree there. Git goes on deleting when the server ends, so the running Git is recorded with the folder it deletes (`src/git/adapters/lock.ts`), and the next server refuses starts there until that Git has ended. This holds for both panels, delegated work and automations. A `ccc` command that starts in a terminal after the last look is not kept out.
+
+`remove` takes nothing but the answer of `clear`, which compares that second look with what the user agreed to. A branch needs a permission of its own, which only `checkBranch` gives: the branch still points at the commit that was checked with the copy, no other folder uses it, and another branch, remote branch or tag has its commits. Removing the folder can take minutes, so `remove` asks for this permission once more before it deletes the branch. A failed preparation is taken back by the `maker` that made its branch and folder, so it cannot name anything else.
+
+A removal that breaks off stays in the state `removing`, unless Git left the copy whole. It does not matter which panel began it. The Git panel removes only the folder, so after a complete removal there the branch stays. If it broke off and the repositories panel finishes it, the branch goes too, if `checkBranch` still permits it. Repeating the removal accepts missing files, but still refuses new or changed ones. If Git's links are already gone, nothing can compare the rest with the commit, so the answer is `remains`: the user deletes the folder, and the next removal drops the registration, the branch and the connection.
+
+`repositoryInspect` answers `branchEnd`, and the panel says it before and after:
+
+- `deleted`: the branch goes with the copy.
+- `kept`: it stays.
+- `unknown`: Git cannot answer, for example because the repository or one of its refs is damaged. CCC leaves the branch alone, and a copy whose folder is gone can still be dropped from the list. An answer that was lost also says `unknown`.
+- Nothing, if there is no such branch.
+
+`repositoryClean` takes back what the user was told as `deletesBranch`: if that was `false` and the branch would go now, it answers `changed`.
 
 An interrupted copy can be removed without completing it. Its files are compared one by one with its commit, so nothing new, edited or staged in it is lost. While CCC or Git still prepares it, the answer is `unfinished`.
 
 A moved copy that is connected again, with the panel or as a new folder, stays a copy at its new place if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it is checked out there and still points at the checked commit. With a detached HEAD or another branch it stays.
 
-If the folder is already gone, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`.
+If the folder is already gone and no removal had begun, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`.
 
 A program that is not a CCC session but has its working directory in the copy is not detected.
 
@@ -90,6 +103,7 @@ On Windows without the right to make file links, a branch that Git has packed st
 ## Check
 
 ```sh
-npx vitest run src/__tests__/repository-working-copies.test.ts src/__tests__/repository-safety.test.ts
+npx vitest run src/__tests__/repository-working-copies.test.ts src/__tests__/repository-safety.test.ts src/__tests__/repository-removal.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/repository-panel.mjs
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/repository-removal.mjs
 ```

@@ -29,9 +29,9 @@ export const run = (args: Args<"safe" | "note">, cwd: string, env?: NodeJS.Proce
 /** Makes a new repository, which has no settings of its own yet. Git uses the logins this computer already has, or fails. */
 export const clone = (options: string[], cwd: string, timeout: number, env: NodeJS.ProcessEnv) => start(["clone",...options],cwd,timeout,env);
 /** A change that goes on when this server ends. A later one finds it through the lock of the repository. */
-async function lasting(args: Args, cwd: string, timeout: number, env: NodeJS.ProcessEnv): Promise<Result> {
+async function lasting(args: Args, cwd: string, timeout: number, env: NodeJS.ProcessEnv, removes?: string): Promise<Result> {
     const all = {LC_ALL:"C",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...quiet,...env};
-    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all}).catch(absent);
+    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all,removes}).catch(absent);
     if (timedOut) throw new RepositoryError("unconfirmed","Git did not finish in time. A part of this may have been done. Check the current state.");
     return {code,out:"",err:output};
 }
@@ -90,11 +90,17 @@ export async function withPrivateSettings<T>({directory,common}: {directory: str
     } finally { rmSync(place,{recursive:true,force:true,maxRetries:3}); }
 }
 type Runner = (args: Args, timeout?: number, env?: NodeJS.ProcessEnv, input?: string) => Promise<Result>;
-export interface View { run: Runner; read(args: Args, input?: string): Promise<string>; lasting: Runner; filters: string[] }
+export interface View {
+    run: Runner;
+    read(args: Args, input?: string): Promise<string>;
+    /** `removes`: the folder that this change deletes. No session starts there meanwhile, also after a change of the server. */
+    lasting(args: Args, timeout?: number, removes?: string): Promise<Result>;
+    filters: string[];
+}
 export const view = <T>(link: {directory: string; common: string}, path: string | undefined, work: (view: View) => Promise<T>, remote?: string) =>
     withPrivateSettings(link,path,({env,filters}) => {
         const cwd = path ?? link.common;
         const runner: Runner = (args,timeout,extra,input) => start(args,cwd,timeout,{...env,...extra},input);
         return work({run:runner,read:async (args,input) => output(await runner(args,undefined,undefined,input)),filters,
-            lasting:(args,timeout = 60000,extra) => lasting(args,cwd,timeout,{...env,...extra})});
+            lasting:(args,timeout = 60000,removes) => lasting(args,cwd,timeout,env,removes)});
     },remote);

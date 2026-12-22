@@ -58,6 +58,10 @@ export interface Git {
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
     worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    /** The commit of a local branch. Undefined only if there is none: a damaged one is refused. */
+    branch(common: string, name: string): Promise<string | undefined>;
+    /** Whether another branch, a remote branch or a tag holds this commit of the branch too. Refused if any of them cannot be read. */
+    heldElsewhere(common: string, name: string, commit: string): Promise<boolean>;
     createBranch(common: string, name: string, start: string): Promise<void>;
     follow(common: string, name: string, upstream: string): Promise<void>;
     /** Only if the branch still points at `at`. */

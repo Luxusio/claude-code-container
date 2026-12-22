@@ -134,6 +134,11 @@ async function hiddenEdits({read}: View, path: string, rows: Entry[]) {
 /** Other names of a branch, made with `git symbolic-ref`. They lead nowhere without it. */
 const aliases = async ({read}: View, branch: string) => (await read(["for-each-ref","--format=%(refname:lstrip=2) %(symref)","refs/heads"])).split("\n")
     .filter(row => row.endsWith(" refs/heads/" + branch)).map(row => row.slice(0,row.indexOf(" ")));
+/** Every ref that keeps commits when this branch is deleted. */
+async function placesWithout(git: View, branch?: string) {
+    const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
+    return [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
+}
 const ignoredIn = async ({read}: View) => (await read(["status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=all"])).split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3));
 function modules(root: string): string[] {
     if (!existsSync(root)) return [];
@@ -343,8 +348,7 @@ export const nativeGit: Git = {
     leftovers:(path, branch) => {
         const link = linked(path);
         return view(link,path,async git => {
-            const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
-            const places = [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
+            const places = await placesWithout(git,branch);
             // A branch without a commit has no HEAD, but its folder can still hold files.
             const started = found(await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])) !== undefined;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
@@ -426,6 +430,17 @@ export const nativeGit: Git = {
             return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:real(folder) ?? folder} : {})}] : [];
         });
     },
+    async branch(common, name) {
+        const ref = `refs/heads/${name}` as const, found = await query(common,["for-each-ref","--format=%(refname) %(objectname)",ref]);
+        // The pattern also finds the branches below this name.
+        const row = output(found).split("\n").find(row => row.startsWith(ref + " "));
+        if (row) return row.slice(ref.length + 1);
+        // Git leaves out a ref that it cannot read and only remarks on it. `rev-parse` does not tell it from one that is not there.
+        if (found.err.trim()) throw new RepositoryError("git-failed","Git cannot read the branch " + name + ".");
+        return undefined;
+    },
+    heldElsewhere:(common, name, commit) => view({directory:common,common},undefined,async git =>
+        (await lonely(git,[commit],await placesWithout(git,name),0)).unpushed === 0),
     async createBranch(common, name, start) { output(await change(common,["branch","--no-track",name,start])); },
     async follow(common, name, upstream) {
         const result = await query(common,["branch","--set-upstream-to",upstream,name]);
@@ -470,6 +485,6 @@ export const nativeGit: Git = {
         });
     },
     removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({lasting}) => {
-        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000));
+        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path));
     }),
 };

@@ -15,8 +15,10 @@ interface Other { copy: string; path: string; branch: string; state: string; mis
 interface Overview { folders: Folder[]; repositories: Repository[]; others: Other[] }
 interface Provider { id: string; title: string }
 interface Candidate { ref: string; sha: string }
+/** `unknown`: Git could not answer, so CCC leaves the branch as it is. */
+type BranchEnd = "deleted" | "kept" | "unknown";
 interface Facts {
-    path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; unpushed: number;
+    path: string; branch: string; head?: string; branchEnd?: BranchEnd; missing: boolean; unpushed: number;
     submoduleWork: string[]; users: string[]; unreadable: string[]; nested: string[];
     files: string[]; commits: {sha: string; subject: string}[]; ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string;
     objections: {code: string}[];
@@ -355,9 +357,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return notice({kind:"state",title:"아직 정리할 수 없습니다",text:lines.join("\n")},{close:() => show(),
             next:inGit ? {label:"Git 열기",run:() => openGit(folder.checkout)} : undefined});
     }
-    function losses({path,branch,missing,newBranch,ignored,ignoredCount,tags}: Facts) {
-        const items: {text: string; tone: Tone}[] = missing ? [{text:"폴더는 이미 없습니다. 목록에서만 지웁니다.",tone:"off"}] : [{text:path + " 폴더를 지웁니다.",tone:"bad"},
-            newBranch ? {text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다.",tone:"wait"} : {text:"브랜치는 남습니다.",tone:"good"}];
+    function losses({path,branch,branchEnd,missing,ignored,ignoredCount,tags}: Facts) {
+        const ends: Record<BranchEnd,{text: string; tone: Tone}> = {
+            deleted:{text:"CCC가 만든 " + branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치나 태그에 남아 있습니다.",tone:"wait"},
+            kept:{text:branch + " 브랜치는 남습니다.",tone:"good"},
+            unknown:{text:"Git에서 " + branch + " 브랜치의 상태를 확인할 수 없습니다. CCC는 이 브랜치를 지우지 않습니다.",tone:"wait"},
+        };
+        const items: {text: string; tone: Tone}[] = [missing ? {text:"폴더는 이미 없습니다. 목록에서 지웁니다.",tone:"off"} : {text:path + " 폴더를 지웁니다.",tone:"bad"}];
+        if (branchEnd) items.push(ends[branchEnd]);
         if (ignoredCount) items.push({tone:"bad",text:"Git이 무시하는 파일 " + ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: "
             + ignored.slice(0,20).join(", ") + (ignoredCount > 20 ? " 외 " + (ignoredCount - 20) + "개" : "")});
         if (tags.length) items.push({tone:"bad",text:"다른 곳에 없는 다음 커밋도 함께 지워지고 되찾을 수 없습니다: " + tags.join(", ")});
@@ -371,8 +378,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (facts.objections.length) return refused(facts,folder);
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return;
             show("정리하는 중입니다.");
-            await write.clean("repositoryClean",{project,copy,...(facts.head ? {head:facts.head} : {}),contents:facts.contents});
-            return "작업 사본을 정리했습니다.";
+            const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,deletesBranch:facts.branchEnd === "deleted"};
+            const {branch} = await write.clean<{branch?: BranchEnd}>("repositoryClean",{project,copy,...seen});
+            const ends: Record<BranchEnd,string> = {
+                deleted:" 로컬 브랜치도 지웠습니다.",
+                kept:" 브랜치는 남겼습니다.",
+                unknown:" 브랜치가 남았는지는 확인하지 못했습니다. Git 패널에서 확인하세요.",
+            };
+            return "작업 사본을 정리했습니다." + (branch ? " " + facts.branch + ends[branch] : "");
         });
     }
     function disconnect({checkout,path}: Folder) {

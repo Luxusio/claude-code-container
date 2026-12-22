@@ -76,6 +76,8 @@ export interface SessionPorts {
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
     names?: SessionNames;
+    /** Folders that Git still deletes, also for a server that has ended. */
+    foldersBeingRemoved?(): string[];
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
     report?(error: unknown): void;
@@ -131,9 +133,12 @@ export function createSessions(ports: SessionPorts) {
     function reserve(taking: Hold, project: string, checkouts: string[], folder?: string) {
         const connected = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
         const entry = {project,checkouts,folders:foldersOf(connected,{checkouts,cwdRef:checkouts[0],folder})};
+        // Git goes on with a removal when the server that began it has ended.
+        const going = ports.foldersBeingRemoved?.() ?? [];
+        const isGoing = entry.folders.some(used => going.some(path => inside(path,used)));
         const release = () => { starting.delete(entry); };
         // Korean, because the page would explain this code with sessions that must end first.
-        if ([...leaving].some(uses => uses(entry)))
+        if (isGoing || [...leaving].some(uses => uses(entry)))
             throw new ProjectError("in-use","이 폴더를 프로젝트에서 제거하는 중이라 세션을 시작하지 않았습니다. 폴더 목록을 확인한 뒤 다시 시도하세요.");
         starting.add(entry);
         taking.take({opened:release,never:release});
