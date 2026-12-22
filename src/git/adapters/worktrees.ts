@@ -3,6 +3,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
+import { inside } from "../../server/adapters/session-folders.js";
 import { usedBy } from "./branches.js";
 import { parseWorktrees } from "../domain/porcelain.js";
 import { blocked, branchName, must, plan, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
@@ -70,7 +71,7 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
         : !name && !request.detach ? blocked("invalid","브랜치 이름을 입력하세요.") : {});
 }
 export async function changeWorktree({repo,around}: Context, request: Of<"worktree-remove" | "worktree-lock" | "worktree-connect">): Promise<Plan> {
-    const found = (await around.worktrees(repo)).find(w => w.id === request.worktree);
+    const list = await around.worktrees(repo), found = list.find(w => w.id === request.worktree);
     if (!found) throw new ServerError("missing","등록되지 않은 작업 사본입니다.");
     const {path} = found, ids: Record<string,string> = {worktree:path};
     if (request.kind === "worktree-connect") return plan(ids,{path},async () => {
@@ -83,10 +84,13 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         return {state:"done"};
     },found.main ? blocked("invalid","원본 작업 폴더는 잠글 수 없습니다.") : {});
 
-    Object.assign(ids,{head:found.head,branch:found.branch ?? "",sessions:sessionIds(found.sessions)});
+    // Sessions of a copy inside this one are listed there, but its folder goes away too.
+    const below = list.filter(w => inside(path,w.path)).flatMap(w => w.sessions);
+    const sessions = [...new Map(below.map(s => [s.id,s])).values()];
+    Object.assign(ids,{head:found.head,branch:found.branch ?? "",sessions:sessionIds(sessions)});
     const reason = found.main ? blocked("main","저장소 원본입니다. 제거할 수 없습니다.") : found.here ? blocked("here","지금 보고 있는 사본입니다. 다른 사본을 연 뒤 제거하세요.")
         : found.locked !== undefined ? blocked("locked","잠긴 사본입니다. 먼저 잠금을 푸세요.")
-        : found.sessions.length ? blocked("sessions",`실행 중인 세션 ${found.sessions.length}개를 먼저 끝내세요.`)
+        : sessions.length ? blocked("sessions",`실행 중인 세션 ${sessions.length}개를 먼저 끝내세요.`)
         : found.missing && found.container ? blocked("container","컨테이너에서 만든 사본입니다. 여기서는 사용 여부를 확인할 수 없어 정리하지 않습니다.") : undefined;
     const kept = around.keep(path), needed = reason || kept ? undefined : await around.needed(path);
     const facts = {path,branch:found.branch?.replace("refs/heads/",""),head:found.head};
@@ -100,7 +104,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         } finally { release(); }
         return {state:"done" as const,head:found.head};
     };
-    if (reason || kept) return plan(ids,facts,run,reason ?? blocked("last-folder",kept!));
+    if (reason || kept) return plan(ids,facts,run,reason ?? kept);
     if (needed) return plan(ids,facts,run,blocked("in-use",needed));
     const anchor = /^0*$/.test(found.head) || (await read(repo.cwd,["for-each-ref","--count=1","--format=x","--contains",found.head])).out.length > 0;
     const lost = anchor ? undefined : blocked("lost-commits","어느 브랜치에도 없는 커밋이 있습니다. 먼저 그 커밋에 브랜치를 만드세요: " + found.head);

@@ -44,7 +44,7 @@ type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 export function sessionApi(ports: {
     projects: Projects;
     owner: OwnerClient;
-    sessions: Omit<Sessions,"isStarting" | "hold"> & Partial<Pick<Sessions,"hold">>;
+    sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder"> & Partial<Pick<Sessions,"hold">>;
     events: Events;
     features?: Feature[];
     changed(): Promise<void>;

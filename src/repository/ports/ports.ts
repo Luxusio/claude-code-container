@@ -94,12 +94,14 @@ export interface Ports {
     operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
+    /** How many sessions may still run in this folder or below it, wherever they were started from. */
+    sessionsIn(path: string): Promise<number>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this connected folder. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
-    /** Keeps sessions from starting in this folder until the returned function is called. Throws while one is starting. */
-    holdFolder?(project: string, checkout: string): () => void;
+    /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
+    holdFolder?(path: string): () => void;
     changed(project: string): void;
     clock: {id(): string; now(): number};
 }

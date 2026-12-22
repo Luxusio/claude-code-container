@@ -4,11 +4,12 @@ import type { z } from "zod";
 import { ProjectError } from "../../project/domain/registry.js";
 import { outsideUsers } from "../../repository/adapters/users.js";
 import { ServerError } from "../../server/adapters/errors.js";
+import { inside, sessionsAround, sessionsIn } from "../../server/adapters/session-folders.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
-import type { Context, Plan, Surroundings } from "../adapters/plan.js";
+import { blocked, names, type Context, type Plan, type Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
@@ -53,17 +54,29 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         }
         return map;
     }
+    /** Why a working copy has to stay although no session uses it. */
+    function keep(path: string) {
+        const at = projects.find(path);
+        if (at?.project.checkouts.length === 1)
+            return blocked("last-folder","프로젝트 " + at.project.name + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요.");
+        const connected = projects.list(true).flatMap(p => p.checkouts).filter(c => c.state !== "missing").map(c => c.path);
+        const below = connected.filter(c => c !== path && inside(path,c));
+        if (below.length)
+            return blocked("nested","이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + names(below) + ". 프로젝트에서 그 폴더를 먼저 제거하세요.");
+    }
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
-                const known = new Map<string,Awaited<ReturnType<typeof active>>>();
-                const list: Worktree[] = [];
-                for (const found of await worktrees(repo)) {
+                const all = await worktrees(repo), paths = all.map(w => w.path);
+                const open = await sessionsAround(projects,sessions,paths);
+                // A copy can lie inside another one. A folder belongs to the innermost.
+                const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
+                return all.map(found => {
                     const at = projects.find(found.path);
-                    if (at && !known.has(at.project.id)) known.set(at.project.id,await active(at.project.id));
-                    list.push({...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),sessions:at ? known.get(at.project.id)!.get(at.checkout.id) ?? [] : []});
-                }
-                return list;
+                    const here = open.filter(s => s.folders.some(folder => copyOf(folder) === found.path));
+                    return {...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),
+                        sessions:here.map(({id,title,project}) => ({id,title,project}))};
+                });
             },
             sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
             outside,
@@ -74,10 +87,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     return {checkout:projects.find(path)?.checkout.id};
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
             },
-            keep(path) {
-                const at = projects.find(path);
-                return at?.project.checkouts.length === 1 ? "프로젝트 " + at.project.name + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요." : undefined;
-            },
+            keep,
             async needed(path) {
                 const at = projects.find(path);
                 try { if (at) await context.beforeDisconnect?.(at.project.id,at.checkout.id); }
@@ -87,12 +97,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                 }
             },
             async vacate(path) {
-                const at = projects.find(path);
-                if (!at) return () => {};
-                const release = context.holdFolder?.(at.project.id,at.checkout.id) ?? (() => {});
+                const release = context.holdFolder?.(path) ?? (() => {});
                 try {
-                    const count = (await active(at.project.id)).get(at.checkout.id)?.length;
+                    const count = (await sessionsIn(projects,sessions,path)).length;
                     if (count) throw new ServerError("sessions",`실행 중인 세션 ${count}개를 먼저 끝내세요.`);
+                    // Somebody may have connected a folder meanwhile.
+                    const kept = keep(path)?.blocked;
+                    if (kept) throw new ServerError(kept.code,kept.message);
                     return release;
                 } catch (error) { release(); throw error; }
             },

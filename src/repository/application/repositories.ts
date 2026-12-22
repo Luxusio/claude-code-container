@@ -154,13 +154,13 @@ export function createRepositories(ports: Ports) {
         // Its first commit is not work of this copy, wherever else it exists.
         return seen.head === copy.start && !seen.ignored.length && seen.objections.every(o => o.code === "unpushed");
     }
-    /** No session starts in the connected folder while `work` looks at it and removes it. */
-    async function held(project: string, checkout: string | undefined, work: () => Promise<void>) {
-        const release = checkout ? ports.holdFolder?.(project,checkout) : undefined;
+    /** No session starts in this folder while `work` looks at it and removes it. */
+    async function held(path: string, work: () => Promise<void>) {
+        const release = ports.holdFolder?.(path);
         try { await work(); } finally { release?.(); }
     }
     /** Takes back only what this very call created and nobody has used. */
-    const undo = (item: Work) => held(item.copy.project,item.did.checkout,() => takeBack(item));
+    const undo = (item: Work) => item.did.worktree ? held(item.copy.path,() => takeBack(item)) : takeBack(item);
     async function takeBack(item: Work) {
         const {copy,repository:{common},fresh,did} = item;
         if (did.worktree) {
@@ -349,19 +349,18 @@ export function createRepositories(ports: Ports) {
         const newBranch = copy.newBranch && (!status || status.branch === copy.branch);
         const rest = status?.head ? await git.leftovers(copy.path,newBranch ? copy.branch : undefined) : undefined;
         // Other tasks may work further down, for example in .claude/worktrees.
-        const below = missing ? [] : projects.list(true).flatMap(p => p.checkouts.filter(c => c.state !== "missing" && places.below(copy.path,c.path)).map(c => ({project:p.id,id:c.id,path:c.path})));
+        const connected = missing ? [] : projects.list(true).flatMap(p => p.checkouts).filter(c => c.state !== "missing");
+        const below = connected.map(c => c.path).filter(path => places.below(copy.path,path));
         const worktrees = readable ? (await git.worktrees(link.common)).map(w => w.path).filter(p => places.below(copy.path,p) && places.exists(p)) : [];
-        const used = new Set([...(copy.checkout ? [copy.checkout] : []),...below.map(b => b.id)]);
-        let sessions = 0;
-        for (const project of new Set([...(copy.checkout ? [copy.project] : []),...below.map(b => b.project)])) sessions += (await ports.busy(project)).filter(c => used.has(c)).length;
-        if (!missing) for (const path of [copy.path,...below.map(b => b.path)]) sessions += await ports.outsideUsers(path);
+        let sessions = await ports.sessionsIn(copy.path);
+        if (!missing) for (const path of [copy.path,...below]) sessions += await ports.outsideUsers(path);
         const lastFolder = !!copy.checkout && projects.list(true).find(p => p.id === copy.project)?.checkouts.every(c => c.id === copy.checkout) === true;
         const facts = {missing,unfinished:planned && (making.has(copy.id) || (readable && git.preparing(link.directory))),replaced,broken:link.kind === "broken",
             locked:readable && git.locked(link.directory),operation:readable ? git.operation(link.directory) : undefined,
             // A removal that was interrupted has already deleted some files.
             changes:(files ? files.length : (copy.state === "removing" ? status?.edits : status?.changes) ?? 0) + (rest?.hidden ?? 0),
             // The first commit of a copy that was never complete is not work of it.
-            unpushed:planned && status?.head === copy.start ? 0 : rest?.unpushed ?? 0,submoduleWork:rest?.submoduleWork ?? [],nested:[...new Set([...below.map(b => b.path),...worktrees,...(rest?.nested ?? [])])],
+            unpushed:planned && status?.head === copy.start ? 0 : rest?.unpushed ?? 0,submoduleWork:rest?.submoduleWork ?? [],nested:[...new Set([...below,...worktrees,...(rest?.nested ?? [])])],
             sessions,lastFolder};
         return {copy:copy.id,path:copy.path,branch:status?.branch ?? copy.branch,head:status?.head,base:copy.base,newBranch,
             ...facts,files:files?.slice(0,20) ?? [],commits:rest?.commits ?? [],ignored:rest?.ignored ?? [],submodules:rest?.submodules ?? false,objections:objections(facts)};
@@ -380,7 +379,7 @@ export function createRepositories(ports: Ports) {
             const current = copyOf(copy.id);
             if (!current) return;
             const connected = current.checkout && projects.list(true).some(p => p.id === copy.project && p.checkouts.some(c => c.id === current.checkout)) ? current.checkout : undefined;
-            await held(copy.project,connected,async () => {
+            await held(copy.path,async () => {
                 // Also for a folder that is gone: its container may still run. Asked first, because the answer takes a moment.
                 if (connected) await ports.beforeDisconnect?.(copy.project,connected);
                 const seen = await inspect(current);

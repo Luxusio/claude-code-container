@@ -41,9 +41,9 @@ export interface FeatureContext {
     server: ServerControl;
     /** Asks every feature before a folder is taken from a project. Throws the first refusal. Disconnects nothing. */
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
-    /** Keeps sessions from starting in a folder that is about to be removed, until the returned function is called. Throws
-     *  while one is starting. Look at the list of sessions afterwards: it then shows every session of this folder. */
-    holdFolder?(project: string, checkout: string): () => void;
+    /** Keeps sessions of every project from starting in a folder that is about to be removed, or below it, until the returned
+     *  function is called. Throws while one is starting. Ask `sessionsIn` afterwards: it then finds every session there. */
+    holdFolder?(path: string): () => void;
     /** Address of this server for webhooks of this computer, without the private page key. */
     origin(): string;
     /** Reports a background problem without failing the server. */

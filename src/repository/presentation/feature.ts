@@ -7,6 +7,7 @@ import { outsideUsers } from "../adapters/users.js";
 import { createRepositories } from "../application/repositories.js";
 import { parseRemote, RepositoryError } from "../domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
+import { sessionsIn } from "../../server/adapters/session-folders.js";
 import { action, type FeatureContext, type FeatureFactory } from "../../server/presentation/feature.js";
 
 /** Codes and details of this feature reach the page like every other refusal. */
@@ -24,6 +25,7 @@ export function nativeRepositories({projects,sessions,events,operations,beforeDi
         async busy(project) {
             return (await sessions.list(project)).sessions.flatMap(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs ? s.refs.checkouts : []);
         },
+        sessionsIn:async path => (await sessionsIn(projects,sessions,path)).length,
         changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }});
 }
 

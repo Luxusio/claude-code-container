@@ -1,18 +1,25 @@
 // A folder that Git removes while sessions start in it, and a child that ends while its server has no state folder.
-// A real server, terminal owner, shells and Git worktrees in a temporary HOME. Run from a built checkout:
-//   node scripts/real-tests/messages-folders.mjs
+// A real server, page, terminal owner, shells and Git worktrees in a temporary HOME. Run from a built checkout:
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/messages-folders.mjs [screenshot folder]
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sandbox, terminals, until } from "./messages-support.mjs";
 
-await sandbox(async ({home,root,env,serve}) => {
+const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
+function repository({home,root,env}) {
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = T\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n");
     const git = (...args) => execFileSync("git",args,{cwd:root,env,stdio:"ignore"});
     git("init","-q");
+    return git;
+}
+
+await sandbox(async ({home,root,env,serve}) => {
+    const git = repository({home,root,env});
     git("commit","-q","--allow-empty","-m","first");
     const server = await serve(), {id:project,checkouts:[{id:main}]} = (await server.api("projectList")).projects[0], client = randomUUID();
     const checkouts = async () => (await server.api("projectList")).projects[0].checkouts;
@@ -40,6 +47,67 @@ await sandbox(async ({home,root,env,serve}) => {
         }
     }
     console.log("PASS a removal and a start never both succeed: " + JSON.stringify(seen));
+});
+
+// The user removes a working copy in the page while a session works in a folder below it, however it got there.
+await sandbox(async ({home,root,env,serve}) => {
+    const git = repository({home,root,env});
+    mkdirSync(join(root,"packages/app"),{recursive:true});
+    writeFileSync(join(root,"packages/app/index.js"),"1\n");
+    writeFileSync(join(root,".gitignore"),".claude/\n");
+    git("add","-A");
+    git("commit","-qm","first");
+    const folder = ".claude/worktrees/inner", inner = join(root,folder), outside = join(home,"copy"), app = join(outside,"packages/app");
+    git("worktree","add","-q","-b","outside",outside);
+    git("worktree","add","-q","-b","inner",inner);
+    const server = await serve(), {id:project,checkouts:[{id:main}]} = (await server.api("projectList")).projects[0], client = randomUUID();
+    const {id:below} = (await server.api("checkoutConnect",{project,path:app})).checkouts.find(c => c.path === app);
+    const start = place => server.api("sessionStart",{project,...place,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
+    const stop = async ({id}) => {
+        await server.api("sessionClaim",{project,id,client});
+        await server.api("sessionStop",{project,id,client});
+        await until(async () => (await server.api("sessionList",{project})).sessions.find(s => s.id === id)?.state !== "running","the session ended");
+    };
+    const first = await start({checkout:below}), second = await start({checkout:main,folder});
+    const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
+    try {
+        const page = await browser.newPage({viewport:{width:1440,height:1000}}), errors = [];
+        page.setDefaultTimeout(15000);
+        page.on("pageerror",e => errors.push(e.message));
+        const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
+        await page.goto(server.url);
+        await page.locator(`.tree [data-key="s:${second.id}"]`).click();
+        await page.locator('[data-tool="git"]').click();
+        const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet"), remove = sheet.getByRole("button",{name:"제거"});
+        await panel.getByRole("tab",{name:"브랜치"}).click();
+        const row = path => panel.locator(`.git-refs .git-row[title^="${path}"]`);
+        const ask = async path => {
+            await row(path).hover();
+            await row(path).getByRole("button",{name:"메뉴"}).click();
+            await page.getByRole("menuitem",{name:"제거"}).click();
+        };
+        const refused = async (path,why) => {
+            await ask(path);
+            await sheet.getByText(why).waitFor();
+            assert(await remove.isDisabled());
+            await shot("folders-" + why.slice(0,2));
+            await sheet.getByRole("button",{name:"닫기"}).click();
+        };
+        for (const path of [outside,inner]) {
+            await row(path).getByText("세션 1").waitFor();
+            await refused(path,"실행 중인 세션 1개를 먼저 끝내세요.");
+        }
+        await stop(first);
+        await refused(outside,"이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + app);
+        await server.api("checkoutDisconnect",{project,checkout:below});
+        await ask(outside);
+        await remove.click();
+        await until(() => !existsSync(outside),"the copy is removed");
+        assert(existsSync(inner));
+        await stop(second);
+        assert.deepEqual(errors,[]);
+    } finally { await browser.close(); }
+    console.log("PASS the page keeps a working copy while a folder below it is used or connected");
 });
 
 await sandbox(async ({home,serve}) => {

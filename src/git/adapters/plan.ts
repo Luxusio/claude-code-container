@@ -19,11 +19,11 @@ export interface Surroundings {
     /** Containers and sessions of the ccc command that use this folder, outside of this server. */
     outside(path: string): Promise<number>;
     connect(path: string): {checkout?: string; note?: string};
-    /** Reason why this working copy must stay connected, for example as the only folder of a project. */
-    keep(path: string): string | undefined;
+    /** Reason why this working copy must stay, for example as the only folder of a project or around another connected folder. */
+    keep(path: string): Pick<Preview,"blocked"> | undefined;
     /** Reason why something else of CCC still needs this folder, for example its running container. */
     needed(path: string): Promise<string | undefined>;
-    /** Keeps sessions out of this folder until the returned function is called. Throws if one uses it already. */
+    /** Keeps sessions out of this folder and those below until the returned function is called. Throws if it is in use already. */
     vacate(path: string): Promise<() => void>;
     disconnect(path: string): void;
 }

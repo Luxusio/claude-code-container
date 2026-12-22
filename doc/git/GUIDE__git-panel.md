@@ -77,6 +77,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
   containers, a lock, or commits on no branch is not removed, also if its folder is missing. Ignored files, edits hidden
   with skip-worktree or assume-unchanged, and a missing folder need an extra confirmation.
+- Sessions count wherever they were started from: in the working copy, in a connected folder below it, or from a folder
+  around it. While a folder below it is connected to a project, the removal is refused as `nested`.
 - A branch that a rebase or bisect in any working copy still needs is not deleted.
 - A stash of chosen files takes whole files. It is refused while other files are staged, because Git would store those
   too. Applying brings the staged part back as staged where that fits, and says so where it does not.
