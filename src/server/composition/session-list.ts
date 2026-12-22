@@ -3,7 +3,7 @@ import { active, isProvider, type Beginning } from "../../agent/domain/session.j
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { listSessions, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
-import { TerminalError } from "../../terminal/domain/session.js";
+import { TerminalError, type LaterReferences } from "../../terminal/domain/session.js";
 import type { SessionNames } from "../adapters/names.js";
 import { forks, livesInContainer, reports, type Conversations } from "./conversations.js";
 import { labels } from "./session-title.js";
@@ -68,7 +68,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names}: Ports
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
         const listed = agentsOf(project) && new Set([...hosted,...elsewhere].map(s => s.id));
         const given = names?.read(project,listed) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
-        const beginnings = names?.beginnings(project) ?? new Map<string,Beginning>();
+        const beginnings = names?.beginnings(project) ?? new Map<string,LaterReferences>();
 
         /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
         function wording(id: string, title: string, live: boolean) {
@@ -92,6 +92,11 @@ export function sessionList({projects,owner,agentsOf,conversations,names}: Ports
             const agent = about.get(s.id), related = relations(s.id,s.refs);
             return {
                 ...s,
+                refs:{
+                    ...s.refs,
+                    startFolder:s.refs.startFolder ?? beginnings.get(s.id)?.startFolder,
+                    otherFolders:s.refs.otherFolders ?? beginnings.get(s.id)?.otherFolders,
+                },
                 ...wording(s.id,s.title,s.state === "running"),
                 source:"ccc" as const,
                 parent:s.refs.parent,

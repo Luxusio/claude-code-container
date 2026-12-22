@@ -1,5 +1,5 @@
-import type { FolderIdentity } from "../../project/domain/index.js";
 import type { Files, Job, Observation, Operation, PageSession, Place, Settings } from "../domain/environment.js";
+import type { KnownFolder } from "../../project/domain/index.js";
 
 export interface Store<T> { read(): T; update<R>(change: (content: T) => R): R }
 
@@ -13,8 +13,8 @@ export interface EnvironmentPorts {
     roots(): string[];
     /** Whether `path` is this folder or lies below it. */
     inside(folder: string, path: string): boolean;
-    /** Whether this directory is at `path` now, wherever it was before. */
-    isAt(folder: FolderIdentity, path: string): boolean;
+    /** Path of this folder now: where it was, or at or below `place`. Undefined if it is at neither. */
+    whereIs(folder: KnownFolder, place: string): string | undefined;
     /** Whether a project has this connection. */
     connected(project: string, checkout: string): boolean;
     profiles(): string[];

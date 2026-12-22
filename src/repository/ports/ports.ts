@@ -1,4 +1,4 @@
-import type { KnownFolder } from "../../project/domain/index.js";
+import type { LeavingFolder } from "../../project/domain/index.js";
 import type { Base, FolderIdentity, GitLink, Records } from "../domain/records.js";
 
 export interface Status {
@@ -88,16 +88,21 @@ export interface Places {
     publish<T>(directory: string, fill: (partial: string) => Promise<T>): Promise<T>;
     digest(text: string): string;
 }
+/** A session of CCC, in the words of the page. */
+export interface SessionView { id: string; title: string; projectName: string }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
-export interface CheckoutView { id: string; path: string; state: "ready" | "missing" | "replaced"; former?: string[] }
-export interface ProjectView { id: string; name: string; archived: boolean; checkouts: CheckoutView[] }
+export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: "ready" | "missing" | "replaced"}[] }
+/** `path` is where the folder really is, `recorded` where the project has it, `earlier` where the project had it before. */
+export interface LocatedCheckout { recorded: string; earlier: string[]; identity: FolderIdentity }
+export interface LocatedProject extends ProjectView { checkouts: (ProjectView["checkouts"][number] & LocatedCheckout)[] }
 export interface Registry {
     list(archived?: boolean): ProjectView[];
-    /** Where in `folder` the directory of this connection is now, although its path says something else. */
-    placeIn(project: string, checkout: string, folder: string): string | undefined;
+    /** All projects. A folder that was moved and not connected again is found if it is at or below one of `places`. */
+    located(places: readonly string[]): LocatedProject[];
     connect(project: string, path: string): ProjectView;
     relink(project: string, checkout: string, path: string): ProjectView;
-    disconnect(project: string, checkout: string): ProjectView;
+    /** Ends the connection only if it still leads to the folder with this identity. `last`: the project has no other folder. */
+    release(project: string, checkout: string, identity: FolderIdentity): "done" | "changed" | "last";
 }
 /** Removals of folders that run right now, whichever panel began them. */
 export interface Removals {
@@ -117,12 +122,15 @@ export interface Ports {
     operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
-    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name one of these connections. */
-    sessionsIn(path: string, connections: {project: string; id: string}[]): Promise<{id: string}[]>;
-    /** Sessions of the ccc command and running containers that began at this path, whatever is there now. */
+    /** `here`: sessions that may still run in this folder or below it, wherever they were started from, or that name one
+     *  of these connections.
+     *  `unlocated`: others that may work here too, because a folder they were started with cannot be found.
+     *  `known`: folders where a connected one may be now, if it was moved. */
+    sessionsIn(path: string, known: readonly string[], connections: {project: string; id: string}[]): Promise<{here: SessionView[]; unlocated: SessionView[]}>;
+    /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
-    beforeRemove?(folder: KnownFolder): Promise<void>;
+    beforeRemove?(folder: LeavingFolder): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
     holdFolder?(path: string): () => void;
     removals: Removals;

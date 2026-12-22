@@ -12,7 +12,7 @@ import { nativeFolders } from "./folders.js";
 const text = z.string().min(1).max(4096);
 const registry = z.object({version:z.literal(1), projects:z.array(z.object({
     id:z.uuid(), name:text, createdAt:z.number(), archived:z.boolean(),
-    checkouts:z.array(z.object({id:z.uuid(),path:text,identity:z.object({device:text,inode:text,born:text}),former:z.array(text).optional()})).min(1),
+    checkouts:z.array(z.object({id:z.uuid(),path:text,identity:z.object({device:text,inode:text,born:text}),earlier:z.array(text).optional()})).min(1),
 }))});
 
 // Kept outside run/, which may be deleted at any time.

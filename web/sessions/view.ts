@@ -1,7 +1,8 @@
 import type { App, PanelModule, Scope } from "../app/contract";
 import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
-import { ask, page } from "../app/page";
+import { page } from "../app/page";
+import { rename as askName } from "../app/questions";
 import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
@@ -48,11 +49,11 @@ function overview(app: App, project: Project, shown: () => boolean) {
     };
     const rename = () => {
         const back = document.activeElement;
-        return ask(m => m.rename(app,{title:"프로젝트 이름",name:project.name,back,async submit(name) {
+        return askName(app,{title:"프로젝트 이름",name:project.name,back,async submit(name) {
             const params = {project:project.id,name};
             await app.change({about:project.name + " 프로젝트 이름",done:() => "바꿨습니다.",run:send => send("projectRename",params)});
             await store.load();
-        }}));
+        }});
     };
     const archive = async () => {
         if (!project.archived && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;

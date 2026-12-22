@@ -17,7 +17,7 @@ const count = z.int().nonnegative();
 const observation: z.ZodType<Observation> = z.object({state:z.enum(["none","stopped","running","unavailable","unverified"]),reason:z.string().optional(),
     id:z.string().regex(/^[a-f0-9]{64}$/).optional(),outdated:z.boolean().optional(),socket:z.boolean().optional(),kept:z.boolean().optional(),
     claims:z.array(z.object({key:z.string(),pid:z.int().optional(),tool:z.string().optional(),session:z.string().optional()}))});
-const files: z.ZodType<Files | null> = z.object({total:count,groups:z.array(z.object({path:z.string(),count}))}).nullable();
+const files: z.ZodType<Files | null> = z.object({total:count,moved:z.boolean(),groups:z.array(z.object({path:z.string(),count}))}).nullable();
 
 /** The container code of CCC waits synchronously, so it never runs inside the server. */
 export function worker(launcher = defaultLauncher()) {

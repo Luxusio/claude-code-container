@@ -30,7 +30,7 @@ beforeEach(() => {
 import {appendFileSync,existsSync,readFileSync} from "node:fs";
 const [mode,value]=process.argv.slice(2);
 if(mode==="run") appendFileSync(${JSON.stringify(join(home,"jobs"))},value+"\\n");
-else if(mode==="files") console.log(JSON.stringify({total:1,groups:[{path:"/tmp",count:1}]}));
+else if(mode==="files") console.log(JSON.stringify({total:1,moved:false,groups:[{path:"/tmp",count:1}]}));
 else console.log(readFileSync(${JSON.stringify(join(home,"container.json"))},"utf8"));`);
     container({state:"none",claims:[]});
     project = nativeProjects().open(join(home,"app")).project.id;
@@ -94,14 +94,22 @@ it("asks the accounts where an Antigravity session of the page keeps its convers
 it("counts files that a replacement loses, without folders, mounts and files CCC writes again", () => {
     const diff = ["C /tmp","A /tmp/a","A /tmp/dir","A /tmp/dir/b","D /etc/gone","C /home","C /home/ccc","A /home/ccc/.cache","A /home/ccc/.cache/x/y",
         "A /home/ccc/.claude","A /home/ccc/.claude/token","A /project","A /project/app-1","C /usr/local/bin/xclip","A /usr/local/bin/mine","A /usr/local/bin/ccc-open-url","C /opt/ccc/dist/x11-mcp","C /opt/ccc/dist/x11-mcp/server.mjs",""].join("\n");
-    expect(changedFiles(diff,["/home/ccc/.claude","/project/app-1"])).toEqual({total:4,groups:[
+    expect(changedFiles(diff,["/home/ccc/.claude","/project/app-1"])).toEqual({total:4,moved:false,groups:[
         {path:"/tmp",count:1},{path:"/tmp/dir",count:1},{path:"/home/ccc/.cache",count:1},{path:"/usr/local",count:1}].sort((a,b) => a.path < b.path ? -1 : 1)});
+});
+
+it("tells that work of a connected account moves, however many other files changed", () => {
+    const many = Array.from({length:13},(_,folder) => Array.from({length:9},(_,file) => `A /opt/${folder}/x${file}`)).flat();
+    const account = ["","/conversations","/conversations/1"].map(name => "A /home/ccc/.ccc-mac-x" + name);
+    const found = changedFiles([...many,...account].join("\n"),[]);
+    expect([found.total,found.groups.length,found.moved]).toEqual([117,12,true]);
+    expect(JSON.stringify(found.groups)).not.toContain("ccc-mac-");
 });
 
 it("hides ~/.gitconfig from the files to lose only where CCC writes it again", () => {
     const diff = "C /home/ccc/.gitconfig\nA /tmp/x";
     expect(changedFiles(diff,[]).total).toBe(2);
-    expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,groups:[{path:"/tmp",count:1}]});
+    expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
 });
 
 it("keeps one operation per container and never forgets a running one", () => {
@@ -225,7 +233,7 @@ it("stops and replaces only what the user has seen", async () => {
     container({state:"running",id,kept:true,claims:[{key:"web",session}]});
     const stop = await ask("environmentReview",{project,purpose:"stop"});
     expect(stop).toEqual({container:{state:"running",id,kept:true},sessions:[{key:session,claims:["web"],session,title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
-    expect((await ask("environmentReview",{project,purpose:"replace"})).files).toEqual({total:1,groups:[{path:"/tmp",count:1}]});
+    expect((await ask("environmentReview",{project,purpose:"replace"})).files).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
 
     container({state:"running",id,kept:true,claims:[{key:"web",session},{key:"own",pid:5,tool:"claude"},{key:"late",tool:"claude"}]});
     const late = await ask("environmentStop",{project,requestId:randomUUID(),container:id,accepted:[session]});
@@ -255,7 +263,7 @@ it("an archived project gets no new container but can still be stopped", async (
 });
 
 /** A folder that no project has any more and that was never moved. */
-const only = (path: string) => ({path,checkouts:[],former:[]});
+const only = (path: string) => ({path,connections:[],earlier:[]});
 it("does not disconnect a folder under its running container, and lists the container if the folder is gone", async () => {
     const {ask,published} = server(), projects = nativeProjects();
     mkdirSync(join(home,"api"));

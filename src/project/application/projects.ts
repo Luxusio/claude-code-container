@@ -1,18 +1,23 @@
-import { checkoutOf, checkoutState, connect, disconnect, locate, open, placeIn, projectOf, ProjectError, relink, type Project } from "../domain/registry.js";
+import { checkoutOf, checkoutState, connect, disconnect, locate, movedTo, open, projectOf, ProjectError, release, relink } from "../domain/registry.js";
+import type { FolderIdentity, KnownFolder, Project } from "../domain/registry.js";
 import type { Clock, Folders, ProjectStore } from "../ports/store.js";
 
 export function createProjects(store: ProjectStore, folders: Folders, clock: Clock) {
-    const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c =>
-        ({id:c.id,path:c.path,state:checkoutState(c,folders.observe),...(c.former?.length ? {former:c.former} : {})}))});
+    const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(c => ({id:c.id,path:c.path,state:checkoutState(c,folders.observe)}))});
     return {
         list: (archived = false) => store.read().projects.filter(p => archived || !p.archived).map(describe),
+        /** All projects, with the place where each folder really is. A folder that was moved and not connected again is found if it
+         *  is now at or below one of `places`. `recorded` is the path that the project still has, `earlier` are those before it. */
+        located: (places: readonly string[]) => store.read().projects.map(project => ({...project,checkouts:project.checkouts.map(c => {
+            const moved = movedTo(c,places,folders.observe);
+            const state = moved === undefined ? checkoutState(c,folders.observe) : "ready" as const;
+            return {id:c.id,path:moved ?? c.path,recorded:c.path,earlier:c.earlier ?? [],identity:c.identity,state};
+        })})),
+        /** Path where this folder is now: where it was, or at or below one of `places`. Undefined if it is at none of them. */
+        whereIs: (folder: KnownFolder, places: readonly string[]) =>
+            checkoutState(folder,folders.observe) === "ready" ? folder.path : movedTo(folder,places,folders.observe),
         /** Project of an exact, already canonical folder. Registers nothing. */
         find: (path: string) => locate(store.read(),path,folders.observe),
-        /** Where in `folder` the directory of this connection is now, although its saved path says something else. */
-        placeIn(project: string, checkout: string, folder: string) {
-            const found = store.read().projects.find(p => p.id === project)?.checkouts.find(c => c.id === checkout);
-            return found && placeIn(found,folder,folders.observe);
-        },
         /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */
         keep: () => store.update(() => undefined),
         open(path: string) {
@@ -29,19 +34,23 @@ export function createProjects(store: ProjectStore, folders: Folders, clock: Clo
         },
         disconnect: (project: string, checkout: string) =>
             store.update(registry => { disconnect(registry,project,checkout); return describe(projectOf(registry,project)); }),
+        /** Ends the connection of a deleted folder in one step, only if it still leads to the folder with this identity. */
+        release: (project: string, checkout: string, identity: FolderIdentity) =>
+            store.update(registry => release(registry,project,checkout,identity)),
         /** Hides the project. Sessions, worktrees and files are not touched. */
         archive: (project: string, archived: boolean) =>
             store.update(registry => { const p = projectOf(registry,project); p.archived = archived; return describe(p); }),
         rename: (project: string, name: string) =>
             store.update(registry => { const p = projectOf(registry,project); p.name = name; return describe(p); }),
-        /** The only way from IDs to a working folder. Checked again on every use. */
+        /** The only way from IDs to a working folder. Checked again on every use. `startFolder` recognises the folder after a move. */
         resolve(projectId: string, checkoutId?: string, relative = ".") {
             const project = projectOf(store.read(),projectId);
             const checkout = checkoutOf(project,checkoutId);
             const state = checkoutState(checkout,folders.observe);
             if (state === "missing") throw new ProjectError("folder-missing","The folder was moved or deleted. Connect its new location.");
             if (state === "replaced") throw new ProjectError("folder-replaced","A different folder is at this path now. Connect it again to use it.");
-            return {project,checkout,cwd:folders.within(checkout.path,relative)};
+            const cwd = folders.within(checkout.path,relative), {path,identity} = folders.canonical(cwd);
+            return {project,checkout,cwd,startFolder:{path,identity}};
         },
     };
 }

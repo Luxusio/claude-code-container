@@ -245,7 +245,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function resumeTable(resume: List["resume"]) {
         const rows = (Object.keys(names) as Runtime[]).map(runtime => {
             const r = resume[runtime];
-            return [names[runtime],r.kept === "profile" ? "프로필" : "계정별 컨테이너 폴더",r.survivesContainer ? "파일이 남음" : "파일이 사라짐",
+            return [names[runtime],r.kept === "profile" ? "프로필" : "계정별 컨테이너 폴더",
+                r.survivesContainer ? "이어갈 수 있음" : "파일만 남고 이어갈 수 없음",
                 r.otherAccount ? "가능" : "확인되지 않음",r.readsRenewedLogin ? "읽음" : "대화 재개 필요"];
         });
         return details("대화를 이어갈 수 있는 범위",[h("div",{class:"acct-more"},

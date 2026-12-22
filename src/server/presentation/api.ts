@@ -122,8 +122,8 @@ export function sessionApi(ports: {
             const release = sessions.hold?.(project,checkout);
             try {
                 await checkUnused(project,checkout);
-                const found = projects.list(true).find(p => p.id === project)?.checkouts.find(c => c.id === checkout);
-                if (found) await askBeforeDisconnect(features,{path:found.path,checkouts:[{project,id:checkout}],former:found.former ?? []},true);
+                const found = projects.located([]).find(p => p.id === project)?.checkouts.find(c => c.id === checkout);
+                if (found) await askBeforeDisconnect(features,{path:found.path,connections:[{project,id:checkout}],earlier:found.earlier},true);
                 return await published(projects.disconnect(project,checkout));
             } finally { release?.(); }
         },

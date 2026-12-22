@@ -1,6 +1,6 @@
 import { active, affected, mayRun, record, unseen, usualChoice } from "../domain/environment.js";
 import type { Action, Observation, Operation, Place, Saved, Wish } from "../domain/environment.js";
-import type { KnownFolder } from "../../project/domain/index.js";
+import type { LeavingFolder } from "../../project/domain/index.js";
 import type { EnvironmentPorts } from "../ports/environments.js";
 
 export interface Target { project: string; checkout?: string; profile?: string }
@@ -69,8 +69,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
     /** Folders that were disconnected, moved or deleted. No panel shows them, but their containers may still run. */
     function abandoned(): Place[] {
         const roots = ports.roots();
-        return ports.operations.read().flatMap(({project,checkout,profile,root,container}) =>
-            root === undefined || roots.includes(root) ? [] : [{project,checkout,profile,root,container,left:true}]);
+        return ports.operations.read().flatMap(({project,checkout,profile,root,identity,container}) =>
+            root === undefined || roots.includes(root) ? [] : [{project,checkout,profile,root,identity,container,left:true}]);
     }
     function run(action: Action, at: Place, requestId: string, consent?: Consent) {
         const meaning = JSON.stringify(["environment",action,at.container,at.project,consent?.container ?? null,[...consent?.accepted ?? []].sort()]);
@@ -88,7 +88,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (known && active(known)) await settle(known.id);
             ports.operations.update(all => {
                 if (active(all.find(o => o.container === at.container))) throw ports.refuse("busy","Another operation of this container is still running.");
-                record(all,{id:requestId,container:at.container,project:at.project,checkout:at.checkout,profile:at.profile,root:at.root,folder:at.folder,
+                const {container,project,checkout,profile,root,identity} = at;
+                record(all,{id:requestId,container,project,checkout,profile,root,identity,
                     action,state:"running",phase:"waiting",at:ports.now(),updated:ports.now()});
             });
             if (ending.length) ports.ending(at.project,ending);
@@ -182,15 +183,16 @@ export function createEnvironments(ports: EnvironmentPorts) {
             return run("stop",at,requestId,consent);
         },
         /** Disconnecting a folder would take its running container out of sight. Deleting it takes the files of every container
-         *  away that was prepared there or below, also after a disconnection, so the saved operations tell and not the projects.
-         *  A container belongs to the connection it was prepared for. Its path only says where that folder was then. */
-        async beforeDisconnect({path,checkouts,former}: KnownFolder, folderStays: boolean) {
+         *  away that was prepared there or below, also after a move or a disconnection, so the saved operations tell and not the projects.
+         *  Where the directory of one is found decides. Otherwise it belongs to the connection it was prepared for. */
+        async beforeDisconnect({path,connections,earlier}: LeavingFolder, folderStays: boolean) {
             const covers = (folder: string, root: string) => folderStays ? root === folder : ports.inside(folder,root);
-            function isTaken({project,checkout,folder}: Operation, root: string) {
-                if (checkouts.some(c => c.project === project && c.id === checkout)) return true;
-                if (covers(path,root) || (folder && ports.isAt(folder,path))) return true;
+            function isTaken({project,checkout,identity}: Operation, root: string) {
+                const now = identity && ports.whereIs({path:root,identity},path);
+                if (now !== undefined) return covers(path,now);
+                if (covers(path,root) || connections.some(c => c.project === project && c.id === checkout)) return true;
                 // Another folder may have taken the earlier place since then. What was prepared for that one is not of this folder.
-                return !ports.connected(project,checkout) && former.some(earlier => covers(earlier,root));
+                return !ports.connected(project,checkout) && earlier.some(folder => covers(folder,root));
             }
             for (const operation of ports.operations.read()) {
                 const {project,checkout,container,profile,root} = operation;

@@ -2,7 +2,6 @@ import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { listProfiles } from "../../profile.js";
-import { nativeFolders } from "../../project/adapters/folders.js";
 import { hostSocketAllowed } from "../../container-restart-guidance.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
@@ -28,18 +27,14 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         projects:() => projects.list(true).map(p => p.id),
         roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
         inside,
-        isAt({inode,born},path) {
-            const now = nativeFolders.observe(path);
-            // The device number of an external volume changes when it is mounted again.
-            return now?.inode === inode && now.born === born;
-        },
+        whereIs:(folder,place) => projects.whereIs(folder,[place]),
         connected:(project,checkout) => projects.list(true).some(p => p.id === project && p.checkouts.some(c => c.id === checkout)),
         profiles:listProfiles,
         extended:id => context.services.extensions?.get("environments",id) !== undefined,
         place(id,checkoutId,name,fresh) {
-            const {project,checkout} = projects.resolve(id,checkoutId);
+            const {project,checkout,startFolder} = projects.resolve(id,checkoutId);
             if (fresh && project.archived) throw new ProjectError("archived","Restore the project before working in it.");
-            return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,folder:checkout.identity,
+            return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,identity:startFolder.identity,
                 container:getContainerName(checkout.path,normalizeProfile(name))};
         },
         socketAllowed:hostSocketAllowed,

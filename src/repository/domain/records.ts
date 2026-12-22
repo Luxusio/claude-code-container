@@ -34,7 +34,7 @@ export interface Copy {
     /** Its connection. Kept when it ends. */
     checkout?: string;
     /** Where it was before it was moved. */
-    former?: string[];
+    earlier?: string[];
     /** Commit that was checked as safe when its removal began. */
     last?: string;
     identity?: FolderIdentity;

@@ -80,14 +80,21 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
   containers, a lock, edits hidden with skip-worktree or assume-unchanged, changed files in a submodule, or commits that no branch
   or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
+  Sessions of a connected worktree are found by the identity of its folder, also after `git worktree move` without a new
+  connection, and also if they were started from a folder around it or have it as a further folder. If one of the folders
+  that a running session was started with cannot be found any more, every removal names that session and asks, because it
+  may work there. A connection whose folder is neither at its path nor in another worktree stays in the project when the
+  worktree now at that path is removed: CCC cannot tell whether that folder still exists. The result says so.
+  If the user connects another folder in its place while Git deletes the worktree, that connection stays, and one that
+  the user has ended by then is no error.
   Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again.
 - Commits of a submodule disappear with the copy, also with the registration of a missing folder. The sheet names every
   one that would be lost, whoever made it, and removes the copy only after the user agreed to exactly this list. A commit
   is not lost if a remote branch has it, or the same submodule in the repository or in another copy. Positions in a
   reflog count as commits that can be lost. Their messages are never read for a decision. If Git cannot read one of these
   places, nobody knows what would be lost, and the copy stays (`not-readable`). It also stays while the repository or
-  another copy reads objects from it (`objects/info/alternates`), or a folder is a worktree of a repository in it
-  (`used-elsewhere`, with the folders). An ignored clone also names what only its tags or its
+  another copy reads objects from it (`objects/info/alternates`), or a folder outside is a worktree of a repository in it
+  (`used-elsewhere`, with the folders). Such a worktree inside the copy would go with it and refuses it as `nested`. An ignored clone also names what only its tags or its
   reflog hold, but its branches, stash and HEAD have to be saved first.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds

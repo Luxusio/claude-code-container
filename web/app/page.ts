@@ -31,28 +31,3 @@ export async function load<T>(part: () => Promise<T>) {
         throw error;
     }
 }
-
-type Questions = typeof import("./questions");
-let questions: Questions | undefined, loading: Promise<void> | undefined, asking = false;
-/** As soon as there is a server, so that a click opens its question at once and also while the server is away. */
-export function loadQuestions() {
-    loading ??= load(() => import("./questions")).then(parts => { questions = parts; }).catch(error => {
-        loading = undefined;
-        throw error;
-    });
-    return loading;
-}
-/** Opens a question of the page. False also if it cannot be shown. The page has said why then, and the caller goes on. */
-export async function ask(open: (parts: Questions) => Promise<boolean>) {
-    try {
-        if (questions) return await open(questions);
-        // Nothing covers the page until the question is there, so a second click would open another one.
-        if (asking) return false;
-        asking = true;
-        try { await loadQuestions(); } finally { asking = false; }
-        return await open(questions!);
-    } catch (error) {
-        page().failed(error);
-        return false;
-    }
-}

@@ -7,6 +7,7 @@ import type { Surroundings } from "../git/adapters/plan.js";
 import { openRepository } from "../git/adapters/repository.js";
 import { addedWorktree } from "../git/adapters/worktrees.js";
 import type { Preview, References } from "../git/domain/model.js";
+import { nativeGit } from "../repository/adapters/git.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -232,6 +233,78 @@ it("removes an untouched copy although its library has releases outside of every
     expect(existsSync(two.path)).toBe(false);
 },180000);
 
+it.skipIf(process.platform === "win32")("keeps a copy with a hidden edit of a file whose name Git would read differently from a list", async () => {
+    const twins = ["Icon","Icon\r","a","\"a\"","\"q","two\nlines"];
+    for (const name of twins) box.put(name,"same\n");
+    box.git("add",".");
+    box.git("commit","-qm","twins");
+    const path = await copy("twins",box.git("rev-parse","HEAD")), remove = await removal(path);
+    at(path)("update-index","--assume-unchanged","--",...twins);
+    expect((await f.preview(remove)).blocked).toBeUndefined();
+    for (const name of twins) {
+        writeFileSync(join(path,name),"mine\n");
+        expect((await nativeGit.leftovers(path)).hidden).toEqual([name]);
+        expect(await code(f.go(remove))).toBe("hidden");
+        writeFileSync(join(path,name),"same\n");
+    }
+    expect((await nativeGit.leftovers(path)).hidden).toEqual([]);
+},180000);
+
+it.skipIf(process.platform === "win32")("counts a hidden file as edited when its name is not UTF-8 or nobody may look at it", async () => {
+    save("shut/a","1\n");
+    const sha = box.git("rev-parse","HEAD:shut/a"), hidden = async () => (await nativeGit.leftovers(box.root)).hidden;
+    const input = (args: string[], data: Buffer) => execFileSync("git",args,{cwd:box.root,input:data});
+    const folder = Buffer.from([0x64,0xe9]), names = [Buffer.from([0x63,0xe9]),Buffer.concat([folder,Buffer.from("/x")])];
+    for (const name of names) {
+        input(["update-index","-z","--index-info"],Buffer.concat([Buffer.from(`100644 ${sha}\t`),name,Buffer.from([0])]));
+        input(["update-index","-z","--skip-worktree","--stdin"],Buffer.concat([name,Buffer.from([0])]));
+    }
+    // Left out on purpose, as in a sparse checkout.
+    expect(await hidden()).toEqual([]);
+    // A disk of macOS takes only UTF-8. There a file whose name reads the same is in its place, with the content that Git expects.
+    const onDisk = (name: Buffer) => Buffer.concat([Buffer.from(box.root + "/"),process.platform === "darwin" ? Buffer.from(name.toString("utf8")) : name]);
+    writeFileSync(onDisk(names[0]),"1\n");
+    expect(await hidden()).toEqual(["c\ufffd"]);
+    mkdirSync(onDisk(folder));
+    expect(await hidden()).toEqual(["c\ufffd"]);
+    writeFileSync(onDisk(names[1]),"1\n");
+    expect(await hidden()).toEqual(["c\ufffd","d\ufffd/x"]);
+    rmSync(onDisk(names[0]));
+    rmSync(onDisk(folder),{recursive:true});
+
+    box.git("update-index","--assume-unchanged","shut/a");
+    expect(await hidden()).toEqual([]);
+    if (process.getuid?.() === 0) return; // may look everywhere
+    chmodSync(join(box.root,"shut"),0);
+    try { expect(await hidden()).toEqual(["shut/a"]); } finally { chmodSync(join(box.root,"shut"),0o700); }
+},180000);
+
+it("takes a folder in the copy for one inside it although its name begins with two dots", async () => {
+    const path = await copy("dots",save(".gitignore","..cache/\n")), remove = await removal(path);
+    const cache = join(path,"..cache"), inner = join(cache,"r"), list = join(box.root,".git/objects/info/alternates");
+    const blocked = async () => (await f.preview(remove)).blocked;
+    execFileSync("git",["clone","-q",box.root,inner]);
+    at(inner)("commit","-q","--allow-empty","-m","only there");
+    const commit = at(inner)("rev-parse","HEAD");
+    at(inner)("push","-q","origin","HEAD:refs/heads/borrowed");
+    at(inner)("fetch","-q");
+    // The branch of the repository stays, and its commit is only in the clone.
+    rmSync(join(box.root,".git/objects",commit.slice(0,2),commit.slice(2)));
+    writeFileSync(list,join(inner,".git/objects") + "\n");
+    expect(box.git("rev-parse","borrowed^{commit}")).toBe(commit);
+    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringContaining(join(box.root,".git"))});
+    expect(await code(f.go(remove))).toBe("used-elsewhere");
+    expect(box.git("log","-1","--format=%s","borrowed")).toBe("only there");
+
+    rmSync(list);
+    box.git("update-ref","-d","refs/heads/borrowed");
+    at(inner)("worktree","add","-q","--detach",join(cache,"wt"));
+    const held = await nativeGit.leftovers(path);
+    expect(held.users).toEqual([]);
+    expect(held.nested).toContain("..cache/wt");
+    expect(await blocked()).toMatchObject({code:"nested",message:expect.stringContaining("..cache/wt")});
+},180000);
+
 it("names the tag of a clone in an ignored folder, and keeps the clone for a further worktree of it", async () => {
     const {path} = await copyWithSubmodule(), own = join(path,"vendor/own"), inOwn = at(own), away = join(box.home,"away");
     writeFileSync(join(box.root,".git/info/exclude"),"vendor/\n");
@@ -244,6 +317,14 @@ it("names the tag of a clone in an ignored folder, and keeps the clone for a fur
     inOwn("tag","-d","keep");
     inOwn("worktree","add","-q","--detach",away);
     expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(`: ${away}$`)});
+    // One inside the copy does not stay. It goes with the copy.
+    const beside = join(path,"vendor/beside");
+    inOwn("worktree","add","-q","--detach",beside);
+    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(`: ${away}$`)});
+    inOwn("worktree","remove",away);
+    expect(await blocked()).toMatchObject({code:"nested",message:expect.stringMatching(/: vendor\/beside$/)});
+    inOwn("worktree","remove",beside);
+    inOwn("worktree","add","-q","--detach",away);
     // Its folder is gone, its commit is not.
     at(away)("commit","-q","--allow-empty","-m","only here");
     rmSync(away,{recursive:true});
