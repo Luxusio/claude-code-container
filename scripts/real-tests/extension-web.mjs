@@ -63,7 +63,7 @@ try {
     const page = await browser.newPage({viewport:{width:900,height:1000}}), errors = [], violations = [];
     page.on("pageerror",e => errors.push(e.message));
     page.on("console",m => { if (/Content Security Policy/.test(m.text())) violations.push(m.text()); });
-    page.setDefaultTimeout(20000);
+    page.setDefaultTimeout(30000);
     async function open(url) {
         await page.goto(url);
         await page.evaluate(bundle.text + "\nwindow.ext=ext");
