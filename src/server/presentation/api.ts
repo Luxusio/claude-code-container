@@ -41,11 +41,27 @@ const schemas = {
 type Input = { [K in keyof typeof schemas]: z.infer<typeof schemas[K]> };
 
 /** Requests of the web page. Paths are accepted only to connect a folder, never to run something in it. */
-export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessions: Sessions; events: Events; features?: Feature[]; changed(): Promise<void>}) {
+export function sessionApi(ports: {
+    projects: Projects;
+    owner: OwnerClient;
+    sessions: Omit<Sessions,"isStarting"> & Partial<Pick<Sessions,"isStarting">>;
+    events: Events;
+    features?: Feature[];
+    changed(): Promise<void>;
+}) {
     const {projects,owner,sessions,events,features = []} = ports;
     const known = (id: string) => {
         if (!projects.list(true).some(p => p.id === id)) throw new ProjectError("unknown-project","Select a registered project.");
     };
+    /** Refuses to take a folder away while a session works in it or is about to. */
+    async function checkUnused(project: string, checkout: string) {
+        // A start can enter the list while that is on its way here, so both are asked twice.
+        const starting = () => sessions.isStarting?.(project,checkout) ?? false;
+        const before = starting();
+        const {sessions:open} = await sessions.list(project);
+        const runs = open.some(s => s.state !== "exited" && s.state !== "lost" && "checkouts" in s.refs && s.refs.checkouts.includes(checkout));
+        if (before || runs || starting()) throw new ProjectError("in-use","End the sessions in this folder first.");
+    }
     async function published<T>(value: T) { await ports.changed(); return value; }
 
     async function eventList({after,wait = 0}: Input["eventList"]) {
@@ -69,10 +85,10 @@ export function sessionApi(ports: {projects: Projects; owner: OwnerClient; sessi
         checkoutConnect:({project,path}) => published(projects.connect(project,path)),
         checkoutRelink:({project,checkout,path}) => published(projects.relink(project,checkout,path)),
         async checkoutDisconnect({project,checkout}) {
-            await sessions.checkUnused(project,checkout);
+            await checkUnused(project,checkout);
             await askBeforeDisconnect(features,project,checkout);
             // Asking takes time, and a session may have started meanwhile.
-            await sessions.checkUnused(project,checkout);
+            await checkUnused(project,checkout);
             return published(projects.disconnect(project,checkout));
         },
         sessionList:({project}) => sessions.list(project),
