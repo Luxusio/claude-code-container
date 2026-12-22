@@ -6,7 +6,7 @@ import { outsideUsers } from "../../repository/adapters/users.js";
 import { nativeWorkingCopies } from "../../repository/composition/working-copies.js";
 import { RepositoryError } from "../../repository/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
@@ -36,7 +36,7 @@ const pointLimit = 1000;
 export const gitFeature = (outside = outsideUsers): FeatureFactory => context => {
     const {projects,sessions,events,operations} = context;
     const serial = createQueue(), copies = nativeWorkingCopies(context,outside);
-    const reading = new Map<string,Promise<Snapshot>>();
+    const looks = new Map<string,Promise<Snapshot>>();
     /** Last state that this server saw, to notice changes by other programs. */
     const stamps = new Map<string,{common: string; stamp: string}>();
 
@@ -48,8 +48,8 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {id:found.checkout.id,repo:await openRepository(found.cwd)};
     };
     const look = (repo: Repository) => {
-        const task = reading.get(repo.cwd) ?? snapshot(repo).finally(() => reading.delete(repo.cwd));
-        reading.set(repo.cwd,task);
+        const task = looks.get(repo.cwd) ?? snapshot(repo).finally(() => looks.delete(repo.cwd));
+        looks.set(repo.cwd,task);
         return task;
     };
     /** Sessions that may still run, by checkout. */
@@ -204,30 +204,30 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     const at = async (place: Place) => (await locate(place)).repo;
     return {
         actions:{
-            gitStatus:action(schemas.gitStatus,gitStatus),
-            gitDiff:action(schemas.gitDiff,gitDiff),
-            gitRepositories:action(schemas.gitRepositories,gitRepositories),
-            gitGraph:action(schemas.gitGraph,async input => graphPage(await at(input),input)),
-            gitSearch:action(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
-            gitCommitDetail:action(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
-            gitCompare:action(schemas.gitCompare,async input => { const repo = await at(input); return compare(repo,await requireCommit(repo,input.from),await requireCommit(repo,input.to)); }),
-            gitCommitDiff:action(schemas.gitCommitDiff,async input => {
+            gitStatus:reading(schemas.gitStatus,gitStatus),
+            gitDiff:reading(schemas.gitDiff,gitDiff),
+            gitRepositories:reading(schemas.gitRepositories,gitRepositories),
+            gitGraph:reading(schemas.gitGraph,async input => graphPage(await at(input),input)),
+            gitSearch:reading(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
+            gitCommitDetail:reading(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
+            gitCompare:reading(schemas.gitCompare,async input => { const repo = await at(input); return compare(repo,await requireCommit(repo,input.from),await requireCommit(repo,input.to)); }),
+            gitCommitDiff:reading(schemas.gitCommitDiff,async input => {
                 const repo = await at(input), to = await requireCommit(repo,input.to), from = input.from && await requireCommit(repo,input.from);
                 return commitDiff(repo,from,to,input.path,input.earlier,input.whitespace);
             }),
-            gitReferences:action(schemas.gitReferences,async input => {
+            gitReferences:reading(schemas.gitReferences,async input => {
                 const {id,repo} = await locate(input), [refs,list] = await Promise.all([references(repo),around(input.project,id).worktrees(repo)]);
                 return {...refs,worktrees:list};
             }),
-            gitReflog:action(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
-            gitLost:action(schemas.gitLost,async input => lostCommits(await at(input))),
+            gitReflog:reading(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
+            gitLost:reading(schemas.gitLost,async input => lostCommits(await at(input))),
             gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
-            gitConflict:action(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
-            gitPreview:action(schemas.gitPreview,gitPreview),
+            gitConflict:reading(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
+            gitPreview:reading(schemas.gitPreview,gitPreview),
             gitRun:action(schemas.gitRun,gitRun),
             gitPointAdd:action(schemas.gitPointAdd,gitPointAdd),
-            gitPointList:action(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),
+            gitPointList:reading(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),
             gitPointRemove:action(schemas.gitPointRemove,({project,id}) => pointStore.update(points => {
                 const found = points.findIndex(p => p.id === id && p.project === project);
                 if (found >= 0) points.splice(found,1);
