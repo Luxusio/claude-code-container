@@ -49,7 +49,7 @@ it("keeps working folders and clones inside a working copy", async () => {
     expect(await nested()).toMatchObject({code:"nested",message:expect.stringContaining("vendor/own")});
     expect(await code(f.go(remove))).toBe("nested");
     expect(existsSync(join(path,"vendor/own/.git"))).toBe(true);
-},60000);
+});
 
 it("puts the working copy of a submodule beside no hidden folder, and knows its main folder", async () => {
     const lib = join(box.home,"lib"), inLib = at(lib);
@@ -99,7 +99,7 @@ it("removes a copy with a filter that the user has allowed, and one with submodu
     expect((await f.preview(remove)).blocked).toBeUndefined();
     await f.go(remove);
     expect([existsSync(path),box.git("branch","--list","job")]).toEqual([false,"  job"]);
-},60000);
+});
 
 it("does not remove a copy that it only refuses because of its own commands", async () => {
     const head = (save("a","1\n"),save(".gitignore",".env\n")), path = await copy("side",head);
@@ -110,7 +110,7 @@ it("does not remove a copy that it only refuses because of its own commands", as
     expect(look.blocked?.code).toBe("untrusted");
     expect(await code(f.run(remove,look.ids))).toBe("untrusted");
     expect(readFileSync(join(path,".env"),"utf8")).toBe("KEY");
-},60000);
+});
 
 /** A copy with a filled submodule `lib`, and Git inside of that submodule. */
 async function copyWithSubmodule() {
@@ -151,7 +151,7 @@ it("names a tag in a submodule that alone holds a commit, and removes it only af
     expect(existsSync(modules)).toBe(true);
     await f.go({...remove,ignored:true});
     expect(existsSync(path)).toBe(false);
-},60000);
+});
 
 it("still refuses for a branch, the stash and HEAD in a submodule, also beside a tag", async () => {
     const {path,sub} = await copyWithSubmodule(), remove = await removal(path), start = sub("rev-parse","HEAD");
@@ -168,7 +168,7 @@ it("still refuses for a branch, the stash and HEAD in a submodule, also beside a
     writeFileSync(join(path,"lib/a"),"2\n");
     sub("stash","-q");
     expect((await f.preview(remove)).blocked).toMatchObject(refused);
-},60000);
+});
 
 it("removes an untouched copy although its library has releases outside of every branch", async () => {
     const lib = join(box.home,"lib"), inLib = at(lib);
@@ -207,7 +207,7 @@ it("removes an untouched copy although its library has releases outside of every
     expect(all.facts.tags).toEqual([0,1,2,3,4,5,6,7].map(i => expect.stringMatching("^lib: v" + i + " \\([0-9a-f]{8}\\)$")));
     await f.go({...two.remove,ignored:true});
     expect(existsSync(two.path)).toBe(false);
-},60000);
+});
 
 it("names the tag of a clone in an ignored folder, and keeps the clone for a further worktree of it", async () => {
     const {path} = await copyWithSubmodule(), own = join(path,"vendor/own"), inOwn = at(own), away = join(box.home,"away");
@@ -227,7 +227,7 @@ it("names the tag of a clone in an ignored folder, and keeps the clone for a fur
     expect(await blocked()).toMatchObject({code:"nested",message:expect.stringMatching(/: vendor\/own$/)});
     inOwn("worktree","prune");
     expect(await blocked()).toBeUndefined();
-},60000);
+});
 
 it("does not clean up a missing copy while its registration holds work of a submodule", async () => {
     const {path,sub,modules} = await copyWithSubmodule(), remove = {...await removal(path),missing:true}, moved = path + "-moved";
@@ -251,7 +251,7 @@ it("does not clean up a missing copy while its registration holds work of a subm
     expect(await f.preview(remove)).toMatchObject({confirm:{field:"missing",message:expect.stringContaining("태그 1개")},facts:{tags:[expect.stringMatching(/^lib: keep /)]}});
     await f.go(remove);
     expect(existsSync(modules)).toBe(false);
-},60000);
+});
 
 it.each(["gitdir:**/worktrees/**","onbranch:evil"])("runs no command that counts only in the new copy (%s), and says so", async condition => {
     const ran = join(box.home,"RAN"), trap = join(box.home,"trap"), hooks = join(box.home,"hooks");
@@ -276,7 +276,7 @@ it.each(["gitdir:**/worktrees/**","onbranch:evil"])("runs no command that counts
     const {untrusted,changes} = await f.status();
     expect([untrusted?.commands.length,changes]).toEqual([2,[]]);
     expect(existsSync(ran)).toBe(false);
-},60000);
+});
 
 it("runs the hook of the user in a new copy like Git does, also with a Git that cannot run hooks by itself", async () => {
     const log = join(box.home,"log"), head = save("a","1\n"), real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
@@ -327,7 +327,7 @@ it("lets the hook of a new copy work in another repository, as `git worktree add
     rmSync(join(box.home,"count"),{force:true});
     box.git("worktree","add","-q","-b","plain",join(box.home,"plain"));
     expect(panel).toBe(runs());
-},60000);
+});
 
 it("says where a hook moved the new copy", async () => {
     const head = save("a","1\n");
@@ -335,7 +335,7 @@ it("says where a hook moved the new copy", async () => {
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
     expect(done).toMatchObject({state:"done",branch:"elsewhere",head:box.git("rev-parse","elsewhere"),checkout:expect.any(String)});
     expect(done.note).toContain("post-checkout 훅이 다른 곳으로 옮겼습니다. 지금 위치: elsewhere " + done.head!.slice(0,8));
-},60000);
+});
 
 it("keeps a new copy without files if a filter of the user fails", async () => {
     save("a","1\n");
@@ -345,4 +345,4 @@ it("keeps a new copy without files if a filter of the user fails", async () => {
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
     expect(done).toMatchObject({state:"done",branch:"job",head,note:expect.stringContaining("git reset --hard")});
     expect((await list()).map(w => w.branch)).toEqual(["refs/heads/main","refs/heads/job"]);
-},60000);
+});

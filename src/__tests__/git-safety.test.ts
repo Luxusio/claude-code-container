@@ -257,7 +257,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         const run = (script: string) => write(box.root,["-c","alias.z=!" + script,"z"],{idle:1500});
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
-},30000);
+});
 
 it("waits for Git that a killed server left behind", async () => {
     const head = save("a","1\n"), common = join(box.root,".git"); await f.go({kind:"branch-create",name:"x",from:head}); expect(surviving(common)).toBeUndefined();

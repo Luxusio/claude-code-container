@@ -231,7 +231,7 @@ it("contains a crash, a flood, an endless loop and an ignored cancellation, and 
     for (const wait of [1,2]) { await who(s); expect(await run("exit"),"" + wait).toMatchObject({code:"crashed"}); }
     await s.call("extensionReload",{extension:"test.one"});
     expect(await who(s,"test.two")).toEqual(calm);
-},90000);
+});
 
 it("turns an extension off after repeated crashes and on again when asked", async () => {
     const s = server(), flag = join(home,"crash");
@@ -248,7 +248,7 @@ it("turns an extension off after repeated crashes and on again when asked", asyn
     expect(await who(s)).toMatchObject({version:"a"});
     expect(await s.find("test.one")).toMatchObject({state:"running"});
     expect((await s.find("test.one")).problem).toBeUndefined();
-},60000);
+});
 
 it("ends a version that never finishes starting, and everything it started itself", async () => {
     const s = server({activate:1500}), pids = join(home,"pids");
