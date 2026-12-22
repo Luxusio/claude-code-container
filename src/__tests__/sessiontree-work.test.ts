@@ -3,7 +3,7 @@ import type { App, ServerEvent } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import type { Session } from "../../web/app/store.js";
 import { workShown } from "../../web/app/tree.js";
-import { subtaskCard } from "../../web/sessions/parts/session.js";
+import { subtaskCard } from "../../web/sessions/parts/work.js";
 import { createWork } from "../../web/sessions/work.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 

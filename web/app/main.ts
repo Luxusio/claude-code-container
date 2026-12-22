@@ -1,9 +1,14 @@
-import { createAttention } from "./attention";
+import { attend } from "./attend";
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
 import { explain, setBuild } from "./errors";
-import { button, notice, toast } from "../ui";
+// One by one: the list of all parts would bring every part into the first view. The styles that all parts share come with the page.
+import "../ui/atoms/atoms.css";
+import "../ui/molecules/molecules.css";
+import { button } from "../ui/atoms/button";
+import { notice } from "../ui/molecules/notice";
+import { toast } from "../ui/molecules/toast";
 import type { Dock, Toolbar, Usage } from "./screen";
 import { h, iconButton, setText } from "./dom";
 import { createEvents } from "./events";
@@ -107,7 +112,7 @@ const newSession = (project: string, like?: Session, back?: Element | null) => c
 setPage({store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
 const sidebar = createSidebar(app,store,{newProject:() => newProject(),newSession});
-const attend = createAttention(app,store);
+const setTitle = attend(app,store,sidebar.account);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 let toolbar: Toolbar | undefined, usage: Usage | undefined;
@@ -205,7 +210,7 @@ function draw() {
     const heading = pageName ?? sessionName ?? project?.name ?? "";
     setText(title,heading);
     setText(place,session && project ? project.name : "");
-    attend("CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : ""));
+    setTitle("CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";

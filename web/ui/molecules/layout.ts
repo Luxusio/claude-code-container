@@ -1,4 +1,5 @@
-import { button, dot, type Tone } from "../atoms";
+import { dot, type Tone } from "../atoms/badge";
+import { button } from "../atoms/button";
 import { h, newId, type Child } from "../element";
 
 /** One entry of a list. With `open` the whole line is a button, with `href` a link to a page outside of CCC, which opens in a new tab.

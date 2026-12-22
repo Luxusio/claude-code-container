@@ -1,8 +1,8 @@
 import { h, icon, iconButton } from "./dom";
-import { noticeSwitch } from "./attention";
+import "./activity.css";
 import type { App } from "./contract";
-import { field, form } from "./dialogs";
 import { found, nameOf } from "./labels";
+import { ask } from "./page";
 import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
 import { relations, workShown, type Row } from "./tree";
@@ -18,9 +18,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     pages.find(b => b.dataset.key === "v:inbox")?.append(badge);
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
+    const account = h("div",{class:"account-nav"},settings);
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC"),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
         ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",() => actions.newProject())),tree,
-        h("div",{class:"account-nav"},settings,noticeSwitch(app,store)));
+        account);
     const open = new Set<string>();
     let drawn = "";
 
@@ -29,12 +30,12 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
         store.show(view);
     }
     async function rename(s: Session) {
-        const {name} = nameOf(s), input = h("input",{type:"text",maxLength:200,value:name});
-        await form({title:"세션 이름",action:"저장",body:[field("이름",input,"비우면 자동으로 붙은 이름으로 돌아갑니다.")],async submit() {
-            if (input.value.trim() === name) return;
-            await app.request("sessionRename",{project:s.project,session:s.id,title:input.value});
+        const {name} = nameOf(s), back = document.activeElement;
+        await ask(m => m.rename(app,{title:"세션 이름",name,hint:"비우면 자동으로 붙은 이름으로 돌아갑니다.",back,async submit(title) {
+            if (title.trim() === name) return;
+            await app.request("sessionRename",{project:s.project,session:s.id,title});
             await store.loadSessions(s.project);
-        }});
+        }}));
         // The list was drawn anew meanwhile, so the row that opened the dialog is another element now.
         tree.querySelector<HTMLElement>(`[data-key="s:${s.id}"]`)?.focus();
     }
@@ -116,5 +117,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(): vo
     }
     store.on(draw);
     draw();
-    return {root,attention(count: number) { badge.textContent = String(count); badge.hidden = !count; badge.title = "확인할 알림 " + count + "개"; },find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
+    function attention(count: number) {
+        badge.textContent = String(count);
+        badge.hidden = !count;
+        badge.title = "확인할 알림 " + count + "개";
+    }
+    return {root,/** The line at the bottom. */ account,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
 }

@@ -5,8 +5,6 @@
 .checkout{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}
 .checkout>div{flex:1;min-width:0;display:grid}
 .checkout code{overflow-wrap:anywhere}
-.overview>.plain{margin-top:12px}
-.session-info{flex:1}
-.badge{font-size:var(--size-small);border:1px solid var(--border-strong);border-radius:var(--radius-small);padding:0 6px;white-space:nowrap;color:var(--text-soft)}
-.badge.local{color:var(--yellow);border-color:var(--yellow-line)}
+.overview>.ui-button{margin-top:12px}
+.session-info{flex:1}.session-id{margin:0;padding:0 16px}
 .term [hidden]{display:none!important}

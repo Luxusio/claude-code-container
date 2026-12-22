@@ -1,7 +1,13 @@
 import "./panel.css";
 import type { App, Panel, PanelModule } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, empty, h, loading, notice as failureNotice, select, setButton, setOptions, textarea, type Child } from "../ui";
+// The first view shows this panel, so it takes the parts one by one. The list of all parts brings all of them.
+import { button, setButton } from "../ui/atoms/button";
+import { textarea } from "../ui/atoms/input";
+import { select, setOptions } from "../ui/atoms/select";
+import { h, type Child } from "../ui/element";
+import { empty, loading } from "../ui/molecules/layout";
+import { notice as failureNotice } from "../ui/molecules/notice";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "./parts/notice";
 
 interface Notice {

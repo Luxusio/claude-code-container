@@ -33,7 +33,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator("dialog button[type=submit]").click();
     await page.locator(".overview h1").getByText("two").waitFor();
     await t.start(page,"one");
-    assert.match(await page.locator(center + " .badge.local").textContent(),/사용자 권한 전체/);
+    assert.match(await page.locator(center + " .ui-badge.wait").textContent(),/사용자 권한 전체/);
     await t.line(page,"export TAB=1; stty -echo; pwd");
     await t.sees(page,one);
     await t.start(page,"one");

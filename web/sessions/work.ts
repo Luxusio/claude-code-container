@@ -3,7 +3,7 @@ import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { relations, workShown } from "../app/tree";
 import { h } from "../ui";
-import { helperCard, subtaskCard, workToggle } from "./parts/session";
+import { helperCard, subtaskCard, workToggle } from "./parts/work";
 import { nameOf } from "./parts/state";
 import { goesOn, stopSession } from "./stop";
 
@@ -17,18 +17,17 @@ export function createWork(app: App) {
     const results = new Map<string,string>(), asked = new Map<string,object>(), waiting = new Map<string,number>();
     let session: Session | undefined, drawn = "", pressed = false, letGo = 0;
 
-    const failed = (error: unknown) => app.say((error as Error).message,"error");
     async function stop(s: Session) {
         if (s.mode !== "pipe" || s.agent?.phase !== "running") return void await stopSession(app,s);
         const text = nameOf(s).name + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다." + goesOn(s);
         if (!await app.confirm({title:"작업을 중지할까요?",text,action:"중지",danger:true})) return;
         try { await app.request("delegateCancel",{project:s.project,session:s.id}); }
-        catch (error) { failed(error); }
+        catch (error) { app.failed(error); }
         await store.loadSessions(s.project);
     }
     async function pin(s: Session, pinned: boolean) {
         try { await app.request("sessionPin",{project:s.project,session:s.id,pinned}); }
-        catch (error) { failed(error); }
+        catch (error) { app.failed(error); }
         await store.loadSessions(s.project);
     }
     /** The answer of a task that ended. Asked for once, again after the server reports a change of the task,

@@ -1,8 +1,9 @@
-import type { App } from "../app/contract";
+import { RequestError, type App } from "../app/contract";
+import { register } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
 
-const reasons: Record<string,string> = {
+const reasons = register("resume",{
     "conversation-unknown":"이 세션의 CLI가 대화 ID를 알려 주지 않아 이어갈 대화를 알 수 없습니다. 새 세션을 열고 CLI의 목록에서 직접 고르세요.",
     "conversation-open":"이 대화는 다른 세션에서 이미 열려 있습니다. 그 세션을 사용하거나 먼저 종료하세요.",
     "unknown-account":"이 대화를 시작한 계정이 프로필에 연결되어 있지 않습니다. 설정의 프로필과 계정에서 다시 연결하세요. 다른 계정으로 이어갈 수 있는지는 확인되지 않아 열지 않았습니다.",
@@ -12,13 +13,13 @@ const reasons: Record<string,string> = {
     "account-login":"이 대화를 시작한 계정이 로그인되어 있지 않습니다. 설정의 프로필과 계정에서 다시 로그인하세요.",
     "account-limit":"이 대화를 시작한 계정의 한도를 모두 사용했습니다. 초기화된 뒤 다시 시도하세요.",
     unconfirmed:"새 세션이 열렸는지 확인하지 못했습니다. 세션 목록을 확인하세요.",
-};
-const onComputer: Record<string,string> = {
+});
+register("resumeLocal",{...reasons,
     "other-account":"이 컴퓨터에 지금 로그인된 계정이 이 대화를 시작한 계정과 다르거나, 어느 계정인지 알 수 없습니다. 이 컴퓨터에서 그 계정으로 다시 로그인하세요.",
-};
-const ofAntigravity: Record<string,string> = {
+});
+register("resumeAntigravity",{...reasons,
     "conversation-open":"실행 중인 다른 Antigravity 세션이 마지막 대화를 열고 있을 수 있습니다. 그 세션을 사용하거나 먼저 종료하세요.",
-};
+});
 /** Antigravity names no conversation, so the page must not promise the one of this session. */
 export const resumeLabel = (session: Session) => session.refs.runtime === "antigravity" ? "마지막 대화 이어가기" : "대화 이어가기";
 
@@ -33,10 +34,11 @@ export function samePlace({project,refs}: Session): StartChoice {
     const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = refs, others = checkouts.filter(c => c !== cwdRef);
     return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
 }
-/** Why the conversation of a session could not be opened. */
-export function whyNot({refs:{runtime,environment = "local"}}: Session, error: unknown) {
-    const {code = "",message} = error as {code?: string; message: string};
-    return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code] ?? message;
+/** The failure of a start that should have continued a conversation. The same refusal means something else there. */
+export function aboutConversation({refs:{runtime,environment = "local"}}: Session, error: unknown) {
+    if (!(error instanceof RequestError) || error.kind === "defect") return error;
+    const action = runtime === "antigravity" ? "resumeAntigravity" : environment === "local" ? "resumeLocal" : "resume";
+    return new RequestError(error.code,error.original,error.details,{...error,action});
 }
 
 let busy = false;
@@ -48,6 +50,6 @@ export async function resumeSession(app: App, session: Session) {
         const {project,id} = await startSession({...samePlace(session),resumeOf:session.id})();
         app.select({project,session:id});
     } catch (error) {
-        app.say(whyNot(session,error),"error");
+        app.failed(aboutConversation(session,error));
     } finally { busy = false; }
 }
