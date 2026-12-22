@@ -33,13 +33,14 @@ it("shows a defect with its number, and says when something may have changed", (
     expect(explain(failure("bad-request",{kind:"defect"}))?.text).toContain("새로고침");
 });
 
-it("prefers the exact words of the server, then those of the feature, then the general ones", () => {
+it("prefers the words of the feature, then a Korean message of the server, then the general ones", () => {
     register("trial",{conflict:"이미 쓰는 이름입니다.",busy:{text:d => d.by + "이(가) 사용 중입니다.",next:{label:"열기",panel:"x"}}});
     register("trialDeep",{conflict:"더 정확한 글"});
     const text = (code: string, action: string, original = "", details?: unknown) => explain(failure(code,{action,original},details))?.text;
     expect(text("conflict","trialSave")).toBe("이미 쓰는 이름입니다.");
     expect(text("conflict","trialDeepSave")).toBe("더 정확한 글");
-    expect(text("conflict","trialSave","서버가 쓴 글")).toBe("서버가 쓴 글");
+    expect(text("conflict","trialSave","The name 로그인 is taken.")).toBe("이미 쓰는 이름입니다.");
+    expect(text("conflict","other","서버가 쓴 글")).toBe("서버가 쓴 글");
     expect(text("conflict","other","English")).toBe("같은 요청이 다른 내용으로 이미 처리되었습니다.");
     expect(explain(failure("busy",{action:"trialSave"},{by:"app"}))).toMatchObject({text:"app이(가) 사용 중입니다.",next:{panel:"x"}});
     expect(() => register("trial",{})).toThrow();
@@ -63,6 +64,18 @@ it("names in a failure of the repositories what a request left behind and what G
     expect(text("git-failed",{reason:"cannot lock ref"})).toMatch(/Git의 답: cannot lock ref$/);
     expect(text("provider-failed",{service:"GitHub"},"repositorySearch")).toMatch(/^GitHub에서 답을 받지 못했습니다/);
     expect(text("base-missing")).toBe("기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.");
+});
+
+it("explains a failure of the repositories in Korean also if the English message holds a Korean name", () => {
+    const text = (code: string, original: string, details?: unknown, action = "repositoryFork") => explain(failure(code,{action,original},details))?.text;
+    expect(text("base-missing","The base 없는가지 does not exist in this repository. Fetch it or choose another one."))
+        .toBe("기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.");
+    expect(text("folder-in-way","A folder is already at /a/work--로그인. Move it or choose another branch name.",{left:["/a/로그인"]}))
+        .toMatch(/^만들 위치에 이미 폴더가 있습니다[\s\S]*남겨 둔 폴더: \/a\/로그인$/);
+    expect(text("git-failed","Git could not do this. cannot lock ref 'refs/heads/잠금'",{reason:"cannot lock ref 'refs/heads/잠금'"}))
+        .toBe("원인을 해결한 뒤 다시 시도하세요.\nGit의 답: cannot lock ref 'refs/heads/잠금'");
+    for (const action of ["checkoutConnect","repositoryRelink"])
+        expect(text("folder-taken","This folder is connected to the project 가계부.",undefined,action)).toMatch(/^이미 다른 프로젝트에 연결된 폴더입니다/);
 });
 
 /** They show the general sentence of their kind and the code, until their feature registers a text. The list may only become shorter. */

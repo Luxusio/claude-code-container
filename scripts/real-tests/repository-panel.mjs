@@ -91,6 +91,54 @@ await sandbox(async t => {
     rmSync(lock);
     await panel.getByRole("button",{name:"만들기",exact:true}).click();
     await status(/retry 브랜치로 만들었습니다/);
+    // The English message of the server holds the Korean name. The page still answers in Korean.
+    const koreanLock = join(lock,"../잠금.lock"), cancel = () => panel.getByRole("button",{name:"취소"}).first().click();
+    writeFileSync(koreanLock,"");
+    await fork("잠금");
+    await status(/원인을 해결한 뒤 다시 시도하세요.*Git의 답: .*잠금/);
+    rmSync(koreanLock);
+    await cancel();
+    await fork("x1","없는가지");
+    await atField("기준 브랜치 또는 커밋",/^기준 브랜치나 커밋을 찾을 수 없습니다/);
+    await cancel();
+    const shared = (await api("repositoryList",{project})).folders.find(f => f.branch === "retry").path, inWay = shared.replace(/retry$/,"로그인");
+    mkdirSync(inWay);
+    writeFileSync(join(inWay,"mine.txt"),"mine");
+    await fork("로그인");
+    await status(/만들 위치에 이미 폴더가 있습니다/);
+    rmSync(inWay,{recursive:true});
+    await cancel();
+    // What is too long stands at the field that holds it.
+    const nameField = panel.locator(".ui-field").filter({has:page.getByLabel("새 브랜치 이름")}).locator(".ui-problem");
+    await fork("x2","b".repeat(300));
+    await atField("기준 브랜치 또는 커밋",/255자/);
+    assert.equal(await nameField.textContent(),"");
+    await cancel();
+    await fork("b".repeat(300),"develop");
+    await atField("새 브랜치 이름",/255자/);
+    await cancel();
+    // The change went well, but the list cannot be read after it. Both are said, and reading again keeps the answer.
+    const unreadable = {status:502,json:{code:"state-unreadable",kind:"outside",message:"Damaged."}};
+    let broken = true;
+    await page.route("**/api",route => broken && route.request().postDataJSON()?.action === "repositoryList" ? route.fulfill(unreadable) : route.continue());
+    await fork("unlisted","develop");
+    await status(/unlisted 브랜치로 만들었습니다.*CCC가 저장한 상태를 읽을 수 없습니다/);
+    assert.equal(await service("unlisted").count(),0);
+    broken = false;
+    await panel.locator(".repos-status").getByRole("button",{name:"다시 시도"}).click();
+    await service("unlisted").waitFor();
+    assert.match(await panel.locator(".repos-status").textContent(),/^unlisted 브랜치로 만들었습니다[^]*고르세요\.$/);
+    // One cause that stops both is said once.
+    broken = true;
+    await page.route("**/api",route => route.request().postDataJSON()?.action === "repositoryFork" ? route.fulfill(unreadable) : route.fallback());
+    await fork("both","develop");
+    await status(/저장한 상태를 읽을 수 없습니다/);
+    await t.until(async () => await panel.getByRole("button",{name:"만들기",exact:true}).isEnabled(),"the end of the request");
+    assert.equal(await panel.locator(".repos-status .ui-notice").count(),1);
+    await page.unroute("**/api");
+    await cancel();
+    await panel.getByRole("button",{name:"새로고침"}).click();
+
     // Without the remote the last known commit is offered, not taken.
     renameSync(at("service.git"),at("away.git"));
     await fork("offline","develop");

@@ -2,7 +2,7 @@ import "./panel.css";
 import { RequestError, type App, type PanelModule, type Scope } from "../app/contract";
 import { explain, register } from "../app/errors";
 import { badge, button, confirm, effects, empty, field, h, iconButton, input, loading, notice, row, section, select, setButton, setOptions,
-    type ButtonOptions, type Child, type Field, type Tone } from "../ui";
+    type ButtonOptions, type Child, type Field, type NoticeActions, type Tone } from "../ui";
 import { folderPlace, folderProblem, type FolderFacts } from "./parts/folder";
 
 interface Folder extends FolderFacts {
@@ -28,7 +28,10 @@ function traces({files,lock,left}: {files?: string[]; lock?: string; left?: stri
 /** Making a copy can end with any refusal and leave a folder, so every text can name what is left. */
 const withTraces = (texts: Record<string,string>) => Object.fromEntries(Object.entries(texts).map(([code,text]) =>
     [code,(details: Record<string,unknown>) => text + traces(details)]));
-register("repository",{...withTraces({
+// The message of the server holds the name of the other project.
+const taken = {"folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다. 그 프로젝트에서 쓰거나 다른 폴더를 고르세요."};
+register("checkout",taken);
+register("repository",{...taken,...withTraces({
     "base-missing":"기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.",
     "base-ambiguous":"같은 이름의 기준이 서로 다른 커밋을 가리킵니다. 하나를 고르세요.",
     "default-missing":"원격 저장소의 기본 브랜치를 알 수 없습니다. 기준 브랜치를 입력하거나 서버에서 기본 브랜치를 지정하세요.",
@@ -79,35 +82,40 @@ interface Work {
     /** Only for reading, or for a request that carries its request ID. */
     repeat?: boolean;
     /** Where the user can correct this mistake. */
-    at?(code: string): Field | undefined;
+    at?(error: RequestError): Field | undefined;
 }
 /** A form above the list. One is open at a time. */
 interface Form { root: HTMLElement; first: HTMLElement; inputs: HTMLInputElement[]; fields: Field[] }
 
 export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
-    let scope = first, visible = false, stale = true, generation = 0, working = false, disposed = false, drawn = "", unread = false;
+    let scope = first, visible = false, stale = true, generation = 0, working = false, disposed = false, drawn = "", unread = "";
     let pressed: HTMLButtonElement | undefined, opened: Form | undefined, opener: HTMLElement | undefined;
     let connected = new Set<string>();
 
-    const said = h("p",{attrs:{role:"status"}}), wrong = h("div"), slot = h("div");
+    const said = h("p",{attrs:{role:"status"}}), wrong = h("div"), outdated = h("div"), slot = h("div");
     const list = h("div",{class:"repos-list",tabIndex:-1},loading());
     const adding = act("원격 저장소 추가",() => open(addForm),{kind:"main"}), connecting = act("내 폴더 연결",() => open(folderForm));
     const refresh = iconButton("refresh","새로고침",() => load());
     const bar = h("div",{class:"repos-bar"},adding,connecting,refresh);
-    const box = h("div",{class:"repos"},bar,h("div",{class:"repos-status"},said,wrong),h("div",{class:"repos-body"},slot,list));
+    const box = h("div",{class:"repos"},bar,h("div",{class:"repos-status"},said,wrong,outdated),h("div",{class:"repos-body"},slot,list));
     root.append(box);
 
     /** The one place that says what is going on, how it went or why it failed. */
     function show(content: string | HTMLElement = "") {
         said.textContent = typeof content === "string" ? content : "";
         wrong.replaceChildren(...typeof content === "string" ? [] : [content]);
-        unread = false;
     }
-    function failure(error: unknown, again?: () => unknown) {
+    /** Why the list is not up to date. It stays below what `show` says until the list was read or the user closes it. */
+    function showOutdated(code = "", ...content: HTMLElement[]) {
+        unread = code;
+        outdated.replaceChildren(...content);
+    }
+    const checkAgain = async () => { if (await load()) show(); };
+    function failure(error: unknown, {again,check = checkAgain,close = () => show()}: NoticeActions = {}) {
         const shown = explain(error);
         if (!shown) return undefined;
         const {next} = shown;
-        return notice(shown,{again,check:async () => { if (await load()) show(); },close:() => show(),
+        return notice(shown,{again,check,close,
             next:next && {label:next.label,run:() => app.open(next.panel,next.scope)}});
     }
     /** A button of this panel. While something runs, the others say that they have to wait. */
@@ -138,13 +146,15 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         }
         await load();
         if (disposed || scope.project !== project) return;
-        const code = failed && error instanceof RequestError && error.kind === "input" ? error.code : undefined;
-        const place = code === undefined || code.startsWith("unknown-") ? undefined : at?.(code);
+        const refusal = failed && error instanceof RequestError ? error : undefined;
+        // One cause is said once.
+        if (refusal && refusal.code === unread) showOutdated();
+        const place = refusal?.kind !== "input" || refusal.code.startsWith("unknown-") ? undefined : at?.(refusal);
         if (place) {
             place.error(explain(error)?.text);
             place.root.querySelector("input")?.focus();
         }
-        show(place ? "" : failed ? failure(error,repeat ? () => work(text,run,{repeat,at}) : undefined) : result ?? "");
+        show(place ? "" : failed ? failure(error,{again:repeat ? () => work(text,run,{repeat,at}) : undefined}) : result ?? "");
     }
     /** A lost answer or an unknown outcome keeps the ID, so pressing again asks for the same thing and not for a second one.
      *  Every other refusal is final for its ID: the server would repeat it although the cause is gone. */
@@ -257,7 +267,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 offer(error);
                 throw error;
             }
-        },{repeat:true,at:code => opened !== forkForm ? undefined : code.startsWith("base-") || code === "default-missing" ? base.field : branch.field});
+        },{repeat:true,at({code,details}) {
+            if (opened !== forkForm) return undefined;
+            const aboutBase = code.startsWith("base-") || code === "default-missing" || (details as {field?: string} | undefined)?.field === "base";
+            return aboutBase ? base.field : branch.field;
+        }});
     }
 
     // The new place of a folder that was moved
@@ -447,6 +461,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const request = ++generation, {project} = scope;
         bar.hidden = !project || !!opened;
         if (!project) {
+            showOutdated();
             list.replaceChildren(empty("왼쪽 목록에서 프로젝트를 선택하세요."));
             return true;
         }
@@ -455,16 +470,15 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (request !== generation || disposed) return false;
             stale = false;
             draw(overview);
-            if (unread) show();
+            showOutdated();
             return true;
         } catch (error) {
             if (request !== generation || disposed) return false;
-            const shown = failure(error,load);
+            const shown = failure(error,{again:load,check:load,close:() => showOutdated()});
             if (!shown) return false;
             // The earlier list stays, and the reason stands above it.
             if (!drawn) list.replaceChildren();
-            show(shown);
-            unread = true;
+            showOutdated(error instanceof RequestError ? error.code : "",shown);
             return false;
         }
     }
@@ -492,6 +506,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             results.replaceChildren();
             list.replaceChildren(loading());
             show();
+            showOutdated();
             void load();
         },
         dirty:() => !!opened?.inputs.some(i => i.value.trim() !== ""),

@@ -30,7 +30,7 @@ Every failure has exactly one kind. The server decides it; the page never guesse
 
 ## 3. Interpretation
 
-- `web/app/errors.ts` is the only place that turns a failure into words: `explain(error) -> {kind, title, text, action?, incident?}`. Panels contain no table from codes to text and no `(error as Error).message`. Features register their own texts and next steps there, by code, for the requests whose names start with their prefix.
+- `web/app/errors.ts` is the only place that turns a failure into words: `explain(error) -> {kind, title, text, action?, incident?}`. Panels contain no table from codes to text and no `(error as Error).message`. Features register their own texts and next steps there, by code, for the requests whose names start with their prefix. That text comes first. A Korean message of the server is shown only where the feature has no text for the code, because an English message can hold a Korean name.
 - Every text says what happened and what to do next, in the words of DESIGN__work-first section 7. A code without text shows a general sentence for its kind plus the code; a test lists such codes.
 - States that are not errors (a stopped container, a paused rule) are not in this table.
 

@@ -30,6 +30,7 @@ export function nativeRepositories({projects,sessions,events,operations,beforeDi
 
 const project = {project:z.uuid()}, checkout = {...project,checkout:z.uuid()}, requestId = {requestId:z.uuid()}, copy = {...project,copy:z.uuid()};
 const name = typed(z.string().trim().min(1).max(255),"브랜치 이름은 1자부터 255자까지 쓸 수 있습니다.");
+const base = typed(z.string().trim().min(1).max(255),"기준 브랜치나 커밋은 1자부터 255자까지 쓸 수 있습니다.");
 const remote = z.object({id:z.string().max(500),name:z.string().max(500),cloneUrl:z.string().max(2048),defaultBranch:z.string().max(255).optional()});
 
 export const createRepositoryFeature: FeatureFactory = context => {
@@ -42,7 +43,7 @@ export const createRepositoryFeature: FeatureFactory = context => {
         repositoryList:reading(z.strictObject(project),({project}) => answer(() => repositories.overview(project))),
         repositoryAdd:action(z.strictObject({...project,...requestId,url:typed(z.string().min(1).max(2048),"저장소 주소를 입력하세요.")}),
             input => answer(() => repositories.add(input))),
-        repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:name.optional(),branch:name.optional(),offline:z.boolean().optional()}),({project,requestId,offline,...item}) =>
+        repositoryFork:action(z.strictObject({...project,...requestId,repository:z.uuid(),base:base.optional(),branch:name.optional(),offline:z.boolean().optional()}),({project,requestId,offline,...item}) =>
             answer(async () => (await repositories.prepare({requestId,project,offline,repositories:[{...item,mode:"fork"}]})).checkouts[0])),
         repositoryTarget:action(z.strictObject({...checkout,...requestId,create:z.boolean().optional()}),input => answer(() => repositories.target(input))),
         repositoryInspect:reading(z.strictObject(copy),({project,copy}) => answer(() => repositories.inspect(project,copy))),

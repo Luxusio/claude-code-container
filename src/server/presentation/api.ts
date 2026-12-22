@@ -55,9 +55,14 @@ function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): 
     const parsed = schema.safeParse(value);
     if (parsed.success) return parsed.data;
     const {issues} = parsed.error;
-    if (issues.every(isTyped)) throw new ServerError("invalid",issues[0].message);
     // Only names that the schema itself has. Anything else was sent, and could be a secret.
     const {shape = {}} = schema as {shape?: object};
+    if (issues.every(isTyped)) {
+        const [{message,path}] = issues, [field] = path;
+        // A form with several fields shows it at the right one.
+        const known = path.length === 1 && Object.hasOwn(shape,field);
+        throw new ServerError("invalid",message,known ? {field} : undefined);
+    }
     attempt.fields = issues.slice(0,5).map(({path,code}) => (Object.hasOwn(shape,path[0] ?? "") ? String(path[0]) + ":" : "") + code);
     throw new ServerError("bad-request","The page sent a request that this server does not understand.");
 }

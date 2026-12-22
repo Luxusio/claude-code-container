@@ -21,6 +21,7 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 ## Requests and errors
 
 - The page posts `{action, ...input}` to `<private address>/api`. Success is 200. Every refusal is 409 with `{code, message, details?}`.
+- What does not fit a `typed` field is refused as `invalid` with `details: {field}`, the name of that field of the request.
 - Throw `ServerError(code, message)`. The message tells the user what to do. Other errors reach the page as `invalid` without their text.
 - `project` in an input is checked against the registry. Resolve folders with `projects.resolve(project, checkout, folder)` on every use. Never accept a path to work in.
 - A write takes `requestId` and runs through `context.operations.run(requestId, meaning, write, reconcile)`. An unknown outcome is `unconfirmed`. Read the real state then. Do not write again. A repeat waits while another living server process carries the write out. A child such as `git push` can outlive a crashed server, so `reconcile` must look at the target and not only at the intent.
