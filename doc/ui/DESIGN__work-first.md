@@ -15,7 +15,7 @@ Approved by the user on 2026-12-22. This file is the contract between the server
 
 - `sessionList` adds `activity?: {state, since}` to a session. The event is `agent.activity`. The page sends `sessionSeen {project, session}` when a session is on screen and the window is visible.
 - Hooks report the event name and, for a notification, its type. Never text of tools, answers or prompts. A hook never blocks or slows the CLI (async where the CLI has it, otherwise 2 s) and never decides about a permission.
-- A session that ended has no activity. After a server change the last state is kept if the session still runs.
+- A session that ended has no activity. After a server change the last state is kept if the session still runs, except `working`: its end may have been missed.
 - The tab title starts with the number of sessions that are `waiting`, for example `(2) CCC`. Browser notices are off until the user turns them on in the page, come only for `waiting` and `ready` while the window is not visible, name session and project, and carry no content. A click opens the session.
 
 ## 2. Names

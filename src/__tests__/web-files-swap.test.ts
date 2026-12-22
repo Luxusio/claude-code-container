@@ -6,12 +6,20 @@ import { failed } from "../failure/adapters/incidents.js";
 import { listFolder, readText, writeText } from "../files/adapters/checkout-files.js";
 
 // Another program that shares the folder acts exactly between two steps of CCC.
-const between = vi.hoisted(() => ({create:undefined as (() => void) | undefined,list:undefined as (() => void) | undefined,write:undefined as (() => void) | undefined}));
+const steps = ["create","list","opened","access","rename","write"] as const;
+const between = vi.hoisted(() => ({} as Partial<Record<"create" | "list" | "opened" | "access" | "rename" | "write",() => void>>));
 vi.mock("node:fs",async original => {
     const fs = await original<typeof import("node:fs")>();
-    const once = (name: keyof typeof between) => { const act = between[name]; between[name] = undefined; act?.(); };
+    const once = (name: (typeof steps)[number]) => { const act = between[name]; between[name] = undefined; act?.(); };
     return {...fs,
         openSync:(...args: Parameters<typeof fs.openSync>) => { if (args[1] === "wx") once("create"); return fs.openSync(...args); },
+        fstatSync:(...args: Parameters<typeof fs.fstatSync>) => {
+            const found = fs.fstatSync(...args)!;
+            if (found.isFile()) once("opened");
+            return found;
+        },
+        accessSync:(...args: Parameters<typeof fs.accessSync>) => { once("access"); fs.accessSync(...args); },
+        renameSync:(...args: Parameters<typeof fs.renameSync>) => { once("rename"); fs.renameSync(...args); },
         writeFileSync:(...args: Parameters<typeof fs.writeFileSync>) => { if (typeof args[0] === "number") once("write"); return fs.writeFileSync(...args); },
         readdirSync:(...args: Parameters<typeof fs.readdirSync>) => { once("list"); return fs.readdirSync(...args); }};
 });
@@ -23,7 +31,7 @@ beforeEach(() => {
     mkdirSync(join(root,"conf/deep"),{recursive:true}); mkdirSync(join(outside,"deep"),{recursive:true});
     for (const at of [root + "/conf",outside]) writeFileSync(join(at,"deep/rc"),"same");
 });
-afterEach(() => { between.create = between.list = between.write = undefined; rmSync(home,{recursive:true,force:true}); });
+afterEach(() => { for (const step of steps) between[step] = undefined; rmSync(home,{recursive:true,force:true}); });
 const swap = () => { renameSync(join(root,"conf"),join(root,"moved")); symlinkSync(outside,join(root,"conf")); };
 
 it.skipIf(process.platform === "win32")("never writes through a folder that became a link after it was checked", () => {
@@ -43,6 +51,56 @@ it.skipIf(process.platform === "win32")("never lists a folder that became a link
     expect(listFolder(root,"conf/deep").entries).toEqual([{name:"rc",kind:"file"}]);
 });
 
+it("calls a file or folder missing that another program deletes while it is read", () => {
+    between.opened = () => rmSync(join(root,"conf/deep/rc"));
+    expect(() => readText(root,"conf/deep/rc")).toThrow(expect.objectContaining({code:"file-missing"}));
+    between.list = () => rmSync(join(root,"conf/deep"),{recursive:true});
+    expect(() => listFolder(root,"conf/deep")).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+
+it.each(["create","access","rename"] as const)("calls the file missing if its folder is deleted while it is saved: %s", step => {
+    const {revision} = readText(root,"conf/deep/rc");
+    between[step] = () => rmSync(join(root,"conf/deep"),{recursive:true});
+    expect(() => writeText(root,"conf/deep/rc","mine",revision)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+it("calls the file missing if the folder of a new one is deleted before it is created", () => {
+    between.create = () => rmSync(join(root,"conf/deep"),{recursive:true});
+    expect(() => writeText(root,"conf/deep/new","mine",null)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+// macOS answers so if the deletion happens during the call itself. Seen with a second process that deletes the folder.
+const overtaken = () => {
+    rmSync(join(root,"conf/deep"),{recursive:true});
+    throw Object.assign(new Error("EINVAL"),{code:"EINVAL"});
+};
+it.runIf(process.platform === "darwin").each([
+    ["create",null],["create","read"],["rename","read"],
+] as const)("calls the file missing if the deletion of its folder overtakes a step: %s, %s", (step,known) => {
+    const expected = known && readText(root,"conf/deep/rc").revision;
+    between[step] = overtaken;
+    expect(() => writeText(root,expected ? "conf/deep/rc" : "conf/deep/new","mine",expected)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+it.runIf(process.platform === "darwin")("calls the file missing if another folder took the place of the deleted one", () => {
+    between.create = () => {
+        rmSync(join(root,"conf/deep"),{recursive:true});
+        mkdirSync(join(root,"conf/deep"));
+        throw Object.assign(new Error("EINVAL"),{code:"EINVAL"});
+    };
+    expect(() => writeText(root,"conf/deep/new","mine",null)).toThrow(expect.objectContaining({code:"file-missing"}));
+});
+it("hides no unexpected error while the folder is there", () => {
+    between.create = () => { throw Object.assign(new Error("EINVAL"),{code:"EINVAL"}); };
+    expect(() => writeText(root,"conf/deep/new","mine",null)).toThrow("EINVAL");
+});
+it("calls a volume that can only be read write-protected, also for a new file", () => {
+    between.create = () => { throw Object.assign(new Error("EROFS"),{code:"EROFS"}); };
+    expect(() => writeText(root,"conf/new","mine",null)).toThrow(expect.objectContaining({code:"folder-readonly"}));
+});
+it.each(["create","rename"] as const)("calls a volume that can only be read write-protected, also for a save: %s", step => {
+    const {revision} = readText(root,"conf/deep/rc");
+    between[step] = () => { throw Object.assign(new Error("EROFS"),{code:"EROFS"}); };
+    expect(() => writeText(root,"conf/deep/rc","mine",revision)).toThrow(expect.objectContaining({code:"folder-readonly"}));
+});
+
 it("blames the disk when it is full, and leaves nothing behind", () => {
     const {revision} = readText(root,"conf/deep/rc");
     for (const [path,expected] of [["conf/deep/rc",revision],["conf/deep/new",null]] as const) {
@@ -54,4 +112,40 @@ it("blames the disk when it is full, and leaves nothing behind", () => {
         expect(readdirSync(join(root,"conf/deep"))).toEqual(["rc"]);
     }
     expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("same");
+});
+
+/** The way editors and agents save. */
+const replaceFile = (text: string) => {
+    writeFileSync(join(root,"conf/deep/next"),text);
+    renameSync(join(root,"conf/deep/next"),join(root,"conf/deep/rc"));
+};
+it("reads the new file if another program replaces it while it is opened", () => {
+    between.opened = () => replaceFile("theirs");
+    expect(readText(root,"conf/deep/rc").text).toBe("theirs");
+});
+it("saves over a file that was replaced with the same text, and compares one with another text", () => {
+    const {revision} = readText(root,"conf/deep/rc");
+    between.opened = () => replaceFile("same");
+    writeText(root,"conf/deep/rc","mine",revision);
+    expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("mine");
+    const mine = readText(root,"conf/deep/rc").revision;
+    between.opened = () => replaceFile("theirs");
+    expect(() => writeText(root,"conf/deep/rc","mine again",mine)).toThrow(expect.objectContaining({code:"changed"}));
+    expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("theirs");
+});
+it("gives up with the true reason if the file is replaced every time", () => {
+    let count = 0;
+    const again = () => {
+        replaceFile("text " + count++);
+        between.opened = again;
+    };
+    between.opened = again;
+    expect(() => readText(root,"conf/deep/rc")).toThrow(expect.objectContaining({code:"changing"}));
+});
+it.skipIf(process.platform === "win32")("still refuses a link that takes the place of the file while it is opened", () => {
+    between.opened = () => {
+        rmSync(join(root,"conf/deep/rc"));
+        symlinkSync(join(outside,"deep/rc"),join(root,"conf/deep/rc"));
+    };
+    expect(() => readText(root,"conf/deep/rc")).toThrow(expect.objectContaining({code:"file-link"}));
 });

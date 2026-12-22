@@ -53,6 +53,14 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         reading.set(repo.cwd,task);
         return task;
     };
+    /** For what changes nothing. A folder that goes away meanwhile lets Git fail in many ways, so the registry looks at it again. */
+    async function asked<P extends Place, T>(place: P, run: (place: P) => Promise<T>): Promise<T> {
+        try { return await run(place); }
+        catch (error) {
+            projects.resolve(place.project,place.checkout);
+            throw error;
+        }
+    }
     /** Sessions that may still run, by checkout. */
     async function active(project: string) {
         const map = new Map<string,{id: string; title: string; project: string}[]>();
@@ -130,7 +138,10 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return {repositories:await Promise.all((found?.checkouts ?? []).map(async c => {
             const base = {checkout:c.id,name:basename(c.path),path:c.path,sessions:(used.get(c.id) ?? []).length};
             try {
-                const {repo} = await locate({project,checkout:c.id}), now = await look(repo);
+                const {repo,now} = await asked({project,checkout:c.id},async place => {
+                    const {repo} = await locate(place);
+                    return {repo,now:await look(repo)};
+                });
                 return {...base,common:repo.common,branch:now.branch,detached:now.detached,head:now.head,changes:new Set(now.changes.map(r => r.path)).size,truncated:now.truncated,
                     ahead:now.ahead,behind:now.behind,...(now.operation ? {operation:now.operation.kind} : {})};
             } catch (error) { return {...base,problem:(error as {code?: string}).code ?? "not-readable"}; }
@@ -164,13 +175,14 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return (await planned(input,repo,id,input.request)).preview;
     }
     async function gitRun(input: In<"gitRun">) {
-        const {project,requestId,request,seen} = input, {id,repo} = await locate(input);
+        const {project,requestId,request,seen} = input, {id,repo} = await asked(input,locate);
         // Only a hash is stored: messages and file contents do not belong into the record of requests.
         const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
         const stop = new AbortController();
         if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
         return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
-            const plan = await planned(input,await openRepository(repo.cwd),id,request,stop.signal), {preview} = plan;
+            // Until the plan runs nothing is changed.
+            const plan = await asked(input,async () => planned(input,await openRepository(repo.cwd),id,request,stop.signal)), {preview} = plan;
             const refuse = ({code,message}: {code: string; message: string}) => new ServerError(code,message);
             // Without an answer to these two the repository was not looked at, so there is nothing to compare.
             if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) throw refuse(preview.blocked);
@@ -210,29 +222,30 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return kind && kind !== "am" ? {operation:kind,conflicted:(await read(repo,["ls-files","--unmerged","-z"],{limit:4096})).out.length > 0,...(now.current ? {current:now.current.sha} : {})} : undefined;
     }};
     const at = async (place: Place) => (await locate(place)).repo;
+    const question = <P extends Place, T>(schema: z.ZodType<P>, run: (input: P) => Promise<T>) => action(schema,input => asked(input,run));
     return {
         actions:{
-            gitStatus:action(schemas.gitStatus,gitStatus),
-            gitDiff:action(schemas.gitDiff,gitDiff),
+            gitStatus:question(schemas.gitStatus,gitStatus),
+            gitDiff:question(schemas.gitDiff,gitDiff),
             gitRepositories:action(schemas.gitRepositories,gitRepositories),
-            gitGraph:action(schemas.gitGraph,async input => graphPage(await at(input),input)),
-            gitSearch:action(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
-            gitCommitDetail:action(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
-            gitCompare:action(schemas.gitCompare,async input => { const repo = await at(input); return compare(repo,await requireCommit(repo,input.from),await requireCommit(repo,input.to)); }),
-            gitCommitDiff:action(schemas.gitCommitDiff,async input => {
+            gitGraph:question(schemas.gitGraph,async input => graphPage(await at(input),input)),
+            gitSearch:question(schemas.gitSearch,async input => ({commits:await search(await at(input),input.words)})),
+            gitCommitDetail:question(schemas.gitCommitDetail,async input => commitDetail(await at(input),input.commit,input.parent)),
+            gitCompare:question(schemas.gitCompare,async input => { const repo = await at(input); return compare(repo,await requireCommit(repo,input.from),await requireCommit(repo,input.to)); }),
+            gitCommitDiff:question(schemas.gitCommitDiff,async input => {
                 const repo = await at(input), to = await requireCommit(repo,input.to), from = input.from && await requireCommit(repo,input.from);
                 return commitDiff(repo,from,to,input.path,input.earlier,input.whitespace);
             }),
-            gitReferences:action(schemas.gitReferences,async input => {
+            gitReferences:question(schemas.gitReferences,async input => {
                 const {id,repo} = await locate(input), [refs,list] = await Promise.all([references(repo),around(input.project,id).worktrees(repo)]);
                 return {...refs,worktrees:list};
             }),
-            gitReflog:action(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
-            gitLost:action(schemas.gitLost,async input => lostCommits(await at(input))),
+            gitReflog:question(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
+            gitLost:question(schemas.gitLost,async input => lostCommits(await at(input))),
             gitTrust:action(schemas.gitTrust,async input => { allow(await at(input),input.id); events.publish({type:"git.changed",project:input.project}); }),
             gitCancel:action(schemas.gitCancel,({requestId}) => { const stop = stops.get(requestId); stop?.abort(); return {stopped:stop !== undefined}; }),
-            gitConflict:action(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
-            gitPreview:action(schemas.gitPreview,gitPreview),
+            gitConflict:question(schemas.gitConflict,async input => { const {id,repo} = await locate(input); return conflict(await prepare(input,repo,id),input.id); }),
+            gitPreview:question(schemas.gitPreview,gitPreview),
             gitRun:action(schemas.gitRun,gitRun),
             gitPointAdd:action(schemas.gitPointAdd,gitPointAdd),
             gitPointList:action(schemas.gitPointList,({project,session}) => ({points:pointStore.read().filter(p => p.project === project && (!session || p.session === session)).reverse()})),

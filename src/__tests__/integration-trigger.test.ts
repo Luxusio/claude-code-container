@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { localRegistry } from "../automation/adapters/steps.js";
@@ -85,7 +86,9 @@ it("uses the corrected address and token of a connection for everything it asks"
     await call("integrationConnectionSave",{id,kind:"jira-server",name:"Jira",baseUrl:right.url});
     await call("integrationTokenSet",{id,token,baseUrl:right.url});
     await eventually(async () => expect(await runs()).toHaveLength(1));
-    expect((await call("automationRun",{run:((await runs())[0] as unknown as {id: string}).id})).event.id).toContain(right.url + " AB-1:me");
+    // The page gets no event ID.
+    const [{id:run}] = await runs() as unknown as {id: string}[];
+    expect(readFileSync(join(home,".ccc/server/automation-runs",run + ".json"),"utf8")).toContain(right.url + " AB-1:me");
     await eventually(async () => expect([await trouble(own),[...notices.keys()].filter(k => k.startsWith("automation:"))]).toEqual([undefined,[]]));
 });
 

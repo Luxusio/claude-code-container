@@ -89,7 +89,7 @@ await sandbox(async t => {
     const shows = (expected, what) => t.until(async () => JSON.stringify(await diff()) === JSON.stringify(expected),what).catch(async () => assert.deepEqual(await diff(),expected,what));
     const tab = name => panel.getByRole("tab",{name}).click();
     const line = (kind, text) => panel.locator(".git-code ." + kind,{hasText:text}).locator(".gutter");
-    const tool = async id => { await l(`[data-tool="${id}"]`).click(); await l(`[data-panel="${id}"]`).waitFor(); };
+    const tool = async id => { await t.tool(page,id); await l(`[data-panel="${id}"]`).waitFor(); };
     let shots = 0;
     const picture = async name => { if (pictures) await page.screenshot({path:join(pictures,String(++shots).padStart(2,"0") + "-" + name + ".png")}); };
     /** A clause that failed does not stop the others. `needs` are results without which it would prove nothing. */
@@ -235,14 +235,14 @@ await sandbox(async t => {
         await subject("처음 버전").waitFor();
         await subject("세금과 빈 장바구니 처리").click();
         await panel.locator(".git-detail code",{hasText:partial}).waitFor();
-        await row("cart.js").click();
+        await panel.getByRole("listbox",{name:"커밋에서 바뀐 파일"}).getByText("cart.js").click();
         await panel.locator(".git-code .plus",{hasText:"TAX = 0.1"}).waitFor();
         await shows(["@@",...tax,"@@","+" + guard,...sum],"the diff of the commit");
         await picture("history");
         return "both commits, and the new one with its author, ID and lines";
     },committed);
     await clause("Back from the history, the diff below the working changes is not that of the commit",async () => {
-        await panel.getByRole("button",{name:"작업 변경 보기"}).click();
+        await tab("변경");
         await group("작업 중 2").waitFor();
         await t.delay(500);
         await picture("back-from-history");

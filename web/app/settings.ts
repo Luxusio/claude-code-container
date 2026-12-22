@@ -160,9 +160,6 @@ function general(root: HTMLElement, app: App): Panel {
     return {setVisible(visible) { if (visible) void queue(load); },dispose:offTheme};
 }
 
-/** Still brings its own frame and heading. Take it off when it uses `web/ui`. Never add one. */
-const frameless = new Set(["integrations"]);
-
 /** Account and settings. Each section is a panel of its area and is loaded when it is opened. */
 export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
     const sections = [{id:"general",title:"기본 설정",load:async () => ({mount:general})},...panels.filter(p => p.entry === "settings")];
@@ -178,8 +175,8 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
         chosen = sections.some(s => s.id === view.page) ? view.page : "general";
         for (const own of buttons) own.setAttribute("aria-pressed",String(own.dataset.section === chosen));
         if (!hosts.has(chosen)) {
-            const entry = sections.find(s => s.id === chosen)!, bare = frameless.has(chosen), place = h("div",{});
-            const element = h("div",{class:"section-panel" + (bare ? " bare" : "")},!bare && h("h2",{},entry.title),place);
+            const entry = sections.find(s => s.id === chosen)!, place = h("div",{});
+            const element = h("div",{class:"section-panel"},h("h2",{},entry.title),place);
             stage.append(element);
             hosts.set(chosen,{root:element,host:createHost(entry,place,app,scope),told:scope});
         }

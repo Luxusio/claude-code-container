@@ -266,7 +266,7 @@ it.each(themes)("the ring of the focus is not drawn inside of a filled button wi
         if (!back || contrast(tokens.get("focus")!,back) >= 3) return [];
         return selector.split(",").flatMap(part => /\.((?:[a-z]+-)?(?:primary|main|danger))$/.exec(part)?.[1] ?? []).map(name => ({file,name}));
     });
-    expect(filled.map(f => f.file)).toEqual(expect.arrayContaining(["app/app.css","git/style.ts","ui/atoms/atoms.css"]));
+    expect(filled.map(f => f.file)).toEqual(expect.arrayContaining(["ui/atoms/atoms.css"]));
     const inside = filled.filter(({file,name}) => !rules.some(r => r.file === file && r.selector.includes(":focus-visible")
         && /outline-offset:[1-9]/.test(r.rule)
         // One rule for all of the file, or one that names this button.

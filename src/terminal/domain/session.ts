@@ -57,7 +57,7 @@ export interface SessionRecord {
 
 export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "input-order" | "exited"
     | "limit" | "history-full" | "busy" | "conflict" | "closing" | "owner-absent"
-    | "owner-not-started" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "undelivered" | "unconfirmed" | "state-unreadable" | "invalid"
+    | "owner-not-started" | "owner-unresponsive" | "owner-incompatible" | "restart-needed" | "terminals-exhausted" | "undelivered" | "unconfirmed" | "state-unreadable" | "invalid"
     | "bad-request" | "internal";
 
 export class TerminalError extends CccError {

@@ -307,7 +307,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     const killed = await clause("Web server replaced by SIGKILL: same processes, output, input right","real",async () => {
         await replaced(async () => {
             await server.end("SIGKILL");
-            await l(center + " .note").getByText(/서버에 연결할 수 없습니다/).waitFor();
+            await l(center + " .note").getByText(/서버 연결이 끊겼습니다/).waitFor();
             await picture("server-killed");
             await survived();
             server = await t.serve(one);
@@ -367,14 +367,16 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         await l(center + " .bar b[data-state=lost]").waitFor();
         await t.delay(1500);
         await picture("owner-dead");
-        const note = await l(center + " .note span").textContent();
+        const note = await l(center + " .note").textContent();
         assert.equal(await l("footer .line").textContent(),"연결됨");
-        assert(!/서버에 연결할 수 없습니다|아직 실행 중일 수/.test(note),"The page is connected and the shell has ended, but the note says: " + note);
+        assert(!/서버 연결이 끊겼습니다|아직 실행 중일 수/.test(note),"The page is connected and the shell has ended, but the note says: " + note);
         return note;
     });
     const dead = await clause("A dead terminal owner starts nothing again: the command has run once","real",async () => {
         await t.until(() => ![s1,s2,s3,agent].some(s => alive(s.pid)) && !alive(job),"the shells end with their terminal");
-        for (const s of [s1,s2,s3]) { await show(s); await lost(center); assert.equal(await l(center + " [data-action=claim]").isVisible(),false); }
+        for (const s of [s3,s1]) { await show(s); await lost(center); assert.equal(await l(center + " [data-action=claim]").isVisible(),false); }
+        // The terminal of the first session has no row of its own.
+        await lost(below);
         // Looking, reloading and another server are the moments at which something could start again.
         await page.reload();
         await lost(center);

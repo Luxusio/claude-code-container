@@ -32,6 +32,7 @@ const table = {
     "history-full":environment("user","이 프로젝트의 세션 기록이 가득 찼습니다. 보관한 세션 중 필요 없는 세션을 제거하세요."),
     busy:environment("again","다른 작업이 이 저장소를 사용 중입니다."),
     "owner-not-started":environment("again","터미널을 여는 프로그램이 시작되지 않았습니다."),
+    "terminals-exhausted":environment("again","이 컴퓨터에 남은 터미널이 없습니다. 다른 프로그램의 터미널이나 쓰지 않는 세션을 닫으세요."),
     undelivered:environment("again","터미널을 여는 프로그램에 연결할 수 없습니다."),
     "owner-unresponsive":noAnswer,
     closing:noAnswer,
