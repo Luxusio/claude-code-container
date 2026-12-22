@@ -24,7 +24,3 @@ it("exports only whitelisted portable fields", () => {
     expect(JSON.stringify(saved({inbox:{token:"secret"}}))).not.toContain("secret");
     expect(settingsProblem().problem).toMatch(/inbox\.token(?!.*secret)/);
 });
-    expect(safe).toEqual({version:1,defaultTool:"codex",inbox:{showRead:true,refreshSeconds:10},usage:{warningPercent:20}});
-    expect(()=>portableSettings({usage:{warningPercent:400}})).toThrow();
-    expect(()=>portableSettings({inbox:{token:"secret"}})).toThrow();
-});
