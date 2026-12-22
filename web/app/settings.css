@@ -3,7 +3,7 @@
 .sections [aria-pressed=true]{background:var(--active);color:var(--text-strong)}
 .section{min-width:0;overflow:auto}.section-panel{height:100%}
 .general{max-width:690px;padding:24px clamp(16px,3vw,48px)}
-.general fieldset{border:0;padding:0;margin:12px 0}
+.general fieldset{border:0;padding:0;margin:0 0 12px}
 .setting{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 0;border-bottom:1px solid var(--border)}
 .setting :is(input[type=number],select){width:140px}
 .setting input[type=checkbox]{width:17px;height:17px;accent-color:var(--focus)}

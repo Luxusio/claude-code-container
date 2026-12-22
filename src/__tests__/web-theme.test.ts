@@ -75,6 +75,8 @@ const others: [string,string[],number][] = [
     // The side of a field, a button and a switch, the ring around what has the focus, and dots that say a state.
     ...["border-field","border-control","focus","off","green","yellow","red","blue"].flatMap(c =>
         ["bg","bg-side","bg-bar","bg-raised","group"].map((g): [string,string[],number] => [c,[g],3])),
+    // A button in a notice, also in one that lies above the page.
+    ...[["alert"],["bg","yellow-soft"],["bg-raised","yellow-soft"]].map((g): [string,string[],number] => ["border-control",g,3]),
     // A dot in a row that is chosen or under the pointer.
     ...["off","green","yellow","red","blue"].flatMap(c => ["hover","active"].map((g): [string,string[],number] => [c,["bg-side",g],3])),
     // The ring inside of a chosen row, tab or button.
@@ -152,11 +154,22 @@ it.each(themes)("the edge of every button and field has a contrast of 3 in the %
     expect(low).toEqual([]);
 });
 
+it("nothing that is to be read or that says something is faded", () => {
+    // Opacity takes contrast away that no pair of tokens shows. Allowed for what cannot be used now, what moves, and what is put out of sight.
+    const allowed = /disabled|aria-busy|dash-moving|data-drop|\.picked \.edge:not\(\.near\)|^50%/;
+    const faded = rules.filter(r => /(?:^|;)opacity:0?\.\d/.test(r.rule) && !allowed.test(r.selector)).map(r => r.file + " " + r.selector);
+    expect(faded).toEqual([]);
+});
+
 it("the editor names the colors of the search itself", () => {
     // Otherwise the library draws edges of its own there, which no check here sees.
     const text = files.get("editor.ts")!;
     for (const [part,color] of [["cm-textfield","border-field"],["cm-button","border-control"],["cm-panels","bg-bar"]])
         expect(text).toMatch(new RegExp(`"\\.${part}":\\{[^}]*var\\(--${color}\\)`));
+    // The colors of the code are no longer readable on a match, so the words inside of it take one color as well.
+    const rule = (selector: string) => text.split("\n").find(line => line.trim().startsWith(`"${selector}":`)) ?? "";
+    expect(rule(".cm-searchMatch, .cm-searchMatch span")).toMatch(/--match\).*color:"var\(--text-strong/);
+    expect(rule(".cm-searchMatch.cm-searchMatch-selected, .cm-searchMatch.cm-searchMatch-selected span")).toMatch(/--yellow\).*color:"var\(--on-main/);
 });
 
 it("the search of the sidebar shows the ring of the focus around its frame", () => {

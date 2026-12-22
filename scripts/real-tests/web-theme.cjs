@@ -1,11 +1,13 @@
 // The light and the dark theme in the real page of a built server: before the first paint, after a change without a
-// reload (terminal, editor, diff, history, an extension page), in another tab, and panels that stay dark until they are moved.
+// reload (terminal, editor, diff, history, an extension page), in another tab, taken back, and every page and tool measured.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-theme.cjs [picture folder]
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
+const { faint } = require("./theme-look.cjs");
 
 const pictures = process.argv[2];
 sandbox(async t => {
@@ -106,6 +108,27 @@ sandbox(async t => {
     await t.until(async () => await theme(page) === "dark","the other tab follows");
     await readable(false);
     await shot("dark-terminal");
+    // Like every other setting it says what it did, and one step leads back.
+    const saved = second.locator(".general .saved"), back = saved.getByRole("button",{name:"되돌리기"});
+    await saved.getByText("화면 테마: 시스템 설정 → 어둡게").waitFor();
+    await back.click();
+    assert.deepEqual([await theme(second),await choice.inputValue(),await back.isVisible()],["light","system",false]);
+    await saved.getByText("되돌렸습니다. 화면 테마: 시스템 설정").waitFor();
+    // Two steps in a row are one change. A change in another tab ends it.
+    await choice.selectOption("light");
+    await choice.selectOption("dark");
+    await saved.getByText("화면 테마: 시스템 설정 → 어둡게").waitFor();
+    await page.evaluate(() => { localStorage.setItem("ccc-theme","light"); });
+    await t.until(async () => await choice.inputValue() === "light","the setting shows the choice of the other tab");
+    assert.equal(await back.isVisible(),false);
+    // Without the server, and in a browser that refuses to keep it.
+    await second.context().setOffline(true);
+    await second.evaluate(() => { Storage.prototype.setItem = () => { throw new Error("QuotaExceededError"); }; });
+    await choice.selectOption("dark");
+    assert.equal(await theme(second),"dark");
+    await saved.getByText("이 화면을 닫을 때까지만 적용됩니다.").waitFor();
+    await second.context().setOffline(false);
+    await page.evaluate(() => { localStorage.setItem("ccc-theme","dark"); });
     await second.reload();
     await second.locator(".dot.running").first().waitFor();
     assert.deepEqual([await second.evaluate(() => window.firstTheme),await theme(second)],["dark","dark"],"kept, and set before the first paint although the system is light");
@@ -115,7 +138,7 @@ sandbox(async t => {
     assert.equal(await theme(second),"light","the choice wins over the system");
     await t.until(async () => await theme(page) === "light","the other tab follows again");
     await second.close();
-    console.log("PASS the setting is kept for this browser, reaches other tabs and recolors a running terminal");
+    console.log("PASS the setting is kept for this browser, reaches other tabs, recolors a running terminal and can be taken back");
 
     // Lanes and names of the history.
     await panel.getByRole("tab",{name:"기록"}).click().catch(() => undefined);
@@ -180,6 +203,7 @@ sandbox(async t => {
     await visible("ring of the filter",l(".filter"),"ring");
     await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
     const start = l("dialog button[type=submit]");
+    await t.until(() => start.isEnabled(),"a session can be started");
     await tabTo(start);
     await visible("ring of start",start,"ring");
     await page.keyboard.press("Escape");
@@ -203,6 +227,16 @@ sandbox(async t => {
     await visible("replace field",l(".cm-search input[name=replace]"),"edge");
     await visible("search button",l(".cm-search button[name=next]"),"edge");
     await visible("hint in the replace field",l(".cm-search input[name=replace]"),"hint");
+    // What was found. The current match is on the line of the cursor, and is selected.
+    await l(".cm-search input[name=search]").fill("count");
+    await l(".cm-search button[name=next]").click();
+    await l(".cm-searchMatch-selected").waitFor();
+    assert.equal(await l(".cm-searchMatch").count(),2);
+    await shot("light-search");
+    assert.deepEqual(await faint(page),[],"the editor while it searches");
+    await set("dark");
+    await shot("dark-search");
+    await set("light");
     // Beside each other, not one below the other.
     const rows = await l(".cm-search .cm-button").evaluateAll(all => all.map(b => [b.textContent,b.offsetTop]));
     assert.deepEqual(rows.map(([name]) => name),["다음","이전","모두 선택","바꾸기","모두 바꾸기"]);
@@ -211,7 +245,7 @@ sandbox(async t => {
     // Changed here and on the disk.
     await l(".cm-content").click();
     await page.keyboard.type("x");
-    const save = l(".file-bar .primary");
+    const save = l(".file-bar [data-action=save]");
     // Tab writes into the text, so the button is reached from the other side.
     await l('.dv-default-tab[data-tab="editor"]').click();
     await tabTo(save);
@@ -241,8 +275,8 @@ sandbox(async t => {
     await server.api("extensionConnect",{path:kit});
     const {extensions:[e]} = await server.api("extensionList");
     if (e.waiting) await server.api("extensionApprove",{extension:e.id,revision:e.waiting.revision,permissions:e.waiting.permissions});
-    await page.getByRole("button",{name:"Extension 화면"}).click();
-    await l('#extra [data-extension="test.kit/board"]').click();
+    await l('#more [data-extension="test.kit/board"]').first().waitFor({state:"attached"});
+    await t.tool(page,"test.kit/board");
     // An emulated system would also win over the scheme that a frame gets from its place.
     await page.emulateMedia({colorScheme:null});
     const frame = page.frameLocator('[data-panel="test.kit/board"] iframe'), words2 = () => frame.locator("#out").evaluate(e => getComputedStyle(e).color);
@@ -255,41 +289,59 @@ sandbox(async t => {
     await set("light");
     console.log("PASS an extension page follows without loading anew");
 
-    // Panels that were not moved yet are dark inside of the light page, with light text.
+    // Every page, tool and section, in both themes: measured, and as pictures.
+    // A rule that asks, so the pages have something to show.
+    const [{id:project}] = (await server.api("projectList")).projects;
+    const steps = [{id:"ask",type:"ask",input:{question:"배포할까요?",choices:[{id:"yes",label:"예"},{id:"no",label:"아니요"}]}}];
+    const rule = await server.api("automationCreate",{requestId:randomUUID(),name:"배포 확인",project,
+        draft:{trigger:{type:"manual",settings:{}},limit:1,steps}});
+    await server.api("automationActivate",{rule:rule.id,revision:rule.revision});
+    await server.api("automationStart",{rule:rule.id,requestId:randomUUID()});
     const seen = [];
-    for (const [open,name] of [["[data-page=dashboard]","dashboard"],["[data-page=graph]","graph"],["[data-page=automation]","automation"],["[data-page=inbox]","inbox"]]) {
-        await l("body>aside").getByRole("button",{name:{dashboard:"대시보드",graph:"Graph",automation:"자동화",inbox:"Inbox"}[name]}).first().click();
-        await l(`.page${open}:not([hidden]) .panel-body`).waitFor();
-        const stays = await l(`.page${open}`).evaluate(e => e.classList.contains("theme-dark"));
-        assert.equal(light(await style(`.page${open}`,"color")),stays,name + ": text fits its ground");
-        seen.push(name + (stays ? " dark" : " light"));
+    const lookAt = async (name, width) => {
         await t.delay(400);
-        await shot("light-page-" + name);
-    }
-    await l("#settings").click();
-    await l(".sections button").first().waitFor();
-    for (const id of await l(".sections button").evaluateAll(all => all.map(b => b.dataset.section))) {
-        await l(`.sections [data-section="${id}"]`).click();
-        await l(".section-panel:not([hidden]) .panel-body").waitFor();
-        await t.delay(400);
-        await shot("light-settings-" + id);
-        const stays = await l(".section-panel:not([hidden])").evaluate(e => e.classList.contains("theme-dark"));
-        assert.equal(light(await style(".section-panel:not([hidden])","color")),stays,id + ": text fits its ground");
-        seen.push(id + (stays ? " dark" : " light"));
-    }
-    assert(seen.length > 10,"all pages and sections were seen");
-    for (const width of [700,390]) {
-        await page.setViewportSize({width,height:844});
-        await l(".sections [data-section=general]").click();
-        await l("select[name=theme]").waitFor();
-        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),"nothing beside the page at " + width);
+        assert.deepEqual(await faint(page),[],`${name} at ${width} px`);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),`${name}: nothing beside the page at ${width} px`);
         for (const value of ["light","dark"]) {
             await set(value);
-            await shot(value + "-settings-" + width);
+            await shot(`${value}-${name}-${width}`);
         }
         await set("light");
+        seen.push(name + " " + width);
+    };
+    const hash = async value => {
+        await page.goto(server.url + "#" + value);
+        await page.reload();
+        await l(".dot").first().waitFor({state:"attached"});
+    };
+    const place = page.url().split("#")[1];
+    for (const width of [1440,390]) {
+        await page.setViewportSize({width,height:width > 400 ? 900 : 844});
+        await hash(place);
+        await l(center + " .stage").waitFor();
+        await lookAt("session",width);
+        for (const tool of ["git","files","terminal","repositories","messages"]) {
+            await t.tool(page,tool);
+            await l(`[data-panel="${tool}"] .panel-body`).waitFor();
+            if (tool === "git") await panel.locator(".git-row .name").first().waitFor();
+            await lookAt(tool,width);
+        }
+        for (const name of ["inbox","dashboard","graph","automation","settings-file","settings"]) {
+            await hash("v/" + name);
+            await l(".page:not([hidden]) .panel-body").first().waitFor();
+            await lookAt(name,width);
+            if (name !== "automation") continue;
+            await l(".auto-rule").first().click();
+            await l(".auto-main").getByLabel("동시 실행").waitFor();
+            await lookAt("automation-rule",width);
+        }
+        for (const id of await l(".sections button").evaluateAll(all => all.map(b => b.dataset.section))) {
+            await l(`.sections [data-section="${id}"]`).click();
+            await l(".section-panel:not([hidden]) .panel-body").waitFor();
+            await lookAt("settings-" + id,width);
+        }
     }
-    console.log("PASS every page is readable in the light theme:",seen.join(", "));
+    console.log("PASS every page is readable in both themes:",seen.join(", "));
     await context.close();
     await server.end("SIGTERM");
 });

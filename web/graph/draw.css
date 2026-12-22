@@ -7,11 +7,13 @@
 .graph-canvas .node.checkout rect{fill:var(--bg);stroke:var(--uses);stroke-dasharray:4 3}
 .graph-canvas .node:hover rect{stroke:var(--muted)}
 .graph-canvas .node:is(:focus-visible,.selected) rect{stroke:var(--focus);stroke-width:2}
-.graph-canvas .node.faint{opacity:.5}
+/* Less important, but still to be read: without a ground and in a quiet color. */
+.graph-canvas :is(.node.faint,.picked .node:not(.near)) rect{fill:none}.graph-canvas :is(.node.faint,.picked .node:not(.near)) text{fill:var(--muted)}
 .graph-canvas .state{fill:var(--off)}.graph-canvas .state.good{fill:var(--green)}.graph-canvas .state.wait{fill:var(--yellow)}
 .graph-canvas .state.new{fill:var(--blue)}.graph-canvas .state.bad{fill:var(--red)}
 .graph-canvas .edge{fill:none;stroke:var(--muted);stroke-width:1.4}
-.graph-canvas .edge.talks{stroke:var(--talks);stroke-dasharray:6 4}.graph-canvas .edge.talks.silent{stroke-dasharray:2 5;opacity:.6}
-.graph-canvas .edge.uses{stroke:var(--uses);stroke-dasharray:2 4;opacity:.55}
-.graph-canvas .edge.near{stroke-width:2.2;opacity:1}
-.graph-canvas .picked .node:not(.near){opacity:.28}.graph-canvas .picked .edge:not(.near){opacity:.07}
+.graph-canvas .edge.talks{stroke:var(--talks);stroke-dasharray:6 4}.graph-canvas .edge.talks.silent{stroke-dasharray:2 5}
+.graph-canvas .edge.uses{stroke:var(--uses);stroke-dasharray:2 4}
+.graph-canvas .edge.near{stroke-width:2.2}
+/* As good as gone while one session is looked at. */
+.graph-canvas .picked .edge:not(.near){opacity:.07}

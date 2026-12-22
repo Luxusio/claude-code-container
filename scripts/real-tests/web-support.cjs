@@ -6,6 +6,7 @@ const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSyn
 const { join } = require("node:path");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
+const { follow } = require("./theme-look.cjs");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 async function until(check, what, timeout = 10000) {
@@ -30,7 +31,7 @@ async function sandbox(run, extra = {}) {
     // reach the user's keychain and the provider. The "default" profile lies in the temporary HOME and is empty.
     const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...extra};
     const servers = new Set(), browsers = new Set();
-    const problems = [];
+    const problems = [], followed = new WeakSet();
     let last;
     const t = {
         home, problems, until, delay, small,
@@ -59,6 +60,11 @@ async function sandbox(run, extra = {}) {
             return {browser,kill:() => server.kill()};
         },
         async page(context, url) {
+            // Every check of the page can also say what is hard to see in one of the themes: THEME_LOOK=<file>.
+            if (process.env.THEME_LOOK && !followed.has(context)) {
+                followed.add(context);
+                await follow(context,process.env.THEME_LOOK);
+            }
             const page = last = await context.newPage();
             page.setDefaultTimeout(6000);
             const calls = [];
