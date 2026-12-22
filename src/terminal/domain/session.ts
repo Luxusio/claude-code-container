@@ -36,6 +36,8 @@ export interface SessionRecord {
     started?: string;
     createdAt: number;
     state: TerminalState;
+    /** When CCC saw its end. Missing if an earlier version saw it. */
+    endedAt?: number;
     exitCode?: number;
     completed: boolean;
     /** Lets a repeated start find its session, even after the session was lost. */
@@ -51,8 +53,8 @@ export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "inp
 export class TerminalError extends CccError {
     declare readonly code: TerminalErrorCode;
     /** `incident`: number of a defect in the log of the terminal owner. */
-    constructor(code: TerminalErrorCode, message: string, readonly incident?: string) {
-        super(code,message);
+    constructor(code: TerminalErrorCode, message: string, readonly incident?: string, details?: object) {
+        super(code,message,{details});
         this.name = "TerminalError";
     }
 }
@@ -61,9 +63,10 @@ export class TerminalError extends CccError {
  *  Then nothing that belongs to it may be released or repeated until the list of the owner shows what happened. */
 export const mayHaveHappened = (error: unknown) => error instanceof CccError && error.kind === "unsure";
 
-/** State of a journaled session once the owner that wrote it is gone. */
-export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable"): SessionRecord {
+/** State of a journaled session once the owner that wrote it is gone. `now` dates an end that nobody saw before. */
+export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable", now?: number): SessionRecord {
     if (record.state === "exited" || record.state === "lost") return record;
     // Losing a container client says nothing about the process inside.
-    return {...record, state: survivor === "gone" && !record.cleanup ? "lost" : "unknown"};
+    if (survivor !== "gone" || record.cleanup) return {...record, state:"unknown"};
+    return {...record, state:"lost", ...(now === undefined ? {} : {endedAt:now})};
 }

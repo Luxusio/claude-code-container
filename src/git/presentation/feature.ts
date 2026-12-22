@@ -6,14 +6,15 @@ import { outsideUsers } from "../../repository/adapters/users.js";
 import { nativeWorkingCopies } from "../../repository/composition/working-copies.js";
 import { RepositoryError } from "../../repository/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
+import { inside, sessionsAround } from "../../server/adapters/session-folders.js";
 import { action, type FeatureFactory } from "../../server/presentation/feature.js";
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
-import type { Context, Plan, Surroundings } from "../adapters/plan.js";
+import type { Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { pointState, pointStore } from "../adapters/points.js";
-import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
+import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
 import { changing, read } from "../adapters/run.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
@@ -66,14 +67,16 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     function around(project: string, checkout: string): Surroundings {
         return {
             async worktrees(repo): Promise<Worktree[]> {
-                const known = new Map<string,Awaited<ReturnType<typeof active>>>();
-                const list: Worktree[] = [];
-                for (const found of await worktrees(repo)) {
+                const all = await worktrees(repo), paths = all.map(w => w.path);
+                const open = await sessionsAround(projects,sessions,paths);
+                // A copy can lie inside another one. A folder belongs to the innermost.
+                const copyOf = (folder: string) => paths.filter(path => inside(path,folder)).sort((a,b) => b.length - a.length)[0];
+                return all.map(found => {
                     const at = projects.find(found.path);
-                    if (at && !known.has(at.project.id)) known.set(at.project.id,await active(at.project.id));
-                    list.push({...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),sessions:at ? known.get(at.project.id)!.get(at.checkout.id) ?? [] : []});
-                }
-                return list;
+                    const here = open.filter(s => s.folders.some(folder => copyOf(folder) === found.path));
+                    return {...found,...(at ? {project:at.project.id,checkout:at.checkout.id} : {}),
+                        sessions:here.map(({id,title,project}) => ({id,title,project}))};
+                });
             },
             sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
             outside,
@@ -84,10 +87,6 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                     events.publish({type:"project.changed",project});
                     return {checkout:projects.find(path)?.checkout.id};
                 } catch (error) { if (error instanceof ProjectError) return {note:error.message}; throw error; }
-            },
-            keep(path) {
-                const at = projects.find(path);
-                return at?.project.checkouts.length === 1 ? "프로젝트 " + at.project.name + "의 유일한 폴더입니다. 다른 폴더를 먼저 연결하세요." : undefined;
             },
             async needed(path) {
                 const at = projects.find(path);
@@ -139,13 +138,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             if (tries) throw new ServerError("changing","파일이 계속 바뀌고 있습니다. 잠시 뒤 다시 시도하세요.");
         }
     }
-    async function prepare(place: Place, repo: Repository, id: string): Promise<Context> {
+    async function prepare<R extends Repository>(place: Place, repo: R, id: string) {
         return {repo,now:await snapshot(repo),around:around(place.project,id)};
     }
     async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
         const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
-        if (repo.untrusted) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
+        if (!trusted(repo)) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
         const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;

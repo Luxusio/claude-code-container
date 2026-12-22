@@ -11,7 +11,8 @@ import { relations } from "../app/tree";
 import { button } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
 import { pathBack } from "./parts/session";
-import { stopSession } from "./stop";
+import { withoutTerminal } from "./parts/state";
+import { stopLabel, stopSession } from "./stop";
 import { createWork } from "./work";
 import "./view.css";
 
@@ -69,6 +70,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const {mark,label} = sessionState(s), checkout = p?.checkouts.find(c => c.id === s.refs.cwdRef);
         const own = s.source === "ccc", ended = s.state !== "running";
         const {environment = ""} = s.refs, others = p?.checkouts.filter(c => c.id !== s.refs.cwdRef && s.refs.checkouts?.includes(c.id)) ?? [];
+        const end = async () => { if (await stopSession(app,s) && scope.session === s.id) app.select(after(s)); };
+        const stop = h("button",{type:"button",data:{action:"stop"},onclick:() => void end()},stopLabel(s));
         const place = environment === "docker" ? "Docker" : environment.includes("/") ? environment : "이 컴퓨터 · 사용자 권한 전체";
         bar.replaceChildren(h("i",{class:"dot " + mark}),h("b",{data:{state:s.state}},label),
             own ? h("span",{class:"badge " + (s.refs.environment ?? ""),title:environment === "docker" ? "프로젝트의 컨테이너에서 실행" : environment.includes("/") ? "Extension이 제공하는 실행 환경" : "이 컴퓨터의 사용자 권한 전체로 실행됩니다. CCC가 제한할 수 없습니다."},place) : "",
@@ -76,9 +79,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             ...(own ? [s.resumable === true && h("button",{type:"button",data:{action:"resume"},title:resumeTitle(s),onclick:() => void resumeSession(app,s)},resumeLabel(s)),
                 ended && s.mode !== "pipe" && h("button",{type:"button",data:{action:"again"},onclick:() => page().newSession(s.project,s)},"같은 설정으로 새 세션"),
                 s.fork && button("포크",() => void forkSession(app,s),{kind:"quiet",blocked:forkBlocked(s),data:{action:"fork"}}),
-                h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 보관하지 않은 끝난 세션부터 출력과 함께 제거하고, 보관한 세션은 직접 제거할 때까지 둡니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
-                h("button",{type:"button",data:{action:"stop"},onclick:async () => { if (await stopSession(app,s) && scope.session === s.id) app.select(after(s)); }},ended ? "제거" : "종료")]
-                .filter(b => !!b) : []));
+                h("button",{type:"button",data:{action:"archive"},title:"완료한 세션으로 표시하고 목록에서 접습니다. 실행 중이면 계속 실행됩니다. 세션 기록은 프로젝트마다 16개까지입니다. 가득 차면 보관하지 않은 끝난 세션부터 제거하고, 보관한 세션은 직접 제거할 때까지 목록에 둡니다. 보관해도 출력은 저장하지 않습니다. 실행 중인 세션이 하나도 없이 30분이 지나거나 컴퓨터를 다시 시작하면 출력은 사라집니다.",onclick:() => void complete(s,!s.completed)},s.completed ? "보관 해제" : "보관"),
+                stop].filter(b => !!b) : ended ? [stop] : []));
     }
     /** Where the user goes on when a session is removed: to the one it came from. */
     const after = ({project,parent}: Session) => ({project,...(parent && store.session(project,parent) ? {session:parent} : {})});
@@ -95,7 +97,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const state = JSON.stringify([scope,p,s]);
         const changed = state !== drawn;
         drawn = state;
-        const id = s ? s.id : scope.session ? "missing" : "";
+        // While it starts, a session is listed without its terminal. It takes the focus once that is there.
+        const id = s ? s.source + " " + s.id : scope.session ? "missing" : "";
         const chosen = id !== shown || visit !== store.visits();
         shown = id;
         visit = store.visits();
@@ -122,7 +125,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (s.source === "external") {
             surface.show(undefined);
             if (changed) body.replaceChildren(h("div",{class:"empty"},h("h2",{},runtimes[s.refs.runtime] ?? s.refs.runtime),
-                h("p",{},sessionState(s).tone === "running" ? "사용자의 터미널에서 직접 연 세션입니다. 화면과 입력은 그 터미널에 있습니다." : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다."),
+                h("p",{},withoutTerminal(s.state)),
                 h("p",{class:"quiet"},"세션 ID " + s.id)));
         } else surface.show(s,chosen);
     }

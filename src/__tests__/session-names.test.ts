@@ -84,6 +84,19 @@ it("puts the user's name above the automatic one, hands names on, and forgets se
     expect(report).toHaveBeenCalled();
 });
 
+it("never takes the line above a delegated task for its name", () => {
+    const names = sessionNames({enabled:() => true,report:vi.fn()}), project = randomUUID(), naming = names.of(project,vi.fn());
+    for (const task of ["/review 결제 모듈","비밀번호는 hunter2 로 접속해서 확인"]) {
+        const id = randomUUID();
+        names.given(project,id,"Delegated task:\n" + task);
+        // The hook of the first prompt sends its first line.
+        naming.offer(id,"Delegated task:");
+        expect(naming.wanted(id),task).toBe(true);
+        naming.offer(id,"결제 오류를 고쳐줘");
+        expect(names.read(project).get(id)).toBe("결제 오류를 고쳐줘");
+    }
+});
+
 it("asks nothing after the setting was turned off, and keeps the settings of earlier versions valid", () => {
     expect(namesFromPrompt()).toBe(true);
     const before = portableSettings();

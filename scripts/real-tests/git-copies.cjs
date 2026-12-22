@@ -38,7 +38,7 @@ sandbox(async t => {
     const shot = name => process.argv[2] && page.screenshot({path:join(process.argv[2],name + ".png")});
     page.setDefaultTimeout(30000);
     await page.locator(".tree [data-key^='p:']").first().click();
-    await page.locator('[data-tool="git"]').click();
+    await t.tool(page,"git");
     await panel.getByRole("tab",{name:"브랜치"}).click();
     const copyRow = name => panel.locator(".git-refs .git-row",{hasText:"app--" + name});
     const menu = async (row, item) => {
@@ -80,7 +80,7 @@ sandbox(async t => {
     await sheet.getByRole("button",{name:"닫기"}).click();
     release(join(one,"lib"),"mine");
     await menu(copyRow("one"),"제거");
-    await sheet.getByText("커밋과 함께 사라지는 태그 1").waitFor();
+    await sheet.getByText("함께 사라지는 태그와 커밋 1").waitFor();
     await sheet.getByText(/^lib: mine \([0-9a-f]{8}\)$/).waitFor();
     assert(await remove.isDisabled());
     await shot("copy-tags");
@@ -96,13 +96,13 @@ sandbox(async t => {
     const three = (await server.api("repositoryList",{project})).folders.find(f => f.branch === "three").path;
     git(three,"submodule","--quiet","update","--init");
     release(join(three,"lib"),"mine");
-    await page.locator('[data-tool="repositories"]').click();
+    await t.tool(page,"repositories");
     const row = page.locator(".repos .repos-folder").filter({hasText:"three"}), dialog = page.locator("dialog[open]");
     await row.getByRole("button",{name:"정리"}).click();
-    await dialog.getByText(/다음 태그에만 있는 커밋도 함께 지워지고.*: lib: mine \([0-9a-f]{8}\)/).waitFor();
+    await dialog.getByText(/다음 태그나 서브모듈 기록에만 남은 커밋도 함께 지워지고.*: lib: mine \([0-9a-f]{8}\)/).waitFor();
     await shot("repositories-tags");
-    await dialog.locator("button[type=submit]").click();
-    await page.locator(".repos-status").getByText(/작업 사본을 정리했습니다/).waitFor();
+    await dialog.locator(".ui-button:is(.main,.danger)").click();
+    await page.locator(".repos").getByText(/작업 사본을 정리했습니다/).waitFor();
     assert(!existsSync(three) && existsSync(two));
     console.log("PASS the repositories panel names the tag too");
     await context.close();

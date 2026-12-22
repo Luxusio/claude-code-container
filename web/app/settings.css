@@ -3,9 +3,9 @@
 .sections [aria-pressed=true]{background:var(--active);color:var(--text-strong)}
 .section{min-width:0;overflow:auto}.section-panel{height:100%}
 .general{max-width:690px;padding:24px clamp(16px,3vw,48px)}
-.general fieldset{border:0;padding:0;margin:12px 0}
-.setting{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 0;border-bottom:1px solid var(--border)}
-.setting :is(input[type=number],select){width:140px}
-.setting input[type=checkbox]{width:17px;height:17px;accent-color:var(--focus)}
-.general .line{margin:14px 0}.general .saved{min-height:34px}
+.general .controls{margin:12px 0}.general .controls>*{margin:0;padding:10px 0;border-bottom:1px solid var(--border)}
+.general .ui-field{grid-template-columns:minmax(0,1fr) 140px;align-items:center}.general .ui-field small{grid-column:1/-1}
+/* The switch stands where the other values stand. */
+.general .ui-toggle{display:flex;flex-direction:row-reverse;justify-content:space-between}
+.general .saved{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:34px;margin:14px 0}.general>.ui-quiet+.ui-button{margin-top:10px}
 @media(max-width:700px){.settings{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.sections{flex-direction:row;padding:8px;border-right:0;border-bottom:1px solid var(--border)}.sections button{white-space:nowrap;flex:none}}

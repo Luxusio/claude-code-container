@@ -51,6 +51,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 - Panels build from these and bring no own button, dialog, notice or form style. CSS of a panel is only for its layout and for what exists once (graph, diff, terminal, grid).
 - A blocked button stays focusable and says why. A busy one keeps its width and cannot be pressed twice.
 - Parts use the tokens of `web/app/tokens.css`.
+- A class name is either a part or a state, never both. A part has rules of its own (`.choices-loading`). A state is a common word that is added to a part or to `body` and is styled only there (`.dot.waiting`, `body.waiting`), with the class of the part first. A test refuses a name that is both.
 - A test refuses outside `web/ui`: `document.createElement` (except SVG drawing, frames and the editor libraries), own functions named like a part, color values, and code-to-text tables. Areas that are not migrated yet are on a list in that test, which may only become shorter. The same test checks the direction of imports and that domain parts have no cycles.
 - `web/ui` imports nothing from features. The SDK for extensions stays as it is; extension frames are not styled by these parts.
 - `node scripts/ui-gallery.mjs` shows every part in every state, by layer. It is for development and is not part of the shipped page.
@@ -72,19 +73,21 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | table from codes to text | `register("<start of the request names>", {code: text})` in the panel (example with details: `web/repositories/panel.ts`). Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `messageList`, `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`, `pageOptions`, `pageSettings`, `pageUsage`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
+A failure inside a panel or dialog: `failure(app, error, {again, check, scope})` of `web/app/failure.ts`. Its next step closes the dialog and opens the place that `scope` is about. `form` and `dialog` take `back` for what gets the focus at the end. `web/app/dialogs.ts` is only a bridge to `web/ui` for the side bar, the session view and the file list; remove it with the last of them.
+
+The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand. `confirm` and `form` follow right after the first view, so that a click opens its question at once and also while the server is away. A part of `web/ui` brings its styles only where it is used.
+
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 
 | Area | Buttons | Dialogs, forms | Inputs, selects, fields | Failure as text | Colors | `disabled` | Own table of codes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| app | 41 | 4 | 5 | 9 | 67 | 8 | no; `dialogs.ts` and `explain` in `messages.ts` go last |
 | automation | 36 | 6 | 8 | 4 | 29 | 2 | no |
 | extensions | 13 | 4 | 8 | 13 | 15 | 14 | no |
 | files | 13 | 1 | 0 | 7 | 6 | 4 | no |
 | git | 55 | 4 | 19 | 5 | 103 | 14 | no; most colors belong to graph and diff |
 | integrations | 37 | 4 | 31 | 9 | 22 | 7 | no |
-| messages | 12 | 2 | 9 | 3 | 13 | 0 | no |
 | sessions | 34 | 8 | 13 | 14 | 3 | 10 | no; words for resuming are states |
 | terminal | 4 | 0 | 1 | 3 | 10 | 0 | no; colors of the terminal itself |
 
@@ -116,3 +119,46 @@ Only what this change touched was split: a wrongly built request is `bad-request
 | `unavailable` | a function is off; something could not be stored |
 | `in-use`, `last-folder` | the last folder of a project is refused under both |
 | `limit`, `not-found`, `missing`, `unfinished`, `extension-stopped` | different things with the same kind; only the text differs |
+
+## 7. Reading: `web/app/reading.ts`
+
+Every panel that shows something of the server reads it through this module. It starts, repeats, stops and forgets, so a panel has no timer, no `AbortController`, no turn number, no `stale` and no own notice for a failed reading.
+
+```ts
+const reading = createReading(app);
+const list = reading.reader({
+    of: () => scope.project,                 // what the panel shows now; undefined: read nothing
+    read: (project, signal) => app.request<List>("exampleList", {project}, signal),
+    draw(value) { value ? rows(value) : root.replaceChildren(); },
+    place: problem,                          // an empty element above the content
+    events: ["example.changed"], about: e => !e.project || e.project === scope.project,
+    every: 5000,                             // only if no event reports the change
+});
+return reading.panel({setScope(next) { scope = next; }, dispose() { root.replaceChildren(); }});
+```
+
+What a panel has to know:
+
+- **`of` names what is shown**: project, folder, filter, open entry. An answer reaches `draw` only while `of` still says the same. `read` uses its argument, not the variables of the panel.
+- **`draw(undefined)`** comes first, and whenever `of` changed. What belongs to the former project goes there. After that `draw` runs only when the answer is another one, so the focus, an open menu and the scroll position stay.
+- **`moved()`** after the panel itself changed what `of` answers, for example in the picker of a project. After `setScope`, and after each reading, it happens by itself. `draw` may settle such a choice (the first project, if the wanted one is gone). The answer counts for what `draw` chose, and `value()` gives it during the drawing already. A variable that `of` uses holds only what the user chose; what follows from the answer (the usual profile) is derived from `value()` each time, or it stays when the answer changes.
+- **One reader per thing that changes by itself.** A reader may depend on another one: `of: () => list.value() && ...`. Do not chain requests by hand.
+- **Events** are gathered for 200 ms. An event during a reading leads to another reading. Hidden panels do nothing, and read when they are shown. After a lost connection every panel is told that it may have missed something (`gap`), also when the same server is back, so a notice about it goes by itself.
+- **`refresh()`** for "새로고침" and 상태 확인. It drops an answer that is on its way and tells whether the present state is drawn.
+- **Own writes** go through `list.during(() => app.request("exampleSave", ...))`. What is known about the thing it was started for is not read again meanwhile, and it ends when the effect was read too. If the user turns to another project, that one is read as always. So nothing jumps back to the state before the write. What only has to wait for the write (a lock, a busy button) ends inside: `during(() => run().finally(free))`.
+- **A failed reading** is said in `place`, above what was known, and goes with the next one that works. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
+- **`reading.panel(...)`** makes the panel. Without it nothing is read, and a reader cannot be added afterwards. `setVisible`, `setScope` and `dispose` of the panel only hold what is not about reading.
+
+Do not use it for something that is asked once by a press: a preview, a search, a dialog. Those take a signal or compare what is open, as `question` in `web/accounts/parts/question.ts` does.
+
+Moved: inbox, dashboard with its widgets, graph, accounts, environments, repositories, system. The others, with what they have today:
+
+| Area | Goes | Readers |
+| --- | --- | --- |
+| git | `generation`, `reads`, `stale`, `looks`, `timer`, `poll` in `panel.ts`; `generation` in `graph.ts`; the timer of `count.ts` | repositories; state of the chosen folder (`every` as a function, from the measured duration); references; graph (`of` with branch filter); the chosen commit or file; recovery and points while their tab is open |
+| extensions | own `onEvents` with `refresh` in `panel.ts` | the list. `frame.ts` stays: it passes events on |
+| automation | `turn`, `stale`, `timer`, `accountsKnown` | rules; runs; the open run (`of: () => run id`); accounts for the pickers |
+| integrations | `stale`, `loading`, the loop in `load` | the state with the projects; list of the open connection |
+| files | `abort`, `watch` in `panel.ts`; the timer in `editor-panel.ts` | the open folders (`every: watchMs`). In the editor only the check whether the file changed: `draw` must never replace what the user typed |
+| messages | `abort`, own `onEvents` | the conversation (`of` with project and session). A draft stays, it is not part of the answer |
+| sessions | `turn`, `timer`, `follow` in `container.ts`; the timer of `app/usage.ts` is no panel and stays | the container of the chosen place; its operation while it runs (`every: 1000`), as in `web/environments/panel.ts` |

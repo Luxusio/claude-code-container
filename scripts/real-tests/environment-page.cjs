@@ -56,6 +56,21 @@ sandbox(async t => {
     await settings();
     await save("own-environment","docker");
     await save("own-profile","work");
+    // The settings page names no project, so the first one is chosen there. Its container is the one that a new session would use.
+    const second = await t.page(context,server.url), sent = [];
+    await second.route(server.url + "/api",route => {
+        const {action,project,profile} = route.request().postDataJSON();
+        if (["environmentState","environmentPrepare"].includes(action)) sent.push([action,project,profile]);
+        if (action === "environmentState") return route.fulfill({json:state});
+        return action === "environmentPrepare" ? route.fulfill({json:{operation:"x"}}) : route.continue();
+    });
+    await second.locator("#settings").click();
+    await second.locator('.sections [data-section="environments"]').click();
+    await second.locator(".environments").getByRole("button",{name:"준비",exact:true}).click();
+    await t.until(() => sent.some(([action]) => action === "environmentPrepare"),"the preparation");
+    assert.deepEqual([...new Set(sent.map(s => s.join(" ")))],[`environmentState ${project} work`,`environmentPrepare ${project} work`]);
+    assert.equal(await second.locator('.environments [data-key="profile"]').inputValue(),"work");
+    await second.close();
     ready = {ready:false,reason:"none"};
     await create();
     assert.deepEqual(await chosen(),["docker","work"]);
@@ -69,10 +84,9 @@ sandbox(async t => {
     assert.deepEqual(await chosen(),["docker","work"],"looking at Local loses the saved profile");
     await pick("runtime").selectOption("shell");
     await dialog.getByRole("button",{name:"컨테이너 준비하고 시작"}).click();
-    await dialog.locator(".problem").getByText(/사용할 수 없습니다/).waitFor();
+    await dialog.locator(".ui-notice").getByText(/사용할 수 없습니다/).waitFor();
     assert.deepEqual((await server.api("sessionList",{project})).sessions,[],"nothing starts on this computer instead");
-    await dialog.locator(".further summary").click();
-    await dialog.getByRole("button",{name:"실행 환경 열기"}).click();
+    await dialog.locator(".ui-notice").getByRole("button",{name:"실행 환경 열기"}).click();
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
     rmSync(join(t.home,".ccc/profiles/work"),{recursive:true});
@@ -91,7 +105,8 @@ sandbox(async t => {
     await page.locator("#settings").click();
     const names = await page.locator(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section));
     for (const name of names) if (name !== "environments") { await section(name).click(); await page.waitForTimeout(120); }
-    for (const title of ["대시보드","Inbox","자동화","세션 관계"]) { await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
+    for (const title of ["대시보드","알림","자동화","세션 관계"]) {
+        await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
     await section("environments").click();
     await panel.getByText("컨테이너 없음").waitFor();
@@ -171,6 +186,29 @@ sandbox(async t => {
     assert.equal(await section("environments").getAttribute("aria-pressed"),"true");
     await answer("취소").click();
     console.log("PASS a question survives a hidden tab, goes with its page, is the only one, and can be asked again from elsewhere");
+    // A container that is left over has no project. Neither a hidden tab nor the end of the last project ends its question.
+    const remaining = {name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null};
+    await refresh({container:{state:"none"}},[remaining]);
+    const noProject = route => route.request().postDataJSON().action === "projectList" ? route.fulfill({json:{projects:[]}}) : route.fallback();
+    const comesBack = async () => { await t.hidden(page,true); await t.hidden(page,false); await t.delay(400); };
+    await panel.locator('[data-key="left-ccc-old"]').click();
+    await question.getByText("/work/old",{exact:false}).waitFor();
+    await page.route(server.url + "/api",noProject);
+    await comesBack();
+    assert.equal(await question.count(),1,"the project that ended is another one");
+    await comesBack();
+    assert.equal(await question.count(),1,"without a project the question stays too");
+    await answer("취소").click();
+    await page.unroute(server.url + "/api",noProject);
+    await refresh({container:kept,sessions:[]});
+    // The question about the container of a project ends with this project.
+    await button("중지").click();
+    await question.waitFor();
+    await page.route(server.url + "/api",noProject);
+    await comesBack();
+    await question.waitFor({state:"detached"});
+    await page.unroute(server.url + "/api",noProject);
+    console.log("PASS a question ends with the project it is about, and with no other one");
     await refresh({container:{state:"stopped",id,outdated:false},operation:{id:"x",action:"stop",state:"failed",phase:"stopping",at:1,code:"unconfirmed",message:"details"}});
     await look("stopped");
     assert.deepEqual(await foreign(page,".environments",["env","container-"]),[],"another panel styles the class names of this one");

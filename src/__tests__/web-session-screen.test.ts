@@ -43,6 +43,14 @@ it("counts work at any depth, helpers and who waits, and never loses a running s
         s("ended","gone",{...agent,state:"exited"}),s("z",undefined,user)]);
     expect(shape(gone.active)).toEqual(["0gone","1x","1y","0z"]);
     expect(gone.active[0]).toMatchObject({session:undefined,work:{running:3,waiting:1}});
+    // One in the middle was removed: what is below it keeps a row, also when it has ended, and the first one stays as it is.
+    const middle = treeRows([s("a",undefined,user),s("c","b",agent),s("d","c",{...agent,state:"exited"}),s("e","b",{...agent,state:"unknown"})]);
+    expect(shape(middle.active)).toEqual(["0a","0b","1c","1e"]);
+    expect(middle.active[0].work).toEqual({running:0,waiting:0});
+    // A question of a session that has ended waits for nobody.
+    const over = treeRows([s("a",undefined,user),s("q",undefined,{...user,...waiting,state:"exited"}),s("w","a",{...agent,...waiting,state:"lost"})]);
+    expect(shape(over.active)).toEqual(["0a","0q"]);
+    expect(over.active[0].work).toEqual({running:0,waiting:0});
     // A damaged relation hides nothing and does not loop.
     for (const extra of [{},agent,user]) {
         const rows = treeRows([s("a","b",extra),s("b","a",extra),s("c","c",extra)]).active;
@@ -227,6 +235,47 @@ it("says that a session is gone only after its list was read", async () => {
         answer = async () => ({sessions:[]});
         await store.load();
         expect(store.listed("one")).toBe("read");
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("knows whether anything is unread, and forgets the failure of a project that it no longer reads", async () => {
+    vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("location",{hash:"#p/one"});
+    try {
+        let archived = false, broken = true;
+        const projects = () => ["one","two"].map(id => ({id,name:id,archived:archived && id === "two",checkouts:[]}));
+        const sessionList = async (project: string) => {
+            if (broken && project === "two") throw new Error("owner");
+            return {sessions:[]};
+        };
+        const request = async (action: string, {project = ""}: {project?: string}) => action === "projectList" ? {projects:projects()} : sessionList(project);
+        const store = createStore({request,online:() => true} as never,{on() {}} as never,() => {});
+        await store.load();
+        expect(store.failing()).toBe(true);
+        broken = false;
+        await store.load();
+        expect(store.failing()).toBe(false);
+        broken = true;
+        await store.load();
+        expect(store.failing()).toBe(true);
+        archived = true;
+        await store.load();
+        expect(store.failing()).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
+});
+
+it("shows the terminal of a new session although its agent was listed before", async () => {
+    vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("location",{hash:"#p/one"});
+    try {
+        const early = {id:"a",project:"one",source:"external",title:"claude",state:"running",refs:{runtime:"claude"}}, other = {...early,id:"b"};
+        const store = createStore({request:async () => ({sessions:[early,other]}),online:() => true} as never,{on() {}} as never,() => {});
+        await store.loadSessions("one");
+        store.add({...early,title:"Claude 1"} as never);
+        expect(store.sessions("one").map(s => [s.id,s.source,s.title]).sort()).toEqual([["a","ccc","Claude 1"],["b","external","claude"]]);
+        // What the list says about a terminal of CCC is newer than the answer of the start.
+        store.add({...early,title:"old"} as never);
+        expect(store.session("one","a")?.title).toBe("Claude 1");
     } finally { vi.unstubAllGlobals(); }
 });
 

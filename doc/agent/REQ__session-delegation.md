@@ -116,6 +116,8 @@ For one receiver, 8 messages of one session and 32 of all sessions can wait. One
 session can have 65,536 waiting characters, all sessions of a project 262,144.
 The user has separate room of 32 messages per receiver and 262,144 characters,
 so no session can block an answer. CCC's notice that a child ended always fits.
+If it cannot be stored at that moment, it waits in memory and CCC tries again
+every 2 seconds. Any other message is refused then, because its sender can repeat it.
 Message IDs that start with `ended:` are reserved for it, and those that start with
 `answer:` for the answers to questions. An agent knows the ID of its own question,
 so the answer must not depend on nobody else using that ID. The limit in
@@ -238,7 +240,7 @@ that do not know an event skip it; very old ones ignored all settings then.
 
 ## Tests
 
-`agent-walk.test.ts` and `terminal-walk.test.ts` let random steps, failed saves
+`agent-walk.test.ts`, `terminal-walk.test.ts` and `operations-walk.test.ts` let random steps, failed saves
 and crashes happen in any order and check after each one that every promise
 still holds. A failure names the few steps that lead to it. The normal run
 always uses the same steps. `SEED=7 WALKS=5000 npx vitest run src/__tests__/agent-walk.test.ts`

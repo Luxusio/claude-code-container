@@ -25,7 +25,7 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 - Declare each request with `reading(schema, run)` if it changes nothing, otherwise with `action(schema, run)`. After a defect in an `action` the page says that it may have taken effect. Wrap a field that the user fills in with `typed(schema, rule)`, so that a mistake there is answered with that rule. Any other mismatch is the defect `bad-request`.
 - What does not fit a `typed` field is refused as `invalid` with `details: {field}`, the name of that field of the request.
 - `project` in an input is checked against the registry. Resolve folders with `projects.resolve(project, checkout, folder)` on every use. Never accept a path to work in.
-- A write takes `requestId` and runs through `context.operations.run(requestId, meaning, write, reconcile)`. An unknown outcome is `unconfirmed`. Read the real state then. Do not write again. A repeat waits while another living server process carries the write out. A child such as `git push` can outlive a crashed server, so `reconcile` must look at the target and not only at the intent.
+- A write takes `requestId` and runs through `context.operations.run(requestId, meaning, write, reconcile)`. An unknown outcome is `unconfirmed`. Read the real state then. Do not write again. A repeat gets the same result, or the same code, kind and message without `details`. Only a refusal that can pass, such as `busy`, is tried again, and only if `reconcile` finds nothing done. A repeat waits up to a minute while another living server process carries the write out. A child such as `git push` can outlive a crashed server, so `reconcile` must look at the target and not only at the intent. If it fails, the answer is `unconfirmed`. If the disk is full after the write, the server still answers what happened and stores it with the next request of that ID. Only if the server ends before that, the outcome is unknown. `operations-walk.test.ts` checks these rules.
 - Before a write that depends on what the user saw, compare the current state. Answer `changed` with the difference in `details`.
 - Never log or store keys, tokens, prompts, terminal output or environment values.
 
@@ -72,6 +72,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 - Never prepare a container for the user. Preparing can fetch an image and keeps running afterwards.
 - A Docker session uses exactly one connected folder. See `doc/environment/GUIDE__execution-environments.md`.
 - Before you take a folder from a project, call `context.beforeDisconnect(project, checkout)`. It throws the reason if a feature still needs the folder. A feature that does implements `Feature.beforeDisconnect`.
+- Remove a working copy with `src/repository/application/working-copies.ts`, as the Git and repositories panels do. For any other folder, directly before you remove it, call `context.holdFolder(path)` and then ask `sessionsIn(projects, sessions, path)` of `src/server/adapters/session-folders.ts`. Both cover the folder and everything below it, in every project: a connected subfolder, or a session that was started from a folder around it. It throws `in-use` while a session is starting there. Until you call the function it returns, a new start there is refused with `in-use`. Release it in `finally`.
 
 ## Tests
 

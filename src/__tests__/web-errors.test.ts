@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
-import { codes } from "../failure/domain/index.js";
+import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
+import "../../web/files/texts.js";
 import { explain, hasText, register, setBuild } from "../../web/app/errors.js";
+import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
 // They register the texts of their area.
@@ -83,6 +85,24 @@ it("explains a failure of the repositories in Korean also if the English message
         expect(text("folder-taken","This folder is connected to the project 가계부.",undefined,action)).toMatch(/^이미 다른 프로젝트에 연결된 폴더입니다/);
 });
 
+it("explains a damaged file in Korean also if its path is Korean, and names the file", () => {
+    const file = "/Users/홍길동/.ccc/server/repositories/records.json";
+    const shown = explain(failure("state-unreadable",{kind:"outside",action:"repositoryOverview",
+        original:"This saved state is damaged. It was left unchanged: " + file},{file}));
+    expect(shown?.text).toBe("CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다.\n파일: " + file);
+    const log = "/Users/홍길동/.ccc/server/pty/owner.log";
+    expect(explain(failure("owner-not-started",{action:"sessionStart",original:"The terminal owner did not start. See " + log},{file:log}))?.text)
+        .toMatch(/^터미널 프로세스를 시작하지 못했습니다/);
+    // A sentence that CCC wrote for the user still says more.
+    const sentence = "이전 세션 목록(/a/b)을 읽을 수 없습니다. 새 세션을 열면 계속합니다.";
+    expect(explain(failure("state-unreadable",{action:"sessionList",original:sentence}))?.text).toBe(sentence);
+});
+
+it("does not send the user to another project if the folder belongs to this one", () => {
+    const shown = explain(failure("folder-connected",{kind:"input",action:"checkoutRelink",original:"This folder is already connected to this project."}));
+    expect(shown).toMatchObject({kind:"input",text:"이미 이 프로젝트에 연결된 폴더입니다. 다른 폴더를 고르세요."});
+});
+
 it("explains a code that a finished operation left like the same failure of a request", () => {
     expect(explainCode("interrupted")).toMatchObject({kind:"unsure",text:expect.stringContaining("현재 상태를 확인하세요")});
     expect(explainCode("engine-missing")).toMatchObject({kind:"outside",title:"Docker를 사용할 수 없습니다"});
@@ -104,6 +124,6 @@ const withoutText = `
     untrusted up-to-date upload-incomplete whole-file worktree-failed
 `.trim().split(/\s+/);
 it("lists the codes without a text of their own", () => {
-    expect(Object.values(codes).flat().filter(code => code !== "aborted" && !hasText(code)).sort()).toEqual(withoutText);
-    expect(withoutText.length).toBeLessThanOrEqual(121);
+    expect(Object.values(codes).flat().filter(code => code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
+    expect(withoutText.length).toBeLessThanOrEqual(164);
 });

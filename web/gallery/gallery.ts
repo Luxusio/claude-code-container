@@ -3,6 +3,7 @@ import "../app/app.css";
 import "./gallery.css";
 import { profilePicker } from "../accounts/parts/profile";
 import { remainingUsage, usageProblems, type UsageState } from "../accounts/parts/usage";
+import { runBadge, runRow } from "../automation/parts/run";
 import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
 import { folderPlace } from "../repositories/parts/folder";
@@ -67,7 +68,9 @@ const molecules = [
         field("브랜치",input({value:"a b"}),{hint:"기준에서 새로 만듭니다.",error:"공백은 쓸 수 없습니다."}).root,
         field("실행 위치",select([{value:"docker",label:"Docker 컨테이너"}])).root)),
     part("notice",wide(...failures.map(f => notice(f,{again:() => wait(),check:() => wait(),
-        ...(f.kind === "state" ? {next:{label:"실행 환경 열기",run() { /* example */ }}} : {})})))),
+        ...(f.kind === "state" ? {next:{label:"실행 환경 열기",run() { /* example */ }}} : {})}))),
+        ...failures.map(f => notice(f,{again:() => wait(),check:() => wait(),
+            ...(f.kind === "state" ? {next:["디스크 내용으로 바꾸기","내 편집으로 덮어쓰기"].map(label => ({label,run() { /* example */ }}))} : {})},{strip:true}))),
     part("toast",line(button("알림",() => { toast("저장했습니다."); }),...failures.slice(0,5).map(f => button(f.kind,() => tell(f))))),
     part("dialog",line(button("입력 대화상자",() => { void askName(); }),
         button("확인",() => { void confirm({title:"세션을 종료할까요?",text:"실행 중인 명령이 중단됩니다.",action:"종료",danger:true,
@@ -80,7 +83,8 @@ const molecules = [
         row({title:long,detail:"12월 22일",tone:"wait",state:"확인 필요",open() { /* example */ },actions:[iconButton("close","닫기")]}),
         row({title:"다른 곳의 페이지",detail:"새 탭에서 열림",href:"https://example.org/"}),
         row({title:"좁은 목록의 줄",detail:"켜짐 · 모든 프로젝트 · 적용 전 변경 있음",tone:"good",state:"켜짐",stacked:true,open() { /* example */ }}),
-        row({title:"누를 수 없는 줄",detail:badge("종료됨"),lead:icon("folder")})),
+        row({title:"누를 수 없는 줄",detail:badge("종료됨"),lead:icon("folder")}),
+        ...[false,true].map(expanded => row({title:"src",expanded,open() { /* example */ }}))),
     part("effects",wide(effects([{text:"컨테이너를 새로 만듭니다.",tone:"wait"},{text:"세션 2개가 종료됩니다.",tone:"bad"},{text:"파일은 그대로 남습니다.",tone:"good"}]))),
     part("empty",empty("아직 세션이 없습니다.",{title:"세션",action:{label:"세션 시작",run() { /* example */ }}}),empty("조건에 맞는 항목이 없습니다.")),
     part("loading",loading()),
@@ -115,6 +119,9 @@ const domain = [
     part("sessions/work",wide(pathBack([shown("up",{title:"상위 작업"})],sessions[0],nothing),workToggle(some,true,nothing),
         h("ul",{class:"work-list"},...sessions.map((s,i) => subtaskCard(s,{work:i ? none : some,open:nothing,pin:nothing,...(i < 4 ? {stop:nothing} : {result:"테스트 12개가 통과했습니다."})})),
             helperCard({id:"h",type:"Explore",state:"running"})))),
+    part("automation/run",line(...["queued","running","resumed","paused","failed","done","stopped","cancelled","answer","approval","limit","time","event",
+        "unconfirmed"].map(status => runBadge({status})),runBadge({status:"event",wait:{reason:"event",cause:"login"}})),
+        runRow({title:"배포 확인",status:"answer",at,open() { /* example */ }})),
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
     part("repositories/folder",wide(folderPlace({path:"/Users/me/app",state:"ready"},{title:"feature/login",marks:[badge("변경 3","wait")]}),

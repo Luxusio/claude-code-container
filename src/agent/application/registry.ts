@@ -288,9 +288,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!working(s) || !text.trim() || text.length > 1000) throw new AgentError("invalid","Ask one short question while the session is open.");
             const pending = notices.filter(n => n.session === caller && n.status === "new");
             const previous = pending.find(n => n.kind === kind && n.text === text);
-            if (previous) return previous.id;
-            if (pending.length >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
+            // Typing in the session answered it, see `activityOf`. After that the same words are a new question.
+            const again = previous !== undefined && previous.at <= (s.prompted ?? 0);
+            if (previous && !again) return previous.id;
+            const open = pending.length - (again ? 1 : 0);
+            if (open >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
             const id = record(s, kind, text);
+            if (previous) previous.status = "read";
             tell(s);
             return id;
         },
@@ -369,6 +373,20 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
         },
+        /** The terminal owner showed that its process is gone. Kept, because the owner forgets the session some time later. */
+        over(id: string) {
+            const session = find(id);
+            if (!session || session.over) return;
+            session.over = true;
+            changed(id);
+        },
+        /** The user removed its session. A session that no agent runs in is not known here. */
+        remove(id: string) {
+            const session = find(id);
+            if (!session) return;
+            session.removed = true;
+            changed(id);
+        },
         /** A new link that cannot be stored is refused. A removed one is gone at once, and `not-saved` says that a crash could bring it back. */
         link(id: string, other: string, enabled: boolean) {
             const a = lookup(undefined, id), b = lookup(undefined, other);
@@ -424,6 +442,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 ...(!caller && s.origin ? {origin: s.origin} : {}),
                 ...(!caller && s.forkOf ? {forkOf: s.forkOf} : {}),
                 ...(s.lost ? {lost: s.lost} : {}),
+                ...(!caller && s.removed ? {removed: true} : {}),
+                ...(!caller && s.over ? {over: true} : {}),
                 ...(!caller && activityOf(s) ? {activity: activityOf(s)} : {}),
                 ...(!caller && s.subagents ? {subagents: s.subagents.map(helper => ({...helper}))} : {}),
             }));

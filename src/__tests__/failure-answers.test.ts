@@ -1,7 +1,7 @@
 import { rmSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { Projects } from "../project/application/projects.js";
@@ -53,6 +53,7 @@ it("answers the same way when the image route or the page server itself breaks",
     for (const name of ["app.js","app.css"]) {
         writeFileSync(join(home,"assets",name),"");
         writeFileSync(join(home,"assets",name + ".gz"),gzipSync(""));
+        writeFileSync(join(home,"assets",name + ".br"),brotliCompressSync(""));
     }
     writeFileSync(join(home,"assets/manifest.json"),JSON.stringify({build:"0123456789abcdef",files:["app.js","app.css"]}));
     const page = await startPage({assets:builtAssets(join(home,"assets"))});
@@ -130,6 +131,21 @@ it("knows a full disk and a busy lock, and that the failure of an extension is n
     expect(answer(new ExtensionError("their-own","x"))).toMatchObject({code:"their-own",kind:"outside"});
     expect(answer(new ExtensionError("internal","x"))).toMatchObject({kind:"outside"});
     expect(answer(new ExtensionError("unconfirmed","x"))).toMatchObject({kind:"unsure"});
+});
+
+it("calls a folder that the user may not change no error of CCC", () => {
+    const home = mkdtempSync(join(tmpdir(),"ccc-failure-"));
+    const caught = (run: () => unknown) => { try { run(); } catch (error) { return failed(error,{action:"fileWrite",changes:true}); } };
+    try {
+        mkdirSync(join(home,"closed"),{mode:0o555});
+        const answer = caught(() => writeFileSync(join(home,"closed/a"),"x"));
+        expect(answer).toMatchObject({status:502,body:{code:"disk",kind:"outside"}});
+        expect(answer!.body).not.toHaveProperty("uncertain");
+        expect(JSON.stringify(answer) + printed.join()).not.toContain(home);
+    } finally { rmSync(home,{recursive:true,force:true}); }
+    // A process or port that is refused says nothing about a file.
+    for (const more of [{syscall:"kill"},{syscall:"spawn git",path:"git"},{syscall:"listen",address:"127.0.0.1"}])
+        expect(failed(Object.assign(new Error("x"),{code:"EACCES"},more),{action:"x"}).body.kind).toBe("defect");
 });
 
 it("tells a mistake in a field that the user fills in, however deep it lies, from a request that is wrong otherwise", async () => {

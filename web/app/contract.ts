@@ -55,7 +55,7 @@ export interface App {
      *  `about` says first what failed, for something the user did not ask for. */
     failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string}): void;
     say(text: string, kind?: "info" | "error"): void;
-    /** `signal` closes an open question, which then counts as declined. */
+    /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
     confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;
 }
 export interface Panel {

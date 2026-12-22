@@ -1,19 +1,31 @@
 import type { App } from "../app/contract";
-import { h, setText } from "../app/dom";
 import { sessionState } from "../app/labels";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
+import { h, notice, type NoticeContent, type NoticeStep } from "../ui";
 import { terminalFor } from "./pool";
-import type { TerminalView } from "./terminal";
+import type { TerminalStatus, TerminalView } from "./terminal";
 
-const words = {connecting:"연결하는 중",running:"실행 중",exited:"종료됨",lost:"연결 유실",unknown:"상태 미확인",gone:"목록에서 제거된 세션"};
+const readOnly = {pipe:"위임 작업의 출력입니다. 입력할 수 없습니다.",
+    pty:"읽기 전용입니다. 이 창에는 아직 입력권이 없습니다. 다른 창에서 입력하고 있을 수 있습니다."};
+/** Why nothing can be typed, besides a failure. Nothing while the terminal works. */
+function standing(s: TerminalStatus, session: Session): NoticeContent | undefined {
+    if (s.state === "exited") return {kind:"info",text:"종료됨. 출력은 그대로 볼 수 있습니다."};
+    if (s.state === "gone") return {kind:"info",text:"목록에서 제거된 세션입니다."};
+    if (s.state === "lost" || s.state === "unknown") {
+        const {label,detail} = sessionState({...session,state:s.state});
+        return {kind:"state",title:label,text:detail ?? ""};
+    }
+    if (s.state === "running" && s.connected && !s.owner) return {kind:"info",text:readOnly[session.mode === "pipe" ? "pipe" : "pty"]};
+}
 
 /** Shows one terminal at a time, with its state and the way to get the input right. */
 export function createSurface(app: App) {
     const stage = h("div",{class:"stage"});
-    const text = h("span",{}), claim = h("button",{type:"button",data:{action:"claim"}},"입력권 가져오기"), again = h("button",{type:"button",data:{action:"reconnect"}},"다시 연결");
-    const note = h("div",{class:"note",hidden:true},text,claim,again);
-    note.setAttribute("role","status");
+    const note = h("div",{class:"note",hidden:true,attrs:{"aria-live":"polite"}});
+    const claim: NoticeStep = {label:"입력권 가져오기",data:{action:"claim"},run:() => view?.claim().catch(error => app.failed(error))};
+    const again: NoticeStep = {label:"다시 연결",data:{action:"reconnect"},run() { void page().connection.start(); view?.wake(); }};
+    let told = "";
     let session: Session | undefined, view: TerminalView | undefined, stop: (() => void) | undefined, visible = false;
 
     /** The pool may have removed the view meanwhile, and another surface may show it now. */
@@ -35,19 +47,18 @@ export function createSurface(app: App) {
     }
     function draw() {
         if (!view || !session) { note.hidden = true; return; }
-        const s = view.status(), live = s.state === "running" || s.state === "connecting";
-        const reading = session.mode === "pipe" ? "위임 작업의 출력입니다. 입력할 수 없습니다." : "읽기 전용입니다. 이 창에는 아직 입력권이 없습니다. 다른 창에서 입력하고 있을 수 있습니다.";
-        const detail = s.state === "lost" || s.state === "unknown" ? sessionState({...session,state:s.state}).detail : undefined;
-        setText(text,[s.state === "lost" ? "" : s.trouble,!live ? words[s.state] + ". " + (detail ?? "") : "",
-            s.note,live && s.state === "running" && s.connected && !s.owner ? reading : ""].filter(Boolean).join(" "));
-        claim.hidden = !(s.state === "running" && !s.owner && s.connected && session.mode !== "pipe");
-        again.hidden = s.connected;
-        note.hidden = !text.textContent;
+        const s = view.status(), state = standing(s,session), lines: [NoticeContent,NoticeStep?][] = [];
+        if (s.trouble && s.state !== "lost") lines.push([s.trouble,again]);
+        if (state) lines.push(s.state === "running" && session.mode !== "pipe" ? [state,claim] : [state]);
+        if (s.note) lines.push([s.note]);
+        // Built anew only for other content, so the focus and a button that is busy stay.
+        const now = JSON.stringify(lines);
+        if (now !== told) note.replaceChildren(...lines.map(([content,next]) => notice(content,{next},{strip:true})));
+        told = now;
+        note.hidden = !lines.length;
         stage.dataset.state = s.state;
         stage.dataset.owner = String(s.owner);
     }
-    claim.onclick = () => void view?.claim().catch(error => app.say((error as Error).message,"error"));
-    again.onclick = () => { void page().connection.start(); view?.wake(); };
     return {
         nodes:[stage,note],
         show(next: Session | undefined, focus = false) {

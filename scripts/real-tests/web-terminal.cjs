@@ -109,7 +109,7 @@ sandbox(async t => {
     await t.sees(other,"180");
     assert((await end(other)).whole);
     // The rows above can be reached.
-    assert(await other.evaluate(where => { const s = document.querySelector(where + " .term-screen:not([hidden])"); s.scrollTop = -1000; return s.scrollHeight === s.clientHeight || s.scrollTop < 0; },center));
+    assert(await other.evaluate(where => { const s = document.querySelector(where + " .term-screen:not([hidden])"); s.scrollTop = -1000; const up = s.scrollHeight === s.clientHeight || s.scrollTop < 0; s.scrollTop = 0; return up; },center));
     console.log("PASS a window that only watches shows the last line");
 
     // A program that prints without pause, after a reload. Old questions in its output are not answered, keys arrive.
@@ -140,13 +140,22 @@ sandbox(async t => {
     await t.sees(page,"cells");
     console.log("PASS Ctrl+C after a reload of a flooding session, and text of a copy with a picture");
 
+    // Another theme changes the terminal while it is open.
+    const colors = () => page.evaluate(where => getComputedStyle(document.querySelector(where + " .term-screen:not([hidden]) .xterm-rows")).color,center);
+    const dark = await colors();
+    await page.evaluate(() => { const {style} = document.documentElement; style.setProperty("--terminal","#ffffff"); style.setProperty("--terminal-text","#112233"); });
+    await t.until(async () => await colors() === "rgb(17, 34, 51)","the colors of the other theme");
+    await page.evaluate(() => document.documentElement.removeAttribute("style"));
+    await t.until(async () => await colors() === dark,"the colors of before");
+    console.log("PASS an open terminal follows the theme");
+
     // 5. Without the server, then without the terminal owner.
     await t.line(page,"while :; do echo tick; sleep .05; done");
     await t.sees(page,"tick");
     await server.end("SIGKILL");
     const note = from => from.locator(center + " .note");
     for (const from of [page,other]) {
-        await note(from).getByText("서버에 연결할 수 없습니다.").waitFor();
+        await note(from).getByText("서버 연결이 끊겼습니다").waitFor();
         await t.delay(300);
         await picture(from,from === page ? "no-server" : "no-server-watching");
         assert((await end(from)).whole,"the last line without the server");
@@ -169,10 +178,10 @@ sandbox(async t => {
     } finally { process.kill(t.ownerPid(),"SIGCONT"); }
     await note(page).waitFor({state:"hidden",timeout:30000});
     process.kill(t.ownerPid(),"SIGKILL");
-    await note(page).getByText("연결 유실.").waitFor();
+    await note(page).getByText("연결 유실").waitFor();
     await t.delay(2500);
     await picture(page,"no-owner");
-    assert.match(await note(page).innerText(),/^연결 유실\. 터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다\. 자동으로 다시 시작하지 않습니다\.$/);
+    assert.match(await note(page).innerText(),/^연결 유실\s+터미널을 맡던 프로세스가 사라져 이 세션도 끝났습니다\. 자동으로 다시 시작하지 않습니다\.$/);
     assert.equal(await note(page).getByRole("button").count(),0);
     console.log("PASS the last line and one clear note without the server and without the terminal owner");
 });

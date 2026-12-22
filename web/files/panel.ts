@@ -1,41 +1,68 @@
-import type { PanelModule, RequestError, Scope } from "../app/contract";
-import { choices } from "../app/dialogs";
-import { h, iconButton } from "../app/dom";
-import { page } from "../app/page";
-import { openFile } from "./selection";
 import "./files.css";
+import type { PanelModule, RequestError, Scope } from "../app/contract";
+import { explain } from "../app/errors";
+import { page } from "../app/page";
+import { empty, h, iconButton, loading, notice, row, select, setOptions, type Child } from "../ui";
+import { copyName } from "./copies";
+import { openFile } from "./selection";
+import "./texts";
 
 interface Entry { name: string; kind: "folder" | "file" | "link" }
+/** What a folder shows now. `failed`: the code of the failure that stands there instead of its content. */
+interface Shown { state: string; rows: Map<string,HTMLElement>; failed?: string }
 const watchMs = 4000;
+const codeOf = (error: unknown) => (error as RequestError).code;
 
 /** Files of one checkout. The server decides what belongs to it. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, loaded = "", drawn = "", timer = 0;
     let abort = new AbortController();
-    const shown = new WeakMap<HTMLElement,{state: string; rows: Map<string,HTMLElement>}>();
+    const shown = new WeakMap<HTMLElement,Shown>();
     const {store} = page();
-    const head = h("div",{class:"file-bar"}), info = h("p",{class:"quiet"}), tree = h("div",{class:"file-list"});
-    info.setAttribute("role","status");
-    root.append(h("div",{class:"files"},head,info,tree));
+    const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
+    const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
+    head.append(name,copies,iconButton("refresh","파일 목록 새로고침",() => refresh(true)));
+    root.append(h("div",{class:"files"},head,problem,tree));
 
-    function row(path: string, {name,kind}: Entry) {
+    function entry(path: string, {name,kind}: Entry): HTMLElement {
         const {project,checkout} = scope;
-        if (kind === "link") return h("div",{class:"link",title:"링크는 열지 않습니다."},"↪ " + name);
-        if (kind === "file") return h("button",{type:"button",title:path,data:{path},onclick:() => { page().open("editor"); openFile({project:project!,checkout:checkout!,path,from:store.scope()}); }},name);
-        const children = h("div",{hidden:true}), {signal} = abort;
-        const button = h("button",{type:"button",class:"folder",title:path,data:{path}},name);
-        button.setAttribute("aria-expanded","false");
-        button.onclick = async () => {
+        if (kind === "link") return h("div",{class:"link"},row({title:name,detail:"링크 · 열지 않음",tip:path}));
+        if (kind === "file") return row({title:name,tip:path,data:{path},open() {
+            page().open("editor");
+            openFile({project:project!,checkout:checkout!,path,from:store.scope()});
+        }});
+        const children = h("div",{class:"children",hidden:true}), {signal} = abort;
+        const line = row({title:name,tip:path,data:{path},expanded:false,async open() {
             children.hidden = !children.hidden;
-            button.setAttribute("aria-expanded",String(!children.hidden));
-            if (children.hidden) { shown.delete(children); return children.replaceChildren(); }
+            line.firstElementChild!.setAttribute("aria-expanded",String(!children.hidden));
+            if (children.hidden) {
+                shown.delete(children);
+                children.replaceChildren();
+                return;
+            }
             try { await list(path,children); }
-            catch (error) { if (!signal.aborted) info.textContent = (error as Error).message; }
-        };
-        return h("div",{class:"node"},button,children);
+            catch (error) { if (!signal.aborted) tell(error); }
+        }});
+        return h("div",{},line,children);
+    }
+    /** Shows one folder. It says itself why it cannot be read. Throws what is no matter of this folder, or no news about it. */
+    async function list(folder: string, target: HTMLElement) {
+        const {signal} = abort;
+        try { await read(folder,target); }
+        catch (error) {
+            if (signal.aborted || target.hidden) return;
+            const before = shown.get(target), code = codeOf(error);
+            if (before?.failed === code) return;
+            // What was read stays while the server is away. A folder that was closed to CCC has nothing to show.
+            if (before && !before.failed && code !== "file-unreadable") throw error;
+            const text = explain(error);
+            if (!text) return;
+            shown.set(target,{state:"",rows:new Map(),failed:code});
+            target.replaceChildren(notice(text,{again:() => refresh(true)}));
+        }
     }
     /** Entries that are still there keep their element, so open folders, the focus and the place in the list stay. */
-    async function list(folder: string, target: HTMLElement) {
+    async function read(folder: string, target: HTMLElement) {
         const {project,checkout} = scope, {signal} = abort;
         if (!project || !checkout) return;
         const {entries,truncated} = await app.request<{entries: Entry[]; truncated: boolean}>("fileList",{project,checkout,folder},signal);
@@ -43,26 +70,39 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (signal.aborted || target.hidden) return;
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
         if (before?.state === state) return;
-        const rows = new Map(entries.map(entry => { const key = entry.kind + "/" + entry.name; return [key,before?.rows.get(key) ?? row(folder ? folder + "/" + entry.name : entry.name,entry)]; }));
-        const all = new Set([...rows.values(),...(truncated ? [h("p",{class:"quiet"},"처음 1,000개만 표시합니다.")] : [])]);
+        const rows = new Map(entries.map(e => {
+            const key = e.kind + "/" + e.name;
+            return [key,before?.rows.get(key) ?? entry(folder ? folder + "/" + e.name : e.name,e)];
+        }));
+        const remark = truncated ? "처음 1,000개만 표시합니다." : entries.length ? "" : "빈 폴더입니다.";
+        const all = new Set<ChildNode>([...rows.values(),...(remark ? [h("p",{class:"ui-quiet"},remark)] : [])]);
         // A row that leaves the document, even for a moment, loses the focus and the scroll position with it.
-        for (const old of [...target.children]) if (!all.has(old as HTMLElement)) old.remove();
+        for (const old of [...target.childNodes]) if (!all.has(old)) old.remove();
         let next = target.firstChild;
         for (const element of all) if (element === next) next = next.nextSibling; else target.insertBefore(element,next);
         shown.set(target,{state,rows});
     }
-    const count = () => { info.textContent = tree.childElementCount ? "" : "빈 폴더입니다."; };
+    /** A failure that belongs to no folder. The list below keeps what it had. */
+    function tell(error?: unknown) {
+        const text = error === undefined ? undefined : explain(error);
+        const same = text && problem.dataset.code === codeOf(error);
+        if (same) return;
+        problem.dataset.code = text ? codeOf(error) : "";
+        problem.replaceChildren(...(text ? [notice(text,{again:() => refresh(true)})] : []));
+    }
+    function clear(...content: Child[]) {
+        shown.delete(tree);
+        tree.replaceChildren(...content.filter(c => !!c) as (Node | string)[]);
+        tell();
+    }
     async function load() {
-        if (!visible || !scope.checkout) return;
+        if (!visible) return;
         abort.abort();
         abort = new AbortController();
-        const {signal} = abort;
         loaded = scope.project + "/" + scope.checkout;
-        shown.delete(tree);
-        tree.replaceChildren();
-        info.textContent = "불러오는 중…";
-        try { await list("",tree); if (!signal.aborted) count(); }
-        catch (error) { if (!signal.aborted) { info.textContent = (error as Error).message; loaded = ""; } }
+        if (!scope.checkout) return clear(empty(scope.project ? "이 프로젝트에 연결된 폴더가 없습니다." : "프로젝트를 고르면 파일이 여기에 보입니다."));
+        clear(loading());
+        await list("",tree);
     }
     /** Shells and other programs change files too. Reads what is open again and draws only what is different. */
     async function refresh(asked = false) {
@@ -72,11 +112,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             await list("",tree);
             for (const button of tree.querySelectorAll<HTMLElement>('[aria-expanded="true"]')) {
                 if (signal.aborted) return;
+                if (!button.isConnected) continue;
+                const children = button.parentElement!.nextElementSibling as HTMLElement;
                 // It may be gone since the list above it was read. The next round shows that.
-                if (button.isConnected) await list(button.dataset.path!,button.nextElementSibling as HTMLElement).catch((error: RequestError) => { if (error.code !== "file-missing") throw error; });
+                await list(button.dataset.path!,children).catch((error: unknown) => { if (codeOf(error) !== "file-missing") throw error; });
             }
-            if (!signal.aborted) count();
-        } catch (error) { if (!signal.aborted && (asked || (error as RequestError).code !== "offline")) info.textContent = (error as Error).message; }
+            if (!signal.aborted) tell();
+        } catch (error) {
+            // The page itself says that the server is away.
+            if (!signal.aborted && (asked || codeOf(error) !== "offline")) tell(error);
+        }
     }
     function watch() {
         clearTimeout(timer);
@@ -84,20 +129,21 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function draw() {
         if (!visible) return;
-        const project = store.project(scope.project);
-        const state = JSON.stringify([project,scope.checkout]);
+        const all = store.project(scope.project)?.checkouts ?? [], own = all.find(c => c.id === scope.checkout);
+        const state = JSON.stringify(all);
         if (state !== drawn) {
             drawn = state;
-            const select = choices((project?.checkouts ?? []).map(c => ({value:c.id,label:c.path})),scope.checkout);
-            select.ariaLabel = "작업 사본";
-            select.title = project?.checkouts.find(c => c.id === scope.checkout)?.path ?? "";
-            select.onchange = () => { scope = {...scope,checkout:select.value}; draw(); };
-            head.replaceChildren(select,iconButton("refresh","파일 목록 새로고침",() => void refresh(true)));
+            setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})));
         }
+        copies.hidden = all.length < 2;
+        name.hidden = !copies.hidden;
+        name.textContent = own ? copyName(all,own) : "파일";
+        if (own) copies.value = own.id;
+        name.title = copies.title = own?.path ?? "";
         if (loaded !== scope.project + "/" + scope.checkout) void load();
     }
     const off = store.on(draw);
-    const back = page().connection.onChange(({online}) => { if (online && !loaded) void load(); });
+    const back = page().connection.onChange(({online}) => { if (online && visible && shown.get(tree)?.failed) void refresh(); });
     return {
         setVisible(next) {
             visible = next;
@@ -109,8 +155,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setScope(next) {
             if (next.project === scope.project && next.checkout === scope.checkout) { scope = next; return; }
             abort.abort();
-            shown.delete(tree);
-            tree.replaceChildren();
+            clear();
             loaded = "";
             scope = next;
             draw();
