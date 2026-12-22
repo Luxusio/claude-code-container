@@ -81,7 +81,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     const {store} = page();
     const project = store.project(projectId);
     if (!project) return;
-    const waiting = h("div",{class:"waiting",tabIndex:-1,autofocus:true,attrs:{role:"status"}},"선택할 항목을 불러오는 중입니다.");
+    const waiting = h("div",{class:"choices-loading",tabIndex:-1,autofocus:true,attrs:{role:"status"}},"선택할 항목을 불러오는 중입니다.");
     const body = h("div",{class:"choices"},waiting);
     let main: (state: Main) => void = () => { /* until the dialog is there */ }, closed = false;
     const update = () => main(choice?.main() ?? {label:"시작",blocked:"불러오는 중"});

@@ -1,4 +1,4 @@
-.waiting{min-height:170px;color:var(--muted)}.waiting:focus{outline:none}
+.choices-loading{min-height:170px;color:var(--muted)}.choices-loading:focus{outline:none}
 .container-state{display:grid;gap:8px;font-size:var(--size-small);color:var(--muted)}.container-state .ui-actions{margin:0}
 .container-state .ui-actions:empty{display:none}.container-state [tabindex="-1"]:focus{outline:none}
 .choices{display:grid}.choices>.ui-field{margin:0 0 10px}.choices>:is(p,.why){margin:0 0 10px}.choices>.container-state{margin:-2px 0 10px}

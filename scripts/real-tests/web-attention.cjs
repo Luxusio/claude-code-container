@@ -292,9 +292,21 @@ sandbox(async t => {
     console.log("PASS notices come once, only while CCC is not visible, and open the session");
 
     // 6. Another server knows what the last one knew, as long as the session runs.
+    // Nobody sees the page meanwhile. It still finds the next server and tells what happens there.
     await looks(second,"waiting");
+    await t.hidden(page,true);
+    await t.until(() => listens(page),"the hidden page listens");
     await server.end("SIGTERM");
+    await t.delay(1500);
     server = await t.serve(shop);
+    const earlier = (await told(page)).length;
+    await say(third,"!PostToolUse");
+    await t.until(async () => /^\(1\) CCC/.test(await page.title()),"the count of a page hidden during a restart",15000);
+    await say(third,"!PermissionRequest");
+    await t.until(async () => /^\(2\) CCC/.test(await page.title()),"the count goes on");
+    await t.until(async () => (await told(page)).length > earlier,"a notice from the next server");
+    assert.deepEqual((await told(page)).slice(earlier),["문서 담당 | shop · 답변 필요"]);
+    await t.hidden(page,false);
     const after = new Map((await listed()).map(s => [s.id,s]));
     assert.equal(after.get(second).activity.state,"waiting");
     assert.equal(after.get(second).title,"결제 테스트를 추가해줘");

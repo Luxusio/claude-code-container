@@ -94,6 +94,18 @@ it("notices a server that was replaced between two requests, and never says that
     expect(await outcome(connection.request("x"))).toBe("unconfirmed");
 });
 
+it("finds the next server from a page that nobody sees, when that page asks for something", async () => {
+    const first = await serve();
+    const {connection,changes} = await visit(first);
+    (document as {hidden: boolean}).hidden = true;
+    await first.end();
+    expect(await outcome(connection.request("x"))).not.toBe("ok");
+    expect(await outcome(connection.request("x"))).toBe("offline");
+    await serve(first.address);
+    expect(await outcome(connection.request("x"))).toBe("ok");
+    expect(changes.at(-1)).toMatchObject({online:true,replaced:true});
+});
+
 it("finds the server again for a hidden page that still asks", async () => {
     const first = await serve();
     const {connection} = await visit(first);
