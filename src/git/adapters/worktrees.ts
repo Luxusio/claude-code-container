@@ -11,7 +11,7 @@ import { readLink } from "./files.js";
 import { surviving } from "./lock.js";
 import { blocked, branchName, must, names, plan, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
-import { maybe, read, text, write, type Written } from "./run.js";
+import { maybe, read, text, write, writeWithout, type Written } from "./run.js";
 
 export type Found = Pick<Worktree,"id" | "path" | "name" | "main" | "here" | "head" | "branch" | "locked" | "missing" | "container" | "holds">;
 const content = (file: string) => readFile(file,"utf8").then(value => value.trim(),() => "");
@@ -36,7 +36,7 @@ async function registrations(repo: Repository) {
 async function mainFolder(repo: Repository, path: string) {
     if (path !== repo.commonDir) return path;
     if (repo.gitDir === repo.commonDir) return repo.cwd;
-    const folder = await maybe(repo,["config","--file",join(repo.commonDir,"config"),"--get","core.worktree"]);
+    const folder = await maybe(repo,["config","--get","--file",join(repo.commonDir,"config"),"core.worktree"]);
     return folder ? resolve(repo.commonDir,folder) : path;
 }
 export async function worktrees(repo: Repository): Promise<Found[]> {
@@ -81,9 +81,9 @@ export async function addedWorktree(repo: Repository, around: Surroundings, requ
 async function guardedFiles(path: string): Promise<string | undefined> {
     const opened = await openRepository(path).catch(() => undefined);
     if (!opened) return noFiles;
-    const {refused,view} = opened;
+    const {refused} = opened;
     if (!refused.length) return undefined;
-    await write(path,["reset","--hard","--quiet","--no-recurse-submodules"],{env:view});
+    await writeWithout(opened,["reset","--hard","--quiet","--no-recurse-submodules"]);
     if (!filled(path)) return noFiles;
     return "저장소 설정에 이 사본에서만 쓰이는 명령이 있습니다. 실행하지 않고 파일을 만들었으니 사본을 열어 확인하세요: " + names(refused.map(([key]) => key));
 }
@@ -97,7 +97,7 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     const label = (name ?? from?.slice(0,8) ?? "copy").replace(/[^\p{L}\p{N}._-]+/gu,"-");
     const path = around.copies.vacant(repo.commonDir,label,list.map(w => w.path));
     return plan({from:from ?? "gone",branch:existing ?? "new",path},{target:name,targetSha:from,path},async () => {
-        const add = (options: string[], config: string[] = []) => write(repo.cwd,["worktree","add","--no-guess-remote",...options],{config});
+        const add = (options: string[], config: string[] = []) => write(repo,["worktree","add","--no-guess-remote",...options],{config});
         const failed = (written: Written) => refused("worktree-failed","작업 사본을 만들지 못했습니다.",written);
         // Older versions start another Git inside the new folder already here, where other hooks could count.
         const hooks = await maybe(repo,["config","--get","core.hooksPath"]) ?? join(repo.commonDir,"hooks");
@@ -110,7 +110,7 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
         let note = await guardedFiles(path);
         if (note === undefined) {
             // Only `git worktree add` runs the hook with the right variables, so the empty copy makes room for a complete one.
-            const cleared = await write(repo.cwd,["worktree","remove","--force","--",path]);
+            const cleared = await write(repo,["worktree","remove","--force","--",path]);
             const whole = cleared.code === 0 ? await add([...start,"--",path,again]) : cleared;
             // Git takes the copy away again if a filter fails. A hook may fail after everything was made.
             if (whole.code !== 0 && !existsSync(path) && (await empty(start,again)).code !== 0) throw failed(whole);

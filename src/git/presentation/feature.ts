@@ -10,10 +10,10 @@ import { action, type FeatureFactory } from "../../server/presentation/feature.j
 import { commitDiff, rowDiff } from "../adapters/diff.js";
 import { conflict } from "../adapters/changes.js";
 import { commitDetail, compare, graphPage, lostCommits, references, reflog, search } from "../adapters/history.js";
-import type { Context, Plan, Surroundings } from "../adapters/plan.js";
+import type { Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { pointState, pointStore } from "../adapters/points.js";
-import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
+import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
 import { read } from "../adapters/run.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
@@ -139,13 +139,13 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             if (tries) throw new ServerError("changing","파일이 계속 바뀌고 있습니다. 잠시 뒤 다시 시도하세요.");
         }
     }
-    async function prepare(place: Place, repo: Repository, id: string): Promise<Context> {
+    async function prepare<R extends Repository>(place: Place, repo: R, id: string) {
         return {repo,now:await snapshot(repo),around:around(place.project,id)};
     }
     async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
         const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
-        if (repo.untrusted) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
+        if (!trusted(repo)) return stop("untrusted","이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.");
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
         const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;

@@ -3,14 +3,16 @@ import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import type { Args } from "../../git/adapters/process.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
-import { explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type View } from "./safe-git.js";
+import { clone, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
-const inside = async (common: string, args: string[]) => output(await run(["--git-dir=" + common,...args],common));
+const query = (common: string, args: Args<"safe" | "note">) => run(args,common,{GIT_DIR:common});
+const inside = async (common: string, args: Args<"safe">) => output(await query(common,args));
 /** Changes of refs and worktrees, which would run hooks. */
-const change = (common: string, args: string[]) => view({directory:common,common},undefined,({run}) => run(args));
+const change = (common: string, args: Args) => view({directory:common,common},undefined,({run}) => run(args));
 const remotes = {GIT_ALLOW_PROTOCOL:"file:http:https:ssh"};
 
 function remoteFailure(err: string) {
@@ -278,8 +280,8 @@ function present(file: string) {
 }
 /** What `git worktree add` writes for a new worktree, but could not with private settings. Repeatable until the files are there. */
 async function handOver(path: string) {
-    const {common,directory} = linked(path), config = (...args: string[]) => run(["--git-dir=" + common,"config",...args],common);
-    const on = async (key: string) => (await run(["config","--file",join(common,"config"),"--no-includes","--type=bool","--get",key],common)).out.trim() === "true";
+    const {common,directory} = linked(path), set = (key: string, value: string) => query(common,["config","--replace-all",key,value]);
+    const on = async (key: string) => (await run(["config","--get","--file",join(common,"config"),"--no-includes","--type=bool",key],common)).out.trim() === "true";
     const source = join(common,"config.worktree"), target = join(directory,"config.worktree");
     // The selection of a sparse checkout is in there, and whatever else the user set for this folder only.
     if (present(source) && !existsSync(target) && await on("extensions.worktreeConfig")) {
@@ -287,7 +289,7 @@ async function handOver(path: string) {
         try {
             writeFileSync(draft,text(source,1024 * 1024));
             for (const key of ["core.bare","core.worktree"]) {
-                const result = await run(["config","--file",draft,"--unset-all",key],place);
+                const result = await run(["config","--unset-all","--file",draft,key],place);
                 if (result.code !== 5) output(result); // 5: not set
             }
             writeFileSync(target,text(draft,1024 * 1024),{flag:"wx"}); // never through a link
@@ -295,8 +297,8 @@ async function handOver(path: string) {
     }
     // Git before 2.48 would take a relative link for a broken one and drop the registration. This keeps it out.
     if (!isAbsolute(line(join(path,".git")).replace(/^gitdir: /,"")) && !await on("extensions.relativeWorktrees")) {
-        output(await config("core.repositoryFormatVersion","1"));
-        output(await config("extensions.relativeWorktrees","true"));
+        output(await set("core.repositoryFormatVersion","1"));
+        output(await set("extensions.relativeWorktrees","true"));
     }
 }
 
@@ -336,23 +338,23 @@ export const nativeGit: Git = {
     preparing:directory => existsSync(join(directory,"index.lock")),
     contains:async (path, commit) => (await run(["cat-file","-e",commit + "^{commit}"],path)).code === 0,
     async clone(url, directory) {
-        const result = await run(["clone","--quiet","--no-checkout","--no-recurse-submodules","--template=","--origin","origin","--",url,directory],dirname(directory),30 * 60000,remotes);
+        const result = await clone(["--quiet","--no-checkout","--no-recurse-submodules","--template=","--origin","origin","--",url,directory],dirname(directory),30 * 60000,remotes);
         if (result.code !== 0) throw remoteFailure(result.err);
         const common = join(directory,".git");
         const {defaultBranch} = await nativeGit.origin(common);
         if (defaultBranch) {
             // Git allows a branch in one worktree only. The original must not hold one that work needs.
             const start = (await inside(common,["rev-parse","--verify","refs/remotes/origin/" + defaultBranch + "^{commit}"])).trim();
-            await inside(common,["update-ref","--no-deref","HEAD",start]);
-            await inside(common,["update-ref","--no-deref","-d","refs/heads/" + defaultBranch]);
+            output(await change(common,["update-ref","HEAD",start]));
+            output(await change(common,["update-ref","-d","refs/heads/" + defaultBranch]));
         }
         return {defaultBranch};
     },
     async origin(common) {
-        const url = await run(["--git-dir=" + common,"config","--get","remote.origin.url"],common);
-        const head = await run(["--git-dir=" + common,"symbolic-ref","--quiet","refs/remotes/origin/HEAD"],common);
+        const url = await query(common,["config","--get","remote.origin.url"]);
+        const head = await query(common,["symbolic-ref","--quiet","refs/remotes/origin/HEAD"]);
         // The branch may be gone from the remote while its name is still noted here.
-        const present = head.code === 0 && (await run(["--git-dir=" + common,"rev-parse","--verify","--quiet",head.out.trim() + "^{commit}"],common)).code === 0;
+        const present = head.code === 0 && (await query(common,["rev-parse","--verify","--quiet",head.out.trim() + "^{commit}"])).code === 0;
         return {url:url.code === 0 ? url.out.trim() : undefined,defaultBranch:present ? head.out.trim().replace(/^refs\/remotes\/origin\//,"") : undefined};
     },
     async refresh(common, url) {
@@ -378,12 +380,12 @@ export const nativeGit: Git = {
             if ((peeledType || type) === "commit") found.push({ref,sha:peeled || sha});
         }
         if (/^[0-9a-f]{7,64}$/.test(name)) {
-            const commit = await run(["--git-dir=" + common,"rev-parse","--verify","--quiet","--end-of-options",name + "^{commit}"],common);
+            const commit = await query(common,["rev-parse","--verify","--quiet","--end-of-options",name + "^{commit}"]);
             if (commit.code === 0) found.push({ref:commit.out.trim(),sha:commit.out.trim()});
         }
         return found;
     },
-    ancestor:async (common, older, newer) => (await run(["--git-dir=" + common,"merge-base","--is-ancestor",older,newer],common)).code === 0,
+    ancestor:async (common, older, newer) => (await query(common,["merge-base","--is-ancestor",older,newer])).code === 0,
     async worktrees(common) {
         return listed(await inside(common,["worktree","list","--porcelain"]));
     },
@@ -395,14 +397,14 @@ export const nativeGit: Git = {
     },
     async createBranch(common, name, start) { output(await change(common,["branch","--no-track",name,start])); },
     async follow(common, name, upstream) {
-        const result = await run(["--git-dir=" + common,"branch","--set-upstream-to=" + upstream,name],common);
+        const result = await query(common,["branch","--set-upstream-to",upstream,name]);
         // A branch that is gone from the remote cannot be followed any more. The copy is complete without it.
-        if (result.code !== 0 && (await run(["--git-dir=" + common,"rev-parse","--verify","--quiet","refs/remotes/" + upstream],common)).code === 0) output(result);
+        if (result.code !== 0 && (await query(common,["rev-parse","--verify","--quiet","refs/remotes/" + upstream])).code === 0) output(result);
     },
     async deleteBranch(common, name, at) {
         if ((await nativeGit.worktrees(common)).some(w => w.branch === name)) return false;
-        if ((await change(common,["update-ref","--no-deref","-d","refs/heads/" + name,at])).code !== 0) return false;
-        await run(["--git-dir=" + common,"config","--remove-section","branch." + name],common); // absent without an upstream
+        if ((await change(common,["update-ref","-d","refs/heads/" + name,at])).code !== 0) return false;
+        await query(common,["config","--remove-section","branch." + name]); // absent without an upstream
         return true;
     },
     async addWorktree(common, path, branch) {

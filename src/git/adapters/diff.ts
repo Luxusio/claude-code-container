@@ -9,16 +9,16 @@ const byteLimit = 1024 * 1024, lineLimit = 20000;
 // Every setting that could change the form of a patch is fixed here, because lines are chosen by their number in it.
 export const patchFormat = ["--patch","--full-index","--no-color","--no-ext-diff","--no-textconv","--unified=3","--inter-hunk-context=0","--src-prefix=a/","--dst-prefix=b/",
     "--submodule=short","--diff-algorithm=default","--no-relative"];
-const plain = ["-c","diff.suppressBlankEmpty=false"];
+const config = ["diff.suppressBlankEmpty=false"];
 
 /** Raw patch of one row, exactly as Git would stage or unstage it. */
 export async function rawDiff(repo: Repository, row: Item, whitespace = true): Promise<Result> {
     const options = [...patchFormat,...(whitespace ? [] : ["--ignore-all-space"])];
     const limit = byteLimit;
     // Compared inside the repository, so line end conversion and filters apply like for tracked files.
-    if (row.layer === "untracked") return read(repo,[...plain,"diff","--no-index",...options,"--","/dev/null","./" + row.path],{limit,codes:[0,1]});
+    if (row.layer === "untracked") return read(repo,["diff","--no-index",...options,"--","/dev/null","./" + row.path],{limit,config,codes:[0,1]});
     const paths = row.from ? [row.from,row.path] : [row.path];
-    return read(repo,[...plain,"diff",...options,"--ignore-submodules=dirty",...(row.layer === "staged" ? ["--cached","--find-renames"] : row.from ? ["--find-renames"] : ["--no-renames"]),"--",...paths],{limit});
+    return read(repo,["diff",...options,"--ignore-submodules=dirty",...(row.layer === "staged" ? ["--cached","--find-renames"] : row.from ? ["--find-renames"] : ["--no-renames"]),"--",...paths],{limit,config});
 }
 /** Changes with either side of the file, its mode, or the way it is shown. */
 export const patchId = (patch: Patch, raw: Buffer) => createHash("sha256").update(patch.hunks.length ? patch.header : raw).digest("hex").slice(0,40);
@@ -43,7 +43,7 @@ export async function rowDiff(repo: Repository, row: Item, whitespace = true): P
 export async function commitDiff(repo: Repository, from: string | undefined, to: string, path: string, earlier?: string, whitespace = true): Promise<DiffResult> {
     const base = from ?? await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""});
     if (!base) throw new ServerError("missing","커밋이 더 이상 없습니다.");
-    const {out,truncated} = await read(repo,[...plain,"diff",...patchFormat,...(whitespace ? [] : ["--ignore-all-space"]),"--find-renames","--end-of-options",base,to,"--",...(earlier ? [earlier] : []),path],{limit:byteLimit});
+    const {out,truncated} = await read(repo,["diff",...patchFormat,...(whitespace ? [] : ["--ignore-all-space"]),"--find-renames","--end-of-options",base,to,"--",...(earlier ? [earlier] : []),path],{limit:byteLimit,config});
     const {patch,result} = shown(out,truncated);
     return {...result,patch:patchId(patch,out),partial:false};
 }
