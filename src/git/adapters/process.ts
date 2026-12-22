@@ -26,20 +26,64 @@ function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 const never = ["core.fsmonitor=false","protocol.ext.allow=never"];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 
-const plain = ["--no-ext-diff","--no-textconv"], outside = "--ignore-submodules=dirty";
-/** Programs that a question would start, and submodules, which Git would look into with the settings found there. */
-const guards = new Map<string,string[]>([["status",[outside]],["diff",[...plain,outside]],["diff-index",[...plain,outside]],["diff-files",[...plain,outside]],
-    ["diff-tree",plain],["log",[...plain,"--no-show-signature"]],["show",[...plain,"--no-show-signature"]]]);
-/** Where the name of the command is, after the options of Git itself. */
-export function commandAt(args: string[]) {
-    let at = 0;
-    while (args[at]?.startsWith("-")) at += args[at] === "-c" ? 2 : 1;
-    return at;
+const plain = ["--no-ext-diff","--no-textconv"], outside = "--ignore-submodules=dirty", unsigned = "--no-show-signature";
+interface Rule {
+    /**
+     * What it may do, and so which settings it may see.
+     * safe: changes nothing and starts no program that settings can name. Also for a folder that nobody has checked.
+     * question: changes nothing, but can start such a program. It sees no command that the user has not allowed.
+     * note: starts no program and changes nothing but a settings file.
+     * change: everything else, such as what runs hooks. Only once the user has allowed the commands, or without them.
+     */
+    kind: "safe" | "question" | "note" | "change";
+    /** The answer depends on the real place of the settings. */
+    real?: true;
+    /** How many arguments may follow, if more of them would make it another kind of command. */
+    most?: 0 | 1;
+    /** Always given, before those of the caller, so that a caller can still ask for something else by name. */
+    options?: readonly string[];
 }
-function guarded(args: string[]) {
-    const at = commandAt(args) + 1;
-    // First, so that a caller can still ask for something else by name.
-    return [...args.slice(0,at),...(guards.get(args[at - 1]) ?? []),...args.slice(at)];
+/** Every command of Git that CCC uses. Another one does not compile until somebody has decided here what it may see.
+ *  Where the first argument decides what a command does, it belongs to the name. */
+export const commands = {
+    "config --get":{kind:"safe",real:true}, "config --get-regexp":{kind:"safe",real:true}, "config --list":{kind:"safe",real:true},
+    "remote":{kind:"safe",real:true,most:0}, "remote get-url":{kind:"safe",real:true}, "worktree list":{kind:"safe",real:true},
+    "symbolic-ref --quiet":{kind:"safe",real:true,most:1}, "rev-parse":{kind:"safe",real:true}, "for-each-ref":{kind:"safe",real:true},
+    "var":{kind:"safe",real:true,most:1}, "cat-file -e":{kind:"safe",most:1}, "cat-file blob":{kind:"safe",most:1}, "cat-file --batch":{kind:"safe",most:0},
+    "ls-files --stage":{kind:"safe",most:1}, "ls-tree":{kind:"safe"}, "merge-base":{kind:"safe"}, "check-ref-format":{kind:"safe",most:1},
+
+    "status":{kind:"question",options:[outside]}, "diff":{kind:"question",options:[...plain,outside]}, "diff-index":{kind:"question",options:[...plain,outside]},
+    "diff-tree":{kind:"question",options:plain}, "log":{kind:"question",options:[...plain,unsigned]}, "rev-list":{kind:"question"}, "ls-files":{kind:"question"},
+    "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "write-tree":{kind:"question"},
+    "ls-remote":{kind:"question"},
+
+    "config --replace-all":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
+
+    // Without the option Git follows a name that stands for another branch, and changes or deletes that one.
+    "update-ref":{kind:"change",options:["--no-deref"]},
+    "init":{kind:"change"}, "clone":{kind:"change"}, "fetch":{kind:"change"}, "push":{kind:"change"}, "remote set-head":{kind:"change"},
+    "worktree add":{kind:"change"}, "worktree remove":{kind:"change"}, "worktree lock":{kind:"change"}, "worktree unlock":{kind:"change"},
+    "checkout":{kind:"change"}, "switch":{kind:"change"}, "reset":{kind:"change"}, "branch":{kind:"change"}, "merge":{kind:"change"}, "rebase":{kind:"change"},
+    "am":{kind:"change"}, "cherry-pick":{kind:"change"}, "revert":{kind:"change"}, "commit":{kind:"change"}, "stash":{kind:"change"}, "apply":{kind:"change"},
+    "update-index":{kind:"change"},
+} as const satisfies Record<string,Rule>;
+type Commands = typeof commands;
+type Command = keyof Commands;
+type Name<C extends string> = C extends `${infer First} ${infer Second}` ? [First,Second] : [C];
+type Rest<R> = R extends {most: 0} ? [] : R extends {most: 1} ? [] | [string] : string[];
+type Call<C> = C extends Command ? readonly [...Name<C>,...Rest<Commands[C]>] : never;
+/** The arguments of the commands of these kinds. */
+export type Args<K extends Rule["kind"] = Rule["kind"]> = Call<{[C in Command]: Commands[C]["kind"] extends K ? C : never}[Command]>;
+export function ruleOf(args: Args): Rule {
+    const all: Record<string,Rule | undefined> = commands, both = all[args[0] + " " + args[1]], rule = both ?? all[args[0]];
+    if (!rule || args.length - (both ? 2 : 1) > (rule.most ?? Infinity)) throw new Error("Not a known Git command: " + args[0]);
+    return rule;
+}
+function given(args: Args): string[] {
+    const {kind,options = []} = ruleOf(args), [name,...rest] = args;
+    // The one format that starts a program, to check a signature.
+    if (kind === "safe" && rest.some(arg => arg.includes("%(signature"))) throw new Error("Not a safe question: " + name);
+    return [name,...options,...rest];
 }
 
 const own = process.platform !== "win32";
@@ -75,11 +119,11 @@ export interface Answer {
  * Runs Git and gives back its output. It takes no optional lock and contacts nobody, unless the caller names the
  * protocols. Rejects only if Git cannot be started.
  */
-export function ask(args: string[], {cwd,env,config = [],input,limit = 4 * 1024 * 1024,timeout = 20000,signal,onData}: Question): Promise<Answer> {
+export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 1024,timeout = 20000,signal,onData}: Question): Promise<Answer> {
     const base = ["--no-pager",...settings([...never,"core.untrackedCache=false","log.showSignature=false","gc.auto=0","maintenance.auto=false",...config])];
     return new Promise((ok,fail) => {
         // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
-        const child = spawn("git",[...base,...guarded(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
+        const child = spawn("git",[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
             env:environment({LC_ALL:"C",GIT_OPTIONAL_LOCKS:"0",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...env})});
         const chunks: Buffer[] = [];
         let size = 0, err = "", stopped: Answer["stopped"];
@@ -116,7 +160,7 @@ const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;
  * Runs a change with the user's own hooks, signing, helpers and settings. Its output goes to a file that already
  * has no name, so the change is not broken off when this server ends. Never throws for a failed change.
  */
-export function change(cwd: string, args: string[], options: WriteOptions = {}): Promise<Written> {
+export function change(cwd: string, args: Args, options: WriteOptions = {}): Promise<Written> {
     const {input,env = {},timeout = 15 * 60000,config = [],idle = Infinity,signal} = options, record = recorder.getStore();
     const file = join(tmpdir(),"ccc-git-" + randomUUID()), output = openSync(file,"wx+",0o600);
     if (own) rmSync(file);
@@ -125,7 +169,7 @@ export function change(cwd: string, args: string[], options: WriteOptions = {}):
         const stdio: StdioOptions = ["pipe",output,output];
         // Automatic cleanup would drop registrations of working copies that only containers can see.
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
-        const child = spawn("git",["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...args],
+        const child = spawn("git",["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
             {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
         if (child.pid) record?.begin(cwd,child.pid);
         let timedOut = false, cancelled = false, size = 0, last = performance.now();

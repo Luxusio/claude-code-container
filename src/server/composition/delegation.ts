@@ -1,5 +1,6 @@
 import { queueFile } from "../../agent/adapters/queue-file.js";
 import { coordinator, type Coordinator, type SavedCoordinator } from "../../agent/adapters/server.js";
+import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -79,11 +80,15 @@ export function delegation(ports: DelegationPorts) {
                 const {refs} = prepared;
                 if (!work?.title) ports.names?.given(project,session,task);
                 agents.registry.placed(session,placeOf(refs));
+                // This start can make the owner forget an ended job. The list notes its end before that.
+                await ports.sessions().list(project).catch(report);
                 agent = await prepared.begin({session,key,port:port(),...(work ? {} : {task})});
                 return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),
                     refs,command:agent.command};
             },(pid,error) => {
                 release();
+                // Without a reason: nobody confirmed the start, and the owner does not list it.
+                if (pid === undefined && !error) agents.registry.over(session);
                 if (pid === undefined) agent?.failed();
                 else agent?.started(pid);
                 if (pid !== undefined) {
@@ -102,7 +107,7 @@ export function delegation(ports: DelegationPorts) {
             async terminal({parent,provider,environment:wanted,task,requestId,origin}: TerminalRequest) {
                 const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);
                 return (await ports.sessions().start({project,checkout:checkout.id,...(others.length ? {checkouts:others.map(o => o.checkout.id)} : {}),...(folder ? {folder} : {}),
-                    environment,runtime:provider,profile,...(parent ? {parent} : {}),origin,client,cols:100,rows:30,requestId,prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
+                    environment,runtime:provider,profile,...(parent ? {parent} : {}),origin,client,cols:100,rows:30,requestId,prompt:{text:delegatedLine + "\n" + task,mode:"terminal"}})).id;
             },
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             naming:ports.names?.of(project,session => events.publish({type:"session.renamed",project,session})),

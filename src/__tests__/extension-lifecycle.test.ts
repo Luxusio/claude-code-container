@@ -233,6 +233,14 @@ it("contains a crash, a flood, an endless loop and an ignored cancellation, and 
     expect(await who(s,"test.two")).toEqual(calm);
 },90000);
 
+it("does not take a process that still starts for a hanging one", async () => {
+    // Loads much longer than two unanswered signs of life take. Only the time to start is limited.
+    const s = server({ping:50}), folder = writeExtension(join(home,"one"),reporter("a",`for (const end = Date.now() + 1000; Date.now() < end;);`));
+    await s.connect(folder);
+    expect(await s.find("test.one")).toMatchObject({state:"running"});
+    expect((await s.find("test.one")).problem).toBeUndefined();
+});
+
 it("turns an extension off after repeated crashes and on again when asked", async () => {
     const s = server(), flag = join(home,"crash");
     const folder = writeExtension(join(home,"one"),reporter("a",`if (require("node:fs").existsSync(${JSON.stringify(flag)})) setTimeout(() => process.exit(9),30);`).replace("export","import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\nexport"));
@@ -374,4 +382,9 @@ it("built-in modules use the same registry", async () => {
     expect(handle).toHaveBeenCalledTimes(1);
     mkdirSync(join(home,"empty"));
     expect(await s.call("extensionConnect",{path:join(home,"empty")})).toMatchObject({status:400,code:"folder-invalid"});
+});
+
+it("marks exactly the requests that change nothing, so that an error of CCC there does not say that something may have changed", () => {
+    const {actions} = server().feature, reading = Object.entries(actions!).filter(([,a]) => a.reads).map(([name]) => name).sort();
+    expect(reading).toEqual(["extensionContributed","extensionExport","extensionFiles","extensionList","extensionPage","extensionQuery"]);
 });

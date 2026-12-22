@@ -18,6 +18,8 @@ try {
     await page.goto(url);
     const part = name => page.locator('[data-part="' + name + '"]'),
         focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.ariaLabel);
+    // The dialog gives the focus back when it is taken off the page, a moment after Escape.
+    const closed = () => page.locator("dialog").waitFor({state:"detached"});
     await part("inbox/notice").waitFor();
     await shot(page,"gallery-1440");
 
@@ -32,6 +34,14 @@ try {
     assert.equal(await changing.getAttribute("aria-disabled"),"true");
     await part("button").getByRole("switch").check();
     assert.equal(await changing.getAttribute("aria-disabled"),null);
+    const looks = b => { const {color,backgroundColor,borderColor} = getComputedStyle(b); return [color,backgroundColor,borderColor]; };
+    for (const button of await part("button").getByRole("button",{name:"막힘"}).all()) {
+        await page.mouse.move(0,0);
+        const plain = await button.evaluate(looks);
+        await button.hover({force:true});
+        assert.equal(await button.evaluate(b => b.matches(":hover")),true);
+        assert.deepEqual(await button.evaluate(looks),plain,"the pointer changes nothing on a blocked button");
+    }
     pass("a blocked button is reachable, says why and does nothing");
 
     const start = part("button").getByRole("button",{name:"세션 시작"}), before = await start.boundingBox();
@@ -58,6 +68,7 @@ try {
     assert.equal(await name.getAttribute("aria-invalid"),"true");
     await shot(page,"dialog-open");
     await page.keyboard.press("Escape");
+    await closed();
     assert.equal(await focused(),"입력 대화상자");
     // What opened it is drawn again behind the dialog.
     await opener.evaluate(e => { e.dataset.key = "opener"; });
@@ -71,14 +82,15 @@ try {
     assert.equal(await focused(),"취소","the safe answer has the focus");
     await shot(page,"confirm-open");
     await page.keyboard.press("Escape");
-    // The focus returns with an event a moment after the dialog is gone.
-    await page.waitForFunction(() => !document.querySelector("dialog") && document.activeElement !== document.body);
+    await closed();
+    assert.equal(await focused(),"확인");
     pass("dialogs take and return the focus, stay open after a failure and keep a blocked form");
 
     const more = page.getByRole("button",{name:"프로젝트 메뉴"});
     await more.focus(); await page.keyboard.press("Enter");
     await page.getByRole("menu").waitFor();
-    await page.waitForFunction(() => document.activeElement.closest("[role=menu]"));
+    // The menu takes the focus in its toggle event, which comes after it is visible.
+    await page.waitForFunction(() => document.activeElement?.closest("[role=menu]"));
     assert.match(await focused(),/이름 바꾸기/);
     await page.keyboard.press("ArrowDown"); assert.match(await focused(),/마지막 폴더입니다/);
     await page.keyboard.press("Enter");

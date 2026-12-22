@@ -100,13 +100,17 @@ export function extensionProcess(options: ProcessOptions) {
         return true;
     };
     const activation = setTimeout(() => kill("activation-timeout",limits.activate / 1000 + "초 안에 시작을 마치지 못했습니다."),limits.activate);
-    const life = setInterval(() => {
-        // Two in a row, so that waking the computer is not taken for a hanging process.
-        if (waiting && ++missed >= 2) return kill("hang","응답하지 않아 종료했습니다.");
-        waiting = true;
-        send({t:"ping"});
-    },limits.ping);
-    life.unref();
+    let life: NodeJS.Timeout | undefined;
+    /** From the end of the start on. Until then a process that still loads cannot answer, and `limits.activate` alone decides. */
+    function watchLife() {
+        life = setInterval(() => {
+            // Two in a row, so that waking the computer is not taken for a hanging process.
+            if (waiting && ++missed >= 2) return kill("hang","응답하지 않아 종료했습니다.");
+            waiting = true;
+            send({t:"ping"});
+        },limits.ping);
+        life.unref();
+    }
 
     const mute = lines(pipe,value => {
         count(0,1);
@@ -127,6 +131,7 @@ export function extensionProcess(options: ProcessOptions) {
                 catch (error) { return kill((error as ExtensionError).code ?? "contribution-refused",(error as Error).message); }
                 if (message.t === "contributions") return options.contributions(items);
                 clearTimeout(activation);
+                if (!life) watchLife();
                 ready(items);
                 break;
             }
@@ -185,8 +190,8 @@ export function extensionProcess(options: ProcessOptions) {
         /** Rejects as soon as it is cancelled. Code that ignores the cancellation is ended, or with `lenient` only its late answer is dropped. */
         invoke(kind: string, id: string, method: string, args: unknown[], cancelled: AbortSignal, lenient = false) {
             return new Promise<unknown>((resolve,reject) => {
-                if (closed || reason) return reject(new ExtensionError("extension-stopped","Extension이 실행 중이 아닙니다."));
-                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","Extension이 처리 중인 요청이 너무 많습니다."));
+                if (closed || reason) return reject(new ExtensionError("extension-stopped","확장이 실행 중이 아닙니다."));
+                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","확장이 처리 중인 요청이 너무 많습니다."));
                 const n = ++next;
                 send({t:"invoke",n,kind,id,method,args}); // Nothing is pending yet if this refuses the size.
                 const cancel = () => {

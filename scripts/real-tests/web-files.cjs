@@ -27,7 +27,7 @@ sandbox(async t => {
     // An open folder disappears.
     rmSync(join(one,"deep/er"),{recursive:true});
     await becomes(["deep","deep/more","deep/x.txt","shut","a.txt","new.txt"]);
-    assert.equal(await page.locator('[data-panel="files"] [role=status]').textContent(),"");
+    assert.equal(await page.locator('[data-panel="files"] .file-problem').textContent(),"");
     // While it is hidden nobody asks. It is current as soon as it is shown again.
     await page.locator('[data-tool="git"]').click();
     await t.delay(300);
@@ -89,7 +89,7 @@ sandbox(async t => {
     await edit("linked.txt");
     writeFileSync(join(one,"linked.txt"),"theirs\n");
     await action("keep").waitFor();
-    const plain = await status.locator("span").textContent();
+    const plain = await status.textContent();
     await action("keep").click();
     await status.getByText(/하드 링크/).waitFor();
     assert.match(await status.textContent(),conflict);
@@ -97,7 +97,7 @@ sandbox(async t => {
     await t.delay(4500);
     assert.match(await status.textContent(),/하드 링크/);
     writeFileSync(join(one,"linked.txt"),"theirs again\n");
-    await t.until(async () => await status.locator("span").textContent() === plain,"only the new conflict");
+    await t.until(async () => await status.textContent() === plain,"only the new conflict");
     rmSync(join(one,"second-name.txt"));
     await action("keep").click();
     await status.getByText(/디스크 내용을 확인/).waitFor();
@@ -108,11 +108,11 @@ sandbox(async t => {
     await edit("locked/e.txt");
     rmSync(join(one,"locked/e.txt"));
     await action("recreate").waitFor();
-    const missing = await status.locator("span").textContent();
+    const missing = await status.textContent();
     chmodSync(join(one,"locked"),0o555);
     try {
         await action("recreate").click();
-        await t.until(async () => (await status.locator("span").textContent()).length > missing.length,"the reason");
+        await status.getByText(/폴더에 쓸 수 없어 저장하지 않았습니다/).waitFor();
         assert.match(await status.textContent(),deleted);
     } finally { chmodSync(join(one,"locked"),0o755); }
     await action("recreate").click();
@@ -128,7 +128,7 @@ sandbox(async t => {
         rmSync(join(one,folder),{recursive:true});
         block(join(one,folder));
         await action("recreate").waitFor();
-        assert.equal(await status.locator("span").textContent(),missing);
+        assert.equal(await status.textContent(),missing);
         await action("recreate").click();
         await status.getByText(/상위 폴더/).waitFor();
         assert.match(await status.textContent(),deleted);
@@ -138,6 +138,256 @@ sandbox(async t => {
         assert.match(readFileSync(join(one,path),"utf8"),/mine /);
     }
     console.log("PASS the editor tells why it could not overwrite or create a file");
+
+    // A file and a folder that CCC may not read are not gone, and nobody offers to create them.
+    const save = page.locator('[data-action="save"]'), unread = /읽을 권한이 없습니다/;
+    write("secret.txt");
+    await at("secret.txt").waitFor();
+    await edit("secret.txt");
+    chmodSync(join(one,"secret.txt"),0);
+    chmodSync(join(one,"shut"),0);
+    try {
+        await status.getByText(unread).waitFor();
+        assert.doesNotMatch(await status.textContent(),deleted);
+        assert.equal(await status.getByRole("button").count(),0);
+        await save.click();
+        await t.delay(400);
+        assert.doesNotMatch(await status.textContent(),deleted);
+        assert.match(await status.textContent(),unread);
+        assert.match(await text.innerText(),/mine /,"the edits stay");
+        await at("shut").click();
+        const shut = list.locator('div:has(> .ui-row > [data-path="shut"])');
+        await shut.getByText(unread).waitFor();
+        // The notice is not built anew with every look at the disk, and the rest of the list still follows.
+        await shut.locator(".ui-notice").evaluate(n => { n.dataset.kept = "yes"; });
+        write("beside.txt");
+        await at("beside.txt").waitFor();
+        assert.equal(await shut.locator(".ui-notice").getAttribute("data-kept"),"yes");
+        assert.equal(await page.locator('[data-panel="files"] .file-problem').textContent(),"");
+        chmodSync(join(one,"shut"),0o755);
+        await shut.getByText("빈 폴더입니다.").waitFor();
+    } finally {
+        chmodSync(join(one,"secret.txt"),0o644);
+        chmodSync(join(one,"shut"),0o755);
+    }
+    await status.getByText("저장하지 않은 변경").waitFor();
+    await save.click();
+    await status.getByText(/디스크 내용을 확인/).waitFor();
+    assert.match(readFileSync(join(one,"secret.txt"),"utf8"),/mine /);
+    assert.equal(await save.getAttribute("aria-description"),"저장할 변경이 없습니다.");
+    // The folder is write-protected, the file is not.
+    await edit("locked/e.txt");
+    chmodSync(join(one,"locked"),0o555);
+    try {
+        await page.keyboard.press("ControlOrMeta+s");
+        await status.getByText(/폴더에 쓸 수 없어 저장하지 않았습니다/).waitFor();
+        // Looking at the disk again does not take the reason away.
+        await t.delay(4500);
+        assert.match(await status.textContent(),/폴더에 쓸 수 없어/);
+    } finally { chmodSync(join(one,"locked"),0o755); }
+    await save.click();
+    await status.getByText(/디스크 내용을 확인/).waitFor();
+    console.log("PASS unreadable is not deleted, and a write-protected folder is named");
+
+    // The answer to a save is lost. The page finds out by itself what the disk has.
+    await edit("c.txt");
+    await page.route("**/api",async route => {
+        if (route.request().postDataJSON().action !== "fileWrite") return route.continue();
+        await route.fetch();
+        await route.abort("connectionreset");
+    });
+    await save.click();
+    await status.getByText(/같은 내용이 저장되어 있습니다/).waitFor({timeout:12000});
+    await page.unroute("**/api");
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/mine /);
+    assert.equal(await save.getAttribute("aria-disabled"),"true");
+    // The same while the user types on. What the disk has is the text that was sent, not the present one.
+    const type = async words => { await text.click(); await page.keyboard.insertText(words); };
+    const further = "저장 후 추가 변경이 있습니다.", confirmed = "저장하고 디스크 내용을 확인했습니다.";
+    await type("sent ");
+    await page.route("**/api",async route => {
+        if (route.request().postDataJSON().action !== "fileWrite") return route.continue();
+        await route.fetch();
+        await route.abort("connectionreset");
+    });
+    await save.click();
+    await t.until(() => readFileSync(join(one,"c.txt"),"utf8").includes("sent "),"the save on the disk");
+    await status.getByRole("button").first().waitFor();
+    await page.unroute("**/api");
+    await type("later ");
+    await t.until(async () => (await status.textContent()) === further,"the own save with further text",12000);
+    assert.doesNotMatch(readFileSync(join(one,"c.txt"),"utf8"),/later /);
+    assert.match(await text.innerText(),/later /,"what was typed since stays");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/later /);
+    // The user types on and saves again before the page has looked at the disk. `reads`: what becomes of the looks meanwhile.
+    const conflicts = () => page.evaluate(() => window.seen.filter(text => text.includes("다른 프로그램이 이 파일을")));
+    const record = () => status.evaluate(e => {
+        window.watcher?.disconnect();
+        window.seen = [];
+        window.watcher = new MutationObserver(() => window.seen.push(e.textContent));
+        window.watcher.observe(e,{childList:true,subtree:true,characterData:true});
+    });
+    const loseSave = async (words, reads) => {
+        // Right after a look of the page, so the next one is about four seconds away.
+        const looks = page.calls.filter(c => c === "fileRead").length;
+        await t.until(() => page.calls.filter(c => c === "fileRead").length > looks,"a look at the disk");
+        await type(words);
+        await record();
+        let lost = false;
+        await page.route("**/api",async route => {
+            const {action,known} = route.request().postDataJSON();
+            if (action === "fileRead" && known && lost) return reads(route);
+            if (action !== "fileWrite" || lost) return route.continue();
+            lost = true;
+            await route.fetch();
+            await route.abort("connectionreset");
+        });
+        await save.click();
+        await status.getByRole("button",{name:"상태 확인"}).waitFor();
+        assert.ok(readFileSync(join(one,"c.txt"),"utf8").includes(words),"the first save is on the disk");
+    };
+    await loseSave("again ",route => route.continue());
+    await type("soon ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await status.getByText(confirmed).waitFor();
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/soon /);
+    assert.deepEqual(await conflicts(),[]);
+    await page.unroute("**/api");
+    // The look before the second save fails too, so the server refuses that save because of the first one.
+    let failing = true;
+    await loseSave("twice ",route => {
+        if (!failing) return route.continue();
+        failing = false;
+        return route.abort("connectionreset");
+    });
+    await type("over ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await t.until(async () => (await status.textContent()) === further,"the first of two saves is recognised",12000);
+    assert.equal(failing,false);
+    assert.deepEqual(await conflicts(),[]);
+    await page.unroute("**/api");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
+    // Two looks are on their way at the same time. Both find the own save.
+    let held = 0, answerAll;
+    const answered = new Promise(done => { answerAll = done; });
+    await loseSave("both ",async route => {
+        held++;
+        await answered;
+        await route.continue();
+    });
+    await type("looks ");
+    // Typing changes nothing about the notice, so its button is still there.
+    await status.getByRole("button",{name:"상태 확인"}).click();
+    await t.until(() => held === 2,"two looks at the same time");
+    answerAll();
+    await t.until(async () => (await status.textContent()) === further,"the own save after two looks");
+    await t.delay(500);
+    assert.deepEqual(await conflicts(),[]);
+    assert.equal(await status.textContent(),further);
+    await page.unroute("**/api");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
+    // A change of another program is still one, also after a save whose answer was lost.
+    await loseSave("mine again ",route => route.continue());
+    writeFileSync(join(one,"c.txt"),"theirs\n");
+    await type("more ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await status.getByText(conflict).waitFor();
+    assert.equal(readFileSync(join(one,"c.txt"),"utf8"),"theirs\n");
+    await page.unroute("**/api");
+    await action("keep").click();
+    await status.getByText(confirmed).waitFor();
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/more /);
+    console.log("PASS a save whose answer was lost is recognised and not called a change of somebody else");
+
+    // While the page looks at the disk before a second save, `meanwhile` happens. What was in the editor at the save counts.
+    const during = async (words, more, meanwhile) => {
+        let arrive, release;
+        const arrived = new Promise(done => { arrive = done; }), released = new Promise(done => { release = done; });
+        await loseSave(words,async route => {
+            arrive();
+            await released;
+            await route.continue();
+        });
+        await type(more);
+        await page.keyboard.press("ControlOrMeta+s");
+        await arrived;
+        await meanwhile();
+        release();
+    };
+    const disk = () => readFileSync(join(one,"c.txt"),"utf8");
+    const before = disk();
+    await during("undone ","other ",async () => {
+        // Back to what the page takes for saved.
+        await page.keyboard.press("ControlOrMeta+a");
+        await page.keyboard.insertText(before);
+        writeFileSync(join(one,"c.txt"),"foreign\n");
+    });
+    await status.getByText(conflict).waitFor();
+    assert.equal(disk(),"foreign\n","a save never replaces what another program wrote meanwhile");
+    await page.unroute("**/api");
+    await action("reread").click();
+    await status.getByText("디스크 내용을 다시 읽었습니다.").waitFor();
+    await during("kept ","wanted ",async () => {
+        await page.keyboard.insertText("junk ");
+        await at("a.txt").click();
+        await page.locator("dialog").getByRole("button",{name:"변경을 버리고 열기"}).click();
+        await page.locator('[data-panel="editor"] .file-bar').getByText("a.txt").waitFor();
+    });
+    await t.until(() => disk().includes("wanted "),"the text that the user saved");
+    await t.delay(500);
+    assert.doesNotMatch(disk(),/junk /);
+    await page.unroute("**/api");
+    await at("c.txt").click();
+    await page.locator('[data-panel="editor"] .file-bar').getByText("c.txt").waitFor();
+    console.log("PASS a save writes what the editor had then, not what is typed until the disk was asked");
+
+    await type("pointer ");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
+    // The pointer is still on the button that the save has blocked. Its look is that of any blocked button.
+    assert.equal(await save.getAttribute("aria-disabled"),"true");
+    assert.equal(await save.evaluate(b => b.matches(":hover")),true);
+    assert.equal(await save.evaluate(b => getComputedStyle(b).backgroundColor),"rgba(0, 0, 0, 0)");
+
+    // A look at the disk is on its way while the user saves. Its late answer says nothing about the time after the save.
+    const overlap = async (words, {answer, after}) => {
+        let hold, release;
+        const held = new Promise(done => { hold = done; }), released = new Promise(done => { release = done; });
+        let first = true;
+        await type(words);
+        await page.route("**/api",async route => {
+            const {action,known} = route.request().postDataJSON();
+            if (action !== "fileRead" || !known || !first) return route.continue();
+            first = false;
+            hold();
+            await released;
+            await answer(route);
+        });
+        await held;
+        await save.click();
+        await status.getByText(confirmed).waitFor();
+        if (after) await type(after);
+        const wanted = await status.textContent();
+        // Every text that appears from now on, also one that the next look replaces.
+        await record();
+        const looks = page.calls.filter(c => c === "fileRead").length;
+        release();
+        await t.delay(500);
+        assert.deepEqual(await page.evaluate(() => window.seen),[]);
+        assert.equal(await status.textContent(),wanted);
+        assert.ok(page.calls.filter(c => c === "fileRead").length > looks,"another look follows at once");
+        await page.unroute("**/api");
+    };
+    const forward = route => route.continue();
+    await overlap("first ",{answer:forward});
+    await overlap("second ",{answer:forward,after:"third "});
+    await overlap("fourth ",{answer:route => route.fulfill({status:409,contentType:"application/json",
+        body:JSON.stringify({code:"file-unreadable",message:"",kind:"state"})})});
+    console.log("PASS a look at the disk that overlaps a save does not replace its result");
 
     // A long list stays where the user scrolled to while the focus is on a row in it.
     for (let n = 10; n < 100; n++) write(`long-${n}`);

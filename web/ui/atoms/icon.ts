@@ -25,6 +25,7 @@ const paths: Record<string,string[]> = {
     messages:["M4 5h16v11H10l-5 4v-4H4z"],
     extension:["M9 4h6v5h5v6h-5v5H9v-5H4V9h5z"],
     up:["M12 19V5m-6 6 6-6 6 6"],
+    down:["M12 5v14m6-6-6 6-6-6"],
     more:["M6 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0M20 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0"],
     refresh:["M20 10a8 8 0 1 0 0 5m0-11v6h-6"],
     menu:["M4 7h16M4 12h16M4 17h16"],

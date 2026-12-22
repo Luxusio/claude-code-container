@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { surviving } from "../git/adapters/lock.js";
-import { write } from "../git/adapters/run.js";
+import { change } from "../git/adapters/process.js";
 import type { LostCommit, References, Request, Status } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -254,7 +254,10 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         expect(box.git("log","-1","--format=%s","x")).toBe("meanwhile");
         expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:true}); expect((await fetching).code).toBe("cancelled"); expect(await f.api("gitCancel",{requestId:id})).toEqual({stopped:false});
         // Only a command that prints nothing at all is given up.
-        const run = (script: string) => write(box.root,["-c","alias.z=!" + script,"z"],{idle:1500});
+        const run = (script: string) => {
+            writeFileSync(join(box.root,".git/hooks/pre-commit"),"#!/bin/sh\n" + script + "\n",{mode:0o755});
+            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500});
+        };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
 },30000);

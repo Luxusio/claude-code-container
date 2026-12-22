@@ -47,7 +47,7 @@ sandbox(async t => {
         two.merges.push(pull(7,"open","feature/1"));
         await recheck();
         assert.equal(made(await reaches(moved,"done")).id,"7");
-        await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+        await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
         assert.deepEqual([posts(one),posts(two)],[1,0]);
 
         two.faults.push({match:"POST",status:502});
@@ -61,7 +61,7 @@ sandbox(async t => {
         await recheck();
         const {id,state} = made(await reaches(first,"done"));
         assert.deepEqual([id,state,posts(two)],["8","closed",2]);
-        await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+        await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
         await shot("found");
 
         const place = name => join(t.home,name + ".json"), read = name => JSON.parse(readFileSync(place(name),"utf8")), write = (name, value) => writeFileSync(place(name),JSON.stringify(value));

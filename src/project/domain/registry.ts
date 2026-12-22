@@ -10,11 +10,11 @@ export type CheckoutState = "ready" | "missing" | "replaced";
 export type Observe = (path: string) => FolderIdentity | undefined;
 
 export type ProjectErrorCode = "unknown-project" | "unknown-checkout" | "folder-missing" | "folder-replaced" | "folder-outside"
-    | "folder-taken" | "folder-invalid" | "folder-unreadable" | "archived" | "in-use" | "state-newer" | "state-unreadable";
+    | "folder-taken" | "folder-connected" | "folder-invalid" | "folder-unreadable" | "archived" | "in-use" | "state-newer" | "state-unreadable";
 export class ProjectError extends CccError {
     declare readonly code: ProjectErrorCode;
-    constructor(code: ProjectErrorCode, message: string) {
-        super(code,message);
+    constructor(code: ProjectErrorCode, message: string, details?: object) {
+        super(code,message,{details});
         this.name = "ProjectError";
     }
 }
@@ -80,11 +80,12 @@ export function open(registry: Registry, folder: Folder, observe: Observe, id: (
     return {project,checkout};
 }
 
+const taken = (project: Project) => new ProjectError("folder-taken","This folder is connected to the project " + project.name + ".");
 /** Connect one more folder. A folder belongs to one project at a time. */
 export function connect(registry: Registry, projectId: string, folder: Folder, observe: Observe, id: () => string) {
     const project = projectOf(registry,projectId);
     const known = recognise(registry,folder,observe);
-    if (known && known.project !== project) throw new ProjectError("folder-taken","This folder is connected to the project " + known.project.name + ".");
+    if (known && known.project !== project) throw taken(known.project);
     if (known) {
         known.checkout.path = folder.path;
         known.checkout.identity = folder.identity;
@@ -97,9 +98,10 @@ export function connect(registry: Registry, projectId: string, folder: Folder, o
 
 /** Point an existing checkout at another folder, after a move CCC could not detect. */
 export function relink(registry: Registry, projectId: string, checkoutId: string, folder: Folder, observe: Observe) {
-    const checkout = checkoutOf(projectOf(registry,projectId),checkoutId);
+    const project = projectOf(registry,projectId), checkout = checkoutOf(project,checkoutId);
     const known = recognise(registry,folder,observe);
-    if (known && known.checkout !== checkout) throw new ProjectError("folder-taken","This folder is already connected.");
+    if (known && known.project !== project) throw taken(known.project);
+    if (known && known.checkout !== checkout) throw new ProjectError("folder-connected","This folder is already connected to this project.");
     checkout.path = folder.path;
     checkout.identity = folder.identity;
     return checkout;

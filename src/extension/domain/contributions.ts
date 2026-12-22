@@ -27,7 +27,7 @@ export const writes = ({kind,data}: Pick<Described,"kind" | "data">, method: str
 export function admit(manifest: Manifest, files: readonly string[], items: Described[]): Described[] {
     const refuse = (item: Described, reason: string): never => { throw new ExtensionError("contribution-refused",item.kind + " " + item.id + ": " + reason); };
     const seen = new Set<string>(), queries = items.filter(i => i.kind === "queries").map(i => i.id);
-    if (items.length > 200) throw new ExtensionError("contribution-refused","Extension 하나는 기능 200개까지 등록할 수 있습니다.");
+    if (items.length > 200) throw new ExtensionError("contribution-refused","확장 하나는 기능 200개까지 등록할 수 있습니다.");
     for (const item of items) {
         const {kind,id,data} = item;
         const needs = (permission: Permission) => { if (!manifest.permissions.includes(permission)) refuse(item,permission + " 권한을 선언해야 합니다."); };

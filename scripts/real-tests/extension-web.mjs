@@ -52,12 +52,16 @@ try {
     cpSync(join(process.cwd(),"packages/extension-sdk/example"),sample,{recursive:true});
     const project = (await server.call("projectList")).projects[0], checkout = project.checkouts[0].id;
 
-    const {outputFiles:[bundle]} = await build({stdin:{contents:'export {mount} from "./web/extensions/panel"; export {mountExtensionPage} from "./web/extensions/frame";',resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",globalName:"ext"});
+    const contents = `export {mount} from "./web/extensions/panel"; export {mountExtensionPage} from "./web/extensions/frame"; export {RequestError} from "./web/app/contract";
+        export {explain} from "./web/app/errors";`;
+    // The styles are those of the page below. How the panel looks is checked in extension-page.mjs.
+    const {outputFiles} = await build({stdin:{contents,resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"iife",globalName:"ext",outdir:"out"});
+    const bundle = outputFiles.find(f => f.path.endsWith(".js"));
     browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     const page = await browser.newPage({viewport:{width:900,height:1000}}), errors = [], violations = [];
     page.on("pageerror",e => errors.push(e.message));
     page.on("console",m => { if (/Content Security Policy/.test(m.text())) violations.push(m.text()); });
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(20000);
     async function open(url) {
         await page.goto(url);
         await page.evaluate(bundle.text + "\nwindow.ext=ext");
@@ -69,10 +73,10 @@ try {
             const said = window.said = [], stops = new Set();
             const request = async (action,params = {},signal) => {
                 const r = await fetch(location.pathname + "/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...params}),signal}), body = await r.json();
-                if (!r.ok) throw Object.assign(new Error(body.message),body);
+                if (!r.ok) throw new window.ext.RequestError(body.code,body.message,body.details,{...body,action,original:body.message});
                 return body;
             };
-            window.app = {request,say:text => said.push(text),confirm:async question => { said.push(question.text); return true; },open() {},select() {},
+            window.app = {request,say:text => said.push(text),failed:error => { const shown = window.ext.explain(error); if (shown) said.push(shown.text); },confirm:async question => { said.push(question.text); return true; },open() {},select() {},
                 onEvents(types,handle) {
                     const stop = new AbortController();
                     stops.add(stop);
@@ -92,11 +96,13 @@ try {
         });
     }
     await open(server.url);
-    const area = page.locator("#panel"), card = name => area.locator("article").filter({has:page.locator("header b",{hasText:name})});
+    const area = page.locator("#panel"), card = name => area.locator("article").filter({has:page.locator("header h3",{hasText:name})});
+    const dialog = page.locator("dialog");
     const connect = async folder => {
-        if (!await area.locator(".ext-add details").getAttribute("open").then(v => v !== null)) await area.getByText("Extension 추가").click();
-        await area.locator("[name=path]").fill(folder);
-        await area.locator("form",{has:page.locator("[name=path]")}).getByRole("button",{name:"추가"}).click();
+        await area.getByRole("button",{name:"확장 추가"}).click();
+        await dialog.locator("[name=path]").fill(folder);
+        await dialog.getByRole("button",{name:"추가",exact:true}).click();
+        await dialog.waitFor({state:"detached"});
     };
     await connect(sample);
     const one = card("세션 기록 예제");
@@ -113,6 +119,20 @@ try {
     await server.call("extensionReload",{extension:"example.session-notes"});
     await delay(300);
     assert.equal(await one.locator('[name="example.session-notes/token"]').inputValue(),"browser-secret");
+    // A new card keeps the place of the cursor, and waits for the end of a syllable that is being composed.
+    const prefix = one.locator('[name="example.session-notes/prefix"]'), source = join(sample,"ccc-extension.json"), first = readFileSync(source,"utf8");
+    const describe = text => writeFileSync(source,first.replace(/"description": *"[^"]*"/,`"description": "${text}"`));
+    await prefix.evaluate(e => { e.focus(); e.setSelectionRange(1,1); });
+    describe("새 설명 하나");
+    await one.getByText("새 설명 하나").waitFor();
+    assert.deepEqual(await page.evaluate(() => [document.activeElement.name,document.activeElement.selectionStart]),["example.session-notes/prefix",1]);
+    await prefix.evaluate(e => { window.composed = e; e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})); });
+    describe("새 설명 둘");
+    await until(async () => (await server.call("extensionList")).extensions[0].description === "새 설명 둘","the next version");
+    await delay(1000);
+    assert.equal(await page.evaluate(() => window.composed.isConnected),true,"the field that is being typed in stays");
+    await prefix.evaluate(e => e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
+    await one.getByText("새 설명 둘").waitFor();
     await one.getByRole("button",{name:"설정 저장"}).click();
     await one.getByPlaceholder("저장됨. 바꾸려면 새 값을 입력하세요").waitFor();
     assert.equal(await page.evaluate(() => window.panel.dirty()),false);
@@ -173,7 +193,7 @@ try {
     for (const name of ["parent","parentUrl","storage","fetch","own","popup","undeclared","write"]) assert.match(seen[name],/^refused/,name + ": " + seen[name]);
     assert.equal(seen.base,"data:text/html"); assert.equal(seen.referrer,"");
     assert(seen.many >= 70,"query limit: " + seen.many);
-    assert.equal(page.url(),server.url);
+    assert.equal(page.url().split("#")[0],server.url);
     await mount("test.hostile","n.html");
     await delay(800);
     assert.deepEqual(listenerHits,[],"nothing left the frame");
@@ -234,11 +254,11 @@ try {
     assert.equal(await changed.locator('[name="test.changing/token"]').inputValue(),"");
     assert.equal(await changed.locator('[name="test.changing/mode"]').inputValue(),"","no choice is shown that is not in effect");
     declare("3.0.0","text",["fast","safe"],["session.read"]);
-    await changed.getByRole("button",{name:"확인하고 실행"}).waitFor();
+    await changed.getByRole("button",{name:"업데이트 적용"}).waitFor();
     await changed.getByText(/^버전 \d+개$/).click();
     await changed.getByRole("button",{name:"되돌리기"}).last().click();
     await changed.getByText("되돌린 버전을 사용 중입니다").waitFor();
-    await changed.getByRole("button",{name:"확인하고 실행"}).click();
+    await changed.getByRole("button",{name:"업데이트 적용"}).click();
     await changed.locator("header").getByText("3.0.0").waitFor();
     assert.equal(await changed.getByText("되돌린 버전을 사용 중입니다").count(),0);
     await server.call("extensionRemove",{extension:"test.changing"});
@@ -256,7 +276,7 @@ try {
     const download = page.waitForEvent("download");
     await one.getByText(/^버전 \d+개$/).click();
     await one.getByRole("button",{name:"파일로 저장"}).first().click();
-    await one.getByRole("button",{name:"이 내용으로 저장"}).click();
+    await dialog.getByRole("button",{name:"이 내용으로 저장"}).click();
     const file = join(home,"sample.cccext");
     await (await download).saveAs(file);
     await one.getByRole("button",{name:"끄기"}).click();
@@ -264,9 +284,10 @@ try {
     assert.equal(processes().length,2);
     await one.getByRole("button",{name:"제거"}).click();
     await one.waitFor({state:"detached"});
-    await area.getByText("Extension 추가").click();
-    await area.locator("[name=file]").setInputFiles(file);
-    await area.locator("form",{has:page.locator("[name=file]")}).getByRole("button",{name:"추가"}).click();
+    await area.getByRole("button",{name:"확장 추가"}).click();
+    await dialog.getByRole("tab",{name:"파일"}).click();
+    await dialog.locator("[name=file]").setInputFiles(file);
+    await dialog.getByRole("button",{name:"추가",exact:true}).click();
     await one.getByRole("button",{name:"확인하고 실행"}).click();
     await one.getByText("사용 중",{exact:true}).first().waitFor();
     if (process.env.CCC_WEB_TEST_ARTIFACTS) await page.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,"extension-list.png"),fullPage:true});

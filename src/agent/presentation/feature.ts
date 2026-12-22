@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
 import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
 import type { Registry } from "../application/registry.js";
@@ -41,7 +41,7 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
         return found;
     }
     return {actions:{
-        messageList:action(z.strictObject(session),async ({project,session:id}) => {
+        messageList:reading(z.strictObject(session),async ({project,session:id}) => {
             const agents = registry(project), {sessions:all} = await sessions.list(project);
             const own = all.find(s => s.id === id);
             if (!own) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
@@ -76,7 +76,7 @@ export const createMessageFeature: FeatureFactory = ({services,sessions}) => {
                 if (!(await sessions.list(project)).sessions.some(s => s.id === parent)) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
                 return {id:await agents.adopt(parent,{provider:runtime as Provider,task,mode,environment,request:requestId})};
             })),
-        delegateResult:action(z.strictObject(session),({project,session:id}) => plain(() => {
+        delegateResult:reading(z.strictObject(session),({project,session:id}) => plain(() => {
             const {phase,result,reading} = registry(project).result(undefined,id);
             return {phase,...(result === undefined ? {} : {result}),...(reading ? {reading} : {})};
         })),
