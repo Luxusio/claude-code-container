@@ -70,14 +70,18 @@ class Line {
     relay(client: Socket, server: Socket) {
         client.on("error",() => {}); server.on("error",() => {});
         if (this.mode === "closed") { client.destroy(); server.destroy(); return; }
-        let writing = false, sent = 0;
+        // TCP may cut a message anywhere, so both sides are read as one text each.
+        let request = "", answer = "";
         client.on("data",d => {
-            if (d.includes("git-receive-pack")) { writing = true; this.writes++; } else sent += d.length;
+            const known = request.includes("git-receive-pack");
+            request += d.toString("latin1");
+            if (!known && request.includes("git-receive-pack")) this.writes++;
             server.write(d);
         });
         server.on("data",d => {
-            // The pack has arrived and the remote answers. Its answer is lost.
-            if (writing && sent > 0 && this.mode === "cut") { this.mode = this.after; client.destroy(); return; }
+            answer += d.toString("latin1");
+            // The remote has moved its branch and reports it. This report is lost.
+            if (this.mode === "cut" && answer.includes("unpack ok")) { this.mode = this.after; client.destroy(); return; }
             client.write(d);
         });
         client.on("end",() => server.end()); server.on("close",() => client.destroy());
@@ -97,8 +101,7 @@ it("reads the remote after a lost answer and never sends twice", async () => {
         line.mode = "cut"; line.after = "closed";
         expect(await code(f.run(push,ids,id))).toBe("unconfirmed");
         expect(await code(f.run(push,ids,id))).toBe("unconfirmed");
-        // The remote finishes on its own time. Until then "unconfirmed" is the right answer.
-        await expect.poll(() => inBare("rev-parse","main")).toBe(two);
+        expect(inBare("rev-parse","main")).toBe(two);
         line.mode = "open"; f = box.feature();
         expect(await f.run(push,ids,id)).toEqual({state:"done",head:two,branch:"main"});
         expect([inBare("rev-parse","main"),line.writes]).toEqual([two,2]);
