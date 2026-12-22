@@ -31,9 +31,10 @@ const steps: Record<string,Next> = {"account-login":accounts,"account-limit":acc
 
 const features = new Map<string,Record<string,Words | Entry>>();
 /** Texts and next steps of a feature by code, for the requests whose names start with `prefix`. */
-export function register(prefix: string, texts: Record<string,Words | Entry>) {
+export function register<T extends Record<string,Words | Entry>>(prefix: string, texts: T): T {
     if (features.has(prefix)) throw new Error("Texts for " + prefix + " exist already.");
     features.set(prefix,texts);
+    return texts;
 }
 function registered(action: string | undefined, code: string): Entry | undefined {
     const [,texts] = [...features].filter(([prefix]) => action?.startsWith(prefix)).sort(([a],[b]) => b.length - a.length)[0] ?? [];

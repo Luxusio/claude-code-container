@@ -27,7 +27,7 @@ const atoms = [
     part("input",wide(input({label:"빈 입력",placeholder:"예: 결제 오류 수정"}),input({label:"입력",value:"내용"}),
         input({label:"경로",value:"/Users/me/app",code:true}),textarea({label:"글",value:"여러 줄\n내용"}))),
     part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"확장이 꺼져 있음"}],
-        {label:"실행 위치",value:"local"}))),
+        {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}))),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
     part("badge",line(...tones.map(([tone,name]) => badge(name,tone)))),
     part("dot",line(...tones.map(([tone,name]) => h("span",{class:"gallery-line"},dot(tone,name),name)))),
