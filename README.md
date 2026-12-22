@@ -20,24 +20,21 @@ Single command. Isolated environment. No setup required.
 npm install -g claude-code-container
 ```
 
-The postinstall hook builds the desktop UI binary automatically. Timing:
-
-- First install: ~3 min (requires `cargo` and, on Linux, `libwebkit2gtk-4.1`)
-- Incremental rebuilds: ~30 sec (cargo incremental compilation)
-- If the UI build fails (e.g. missing cargo), the CLI still installs successfully and prints a warning with manual recovery steps
-- The UI uses a debug binary to keep install time reasonable
+The package is already built. The postinstall step does nothing for it.
 
 ### From source (developers)
 
 ```bash
 git clone <repo>
 cd claude-code-container
-npm install
-npm run install:global          # prompts for sudo when writing /usr/local/bin
+npm install                     # also compiles the source
+npm run install:global
 ```
 
-Do NOT use `sudo npm run install:global` — cargo/rustup refuse to run under sudo. The install
-script invokes sudo internally only for the `/usr/local/bin` writes. To uninstall: `npm run uninstall:global`.
+The installer never starts `sudo` itself. If `/usr/local/bin` is not writable, it stops and
+prints `sudo npm run install:global`. To uninstall: `npm run uninstall:global`.
+See [Getting started (Korean)](doc/system/GUIDE__getting-started.md) for the first start,
+updates and going back.
 
 For development setup, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -153,7 +150,7 @@ node scripts/test-level.js --assert-json results/device-lab-level3-darwin.json -
 
 The JSON artifact records total/pass/skip/fail counts, every test step, and
 MCP tool coverage (`scriptedPublicTools`, `calledPublicTools`,
-`calledHiddenCompatibilityTools`, `uncalledScriptedTools`, and
+`uncalledScriptedTools`, and
 `unscriptedAdvertisedTools`) plus argument facets such as
 `device_broker_appium:action=start`, per-call outcomes, unexpected MCP
 `error-result` records, and skip categories. The summary separates missing
@@ -357,9 +354,9 @@ override the defaults. Compatibility names `CCC_REAL_TART_SSH_USER`,
 `--with-softnet`, the backend uses it automatically for VM starts. The Tart
 backend first tries the default DHCP lease resolver, then falls back to
 `tart ip --resolver=arp`, and records recent IP lookup attempts in the boot
-result when discovery still fails. IP discovery waits up to 10 seconds by
-default; override that with `CCC_REAL_MACOS_VM_BOOT_TIMEOUT_MS` when the source
-image is slower. Backend
+result when discovery still fails. One IP lookup takes at most 10
+seconds. The E2E waits up to 5 minutes for the boot; override that with
+`CCC_REAL_MACOS_VM_BOOT_TIMEOUT_MS` when the source image is slower. Backend
 provider operations are also bounded and can be tuned with
 `CCC_MACOS_VM_CLONE_TIMEOUT_MS`, `CCC_MACOS_VM_STOP_TIMEOUT_MS`,
 `CCC_MACOS_VM_DELETE_TIMEOUT_MS`, and `CCC_MACOS_VM_IP_TIMEOUT_MS`. macOS VM
@@ -462,26 +459,7 @@ CCC installs Google's native CLI on first use and retains the existing
 `~/.gemini` mount because Antigravity keeps data under `~/.gemini/antigravity-cli`.
 A saved Gemini preference resolves to agy. Use `ccc --default agy` to save it explicitly.
 
-## Project agent sessions
-
-Start `ccc agent serve` in a trusted repository. In another terminal run
-`ccc agent open claude` or `ccc agent open codex`. See the
-[delegation commands and limits](doc/agent/REQ__session-delegation.md)
-before launching children in the same working tree.
-
-## Profiles
-
-Switch between different Claude and Codex accounts. Each profile has its own Claude login, Codex login and container, fully isolated. The account used without `CCC_PROFILE` is the built-in profile `default`.
-
-```bash
-ccc profile add work       # Create profile
-ccc profile list           # List profiles (always includes default)
-ccc profile rm work        # Remove profile (default cannot be removed)
-
-CCC_PROFILE=work ccc       # Run with profile
-```
-
-### CCC Web
+## CCC Web
 
 `ccc agent serve` prints a private loopback URL. Open it in Chrome. **Anyone with this
 link can run commands with your OS account.** Keep it private. There is one server per
@@ -515,6 +493,25 @@ are not needed. [Getting started (Korean)](doc/system/GUIDE__getting-started.md)
 Claude and Codex are asked with existing access tokens at internal endpoints that may
 change. Antigravity uses its native `agy usage --json` command. No prompts are sent.
 
+### Agents that work together
+
+Start `ccc agent serve` in a trusted repository. In another terminal run
+`ccc agent open claude` or `ccc agent open codex`. See the
+[delegation commands and limits](doc/agent/REQ__session-delegation.md)
+before launching children in the same working tree.
+
+## Profiles
+
+Switch between different Claude and Codex accounts. Each profile has its own Claude login, Codex login and container, fully isolated. The account used without `CCC_PROFILE` is the built-in profile `default`.
+
+```bash
+ccc profile add work       # Create profile
+ccc profile list           # List profiles (always includes default)
+ccc profile rm work        # Remove profile (default cannot be removed)
+
+CCC_PROFILE=work ccc       # Run with profile
+```
+
 ### Optional account routing
 
 ```bash
@@ -542,6 +539,8 @@ forwarding and Codex harness setup are skipped in this mode. For those features
 use an ordinary CCC profile, which retains its existing mounts and CLI renewal.
 Changing the Mac account while a session is running stops renewal for that session.
 
+### Files on the host
+
 Everything ccc keeps on the host lives in `~/.ccc`:
 
 ```
@@ -550,6 +549,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 ├── profiles/<name>/       # claude/, claude.json, codex/ — one folder per account
 ├── run/                   # locks and clipboard files; safe to delete when no session runs
 ├── server/                # CCC Web: projects, sessions, inbox, automations, extensions
+├── repositories/          # repositories that CCC Web cloned, and its working copies
 ├── devices/               # device lab state shared with containers (read-only)
 └── device-broker-private/ # host-only device broker state (keys, VM images)
 ```

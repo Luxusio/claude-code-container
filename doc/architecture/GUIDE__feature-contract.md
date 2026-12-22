@@ -20,8 +20,9 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 
 ## Requests and errors
 
-- The page posts `{action, ...input}` to `<private address>/api`. Success is 200. Every refusal is 409 with `{code, message, details?}`.
-- Throw `ServerError(code, message)`. The message tells the user what to do. Other errors reach the page as `invalid` without their text.
+- The page posts `{action, ...input}` to `<private address>/api`. Success is 200. Anything else is `{code, kind, message, details?, incident?, uncertain?}`. The page reads `kind`, never the status. [Kinds and their meaning](../ui/DESIGN__errors-and-parts.md).
+- Throw `ServerError(code, message)`. The message tells the user what to do. Add a new code to `src/failure/domain/kinds.ts`, a test asks for it. Any other exception is a `defect`: the page gets `internal` and a number, never the text.
+- Declare each request with `reading(schema, run)` if it changes nothing, otherwise with `action(schema, run)`. After a defect in an `action` the page says that it may have taken effect. Wrap a field that the user fills in with `typed(schema, rule)`, so that a mistake there is answered with that rule. Any other mismatch is the defect `bad-request`.
 - `project` in an input is checked against the registry. Resolve folders with `projects.resolve(project, checkout, folder)` on every use. Never accept a path to work in.
 - A write takes `requestId` and runs through `context.operations.run(requestId, meaning, write, reconcile)`. An unknown outcome is `unconfirmed`. Read the real state then. Do not write again. A repeat waits while another living server process carries the write out. A child such as `git push` can outlive a crashed server, so `reconcile` must look at the target and not only at the intent.
 - Before a write that depends on what the user saw, compare the current state. Answer `changed` with the difference in `details`.

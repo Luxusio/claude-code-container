@@ -95,7 +95,7 @@ export interface SessionListener { id: string; events: string[]; handle(event: {
 
 /** Reads something for a page or widget of the same extension. Must not change anything. */
 export interface ExtensionQuery { id: string; title?: string; run(parameters: unknown, context: {project?: string; signal: AbortSignal}): Promise<unknown> }
-/** An extra command that Git and Graph offer for a checkout or for selected commits. */
+/** An extra command that the Git panel offers for a checkout or for selected commits. */
 export interface GitAction {
     id: string;
     title: string;
