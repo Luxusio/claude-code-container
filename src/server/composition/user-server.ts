@@ -49,7 +49,7 @@ async function become(entry: string, folder?: string) {
     const links = agentLinks({name:id => projects.list(true).find(p => p.id === id)?.name ?? "",inbox:() => services.inbox,report:error => report(error)});
     async function host(project: string, root: string) {
         if (await folderIsServed(root)) return;
-        const jobs = delegatedJobs(owner,project,client);
+        const jobs = delegatedJobs(owner,project,client,report);
         const {saved,known} = links(project);
         // An earlier version did not store where its agents run. What they may start depends on it.
         if (saved?.sessions.some(s => !s.environment || !s.place)) {
@@ -131,7 +131,7 @@ async function become(entry: string, folder?: string) {
     }
     const names = sessionNames({enabled:namesFromPrompt,report});
     const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,accounts:() => services.accounts,
-        extended:request => extendedCommand(services.extensions,request),started(session) {
+        extended:(request,hold) => extendedCommand(services.extensions,request,hold),started(session) {
         const {runtime,checkouts,parent} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime,checkouts,...(session.requestId ? {requestId:session.requestId} : {}),...(parent ? {parent} : {})}});
         observe(session.project,session.id,runtime);

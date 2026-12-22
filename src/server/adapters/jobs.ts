@@ -1,7 +1,8 @@
 import { finalText } from "../../agent/adapters/native.js";
 import type { Provider } from "../../agent/domain/session.js";
 import type { Finish } from "../../agent/ports/host.js";
-import { callAboutListed, listSessions, startTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { callAboutListed, openTerminal, type OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { Hold } from "../../terminal/application/hold.js";
 import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
@@ -9,24 +10,8 @@ const missing = "No confirmed final provider output. Check the CLI login and pro
 const pause = (ms: number) => new Promise(next => setTimeout(next,ms));
 const code = (error: unknown) => error instanceof TerminalError ? error.code : undefined;
 
-/** Learns what became of a start that nobody confirmed. Reports nothing if this server ends before that. */
-export async function settleStart(owner: Pick<OwnerClient,"call" | "leftovers">, project: string, id: string, opened: (pid?: number) => void) {
-    // A slow owner may still be busy with the start, so one look is not enough.
-    for (let absent = 0; absent < 5;) {
-        try {
-            const found = (await listSessions(owner,project)).find(s => s.id === id);
-            if (found) return opened(found.pid);
-            absent++;
-        } catch (error) {
-            if (code(error) === "closing") return;
-        }
-        await pause(1000);
-    }
-    opened();
-}
-
 /** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
-export function delegatedJobs(owner: OwnerClient, project: string, client: string) {
+export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void) {
     /** Waits for the process. Undefined: this server is closing and the next one takes over. */
     async function ended(id: string): Promise<{exitCode?: number; known: boolean} | undefined> {
         for (;;) {
@@ -81,22 +66,19 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         }};
     }
     return {
-        launch(id: string, provider: Provider, finish: Finish, prepare: () => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>,
-            /** Gets the process, or nothing but the reason if none was started. Called later if that is unknown at first. */
-            opened?: (pid?: number, error?: Error) => void) {
-            const started = prepare().then(request => startTerminal(owner,{...request,project,client,id})).then(({pid}) => pid,async error => {
-                if (!mayHaveHappened(error)) throw error;
-                // The process may exist all the same. Then it is followed and can be stopped like any other.
-                let found: number | undefined;
-                await settleStart(owner,project,id,pid => { found = pid; if (pid === undefined) opened?.(); });
-                if (found === undefined) throw error;
-                return found;
+        /** `prepare` puts what it takes into the hold. The process may exist although nobody confirmed it.
+         *  Then it is followed and can be stopped like any other. */
+        launch(id: string, provider: Provider, finish: Finish, prepare: (hold: Hold) => Promise<Omit<OwnerRequests["start"],"project" | "client" | "id">>) {
+            const started = new Promise<void>((opened,never) => {
+                let unanswered: unknown;
+                const start = Hold.during(async hold => {
+                    hold.take({opened:() => opened(),never:reason => never(reason ?? unanswered)});
+                    await openTerminal(owner,{...await prepare(hold),project,client,id},hold);
+                },report);
+                start.catch(error => { unanswered = error; });
             });
             const job = handle(id,started);
-            void started.then(pid => { opened?.(pid); return follow(id,provider,finish,job); },error => {
-                if (!mayHaveHappened(error)) opened?.(undefined,error as Error);
-                finish(mayHaveHappened(error) ? undefined : false,(error as Error).message);
-            });
+            void started.then(() => follow(id,provider,finish,job),error => finish(mayHaveHappened(error) ? undefined : false,(error as Error).message));
             return job.cancel;
         },
         resume(id: string, provider: Provider, finish: Finish) {

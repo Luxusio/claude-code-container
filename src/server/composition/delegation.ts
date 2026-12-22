@@ -10,7 +10,7 @@ import { saveCoordinator } from "../adapters/state.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { Events } from "../application/events.js";
 import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
-import { agentProfile, checkAgentFolder, prepareAgent, type StartingAgent } from "./agent-start.js";
+import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
 import { labels, named, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
 
 export interface DelegationPorts {
@@ -64,14 +64,21 @@ export function delegation(ports: DelegationPorts) {
     function coordinate(project: string, jobs: ReturnType<typeof delegatedJobs>, saved: SavedCoordinator | undefined, port: () => number) {
         const agents = coordinator((key,provider,task,finish,session,parent,wanted,request) => {
             const work = request?.work;
-            let agent: StartingAgent | undefined;
-            let checkouts: string[] = [];
-            let release = () => {};
             const beginning = work && begin(session);
-            return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async () => {
+            return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async hold => {
+                hold.take({opened({refs:{checkouts}}) {
+                    // The same facts as for a session of the page. Rules recognise by them what they caused themselves.
+                    events.publish({type:"session.started",project,session,data:{runtime:provider,checkouts,...(request?.id ? {requestId:request.id} : {}),...(parent ? {parent} : {})}});
+                    observe(project,session,provider);
+                    beginning?.done();
+                },never(reason) {
+                    if (!beginning || reason === undefined) return;
+                    // Nothing was started, so nothing is recorded and the same request may try again.
+                    agents.close(session,"never");
+                    beginning.fail(reason as Error);
+                }});
                 const {inherited,...at} = await place(project,parent,wanted,work);
-                checkouts = [at.checkout.id,...at.others.map(o => o.checkout.id)];
-                release = ports.sessions().reserve(project,checkouts);
+                ports.sessions().reserve(hold,project,[at.checkout.id,...at.others.map(o => o.checkout.id)]);
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work ? {text:task,mode:"job" as const} : undefined;
@@ -79,23 +86,9 @@ export function delegation(ports: DelegationPorts) {
                 const {refs} = prepared;
                 if (!work?.title) ports.names?.given(project,session,task);
                 agents.registry.placed(session,placeOf(refs));
-                agent = await prepared.begin({session,key,port:port(),...(work ? {} : {task})});
+                const command = await prepared.begin({session,key,port:port(),...(work ? {} : {task})},hold);
                 return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),
-                    refs,command:agent.command};
-            },(pid,error) => {
-                release();
-                if (pid === undefined) agent?.failed();
-                else agent?.started(pid);
-                if (pid !== undefined) {
-                    // The same facts as for a session of the page. Rules recognise by them what they caused themselves.
-                    events.publish({type:"session.started",project,session,data:{runtime:provider,checkouts,...(request?.id ? {requestId:request.id} : {}),...(parent ? {parent} : {})}});
-                    observe(project,session,provider);
-                    beginning?.done();
-                } else if (beginning && error) {
-                    // Nothing was started, so nothing is recorded and the same request may try again.
-                    agents.close(session,"never");
-                    beginning.fail(error);
-                }
+                    refs,command};
             });
         },undefined,{saved,save:value => saveCoordinator(project,value),report,
             resume:(session,provider,finish) => jobs.resume(session,provider,finish),texts:queueFile(project,report)},{

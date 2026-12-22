@@ -7,18 +7,18 @@ import { isProvider, type Beginning, type Provider } from "../../agent/domain/se
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { listSessions, startTerminal, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
+import { listSessions, openTerminal, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { alreadyEnded } from "../../terminal/application/sessions.js";
 import type { Origin } from "../../terminal/domain/index.js";
-import { mayHaveHappened, TerminalError } from "../../terminal/domain/session.js";
+import { Hold } from "../../terminal/application/hold.js";
+import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
-import { settleStart } from "../adapters/jobs.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { AccountService } from "../presentation/services.js";
-import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer, type StartingAgent } from "./agent-start.js";
+import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer } from "./agent-start.js";
 
 export { agentCommand, agentContainer, agentProfile, checkAgentFolder, profileId } from "./agent-start.js";
 
@@ -66,8 +66,9 @@ export interface SessionPorts {
     host(project: string): Promise<HostedProject>;
     container?: FindContainer;
     claim?: typeof protectShell;
-    /** Command of a runtime or environment that an extension adds, and the name of that runtime. `failed` is called if no session came out of it. */
-    extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}): Promise<{command: Command; title?: string; failed(): void}>;
+    /** Command of a runtime or environment that an extension adds, and the name of that runtime. */
+    extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string},
+        hold: Hold): Promise<{command: Command; title?: string}>;
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
     names?: SessionNames;
@@ -102,11 +103,11 @@ export function createSessions(ports: SessionPorts) {
     }
     /** Folders of starts that no list shows yet. */
     const starting = new Set<{project: string; checkouts: string[]}>();
-    /** The folders stay connected until the returned function is called. */
-    function reserve(project: string, checkouts: string[]) {
-        const entry = {project,checkouts};
+    /** The folders stay connected until it is known whether a session uses them. */
+    function reserve(hold: Hold, project: string, checkouts: string[]) {
+        const entry = {project,checkouts}, release = () => { starting.delete(entry); };
         starting.add(entry);
-        return () => { starting.delete(entry); };
+        hold.take({opened:release,never:release});
     }
     const isStarting = (project: string, checkout: string) => [...starting].some(s => s.project === project && s.checkouts.includes(checkout));
     /** Requests that opened a session here. The owner forgets them when it ends, soon after its last session. */
@@ -116,8 +117,17 @@ export function createSessions(ports: SessionPorts) {
         if (answered.size > 1024) answered.delete(answered.values().next().value!);
     }
     const conversationsOf = (all: {id: string}[]) => ports.accounts?.()?.conversationsOf?.(all.map(s => s.id)) ?? new Map<string,string>();
-    /** Conversations that requests are opening now, and so in no list yet. */
-    const opening = new Map<string,string>();
+    /** Conversations that starts have taken and no list shows yet. */
+    const opening = new Set<{request: string; conversation: string}>();
+    /** Whether another request has it. The same one may repeat a start that nobody confirmed. */
+    const isOpening = (conversation: string, request: string) => [...opening].some(o => o.conversation === conversation && o.request !== request);
+    const stillOpen = () => new ServerError("conversation-open","This conversation is still open in a running session.");
+    const lastOpen = () => new ServerError("conversation-open","Another running session could have the last conversation open.");
+    function reserveConversation(hold: Hold, request: string, conversation: string) {
+        const entry = {request,conversation}, release = () => { opening.delete(entry); };
+        opening.add(entry);
+        hold.take({opened:release,never:release});
+    }
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
         const hosted = await terminals(project);
@@ -172,7 +182,7 @@ export function createSessions(ports: SessionPorts) {
         catch { throw new ServerError("not-protected","The session runs, but another ccc command could stop its container. Try again to protect it.",{session:session.id}); }
     }
     /** The conversation of an ended session, or of any session to copy. Other choices than it had would open it elsewhere, or not at all. */
-    async function conversation(request: StartSession, checkout: string, profile: string) {
+    async function conversation(request: StartSession, checkout: string, profile: string, hold: Hold) {
         const {project,forkOf} = request, all = await terminals(project), earlier = all.find(s => s.id === (forkOf ?? request.resumeOf));
         if (!earlier) throw new ServerError("conversation-unknown","This session is no longer listed, so CCC cannot tell which conversation it had.");
         const {runtime,environment,cwdRef,folder} = earlier.refs;
@@ -182,26 +192,33 @@ export function createSessions(ports: SessionPorts) {
         if ((forkOf || reports(runtime)) && id === undefined) throw new ServerError("conversation-unknown","The CLI of this session never reported a conversation.");
         // Nobody writes to the original, so it may be open.
         if (forkOf) return id;
-        if ((id !== undefined && [...opening.values()].includes(id)) || all.some(s => (s.state === "running" || s.state === "unknown") && (s.id === earlier.id || (id !== undefined && known.get(s.id) === id))))
-            throw new ServerError("conversation-open","This conversation is still open in a running session.");
+        if (id !== undefined && isOpening(id,request.requestId)) throw stillOpen();
+        if (all.some(s => (s.state === "running" || s.state === "unknown") && (s.id === earlier.id || (id !== undefined && known.get(s.id) === id))))
+            throw stillOpen();
         if (id === undefined) {
             // The last conversation can be the one of any session that shares its files. Those are kept per profile and account, not per folder.
             const accountOf = (session: string) => ports.accounts?.()?.accountOf(session)?.account, own = accountOf(earlier.id), last = ["last",project,runtime,environment,profile].join(" ");
-            if ([...opening.values()].includes(last) || all.some(({state,id:other,refs}) => (state === "running" || state === "unknown") && refs.runtime === runtime && refs.environment === environment && refs.profile === profile
-                && (own === undefined || [own,undefined].includes(accountOf(other))))) throw new ServerError("conversation-open","Another running session could have the last conversation open.");
-            opening.set(request.requestId,last);
-        } else opening.set(request.requestId,id);
+            if (isOpening(last,request.requestId)) throw lastOpen();
+            if (all.some(({state,id:other,refs}) => (state === "running" || state === "unknown") && refs.runtime === runtime && refs.environment === environment && refs.profile === profile
+                && (own === undefined || [own,undefined].includes(accountOf(other))))) throw lastOpen();
+            reserveConversation(hold,request.requestId,last);
+        } else reserveConversation(hold,request.requestId,id);
         return id ?? "";
     }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
-        const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id));
-        try { return await openIn(request,{project,checkout,cwd,others}); }
-        finally { release(); }
+        return Hold.during(async hold => {
+            reserve(hold,project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id));
+            hold.take({opened(session) {
+                remember(request.requestId);
+                ports.started?.(session);
+            }});
+            return openIn(request,{project,checkout,cwd,others},hold);
+        },ports.report);
     }
     type Resolved = ReturnType<Projects["resolve"]>;
-    async function openIn(request: StartSession, place: Resolved & {others: Resolved[]}) {
+    async function openIn(request: StartSession, place: Resolved & {others: Resolved[]}, hold: Hold) {
         const {project,checkout,cwd,others} = place;
         if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
         const profile = sessionProfile(request);
@@ -218,8 +235,8 @@ export function createSessions(ports: SessionPorts) {
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
             environment,profile,runtime,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
         const label = (title?: string) => named(request.title,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
-        const start = (id: string, command: Command, title?: string) => startTerminal(owner,{project:project.id,client:request.client,id,requestId,
-            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},() => ports.names?.began(project.id,id,{origin,forkOf}));
+        const start = (id: string, command: Command, title?: string) => openTerminal(owner,{project:project.id,client:request.client,id,requestId,
+            size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},hold,() => ports.names?.began(project.id,id,{origin,forkOf}));
 
         if (runtime.includes("/") || environment.includes("/")) {
             // Agents exchange messages over a link that only the built-in environments provide.
@@ -227,13 +244,8 @@ export function createSessions(ports: SessionPorts) {
                 throw new ServerError("unsupported","This runtime cannot run in this environment.");
             if (others.length || request.prompt !== undefined) throw new ServerError("unsupported","This runtime takes one folder and no first input.");
             const id = randomUUID();
-            const {command,title,failed} = await ports.extended({session:id,project:project.id,checkout:checkout.id,path:cwd,environment,runtime});
-            try { return await start(id,command,title); }
-            catch (error) {
-                // A session that runs after all still needs its version of the extension. The next server compares with the list.
-                if (!mayHaveHappened(error)) failed();
-                throw error;
-            }
+            const {command,title} = await ports.extended({session:id,project:project.id,checkout:checkout.id,path:cwd,environment,runtime},hold);
+            return start(id,command,title);
         }
         if (!isProvider(runtime)) {
             if (request.prompt !== undefined) throw new ServerError("unsupported","A shell takes no first input.");
@@ -251,32 +263,16 @@ export function createSessions(ports: SessionPorts) {
         const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
-        const earlier = forkOf ?? resumeOf, resume = earlier === undefined ? undefined : await conversation(request,checkout.id,profile);
+        const earlier = forkOf ?? resumeOf, resume = earlier === undefined ? undefined : await conversation(request,checkout.id,profile,hold);
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
         const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(forkOf ? {forkOf} : {})});
         // A rule or an issue has named it already.
         if (prompt && !request.title) ports.names?.given(project.id,id,prompt.text);
         else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,earlier);
-        let agent: StartingAgent | undefined;
-        try {
-            agent = await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn});
-            const session = await start(id,agent.command);
-            agent.started(session.pid);
-            host.watch(id);
-            return session;
-        } catch (error) {
-            if (agent && mayHaveHappened(error)) {
-                // The terminal may exist. Its key stays valid until its end is seen, here or by the next server.
-                const {started,failed} = agent;
-                host.watch(id);
-                void settleStart(owner,project.id,id,pid => pid === undefined ? failed() : started(pid));
-            } else {
-                // Callers that wait for room try again and again, so a refusal must leave nothing in the lists.
-                host.coordinator.close(id,"never");
-                agent?.failed();
-            }
-            throw error;
-        }
+        // The next server sees the end of a start that this one could not settle. Its key stays valid until then.
+        // Callers that wait for room try again and again, so a refusal must leave nothing in the lists.
+        hold.take({opened:() => host.watch(id),never:() => host.coordinator.close(id,"never")});
+        return start(id,await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn},hold));
     }
     return {
         list,
@@ -302,8 +298,6 @@ export function createSessions(ports: SessionPorts) {
                 if (!earlier) {
                     if (answered.has(request.requestId)) throw alreadyEnded();
                     const session = await open(request);
-                    remember(request.requestId);
-                    ports.started?.(session);
                     await protect(session);
                     return session;
                 }
@@ -316,7 +310,7 @@ export function createSessions(ports: SessionPorts) {
                     || (request.account !== undefined && ports.accounts?.()?.accountOf(earlier.id)?.account !== request.account)) throw new TerminalError("conflict","This request ID already started a different session.");
                 await protect(earlier);
                 return earlier;
-            })().finally(() => { pending.delete(JSON.stringify(choice)); opening.delete(request.requestId); });
+            })().finally(() => pending.delete(JSON.stringify(choice)));
             pending.set(JSON.stringify(choice),task);
             return task;
         },

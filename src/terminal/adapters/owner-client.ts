@@ -4,7 +4,10 @@ import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { earlierReferences, recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
+import { Hold } from "../application/hold.js";
+import {
+    earlierReferences, mayHaveHappened, recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState,
+} from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
@@ -180,7 +183,11 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
         .map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone"));
     return {call, leftovers, current, close: () => closed.abort()};
 }
-export type OwnerClient = ReturnType<typeof ownerClient>;
+type Connection = ReturnType<typeof ownerClient>;
+/** Without "start": only `openTerminal` below opens something. */
+export type OwnerClient = Omit<Connection,"call"> & {
+    call<K extends Exclude<keyof OwnerReplies & keyof OwnerRequests,"start">>(method: K, params: OwnerRequests[K], start?: boolean): Promise<OwnerReplies[K]>;
+};
 
 /** What the functions below need, so that they also work with a stand-in. */
 type Listed = Pick<OwnerClient,"call" | "leftovers">;
@@ -195,9 +202,9 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
         return owner.leftovers(project).map(({cleanup:_cleanup,started:_started,...s}) => ({...s,exited:s.state !== "running"}));
     }
 }
-/** Starts a session, if necessary with a new owner. An owner of an earlier version that still runs refuses what it does not know
+/** Sends the start, if necessary to a new owner. An owner of an earlier version that still runs refuses what it does not know
  *  before it starts anything. It then keeps the session without that. `without` hears so before the session is started that way. */
-export async function startTerminal(owner: Pick<OwnerClient,"call">, request: OwnerRequests["start"], without?: () => void): Promise<OwnerReplies["start"]> {
+async function sendStart(owner: Pick<Connection,"call">, request: OwnerRequests["start"], without?: () => void): Promise<TerminalSummary> {
     try { return await owner.call("start",request,true); }
     catch (error) {
         if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
@@ -217,4 +224,26 @@ export async function callAboutListed<K extends "claim" | "stop" | "forget" | "c
         if (!ownerIsAbsent(error) || !owner.leftovers(project).some(s => s.id === id)) throw error;
         return owner.call(method,params,true);
     }
+}
+
+/** Learns what became of a start that nobody confirmed. Stays open if this server ends before that. */
+async function whatOpened(owner: Listed, project: string, id: string): Promise<TerminalSummary | undefined> {
+    // A slow owner may still be busy with the start, so one look is not enough.
+    for (let absent = 0; absent < 5;) {
+        try {
+            const found = (await listSessions(owner,project)).find(s => s.id === id);
+            if (found) return found;
+            absent++;
+        } catch (error) {
+            if (error instanceof TerminalError && error.code === "closing") return new Promise(() => {});
+        }
+        await new Promise(next => setTimeout(next,1000));
+    }
+    return undefined;
+}
+/** The only way to open a terminal. What the start has taken is settled here, whatever happens to the answer.
+ *  `without`: see `sendStart`. */
+export function openTerminal(owner: Listed, request: OwnerRequests["start"] & {id: string}, hold: Hold, without?: () => void): Promise<TerminalSummary> {
+    const send = () => sendStart(owner as Pick<Connection,"call">,request,without);
+    return Hold.hand(hold,send,mayHaveHappened,() => whatOpened(owner,request.project,request.id));
 }
