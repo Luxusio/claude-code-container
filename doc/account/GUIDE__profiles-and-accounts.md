@@ -68,6 +68,9 @@ ends, unless the table leaves it out or the profile already has something of tha
 also happens after CCC was killed, and at the next start with an account after the container was
 stopped. It cannot happen if the container is removed first.
 
+A shared folder of the profile that is a link to a place the container does not have is left out
+of the session, and the session starts without it. Only a conversation folder like this refuses the start.
+
 A file that a CLI replaces instead of editing (for example `settings.json`) stays in the session
 folder if the profile has one too, and is lost with it. CCC names such files when the session ends.
 Changes to the user MCP list made inside such a session are lost, and MCP servers that need their
@@ -81,6 +84,11 @@ names the servers that stay. A damaged `claude.json` stops the start and is not 
 because it is the only copy of that list.
 
 `ccc profile rm` also removes the connections and the login that CCC holds for the profile.
+
+`~/.ccc/server/account/connections.json` says which profiles are separate. If it is damaged or was
+written by a newer CCC, no container starts and `ccc profile add` and `rm` change nothing, because
+a guess could give one company the settings of another. The message names the file. Repair it, or
+move it away: then no profile is separate and the accounts have to be connected again.
 
 ## Who renews
 
