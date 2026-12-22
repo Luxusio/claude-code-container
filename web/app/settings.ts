@@ -1,6 +1,6 @@
 import type { App, Panel, Scope } from "./contract";
 import { choices } from "./dialogs";
-import { h } from "./dom";
+import { h, setText } from "./dom";
 import { createHost, type Host } from "./host";
 import { page } from "./page";
 import { panels } from "./panels";
@@ -17,7 +17,7 @@ function general(root: HTMLElement, app: App): Panel {
     const message = h("span",{}), undo = h("button",{type:"button",class:"plain",hidden:true},"되돌리기");
     message.setAttribute("role","status");
     /** The last change. Several steps of one field, for example with its arrows, are one change. */
-    let last: {name: Name; before: Value} | undefined;
+    let last: {name: Name; before: Value; now: Value} | undefined;
     let work: Promise<void> = Promise.resolve();
 
     const entered = (name: Name): Value => name === "tool" ? inputs.tool.value : name === "showRead" ? inputs.showRead.checked : inputs[name].valueAsNumber;
@@ -31,18 +31,22 @@ function general(root: HTMLElement, app: App): Panel {
         if (!keep || document.activeElement !== inputs.warning) inputs.warning.value = String(s.usage.warningPercent);
     }
     function say(text: string, back = false) {
-        message.textContent = text;
+        setText(message,text);
         undo.hidden = !back;
     }
+    const changed = ({name,before,now}: NonNullable<typeof last>) => {
+        const field: Field = fields[name];
+        return "저장했습니다. " + field.label + ": " + field.say(before) + " → " + field.say(now);
+    };
     async function save(name: Name, value: Value, back = false) {
         const field: Field = fields[name];
         try {
             const {before,saved} = await changeSetting(app,name,value);
             const first = !back && last?.name === name ? last.before : before;
-            last = back || first === value ? undefined : {name,before:first};
+            last = back || first === value ? undefined : {name,before:first,now:value};
             if (back || !waiting) fill(saved,!back);
-            const now = field.label + ": " + (last ? field.say(first) + " → " : "") + field.say(value);
-            say((back ? "되돌렸습니다. " : "저장했습니다. ") + now,!!last);
+            const same = (back ? "되돌렸습니다. " : "저장했습니다. ") + field.label + ": " + field.say(value);
+            say(last ? changed(last) : same,!!last);
             void page().store.loadOptions().catch(() => undefined);
         } catch (error) {
             say("저장하지 못했습니다. " + (error as Error).message);
@@ -55,11 +59,15 @@ function general(root: HTMLElement, app: App): Panel {
         waiting++;
         work = work.then(() => { waiting--; return run(); });
     }
-    async function load(clear = true) {
+    /** `shown`: the page came into view again. The last change can be taken back as long as it is still the stored value. */
+    async function load(shown = true) {
         try {
-            fill(await app.request<Settings>("pageSettings"),clear);
+            const stored = await app.request<Settings>("pageSettings");
+            fill(stored,shown);
             controls.disabled = false;
-            if (clear) { last = undefined; say(""); }
+            if (!shown) return;
+            if (last && fields[last.name].get(stored) !== last.now) last = undefined;
+            say(last ? changed(last) : "",!!last);
         } catch (error) { say("설정을 읽지 못했습니다. " + (error as Error).message); }
     }
     undo.onclick = () => {
