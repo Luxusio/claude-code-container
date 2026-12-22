@@ -76,6 +76,7 @@ try {
                 return body;
             };
             window.app = {request,say:text => said.push(text),failed:error => { const shown = window.ext.explain(error); if (shown) said.push(shown.text); },confirm:async question => { said.push(question.text); return true; },open() {},select() {},
+                async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
                 onEvents(types,handle) {
                     const stop = new AbortController();
                     stops.add(stop);

@@ -1,3 +1,4 @@
+import type { BlockedReason } from "../../account/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
@@ -5,10 +6,21 @@ export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
 export type ExtensionKind = `${string}/${string}`;
 export type ConnectionKind = BuiltinKind | ExtensionKind;
 export const isExtension = (kind: ConnectionKind): kind is ExtensionKind => kind.includes("/");
+type Value = string | number | boolean;
+/** What a connection to an extension was, and how its service was told then. A setting that is named in neither list has not changed since. */
+export interface Past { kind: ConnectionKind; baseUrl: string; service?: string;
+    /** The values of that time which told the service. Empty for one that was missing. */
+    settings: Record<string, Value>;
+    /** Settings that had another value. Whether it named a service was not known, so only their names are kept. */
+    unknown?: string[] }
 /** Never holds the token. `settings` and the addresses in `baseUrl` of an extension come from what the extension asks for, without its secrets. */
-export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, string | number | boolean>;
+export interface Connection { id: string; kind: ConnectionKind; name: string; baseUrl: string; email?: string; settings?: Record<string, Value>;
     /** The other settings of an extension that decide where the service is. The secrets are bound to them and to `baseUrl`. */
     place?: string;
+    /** The part of `place` that certainly names the service, such as a marked tenant. Tells apart the issues of two services at one address. */
+    service?: string;
+    /** What it was before each change by the user or by an update of the extension. Tells which earlier event IDs meant the service of today. */
+    past?: Past[];
     /** Whether its extension offered repositories when it was on. Absent when nobody knows. */
     repositories?: boolean }
 /** Text of an outside service. Untrusted: shown as text, never used as a command, a path or a link. */
@@ -24,8 +36,9 @@ export type IntegrationCode = "not-configured" | "login" | "limited" | "not-foun
     | "exists" | "unconfirmed" | "invalid" | "changed" | "unsupported" | "in-use";
 export class IntegrationError extends CccError {
     declare readonly code: IntegrationCode;
-    constructor(code: IntegrationCode, message: string, readonly retryAt?: number) {
-        super(code,message,{details:retryAt === undefined ? undefined : {retryAt}});
+    /** `field`: what the user entered and has to correct. `baseUrl`, or `settings.` and the name of the setting. */
+    constructor(code: IntegrationCode, message: string, readonly retryAt?: number, field?: string) {
+        super(code,message,{details:retryAt === undefined && field === undefined ? undefined : {retryAt,field}});
         this.name = "IntegrationError";
     }
 }
@@ -51,10 +64,12 @@ export function issueUrl(connection: Connection, key: string) {
     const [project,number] = key.split("#");
     return connection.baseUrl + "/" + project + (connection.kind === "gitlab" ? "/-/issues/" : "/issues/") + number;
 }
-/** The same issue seen through two connections of one address stays one issue, also after its connection was removed and added again.
- *  An extension without an address tells nothing, so there each connection counts for itself. */
-export const issueId = ({id,kind,baseUrl}: Pick<Connection,"id" | "kind" | "baseUrl">, key: string) =>
-    isExtension(kind) ? kind + " " + (baseUrl || id) + " " + key : baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
+/** The same issue seen through two connections of one service stays one issue, also after its connection was removed and added again.
+ *  An extension whose settings name no service tells nothing, so there each connection counts for itself. */
+export function issueId({id,kind,baseUrl,service}: Pick<Connection,"id" | "kind" | "baseUrl" | "service">, key: string) {
+    if (!isExtension(kind)) return baseUrl + " " + (kind.startsWith("jira") ? key : key.toLowerCase());
+    return [kind,[baseUrl,service].filter(Boolean).join(" ") || id,key].join(" ");
+}
 
 /** One ID for one assignment, computed only from the issue, so a restart produces the same event. */
 export function assignmentId(connection: Connection, issue: Issue, me: string | undefined) {
@@ -62,6 +77,43 @@ export function assignmentId(connection: Connection, issue: Issue, me: string | 
     const who = me !== undefined && people.includes(me) ? me : [...people].sort().join(",") || "none";
     return "issue-assigned:" + issueId(connection,issue.key) + ":" + who;
 }
+/** Which of the settings tell the service of a connection of this kind, as far as anybody knows now. */
+export type Telling = (connection: Connection) => string[];
+/** For `Connection.past`, when `next` takes the place of `before`. One entry for each name and known service, however often the user changes something. */
+export function pastOf(before: Connection, next: Connection, telling: Telling): Past[] | undefined {
+    const {kind,baseUrl,service} = before, all = [...before.past ?? []];
+    if (isExtension(kind)) all.push({kind,baseUrl,service,settings:{}});
+    const told = new Set([before,next].flatMap(telling));
+    const kept = new Map<string,Past>();
+    for (const past of all) {
+        const entry = replaced(past,before,next,told);
+        const same = JSON.stringify([entry.kind,entry.baseUrl,entry.service,Object.entries(entry.settings).sort(([a],[b]) => a < b ? -1 : 1)]);
+        const unknown = [...new Set([...kept.get(same)?.unknown ?? [],...entry.unknown ?? []])];
+        kept.set(same,{...entry,unknown});
+    }
+    const isNext = (p: Past) => p.kind === next.kind && p.baseUrl === next.baseUrl && p.service === next.service;
+    const past = [...kept.values()].filter(p => !isNext(p) || Object.keys(p.settings).length > 0 || p.unknown!.length > 0);
+    return past.length ? past : undefined;
+}
+/** The entry still tells what it was, although the settings that it leaves out are changing now. */
+function replaced(past: Past, before: Connection, next: Connection, told: ReadonlySet<string>): Past {
+    const settings = {...past.settings}, unknown = [...past.unknown ?? []];
+    const old = settingsOf(before,past.kind), present = settingsOf(next,past.kind);
+    for (const key of new Set([...Object.keys(old),...Object.keys(present)])) {
+        if (old[key] === present[key] || Object.hasOwn(settings,key) || unknown.includes(key)) continue;
+        if (told.has(key)) settings[key] = old[key] ?? "";
+        else unknown.push(key);
+    }
+    return {...past,settings,unknown};
+}
+const settingsOf = (connection: Connection, kind: ConnectionKind): Record<string,Value | undefined> =>
+    connection.kind === kind ? connection.settings ?? {} : {};
+/** The settings that `at` had at the time of `past`. What nobody knows counts as in `wanted`, because work that is done twice would be worse. */
+export const settingsThen = (at: Connection, past: Past, wanted: Connection) => {
+    const all = {...settingsOf(at,past.kind),...past.settings};
+    for (const key of past.unknown ?? []) all[key] = settingsOf(wanted,past.kind)[key];
+    return Object.fromEntries(Object.entries(all).filter((entry): entry is [string,Value] => entry[1] !== undefined));
+};
 
 /** What only the user can repair at a connection. Anything else may pass. */
 export type Repair = "login" | "setup";
@@ -103,6 +155,8 @@ export interface IssueRecord {
     at: number;
     reason?: WaitReason;
     text?: string;
+    /** With reason `account`: why the account cannot be used. */
+    account?: BlockedReason;
     until?: number;
     /** With reason `service`: the queue goes on only after the user repaired the connection. */
     repair?: Repair;

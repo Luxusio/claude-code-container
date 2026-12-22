@@ -3,14 +3,21 @@ import type { App } from "../../web/app/contract.js";
 import type { Session } from "../../web/app/store.js";
 
 const terminal = vi.hoisted(() => ({stop:vi.fn(async () => undefined),forget:vi.fn()}));
-const listed = vi.hoisted(() => ({now:[] as Session[]}));
+const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop}),forget:terminal.forget}));
-vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => undefined,sessions:() => listed.now}})}));
+vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => listed.one,sessions:() => listed.now}})}));
 import { stopLabel, stopSession } from "../../web/sessions/stop.js";
 
-const session = (state: string, runtime = "codex") => ({id:"s",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
-let app: {confirm: ReturnType<typeof vi.fn>; request: ReturnType<typeof vi.fn>; failed: ReturnType<typeof vi.fn>};
-beforeEach(() => { vi.clearAllMocks(); listed.now = []; app = {confirm:vi.fn(async () => true),request:vi.fn(async () => ({})),failed:vi.fn()}; });
+const session = (state: string, runtime = "codex") => ({id:"s",title:"작업",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
+type Run = {run(send: unknown): Promise<unknown>};
+let app: Record<"confirm" | "request" | "failed" | "change",ReturnType<typeof vi.fn>>;
+beforeEach(() => {
+    vi.clearAllMocks();
+    listed.now = [];
+    listed.one = undefined;
+    const request = vi.fn(async () => ({}));
+    app = {confirm:vi.fn(async () => true),request,failed:vi.fn(),change:vi.fn(async ({run}: Run) => ({value:await run(request),told:false}))};
+});
 const act = (value: Session) => stopSession(app as unknown as App,value);
 
 it("ends a running session without removing its output or its place", async () => {
@@ -39,9 +46,10 @@ it("removes an ended session only as an action of its own that says what is lost
     // Someone else removed it already.
     app.request.mockRejectedValueOnce(Object.assign(new Error(),{code:"not-found"}));
     expect(await act(session("lost"))).toBe(true);
-    app.request.mockRejectedValueOnce(Object.assign(new Error("no"),{code:"invalid"}));
+    const refused = Object.assign(new Error("no"),{code:"invalid"});
+    app.request.mockRejectedValueOnce(refused);
     expect(await act(session("lost"))).toBe(false);
-    expect(app.failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({code:"invalid"}));
+    expect(app.failed).toHaveBeenCalledExactlyOnceWith(refused,{about:"‘작업’ 세션 제거:"});
 });
 
 it("removes an entry without a terminal, and says when nobody knows whether it ended", async () => {
@@ -52,8 +60,20 @@ it("removes an entry without a terminal, and says when nobody knows whether it e
     expect(terminal.stop).not.toHaveBeenCalled();
     expect(app.request).toHaveBeenCalledTimes(2);
     const [unknown,ended] = app.confirm.mock.calls.map(([question]) => question.text);
-    expect(unknown).toContain("끝났는지 모르며");
-    expect(ended).not.toContain("모르며");
+    expect(unknown).toMatch(/끝났는지 모릅니다.*아무것도 종료하지 않습니다/);
+    expect(ended).not.toContain("모릅니다");
+});
+
+it("explains a failure of the removal that follows an end nobody could confirm", async () => {
+    const refused = Object.assign(new Error("no"),{code:"invalid"});
+    listed.one = session("unknown");
+    terminal.stop.mockRejectedValueOnce(Object.assign(new Error(),{code:"unconfirmed"}));
+    app.request.mockRejectedValueOnce(refused);
+    expect(await act(session("running"))).toBe(false);
+    expect(app.confirm.mock.calls[1][0]).toMatchObject({action:"목록에서만 제거",danger:true});
+    expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionForget",{project:"p",id:"s"});
+    expect(app.failed).toHaveBeenCalledExactlyOnceWith(refused,{about:"‘작업’ 세션 종료:"});
+    expect(terminal.forget).not.toHaveBeenCalled();
 });
 
 it("says how much work goes on below a session that ends or is removed, also when that work is all that is left of it", async () => {

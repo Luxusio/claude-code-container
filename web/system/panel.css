@@ -1,5 +1,3 @@
-.sys-panel{height:100%;overflow:auto;padding:12px clamp(12px,3vw,40px) 24px}
-.sys-panel>*{max-width:690px}
 .sys-panel dl{display:grid;grid-template-columns:minmax(90px,140px) minmax(0,1fr);gap:7px 14px;align-items:baseline;margin:0}
 .sys-panel dt{color:var(--muted)}.sys-panel dd{margin:0;overflow-wrap:anywhere}
 .sys-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}

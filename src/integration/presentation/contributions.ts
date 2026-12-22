@@ -34,7 +34,7 @@ export function localRegistry(): Pick<ExtensionService,"registerBuiltin" | "list
 }
 
 export function register(registry: Pick<ExtensionService,"registerBuiltin">, integration: Integration) {
-    const {choose,open,wanted,tracks,hosts,creation,pause} = integration;
+    const {choose,open,wanted,tracks,hosts,creation,beforeLook} = integration;
     const of = (...kinds: ConnectionKind[]) => (c: Connection) => kinds.includes(c.kind);
     function tracker(id: string, title: string, kinds: ConnectionKind[]): IssueTracker {
         const fit = of(...kinds);
@@ -58,7 +58,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             return found.find(m => m.state === "open") ?? found[0];
         }),
         createMergeRequest:(settings,request,signal) => translated(() =>
-            creation.ensure(find(settings.connection),request,undefined,ms => pause(ms,signal),signal))});
+            creation.ensure(find(settings.connection),request,undefined,beforeLook(signal),signal))});
     const each = (all: Connection[], title: (c: Connection) => string) => all.map(c => make(c.kind + ":" + c.id,title(c),() => choose(c.id,() => true)));
     /** One entry per connection, so a search that names only the provider knows which one is meant. */
     function providers(id: "github" | "gitlab", title: string): RepositoryProvider[] {
@@ -80,7 +80,10 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
                     me = (await now.me?.(signal))?.id;
                     service = now;
                 }
-                for (const {id,issue} of fresh(page,issue => integration.eventId(at,me,issue))) emit({id,data:{issue,connection:at.id}});
+                for (const {id,issue} of fresh(page,issue => integration.eventId(at,me,issue))) {
+                    const earlier = integration.earlierEvents(at,me,issue);
+                    emit({id,data:{issue,connection:at.id},...(earlier ? {earlier} : {})});
+                }
             },({error}) => {
                 if (error !== undefined && !(error instanceof IntegrationError)) integration.report(error);
                 const message = error instanceof IntegrationError ? error.message : "이슈를 확인하지 못했습니다.";
@@ -116,8 +119,11 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
             if (record.repair) return repair(eventKey(record),record.text ?? "",record.repair,record.until);
             if (record.state === "failed" || record.state === "dismissed") throw new IntegrationError("refused",record.text ?? record.key + "의 시작을 취소했습니다.");
             const reason = record.reason === "limit" || record.reason === "account" ? "limit" as const : "time" as const;
-            const cause = record.reason === "limit" ? "places" as const : record.reason === "account" ? "account" as const : record.reason === "mapping" || record.reason === "copy" ? "setup" as const : undefined;
-            return {wait:{reason,...(cause ? {cause} : {}),key:eventKey(record),question:(record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : ""),
+            const lacks = record.account === undefined || record.account === "limit" ? "account" as const : "login" as const;
+            const cause = record.reason === "limit" ? "places" as const : record.reason === "account" ? lacks
+                : record.reason === "mapping" || record.reason === "copy" ? "setup" as const : undefined;
+            const question = (record.text ?? "이슈를 준비하고 있습니다.") + (record.reason === "mapping" ? " 설정의 연동에서 매핑을 확인하세요." : "");
+            return {wait:{reason,...(cause ? {cause} : {}),...(record.account ? {account:record.account} : {}),key:eventKey(record),question,
                 // The events of the issue wake the run at once. This is for a mapping that somebody corrected in the tracker or repository.
                 until:Math.max(record.until ?? 0,integration.now() + (cause === "setup" ? 300000 : 60000))}};
         },
@@ -160,7 +166,7 @@ export function register(registry: Pick<ExtensionService,"registerBuiltin">, int
         // An open request for the same branches is looked up first, so a repetition adds nothing.
         async execute(input,context) {
             const {c,title,body,all} = proposed(input), {run,signal} = context;
-            const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),await all(),{title,body},ms => pause(ms,signal),signal);
+            const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),await all(),{title,body},beforeLook(signal),signal);
             if (held) return later(held.error,run,held.at ?? c);
             // It may have nothing to do with this issue, so it is only waited for when nothing else could be done.
             if (!requests.length && off) return later(off,run,c);

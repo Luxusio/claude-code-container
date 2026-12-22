@@ -198,7 +198,8 @@ it("names the time limit only if it ended the job, also in a later server", asyn
 it("waits with the reason while there is no container, login, limit or room, for a job and for a terminal", async () => {
     let ready: object = {ready:false,reason:"none"}, room: object = {available:false,reason:"login"}, used = 0;
     const usageOf = vi.fn(async () => ({state:"ready",windows:[{label:"5h",remaining:used,reset:clock + 5000000}]}));
-    context.services.environments = {standard:() => ({environment:"docker",profile:"work"}),ready:vi.fn(async () => ({environment:"docker",profile:"work",...ready}))} as never;
+    // New sessions start on this computer. A step in Docker still uses the profile that the user picked for Docker.
+    context.services.environments = {standard:() => ({environment:"local",profile:"work"}),ready:vi.fn(async () => ({environment:"docker",profile:"work",...ready}))} as never;
     context.services.accounts = {capacity:vi.fn(async () => room),usageOf} as never;
     const s = await serve(), account = randomUUID(), run = await start(s,manual([job({environment:"docker",account})]));
     expect(state(s,run)).toMatchObject({status:"limit",wait:{cause:"container",key:"environment.changed:" + project,question:expect.stringContaining("준비되지 않았습니다")}});
@@ -210,6 +211,8 @@ it("waits with the reason while there is no container, login, limit or room, for
     // The chosen account is full, although another one of the profile has room.
     expect(await tried()).toMatchObject({status:"limit",wait:{cause:"account",until:clock + 5000000}});
     used = 50;
+    refusal = {code:"replace-needed"};
+    expect((await tried()).wait).toMatchObject({cause:"container",question:expect.stringContaining("교체하세요")});
     for (const [code,cause] of [["account-renewal","login"],["environment-not-ready","container"],["account-limit","account"]]) { refusal = {code}; expect(await tried(),code).toMatchObject({status:"limit",wait:{cause}}); }
     refusal = {code:"limit"};
     expect((await tried()).wait).toMatchObject({key:"delegate.changed:" + project,question:expect.stringContaining("가득 찼습니다")});
@@ -233,7 +236,7 @@ it("starts nothing in a preview, and nothing after a run was cancelled before th
     expect(steps[0].shows).toMatchObject({folder:join(home,"app"),environment:"local",runtime:"codex",minutes:5,prompt:"요약: A-1"});
     expect([find.mock.calls.length,jobs.length,lookup.mock.calls.length]).toEqual([0,0,0]);
     // An event alone cannot choose the command, nor reach the options of the CLI.
-    expect(s.rules.check(manual([job({prompt:"{{issue.key}}"})]),project).map(p => p.text)).toEqual(["prompt: 고정된 문구로 시작해야 합니다."]);
+    expect(s.rules.check(manual([job({prompt:"{{issue.key}}"})]),project).map(p => p.text)).toEqual(["맡길 작업: 고정된 문구로 시작해야 합니다."]);
     let check = () => { /* set below */ };
     context.services.environments = {standard:() => ({environment:"docker",profile:"default"}),ready:() => new Promise(done => { check = () => done({environment:"docker",profile:"default",ready:true}); })} as never;
     const {run} = s.start(enable(s,manual([job({environment:"docker"})])),randomUUID(),{issue:{key:"A-1"}});

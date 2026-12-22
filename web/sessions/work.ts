@@ -4,12 +4,10 @@ import type { Session } from "../app/store";
 import { relations, workShown } from "../app/tree";
 import { h } from "../ui";
 import { helperCard, subtaskCard, workToggle } from "./parts/work";
-import { nameOf } from "./parts/state";
+import { isJob, nameOf } from "./parts/state";
 import { goesOn, stopSession } from "./stop";
 
 const live = (s: Session) => s.state === "running" || s.state === "unknown";
-/** A finished job is still listed after the terminal owner dropped it, but then without a mode. */
-const isJob = (s: Session) => s.mode === "pipe" || s.agent?.job === true;
 
 /** What a session has given to others: one line, or one card for each. */
 export function createWork(app: App) {
@@ -17,17 +15,23 @@ export function createWork(app: App) {
     const results = new Map<string,string>(), asked = new Map<string,object>(), waiting = new Map<string,number>();
     let session: Session | undefined, drawn = "", pressed = false, letGo = 0;
 
+    /** The user may look at another session by the end. The card of `s` is then not there. */
+    async function change(s: Session, done: string, action: string, params: object) {
+        const above = session?.id, about = "‘" + nameOf(s).name + "’ 작업";
+        try {
+            await app.change({about,shown:() => session?.id === above,done:() => done,
+                run:send => send(action,{project:s.project,session:s.id,...params})});
+        } catch (error) { app.failed(error); }
+    }
     async function stop(s: Session) {
         if (s.mode !== "pipe" || s.agent?.phase !== "running") return void await stopSession(app,s);
         const text = nameOf(s).name + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다." + goesOn(s);
         if (!await app.confirm({title:"작업을 중지할까요?",text,action:"중지",danger:true})) return;
-        try { await app.request("delegateCancel",{project:s.project,session:s.id}); }
-        catch (error) { app.failed(error); }
+        await change(s,"중지했습니다.","delegateCancel",{});
         await store.loadSessions(s.project);
     }
     async function pin(s: Session, pinned: boolean) {
-        try { await app.request("sessionPin",{project:s.project,session:s.id,pinned}); }
-        catch (error) { app.failed(error); }
+        await change(s,pinned ? "고정했습니다." : "고정을 풀었습니다.","sessionPin",{pinned});
         await store.loadSessions(s.project);
     }
     /** The answer of a task that ended. Asked for once, again after the server reports a change of the task,

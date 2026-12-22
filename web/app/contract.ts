@@ -1,4 +1,5 @@
 import type { Kind } from "../../src/failure/domain/index.js";
+import type { NoticeContent } from "../ui/molecules/notice";
 
 /** What the page offers to every panel. Panels never talk to the server any other way. */
 export interface Scope {
@@ -39,9 +40,32 @@ export class RequestError extends Error {
 }
 export interface ServerEvent { sequence: number; at: number; type: string; project?: string; session?: string; data?: Record<string, unknown> }
 
+/** Something the user asked to be changed. It does not end with the panel that asked, so it says for itself what it is about. */
+export interface Change<T> {
+    /** Names the object for a user who looks at something else by then, for example the path of a folder. */
+    about: string;
+    /** Where the object belongs. The page adds the name of the project. */
+    of?: Scope;
+    /** Whether the panel still shows the object. Without it: as long as the page shows what `of` names. */
+    shown?(): boolean;
+    /** How it ended, for a user who looks at something else by then. A notice stays until it is closed. Nothing if they need not know. */
+    done(value: T): string | NoticeContent | undefined;
+    /** Says better than the page why it failed, because it knows the object. Without an answer the page uses its own text. */
+    why?(error: unknown): string | undefined;
+    /** Everything that belongs to it, also what it has to read. `send` is not cancelled with the panel. */
+    run(send: Send): Promise<T>;
+    /** Only the page sets it: whether the panel is on screen. */
+    visible?(): boolean;
+}
+export type Send = <T = unknown>(action: string, params?: object) => Promise<T>;
+
 export interface App {
-    /** Rejects with RequestError. Never repeated automatically: a lost answer may hide a finished write. */
+    /** Reads. It is cancelled when the panel is closed, so a change must not be sent this way: `web-change.test.ts` checks that.
+     *  Rejects with RequestError, like `change`. Never repeated automatically. */
     request<T = unknown>(action: string, params?: object, signal?: AbortSignal): Promise<T>;
+    /** Changes something. It goes on when the panel is closed. If the user does not see the end in the panel, the page tells it
+     *  (`told`), and nothing says that failure again. */
+    change<T>(change: Change<T>): Promise<{value: T; told: boolean}>;
     /** `gap` is true when events were missed. Read your state again. Returns the removal. */
     onEvents(types: string[], handle: (events: ServerEvent[], gap: boolean) => void): () => void;
     /** Shows a panel, by default for the current project. */
@@ -52,8 +76,9 @@ export interface App {
     sessionName?(project: string, session: string): string | undefined;
     /** Shows any failure, also an exception, the way its kind is shown everywhere. Nothing for what was cancelled.
      *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state.
-     *  `about` says first what failed, for something the user did not ask for. */
-    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string}): void;
+     *  `about` says first what failed, for something the user did not ask for. `why` replaces the text of the failure.
+     *  `scope`: what the next step is about, by default what the user looks at. */
+    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string; scope?: Scope}): void;
     say(text: string, kind?: "info" | "error"): void;
     /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
     confirm(question: {title: string; text: string; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean>;

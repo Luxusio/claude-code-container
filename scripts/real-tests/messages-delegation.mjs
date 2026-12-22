@@ -259,10 +259,11 @@ const retried = scenario("a refused child can be asked for again; an uncertain o
     const requestId = randomUUID();
     const lost = {session:shell.id,requestId,runtime:"claude",mode:"terminal",task:"도중에 끊김"};
     const asked = api("delegateStart",lost).catch(() => undefined);
-    await until(() => stored(requestId).length,"registered child");
+    // Not the copy that is still being written: a server that ends before it has its name has registered nothing.
+    await until(() => stored(requestId).some(f => f.endsWith(".json")),"registered child");
     await replace("SIGKILL");
     await asked;
-    const dead = await until(async () => (await view(shell.id)).others.find(s => s.relation === "child" && s.mode === "terminal"),"lost child");
+    const dead = await until(async () => (await view(shell.id)).others.find(s => s.relation === "child" && !s.job),"lost child");
     await until(async () => (await view(dead.id)).session.phase === "unknown","honest phase");
     assert.equal(await code("delegateStart",lost),"uncertain");
     assert(!runs().some(r => r.last.endsWith("도중에 끊김")));
@@ -272,7 +273,7 @@ const retried = scenario("a refused child can be asked for again; an uncertain o
     const {pid} = JSON.parse(readFileSync(join(home,".ccc/server/pty/owner.json"),"utf8")).identity;
     process.kill(pid,"SIGTERM");
     await until(() => !alive(pid),"owner exit");
-    const states = join(home,".ccc/server/state"), saved = () => readdirSync(states).filter(f => f.startsWith("coordinator-")).flatMap(f => JSON.parse(readFileSync(join(states,f),"utf8")).sessions).filter(s => s.provider === "codex" && s.phase === "open" && !s.request);
+    const states = join(home,".ccc/server/state"), saved = () => readdirSync(states).filter(f => /^coordinator-.*\.json$/.test(f)).flatMap(f => JSON.parse(readFileSync(join(states,f),"utf8")).sessions).filter(s => s.provider === "codex" && s.phase === "open" && !s.request);
     const plain = {environment:"local",runtime:"codex",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()}, before = saved().length;
     const opening = api("sessionStart",plain).catch(() => undefined);
     const ghost = (await until(() => saved().length > before && saved(),"registered session")).at(-1).id;

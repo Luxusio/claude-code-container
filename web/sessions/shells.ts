@@ -3,9 +3,15 @@ import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, setButton } from "../ui";
+import { sessionState } from "./parts/state";
 import { startSession, undecided } from "./start";
 import { stopLabel, stopSession } from "./stop";
 
+/** Only a shell that no longer runs needs words. */
+function ending(s: Session) {
+    const {life,label} = sessionState(s);
+    return life === "running" ? "" : " · " + label;
+}
 /** Extra shells next to a session. They are ordinary sessions that the list on the left leaves out. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, chosen = "", drawn = "", wanted: (() => Promise<Session>) | undefined;
@@ -13,7 +19,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const surface = createSurface(app);
     const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 셸"});
     const add = button("새 셸",() => open(),{icon:"plus",data:{action:"start"}});
-    const end = button("종료",() => stop(),{kind:"quiet",data:{action:"stop"}});
+    // All shells share this button. It does not wait for one of them, so the others can still be ended.
+    const end = button("종료",() => void stop(),{kind:"quiet",data:{action:"stop"}});
     const empty = nothing("이 세션의 작업 폴더에서 셸을 엽니다. 이 컴퓨터의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
     root.append(h("div",{class:"term"},h("div",{class:"bar"},add,tabs,end),empty,...surface.nodes));
 
@@ -26,13 +33,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const state = JSON.stringify([list.map(s => [s.id,s.title,s.state]),chosen]);
         if (state !== drawn) {
             drawn = state;
-            tabs.replaceChildren(...list.map(s => button(s.title + (s.state === "running" ? "" : " · 끝남"),() => { chosen = s.id; draw(true); },
+            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { chosen = s.id; draw(true); },
                 {kind:"quiet",data:{session:s.id},pressed:s.id === chosen})));
         }
         setButton(add,{blocked:scope.session ? "" : "세션을 먼저 선택하세요."});
         end.hidden = empty.hidden = false;
         if (current) empty.hidden = true; else end.hidden = true;
-        if (current) end.textContent = stopLabel(current);
+        if (current) setButton(end,{label:stopLabel(current)});
         surface.show(current,focus);
     }
     async function open() {
@@ -41,7 +48,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // Pressing again after a lost answer repeats the same request instead of opening another shell.
         wanted ??= startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
         try {
-            const started = await wanted();
+            const {value:started} = await app.change({about:"새 셸",of:{project,session},done:() => "열었습니다.",run:wanted});
             wanted = undefined;
             if (scope.session === session) { chosen = started.id; draw(true); }
         } catch (error) {

@@ -8,7 +8,9 @@ import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
 import { compare } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
-import { commitOf, identify, indexHash, mark, published, series, snapshot, type Snapshot, upcoming, staged as stagedFiles, type Item, type Repository } from "./repository.js";
+import {
+    commitOf, identify, indexHash, noteSettled, published, series, snapshot, type Snapshot, upcoming, staged as stagedFiles, type Item, type Repository,
+} from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { absent, brought, displaced, hidden, protect, written as files } from "./unsaved.js";
 
@@ -65,7 +67,11 @@ async function forgetCopies(repo: Repository) {
 /** Replaces the index only if it still has the expected content. Uses the lock file of Git itself. */
 async function installIndex(repo: Repository, from: string, expected: string) {
     const index = join(repo.gitDir,"index"), lock = index + ".lock";
-    try { await writeFile(lock,await readFile(from),{flag:"wx"}); } catch { return false; }
+    const file = await open(lock,"wx").catch(() => undefined);
+    if (!file) return false;
+    // From here on the lock is ours. If it stayed, no Git could write the index any more.
+    try { await file.writeFile(await readFile(from)).finally(() => file.close()); }
+    catch { await rm(lock,{force:true}); return false; }
     try {
         if (await indexHash(repo) !== expected) { await rm(lock,{force:true}); return false; }
         await rename(lock,index);
@@ -74,9 +80,25 @@ async function installIndex(repo: Repository, from: string, expected: string) {
 }
 const parentsOf = async (repo: Repository, sha: string) => (await text(repo,["rev-list","--parents","--max-count=1",sha,"--"])).trim().split(" ").slice(1);
 
-/** Positions of HEAD, newest first, with what moved it there. Empty if the repository keeps no such record. */
-const positions = async (repo: Repository) => (await maybe(repo,["log","-g","--no-show-signature","--max-count=50","--format=%H %gs","HEAD","--"]) ?? "").split("\n").filter(Boolean)
-    .map(line => { const at = line.indexOf(" "); return {sha:line.slice(0,at),action:line.slice(at + 1)}; });
+/** Commits that HEAD was at, newest first. Empty if the repository keeps no such record. */
+const positions = async (repo: Repository, most: number) =>
+    (await text(repo,["log","-g","--no-show-signature","--max-count=" + most,"--format=%H","HEAD","--"])).split("\n").filter(Boolean);
+/** The positions that came after `known`, newest first, without those that left HEAD where it was. */
+async function movesSince(repo: Repository, known: string[]) {
+    const all = await positions(repo,known.length + 50);
+    const count = known.length ? all.findIndex((_,i) => known.every((sha,n) => all[i + n] === sha)) : -1;
+    return count < 0 ? [] : all.slice(0,count).filter((sha,i) => sha !== all[i + 1]);
+}
+/** The commit that Git says it made. Its answer to a commit begins with `[main 1234abc] subject`, or `[main (root-commit) 1234abc] subject`. */
+async function madeBy(repo: Repository, answer = "") {
+    const short = /^\[.*? ([0-9a-f]{4,64})\] /.exec(answer)?.[1];
+    return short && await commitOf(repo,short);
+}
+/** Undefined if Git has no name or address of the user. */
+async function authorOf(repo: Repository) {
+    const {code,out} = await read(repo,["var","GIT_AUTHOR_IDENT"],{codes:[0,128]});
+    return code === 0 ? out.toString("utf8").trimEnd() : undefined;
+}
 const hookNames = ["pre-commit","prepare-commit-msg","commit-msg","post-commit"];
 async function hooksOf(repo: Repository) {
     const folder = await maybe(repo,["rev-parse","--path-format=absolute","--git-path","hooks"]);
@@ -86,7 +108,12 @@ async function hooksOf(repo: Repository) {
 
 export async function commit({repo,now}: Context, request: Of<"commit">): Promise<Plan> {
     const {message,amend = false} = request, active = now.operation;
-    const [staged,hooks,identity,shared] = await Promise.all([now.conflicts ? [] : stagedFiles(repo,now.head),hooksOf(repo),maybe(repo,["var","GIT_AUTHOR_IDENT"]),amend && now.head ? published(repo,now.head) : false]);
+    const [staged,hooks,identity,shared] = await Promise.all([
+        now.conflicts ? [] : stagedFiles(repo,now.head),
+        hooksOf(repo),
+        authorOf(repo),
+        amend && now.head ? published(repo,now.head) : false,
+    ]);
     const queue = active?.kind === "cherry-pick" || active?.kind === "revert" ? await series(repo) : undefined, more = queue && queue.kind === active?.kind ? queue.todo.length - 1 : 0;
     const open = queue && active?.waiting && (await upcoming(repo,queue)).at === 0 ? active.current : undefined;
     const ids = {head:now.head,branch:now.branch,index:now.index,merging:active?.other ?? ""};
@@ -103,42 +130,54 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             await copyFile(join(repo.gitDir,"index"),copy);
             if (await indexHash(repo,env) !== now.index) throw new ServerError("changed","방금 스테이징이 바뀌었습니다. 다시 확인하세요.");
             const tree = (await text(repo,["write-tree"],{env})).trim();
-            // Some programs move HEAD without a record. Then only the parents can tell what was replaced.
-            const recorded = now.head !== "" && (await positions(repo))[0]?.sha === now.head;
+            const known = now.head ? await positions(repo,50) : [];
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
-            // The name finds this very commit again, whatever other programs do to the branch at the same time.
-            const action = (amend ? "commit (amend)" : !now.head ? "commit (initial)" : active?.kind === "merge" ? "commit (merge)" : "commit") + mark(randomUUID().slice(0,8),queue && !active?.waiting ? active?.current?.sha : undefined);
-            const written = await write(repo,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env:{...env,GIT_REFLOG_ACTION:action}});
-            // Commands of a hook, such as a stash or reset, carry the name too, but leave HEAD where it was.
-            const moves = await positions(repo), own = moves.map((move,i) => move.action.startsWith(action) && move.sha !== (moves[i + 1]?.sha ?? now.head)), at = own.lastIndexOf(true);
-            // A hook may have changed the commit once more. That still belongs to this one.
-            const head = at < 0 ? await headOf(repo) : moves[own.indexOf(true)].sha;
-            // Git answers 1 only if it stopped before the commit. Whatever has the name then was made by a hook.
-            if (written.code === 1 || at < 0 && (written.code !== 0 || head === now.head)) throw refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
-            const replaced = at < 0 || !recorded ? undefined : moves[at + 1]?.sha, parents = await parentsOf(repo,at < 0 ? head : moves[at].sha);
+            const written = await write(repo,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env,answer:true});
+            const failed = () => refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
+            // Git answers 1 only if it stopped before the commit. Whatever is there then was made by a hook.
+            if (written.code === 1) throw failed();
+            const moves = await movesSince(repo,known), last = await headOf(repo);
+            if (!moves.length && last === now.head) throw failed();
+            // Everybody who commits the same index gets the same content, so only Git itself can say which commit is this one.
+            const made = written.code === 0 ? await madeBy(repo,written.answer) : undefined;
+            if (!made)
+                throw new ServerError("unconfirmed","커밋됐는지 확인할 수 없습니다. 기록 화면에서 마지막 커밋들을 확인하세요.",{output:written.output});
+            // Some programs move HEAD without a record. Then only the parents can tell what was replaced.
+            const at = known[0] === now.head ? moves.lastIndexOf(made) : -1, replaced = at < 0 ? undefined : moves[at + 1] ?? now.head;
+            const parents = await parentsOf(repo,made);
             if (replaced === undefined ? parents[0] !== before[0] : replaced !== now.head) {
                 // Someone else committed in between. This commit would undo that work, so the branch goes back to theirs.
                 const theirs = replaced ?? (amend ? undefined : parents[0]);
-                if (!theirs || at >= 0 && moves[0].sha !== head || (await write(repo,["update-ref","--deref","-m","ccc: commit taken back","HEAD",theirs,head])).code !== 0)
+                if (!theirs || last !== made || (await write(repo,["update-ref","--deref","-m","ccc: commit taken back","HEAD",theirs,made])).code !== 0)
                     throw new ServerError("raced","다른 프로그램이 동시에 커밋했습니다. 기록 화면에서 마지막 커밋들을 확인하세요.");
                 throw new ServerError("changed","방금 브랜치가 이동했습니다. 커밋하지 않았습니다.");
             }
-            const made = (await text(repo,["rev-parse",head + "^{tree}"])).trim();
-            const altered = made === tree ? undefined : (await compare(repo,tree,made)).files;
+            // A hook may have amended it. What HEAD is at then stands in its place, on the same parents.
+            const amended = last !== made && last !== "" && (await parentsOf(repo,last)).join() === parents.join();
+            const head = amended ? last : made;
+            const settled = queue && !active?.waiting ? active?.current?.sha : undefined;
+            // Without the note the panel only says later that it cannot tell.
+            if (settled) await noteSettled(repo,head,settled).catch(() => undefined);
+            const content = (await text(repo,["rev-parse",head + "^{tree}"])).trim();
+            const altered = content === tree ? undefined : (await compare(repo,tree,content)).files;
             const kept = await indexHash(repo,env) !== now.index && !await installIndex(repo,copy,now.index);
             return {state:"done",head,...(altered ? {altered} : {}),...(kept ? {indexKept:true} : {})};
         } finally { await rm(copy,{force:true}); await rm(copy + ".lock",{force:true}); }
     },{...reason,warnings:open ? [`이 커밋은 남은 ${active!.kind}에 속하지 않습니다. 커밋한 뒤 이 패널의 '계속'을 누르세요. 터미널에서 git ${active!.kind} --continue를 실행하면 Git이 다음 커밋을 빼고 넘어갑니다: ${open.sha.slice(0,8)} ${open.subject}`]
         : more ? [`${active!.kind}할 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(shared ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
 }
+const messageOf = (repo: Repository, sha: string) => text(repo,["log","-1","--no-show-signature","--format=%B",sha,"--"]);
+function sameMessage(one: string, other: string) {
+    const clean = (value: string) => value.replace(/[ \t]+$/gm,"").trim();
+    return clean(one) === clean(other);
+}
 /** After a lost answer: is HEAD exactly the commit that was asked for? */
 export async function committed(repo: Repository, {message,amend}: Of<"commit">, seen: Record<string,string>): Promise<Outcome | undefined> {
     const head = await headOf(repo);
     if (!head || head === seen.head) return undefined;
-    const [parents,body] = await Promise.all([parentsOf(repo,head),text(repo,["log","-1","--no-show-signature","--format=%B",head,"--"])]);
+    const [parents,body] = await Promise.all([parentsOf(repo,head),messageOf(repo,head)]);
     const expected = amend ? (await parentsOf(repo,seen.head))[0] : seen.head || undefined;
-    const same = (value: string) => value.replace(/[ \t]+$/gm,"").trim();
-    return parents[0] === expected && same(body) === same(message) ? {state:"done",head} : undefined;
+    return parents[0] === expected && sameMessage(body,message) ? {state:"done",head} : undefined;
 }
 
 export async function stash({repo,now}: Context, {message,untracked,files:chosen}: Of<"stash">): Promise<Plan> {

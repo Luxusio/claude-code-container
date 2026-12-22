@@ -26,8 +26,10 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   differences and a new preview. Nothing is written.
 - A commit is made from a private copy of the index whose hash was compared. What others stage from then on, even during
   a hook, is not in it. The tree of the finished commit is compared as well, and files changed by a hook are named.
-  If another program commits at the same moment, the branch goes back to the commit of that program. The commit is found
-  by a mark in the reflog. A stash or reset inside a hook leaves the same mark without moving HEAD, and does not count.
+  If another program commits at the same moment, the branch goes back to the commit of that program. Which commit
+  is the one of the panel is what Git itself answers to `git commit`, kept apart from the output of hooks. The content
+  proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer
+  is `unconfirmed`. No message of a reflog is read for this.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
   file whose content changed is named with its present diff before the button works again.
 - Switch, merge, rebase, continue, abort, skip, stash and stash apply are refused, with the names, when they would write
@@ -40,8 +42,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Between two of these commits Git only has its list in `.git/sequencer`: after a commit by hand, or when the next commit
   could not begin because of a local edit. The panel then shows the series with `waiting` and its next commit, and the
   sheets name what follows. A plain `git cherry-pick --continue` leaves out the first commit of the list, applied or not,
-  so the panel first looks whether it is in the branch: by the ID that `-x`, a revert or the panel's own record of HEAD
-  names, by author and time, or by the same change. If it is not, the panel applies it before the others.
+  so the panel first looks whether it is in the branch: by the ID that `-x`, a revert or the panel's own note in
+  `.git/sequencer/ccc-settled` names, or by the same author, time and change. If it is not, the panel applies it before the others.
   If the traces do not settle it (`unsure`), for example after a commit in a terminal, the panel says so. Continue then
   applies that commit, skip leaves it out, and the text names the command for the terminal.
   A series with options such as `-x` is not repeated here. The text names the commands. Signing and `--no-edit` are repeated.
@@ -64,7 +66,8 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Single lines are applied with a patch made here from the bytes of the current diff. The diff is identified by the
   object IDs of both sides. Binary files, links, submodules and renames are staged as a whole.
 - A push names the commit it expects on the remote. After a broken connection the remote is read. If it cannot be read,
-  the answer is `unconfirmed` and nothing is sent again.
+  the answer is `unconfirmed` and nothing is sent again. Also after a refusal the panel calls the remote unchanged only
+  if the remote itself just said so.
 - Merge, rebase and conflicts are always read from the repository. No copy is kept in the server or the page.
 - Index work waits per folder. Work on branches and worktrees takes `withRepositoryLock`, which `src/repository` uses
   too. Git's own locks and expected values protect against programs outside CCC. A fetch or push waits only for others
@@ -75,13 +78,17 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
   says so and clears the message.
 - A diff on the screen counts as seen: staging refers to it, also if the list is still older.
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
-  containers, a lock, edits hidden with skip-worktree or assume-unchanged, work in a submodule, or commits that no branch
+  containers, a lock, edits hidden with skip-worktree or assume-unchanged, changed files in a submodule, or commits that no branch
   or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
-  Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again. The registration of a
-  missing folder also holds the commits of its submodules, so it stays while one of them exists nowhere else.
-- Commits in a submodule or an ignored clone that only tags hold do not refuse the removal. The sheet names every such tag
-  and asks. Those that the submodule of the repository itself also has are not lost and not named.
-  The same goes for the commit that the repository records for its submodule, if it was checked out there, not made there.
+  Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again.
+- Commits of a submodule disappear with the copy, also with the registration of a missing folder. The sheet names every
+  one that would be lost, whoever made it, and removes the copy only after the user agreed to exactly this list. A commit
+  is not lost if a remote branch has it, or the same submodule in the repository or in another copy. Positions in a
+  reflog count as commits that can be lost. Their messages are never read for a decision. If Git cannot read one of these
+  places, nobody knows what would be lost, and the copy stays (`not-readable`). It also stays while the repository or
+  another copy reads objects from it (`objects/info/alternates`), or a folder is a worktree of a repository in it
+  (`used-elsewhere`, with the folders). An ignored clone also names what only its tags or its
+  reflog hold, but its branches, stash and HEAD have to be saved first.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
   only its words and confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.
@@ -146,6 +153,20 @@ extensions and the integrations. It removes variables of a calling Git, ends the
 hides logins in addresses, and gives every reading command its safe options: no file watcher, no signature program, no
 external diff, no look into submodules. The callers add their options and their kind of error.
 
+`src/git/adapters/reading.ts` holds the questions that this panel and the repositories both ask: the index, edits hidden from
+Git, other names of a branch, and the list of worktrees. Each side asks in its own way, and the answer is judged once.
+
+Left as they are, on purpose:
+
+- Two readers of `git status`. The panel lists files and leaves out what it cannot name. A removal counts everything, also
+  whole folders and names that are not UTF-8, because it must not miss anything.
+- The commit of the panel is the one that Git answers. A mark given in advance does not help: hooks inherit the environment
+  (`GIT_REFLOG_ACTION`), so their own commits would carry it too, a trailer changes the message of the user, and making the
+  commit without `git commit` leaves out hooks and signing.
+- Steps of a series are compared by their change only for what other programs did. The panel notes its own in
+  `ccc-settled`. Git keeps no such record, so "cannot tell" stays an answer.
+- The words of a refusal exist in both panels, because the panels speak of different buttons. The codes are the same.
+
 ## Limits
 
 1,000 changed files per kind in the list, 1 MiB or 20,000 lines per diff, 300,000 commits in the graph (search covers all), 90,000 characters
@@ -154,14 +175,16 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folder for pictures]
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-copies.cjs [folder for pictures]
 ```
 
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
 page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
 The fourth checks in the real page that commands are asked about and that work in and around a copy is kept.
+The fifth checks hooks of new copies and the reasons that both panels give for keeping a copy.
 All styles are inside of `.git-panel2`, and the names starting with `git-` belong to this panel. (`g-` is
 taken by the dashboard, whose styles apply to the whole page.)

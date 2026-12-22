@@ -21,6 +21,7 @@ const blocked: Record<string,[text: string, instead: string]> = {
     "engine-unavailable":[engines["engine-unavailable"],"Docker가 꺼져 있거나 응답하지 않아"],
     "engine-unsupported":[engines["engine-unsupported"],"웹에서는 Podman을 쓸 수 없어"],
     unverified:["이 프로젝트의 컨테이너인지 확인하지 못했습니다. 실행 환경에서 확인하세요.","이 프로젝트의 컨테이너인지 확인하지 못해"],
+    "replace-needed":[engines["replace-needed"],"기존 컨테이너를 교체해야 해"],
     "profile-missing":["이 프로필이 없습니다. 고급에서 다른 프로필을 고르세요.","저장한 프로필이 없어"],
 };
 export const checking: Container = {state:"checking",label:"확인 중",text:"컨테이너를 확인하는 중입니다."};

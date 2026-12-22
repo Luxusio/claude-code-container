@@ -4,9 +4,11 @@ import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
+import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
+import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
-import { clone, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type View } from "./safe-git.js";
+import { clone, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const query = (common: string, args: Args<"safe" | "note">) => run(args,common,{GIT_DIR:common});
@@ -23,16 +25,19 @@ function remoteFailure(err: string) {
     return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
 }
 
+/** Undefined only if Git says with exit code 1 that there is no such thing. With any other code it could not look, which proves nothing. */
+const found = (result: Result) => result.code === 1 ? undefined : output(result).trim();
+
 const within = <T>(path: string, work: (view: View) => Promise<T>) => view(linked(path),path,work);
 
 const operations: [file: string, name: string][] = [["rebase-merge","rebase"],["rebase-apply","rebase"],["MERGE_HEAD","merge"],["CHERRY_PICK_HEAD","cherry-pick"],["REVERT_HEAD","revert"],["BISECT_LOG","bisect"]];
-const operation = (directory: string) => operations.find(([file]) => existsSync(join(directory,file)))?.[1];
+/** Between two commits of a cherry-pick or revert only the list of the rest is left. */
+function operation(directory: string) {
+    const todo = join(directory,"sequencer/todo");
+    return operations.find(([file]) => existsSync(join(directory,file)))?.[1]
+        ?? (existsSync(todo) ? parseTodo(text(todo,16 * 1024 * 1024))?.kind : undefined);
+}
 
-interface Entry { flag: string; mode: string; sha: string; name: string }
-const entries = async ({read}: View) => (await read(["ls-files","-v","--stage","-z"])).split("\0").filter(Boolean).map((row): Entry => {
-    const tab = row.indexOf("\t"), [flag,mode,sha] = row.slice(0,tab).split(" ");
-    return {flag,mode,sha,name:row.slice(tab + 1)};
-});
 /** Folders of submodules. A link in place of one is a change of this repository and is never followed. */
 const submodules = (path: string, rows: Entry[]) => rows.filter(r => r.mode === "160000" && lstatSync(join(path,r.name),{throwIfNoEntry:false})?.isDirectory()).map(r => r.name);
 
@@ -56,7 +61,7 @@ async function status(path: string): Promise<Status> {
                 if (kind === "1") listed.add(rest.slice(4).join(" "));
             }
         }
-        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git))) if (!listed.has(name)) {
+        if (existsSync(join(path,".gitmodules"))) for (const name of submodules(path,await entries(git.read))) if (!listed.has(name)) {
             const folder = join(path,name);
             // Git says nothing about files in the folder of a submodule that was never filled.
             if (readLink(folder).kind === "none" ? readdirSync(folder).length : (await status(folder)).changes) { result.changes++; result.edits++; }
@@ -72,81 +77,51 @@ async function lonely({read}: View, tips: string[], places: string[], limit: num
         .map(row => ({sha:row.slice(0,row.indexOf("\t")),subject:row.slice(row.indexOf("\t") + 1,row.indexOf("\t") + 201)})) : [];
     return {unpushed,commits};
 }
-/** What `git worktree list --porcelain` answers. */
-const listed = (raw: string) => raw.split(/\n\n/).filter(Boolean).map(block => {
-    const path = /^worktree (.+)$/m.exec(block)?.[1] ?? "";
-    return {path:real(path) ?? path,branch:/^branch refs\/heads\/(.+)$/m.exec(block)?.[1]};
-});
+const worktrees = async (read: Read) => (await worktreeList(read))
+    .map(({path,branch}) => ({path:real(path) ?? path,branch:branch?.replace(/^refs\/heads\//,"")}));
+/** The remote had these at the last fetch, also one in the background by `git maintenance`. */
+const remote = ["--remotes","--glob=refs/prefetch"];
+/** Folders that work with a repository and would be left without it. Asked with the private settings, because the real
+ *  ones of a submodule name its folder, and Git stops if that is gone. */
+const users = async ({read}: View) => (await worktrees(read)).slice(1).filter(w => existsSync(w.path)).map(w => w.path);
+/** Git takes objects that it cannot read for missing ones. With those of its own refs it fails here instead. */
+const readableRefs = ({read}: View) => read(["rev-list","--max-count=1","--all","--"]);
 /**
- * What a repository that would disappear as a whole holds alone. `reasons` keep it, each as an addition to its name. The
- * commits of `tags` are only held by these tags. Releases are often tagged like that, so the user can agree to lose them.
- * The same goes for a commit of `recorded`, those that the repository around this one names for its submodules.
- * `stays` is another copy of this repository, whose commits are not lost. Other than that, only the remotes count.
+ * Every commit that is gone with this repository, by the names that lead to it, or by its ID alone. Who made it does not
+ * matter. `stays`: other copies of this repository. Fails if one of them cannot be read, because then nobody knows.
  */
-async function onlyHere(git: View, stays?: string, recorded: string[] = []): Promise<{reasons: string[]; tags: string[]}> {
-    const kept = await keptIn(stays);
-    // Another folder works with this repository and would be left without it. Asked with the private settings, because
-    // the real ones of a submodule name its folder, and Git stops if that is gone.
-    const used = listed(await git.read(["worktree","list","--porcelain"])).slice(1).filter(w => existsSync(w.path));
-    if (used.length) return {reasons:used.map(w => " (worktree: " + w.path + ")"),tags:[]};
-    // Fetched in the background by `git maintenance`.
-    const places = ["--remotes","--glob=refs/prefetch"];
-    const missing = async (tips: string[], elsewhere: string[]) =>
-        (await git.read(["rev-list","--ignore-missing","--stdin",...tips,"--not",...elsewhere,"--"],kept)).split("\n").filter(Boolean);
-    const others = "--exclude=refs/tags/*";
-    // Branches and the stash. A tag beside them does not make them less of a work of the user.
-    if ((await missing(["--max-count=1",others,"--glob=refs/*"],places)).length) return {reasons:[""],tags:[]};
-    // `--all` also covers the HEAD of every worktree. That of an untouched submodule is often the commit of a tag.
-    const pinned: string[] = [];
-    if ((await missing(["--max-count=1",others,"--all"],[...places,"--tags"])).length) {
-        const head = (await git.read(["rev-parse","--verify","HEAD"])).trim();
-        const beyond = async () => (await missing(["--max-count=1",others,"--all"],[...places,"--tags",head])).length > 0;
-        if (!recorded.includes(head) || await beyond() || !await fetched(git,head)) return {reasons:[""],tags:[]};
-        if (!await checkedOut(stays,head)) pinned.push(head.slice(0,8));
+async function lostWith(git: View, stays: string[]) {
+    const {read} = git;
+    await readableRefs(git);
+    // Only entries of a reflog may be missing. Refs, the HEAD of every worktree and earlier positions. A reflog only adds IDs: its messages prove nothing.
+    let lost = (await read(["rev-list","--ignore-missing","--all","--reflog","--not",...remote,"--"])).split("\n").filter(Boolean);
+    for (const place of stays) if (lost.length && existsSync(join(place,"HEAD"))) {
+        const kept = new Set(await keptIn(place,lost));
+        lost = lost.filter(sha => !kept.has(sha));
     }
-    const lost = new Set(await missing(["--tags"],places));
-    if (!lost.size) return {reasons:[],tags:pinned};
-    const rows = (await git.read(["for-each-ref","--format=%(refname:lstrip=2) %(objectname) %(*objectname)","refs/tags"])).split("\n");
-    const tags = rows.map(row => row.split(" ")).flatMap(([name,...shas]) => {
-        const sha = shas.find(sha => lost.has(sha));
-        return sha ? [name + " (" + sha.slice(0,8) + ")"] : [];
-    });
-    return {reasons:tags.length ? [] : [""],tags:[...tags,...pinned]};
-}
-/** Whether HEAD came to this commit by a checkout, as `git submodule update` does it. One that was made here is work of the user. */
-async function fetched({read}: View, commit: string) {
-    const moves = (await read(["log","-g","--format=%H %gs","HEAD","--"])).split("\n").filter(move => move.startsWith(commit));
-    return moves.at(-1)?.startsWith(commit + " checkout: ") ?? false;
-}
-/** Whether the HEAD of a repository that stays is this commit or a later one. */
-async function checkedOut(place: string | undefined, commit: string) {
-    if (!place || !existsSync(join(place,"HEAD"))) return false;
-    return view({directory:place,common:place},undefined,async ({run}) => (await run(["merge-base","--is-ancestor",commit,"HEAD"])).code === 0).catch(() => false);
-}
-/** Commits of a repository that stays, as input of `onlyHere`. Only refs count: they keep a commit for good. */
-async function keptIn(place: string | undefined) {
-    if (!place || !existsSync(join(place,"HEAD"))) return "";
-    // The type is asked for so that Git looks at the objects themselves and fails if one is missing.
-    const refs = await view({directory:place,common:place},undefined,({read}) => read(["for-each-ref","--format=%(objecttype) %(objectname)"])).catch(() => "");
-    return refs.split("\n").filter(row => /^(commit|tag) /.test(row)).map(row => "^" + row.slice(row.indexOf(" ") + 1) + "\n").join("");
-}
-/** Edits of files that Git was told not to look at. */
-async function hiddenEdits({read}: View, path: string, rows: Entry[]) {
-    const found: string[] = [], files: Entry[] = [];
-    for (const row of rows) if ((row.flag === "S" || /[a-z]/.test(row.flag)) && row.mode !== "160000") {
-        let stat;
-        try { stat = lstatSync(join(path,row.name)); } catch { continue; } // left out on purpose, for example by a sparse checkout
-        if (stat.isFile() && row.mode !== "120000") files.push(row); else found.push(row.name);
+    if (!lost.length) return [];
+    const names = new Map<string,string[]>(lost.map(sha => [sha,[]]));
+    for (const row of (await read(["for-each-ref","--format=%(refname)%00%(objectname)%00%(*objectname)%00"])).split("\n")) {
+        const [ref,sha,peeled] = row.split("\0");
+        names.get(peeled || sha)?.push(ref.replace(/^refs\/((heads|tags)\/)?/,""));
     }
-    for (let i = 0; i < files.length; i += 200) {
-        const part = files.slice(i,i + 200), now = (await read(["hash-object","--",...part.map(f => f.name)])).split("\n");
-        found.push(...part.filter((f,n) => f.sha !== now[n]).map(f => f.name));
-    }
-    return found.sort();
+    return [...names].flatMap(([sha,refs]) => refs.length ? refs.map(ref => ref + " (" + sha.slice(0,8) + ")") : [sha.slice(0,8)]);
 }
-/** Other names of a branch, made with `git symbolic-ref`. They lead nowhere without it. */
-const aliases = async ({read}: View, branch: string) => (await read(["for-each-ref","--format=%(refname:lstrip=2) %(symref)","refs/heads"])).split("\n")
-    .filter(row => row.endsWith(" refs/heads/" + branch)).map(row => row.slice(0,row.indexOf(" ")));
+/** Those of the commits that this repository has, with everything that belongs to them. */
+const keptIn = (place: string, commits: string[]) => view({directory:place,common:place},undefined,async git => {
+    const {read,run} = git;
+    await readableRefs(git);
+    const there = await read(["rev-list","--no-walk","--ignore-missing","--stdin"],commits.join("\n") + "\n");
+    if (!there) return [];
+    const whole = await run(["rev-list","--objects","--quiet","--missing=allow-promisor","--stdin","--not","--all"],undefined,undefined,there);
+    return whole.code === 0 ? there.split("\n") : [];
+});
+/** Every ref that keeps commits when this branch is deleted. */
+async function placesWithout(git: View, branch?: string) {
+    const others = branch === undefined ? [] : [...await aliases(git.read)].filter(([,target]) => target === "refs/heads/" + branch);
+    const gone = branch === undefined ? [] : [branch,...others.map(([name]) => name.replace(/^refs\/heads\//,""))];
+    return [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
+}
 const ignoredIn = async ({read}: View) => (await read(["status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=all"])).split("\0").filter(l => l.startsWith("!! ")).map(l => l.slice(3));
 function modules(root: string): string[] {
     if (!existsSync(root)) return [];
@@ -155,55 +130,96 @@ function modules(root: string): string[] {
         return existsSync(join(place,"HEAD")) && existsSync(join(place,"objects")) ? [place,...modules(join(place,"modules"))] : modules(place);
     });
 }
-/** `work` exists nowhere else, and neither do the commits of `tags`. */
-interface Holdings { work: string[]; ignored: string[]; tags: string[] }
-/** The Git directory of a submodule below `directory` lies at the same place below the one that stays. */
-function counterpart(stays: string | undefined, directory: string, place: string) {
-    const name = relative(directory,place);
-    return stays && !name.startsWith("..") && !isAbsolute(name) ? join(stays,name) : undefined;
+/** `work` has to be saved first. `users` are folders that stay and would break without this one. `lost` are commits that
+ *  the user can agree to lose, and nobody knows what is in `unreadable`. */
+interface Holdings { work: string[]; users: string[]; ignored: string[]; lost: string[]; unreadable: string[] }
+const nothing = (): Holdings => ({work:[],users:[],ignored:[],lost:[],unreadable:[]});
+function include(all: Holdings, more: Holdings) {
+    for (const key of Object.keys(all) as (keyof Holdings)[]) all[key].push(...more[key]);
 }
-/**
- * Submodules of a worktree keep their commits in a directory that disappears with it, also after `git submodule deinit`.
- * `stays`: Git directory that has submodules of the same names and is not removed.
- */
-async function submoduleWork(path: string, directory: string, rows: Entry[], stays?: string, prefix = ""): Promise<Holdings & {present: boolean}> {
-    const found: Holdings = {work:[],ignored:[],tags:[]}, seen = new Set<string>();
-    const recorded = rows.filter(row => row.mode === "160000").map(row => row.sha);
+/** The way from a folder to one inside of it. */
+function below(folder: string, path: string) {
+    const name = relative(folder,path);
+    return name.startsWith("..") || isAbsolute(name) ? undefined : name;
+}
+/** The Git directory of a submodule below `directory` lies at the same place below those that stay. */
+function counterparts(stays: string[], directory: string, place: string) {
+    const name = below(directory,place);
+    return name === undefined ? [] : stays.map(other => join(other,name));
+}
+/** The Git directories that have submodules of the same names and remain without these. */
+function staying(common: string, removed: string[]) {
+    const root = join(common,"worktrees");
+    return [common,...(existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => !removed.includes(place))];
+}
+/** Every object folder that Git also reads for this one, as `git clone --reference` notes them. */
+function sources(objects: string, found = new Set<string>()) {
+    const list = join(objects,"info/alternates");
+    for (const row of existsSync(list) ? text(list).split("\n") : []) if (row && !row.startsWith("#")) {
+        if (row.startsWith("\"")) throw new RepositoryError("not-readable","CCC cannot read this list of object folders: " + list);
+        const place = real(resolve(objects,row));
+        if (!place || found.has(place)) continue;
+        found.add(place);
+        sources(place,found);
+    }
+    return found;
+}
+/** Repositories that stay but read objects from a folder that goes. They would break, and what they seem to have is not theirs. */
+function borrowers(stays: string[], removed: string[]): Holdings {
+    const all = nothing(), going = removed.map(path => real(path) ?? path);
+    for (const store of stays.flatMap(place => [place,...modules(join(place,"modules"))])) try {
+        const used = [...sources(join(store,"objects"))].some(source => going.some(folder => below(folder,source) !== undefined));
+        if (used) all.users.push(store);
+    } catch { all.unreadable.push(store); }
+    return all;
+}
+/** What a repository that disappears as a whole holds. */
+async function heldBy(git: View, name: string, stays: string[]): Promise<Holdings> {
+    const used = await users(git);
+    if (used.length) return {...nothing(),users:used};
+    return {...nothing(),lost:(await lostWith(git,stays)).map(commit => name + ": " + commit)};
+}
+/** Submodules of a worktree keep their commits in a directory that disappears with it, also after `git submodule deinit`. */
+async function submoduleWork(path: string, directory: string, rows: Entry[], stays: string[], prefix = ""): Promise<Holdings & {present: boolean}> {
+    const found = nothing(), seen = new Set<string>();
     for (const name of submodules(path,rows)) {
         const folder = join(path,name), link = readLink(folder);
-        if (link.kind === "none") { found.work.push(...readdirSync(folder).slice(0,5).map(file => prefix + name + "/" + file)); continue; }
-        seen.add(link.kind === "broken" ? folder : link.directory);
-        const inner = await workIn(folder,prefix + name,link.kind === "broken" ? undefined : counterpart(stays,directory,link.directory),recorded);
-        found.work.push(...inner.work);
-        found.ignored.push(...inner.ignored);
-        found.tags.push(...inner.tags);
+        if (link.kind === "none") {
+            found.work.push(...readdirSync(folder).slice(0,5).map(file => prefix + name + "/" + file));
+            continue;
+        }
+        const place = link.kind === "broken" ? undefined : link.directory;
+        seen.add(place ?? folder);
+        include(found,await workIn(folder,prefix + name,place ? counterparts(stays,directory,place) : []));
     }
     const root = join(directory,"modules");
     for (const place of modules(root)) {
         // Those inside a submodule that is present were checked with it.
         if ([...seen].some(s => place === s || place.startsWith(join(s,"modules")))) continue;
         seen.add(place);
-        const name = prefix + relative(root,place), other = counterpart(stays,directory,place);
-        const {reasons,tags} = await view({directory:place,common:place},undefined,git => onlyHere(git,other,recorded)).catch(() => ({reasons:[""],tags:[]}));
-        found.work.push(...reasons.map(reason => name + reason));
-        found.tags.push(...tags.map(tag => name + ": " + tag));
+        const name = prefix + relative(root,place);
+        include(found,await view({directory:place,common:place},undefined,git => heldBy(git,name,counterparts(stays,directory,place)))
+            .catch(() => ({...nothing(),unreadable:[name]})));
     }
     return {present:seen.size > 0,...found};
 }
-/** Everything in this folder that exists nowhere else: in itself and in its submodules. */
-async function workIn(folder: string, name: string, stays?: string, recorded?: string[]): Promise<Holdings> {
+/** Everything in this folder that exists nowhere else: in itself and in its submodules. `own`: a repository of the user,
+ *  whose branches, stash and HEAD have to be saved first. */
+async function workIn(folder: string, name: string, stays: string[], own = false): Promise<Holdings> {
     try {
         const link = linked(folder), state = await status(folder);
         return await view(link,folder,async git => {
-            const rows = await entries(git), own = state.changes > 0 || operation(link.directory) !== undefined || (await hiddenEdits(git,folder,rows)).length > 0
-                || (link.kind === "worktree" && state.head !== undefined && (await lonely(git,["HEAD"],["--branches","--remotes"],0)).unpushed > 0);
-            const {reasons,tags} = own ? {reasons:[""],tags:[]} : link.kind === "worktree" ? {reasons:[],tags:[]} : await onlyHere(git,stays,recorded);
-            const deeper = await submoduleWork(folder,link.directory,rows,stays,name + "/");
-            return {work:[...reasons.map(reason => name + reason),...deeper.work],
-                ignored:[...(await ignoredIn(git)).map(i => name + "/" + i),...deeper.ignored],
-                tags:[...tags.map(tag => name + ": " + tag),...deeper.tags]};
+            const rows = await entries(git.read), found = nothing(), worktree = link.kind === "worktree";
+            const tips = worktree ? ["HEAD"] : ["--exclude=refs/tags/*","--all"], places = worktree ? ["--branches","--remotes"] : [...remote,"--tags"];
+            const unsaved = state.changes > 0 || operation(link.directory) !== undefined || (await hiddenEdits(git.read,folder,rows)).length > 0
+                || ((worktree || own) && state.head !== undefined && (await lonely(git,tips,places,0)).unpushed > 0);
+            if (unsaved) found.work.push(name);
+            else if (!worktree) include(found,await heldBy(git,name,stays));
+            found.ignored.push(...(await ignoredIn(git)).map(file => name + "/" + file));
+            include(found,await submoduleWork(folder,link.directory,rows,stays,name + "/"));
+            return found;
         });
-    } catch { return {work:[name],ignored:[],tags:[]}; }
+    } catch { return {...nothing(),unreadable:[name]}; }
 }
 /** The folder that a registration names, also if it is gone. */
 function folderOf(registration: string) {
@@ -214,12 +230,9 @@ async function registeredWork(common: string, path: string) {
     const root = join(common,"worktrees");
     const registrations = (existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => folderOf(place) === path);
     if (!registrations.length) throw new RepositoryError("links-broken","The Git registration of this folder could not be found.");
-    const all = await Promise.all(registrations.map(async registration => {
-        // Its index is still there and names the commits of its submodules.
-        const rows = await view({directory:registration,common},undefined,entries).catch(() => []);
-        return submoduleWork(path,registration,rows,common);
-    }));
-    return {work:all.flatMap(found => found.work),tags:all.flatMap(found => found.tags)};
+    const stays = staying(common,registrations), all = borrowers(stays,registrations);
+    for (const registration of registrations) include(all,await submoduleWork(path,registration,[],stays));
+    return all;
 }
 /** Folders with a Git marker of their own. Git does not look for them in directories it ignores. */
 async function repositoriesBelow(folder: string): Promise<string[]> {
@@ -243,7 +256,7 @@ async function foreign(git: View, path: string, commit: string) {
     }
     const added: string[] = [], changed = new Set<string>(), check: string[] = [];
     // What was only staged is work as well, also if its file is gone.
-    for (const {name,mode,sha} of await entries(git)) { const known = own.get(name); if (!known) added.push(name); else if (known.mode !== mode || known.sha !== sha) changed.add(name); }
+    for (const {name,mode,sha} of await entries(git.read)) { const known = own.get(name); if (!known) added.push(name); else if (known.mode !== mode || known.sha !== sha) changed.add(name); }
     for (const name of (await git.read(["ls-files","--others","-z"])).split("\0").filter(Boolean)) {
         const plain = name.replace(/\/$/,"");
         // Git makes room for a file of the commit and would delete what is in its place.
@@ -312,25 +325,29 @@ export const nativeGit: Git = {
             if (at === dirname(at)) return undefined;
         }
     },
-    emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,entries)).filter(name => !readdirSync(join(path,name)).length).length : 0,
+    emptySubmodules:async path => existsSync(join(path,".gitmodules")) ? submodules(path,await within(path,git => entries(git.read))).filter(name => !readdirSync(join(path,name)).length).length : 0,
     operation,
     locked:directory => existsSync(join(directory,"locked")),
     leftovers:(path, branch) => {
         const link = linked(path);
         return view(link,path,async git => {
-            const gone = branch === undefined ? [] : [branch,...await aliases(git,branch)];
-            const places = [...gone.map(name => "--exclude=" + name),"--branches","--remotes","--tags"];
+            const places = await placesWithout(git,branch);
             // A branch without a commit has no HEAD, but its folder can still hold files.
-            const started = (await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])).code === 0;
+            const started = found(await git.run(["rev-parse","--verify","--quiet","HEAD^{commit}"])) !== undefined;
             const {unpushed,commits} = started ? await lonely(git,["HEAD"],places,20) : {unpushed:0,commits:[]};
-            const rows = await entries(git), below = await submoduleWork(path,link.directory,rows,link.kind === "worktree" ? link.common : undefined);
-            const ignored = [...await ignoredIn(git),...below.ignored], nested: string[] = [], tags = [...below.tags];
+            const rows = await entries(git.read), stays = link.kind === "worktree" ? staying(link.common,[link.directory]) : [];
+            const held = borrowers(stays,[path,link.directory]), {present:submodules,...work} = await submoduleWork(path,link.directory,rows,stays);
+            include(held,work);
+            const ignored = [...await ignoredIn(git),...held.ignored];
+            const nested: string[] = [], users = [...held.users], lost = [...held.lost], unreadable = [...held.unreadable];
             for (const name of ignored.filter(i => i.endsWith("/"))) for (const folder of await repositoriesBelow(join(path,name))) {
-                const found = await workIn(folder,relative(path,folder));
+                const found = await workIn(folder,relative(path,folder),[],true);
                 nested.push(...found.work);
-                tags.push(...found.tags);
+                users.push(...found.users);
+                lost.push(...found.lost);
+                unreadable.push(...found.unreadable);
             }
-            return {unpushed,commits,ignored,submodules:below.present,submoduleWork:below.work,tags,hidden:await hiddenEdits(git,path,rows),nested};
+            return {unpushed,commits,ignored,submodules,submoduleWork:held.work,users,lost,unreadable,hidden:await hiddenEdits(git.read,path,rows),nested};
         });
     },
     registeredWork,
@@ -352,10 +369,10 @@ export const nativeGit: Git = {
     },
     async origin(common) {
         const url = await query(common,["config","--get","remote.origin.url"]);
-        const head = await query(common,["symbolic-ref","--quiet","refs/remotes/origin/HEAD"]);
+        const head = found(await query(common,["symbolic-ref","--quiet","refs/remotes/origin/HEAD"]));
         // The branch may be gone from the remote while its name is still noted here.
-        const present = head.code === 0 && (await query(common,["rev-parse","--verify","--quiet",head.out.trim() + "^{commit}"])).code === 0;
-        return {url:url.code === 0 ? url.out.trim() : undefined,defaultBranch:present ? head.out.trim().replace(/^refs\/remotes\/origin\//,"") : undefined};
+        const present = head !== undefined && found(await query(common,["rev-parse","--verify","--quiet",head + "^{commit}"])) !== undefined;
+        return {url:found(url),defaultBranch:present ? head.replace(/^refs\/remotes\/origin\//,"") : undefined};
     },
     async refresh(common, url) {
         await view({directory:common,common},undefined,async ({run}) => {
@@ -371,9 +388,10 @@ export const nativeGit: Git = {
         const name = text.normalize("NFC");
         // Only a plain name reaches Git, never an expression such as `a..b` or an option.
         if (name.startsWith("-") || /[\s~^:?*[\]\\\p{Cc}]|\.\.|@\{/u.test(name) || !name) throw new RepositoryError("base-missing","Enter the name of a branch, a tag or a commit.");
-        const wanted = [name,"refs/heads/" + name,"refs/tags/" + name,"refs/remotes/" + name];
-        const rows = (await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(*objectname)%09%(objecttype)%09%(*objecttype)",
-            ...(name.startsWith("refs/") ? [name] : [...wanted.slice(1),"refs/remotes/*/" + name])])).split("\n").filter(Boolean).map(l => l.split("\t"));
+        const places = [`refs/heads/${name}`,`refs/tags/${name}`,`refs/remotes/${name}`] as const, wanted: string[] = [name,...places];
+        const patterns = name.startsWith("refs/") ? [name as `refs/${string}`] : [...places,`refs/remotes/*/${name}` as const];
+        const raw = await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(*objectname)%09%(objecttype)%09%(*objecttype)",...patterns]);
+        const rows = raw.split("\n").filter(Boolean).map(l => l.split("\t"));
         const found: Base[] = [];
         for (const [ref,sha,peeled,type,peeledType] of rows) {
             if (!wanted.includes(ref) && !(ref.startsWith("refs/remotes/") && ref.endsWith("/" + name) && ref.split("/").length === name.split("/").length + 3)) continue;
@@ -385,9 +403,9 @@ export const nativeGit: Git = {
         }
         return found;
     },
-    ancestor:async (common, older, newer) => (await query(common,["merge-base","--is-ancestor",older,newer])).code === 0,
+    ancestor:async (common, older, newer) => found(await query(common,["merge-base","--is-ancestor",older,newer])) !== undefined,
     async worktrees(common) {
-        return listed(await inside(common,["worktree","list","--porcelain"]));
+        return worktrees(args => inside(common,args as Args<"safe">));
     },
     async followers(common, name) {
         return (await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)","refs/heads"])).split("\n").filter(Boolean).flatMap(row => {
@@ -395,11 +413,22 @@ export const nativeGit: Git = {
             return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:real(folder) ?? folder} : {})}] : [];
         });
     },
+    async branch(common, name) {
+        const ref = `refs/heads/${name}` as const, found = await query(common,["for-each-ref","--format=%(refname) %(objectname)",ref]);
+        // The pattern also finds the branches below this name.
+        const row = output(found).split("\n").find(row => row.startsWith(ref + " "));
+        if (row) return row.slice(ref.length + 1);
+        // Git leaves out a ref that it cannot read and only remarks on it. `rev-parse` does not tell it from one that is not there.
+        if (found.err.trim()) throw new RepositoryError("git-failed","Git cannot read the branch " + name + ".");
+        return undefined;
+    },
+    heldElsewhere:(common, name, commit) => view({directory:common,common},undefined,async git =>
+        (await lonely(git,[commit],await placesWithout(git,name),0)).unpushed === 0),
     async createBranch(common, name, start) { output(await change(common,["branch","--no-track",name,start])); },
     async follow(common, name, upstream) {
         const result = await query(common,["branch","--set-upstream-to",upstream,name]);
         // A branch that is gone from the remote cannot be followed any more. The copy is complete without it.
-        if (result.code !== 0 && (await query(common,["rev-parse","--verify","--quiet","refs/remotes/" + upstream])).code === 0) output(result);
+        if (result.code !== 0 && (await query(common,["rev-parse","--verify","--quiet","refs/remotes/" + upstream])).code !== 1) output(result);
     },
     async deleteBranch(common, name, at) {
         if ((await nativeGit.worktrees(common)).some(w => w.branch === name)) return false;
@@ -439,6 +468,6 @@ export const nativeGit: Git = {
         });
     },
     removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({lasting}) => {
-        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000));
+        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path));
     }),
 };

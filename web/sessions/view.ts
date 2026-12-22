@@ -10,7 +10,6 @@ import { relations } from "../app/tree";
 import { badge, button, empty, h } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
 import { stateDot } from "./parts/session";
-import { withoutTerminal } from "./parts/state";
 import { pathBack } from "./parts/work";
 import { stopLabel, stopSession } from "./stop";
 import { createWork } from "./work";
@@ -36,22 +35,28 @@ const absent = {
     failed:"세션 목록을 읽지 못했습니다. 세션은 아직 실행 중일 수 있습니다. 목록을 자동으로 다시 읽습니다.",
 };
 
-function overview(app: App, project: Project) {
+/** `shown`: whether the overview of this project is on screen. A session of the project is shown in the same panel. */
+function overview(app: App, project: Project, shown: () => boolean) {
     const {store} = page();
-    const run = async (action: string, params: object) => {
-        try { await app.request(action,{project:project.id,...params}); await store.load(); }
-        catch (error) { app.failed(error); }
+    /** `about` is what changes in the project, and `done` how it ended. */
+    const run = async (about: string, done: string, action: string, params: object) => {
+        const of = {project:project.id};
+        try {
+            await app.change({about,of,shown,done:() => done,run:send => send(action,{...of,...params})});
+            await store.load();
+        } catch (error) { app.failed(error); }
     };
     const rename = () => {
         const back = document.activeElement;
         return ask(m => m.rename(app,{title:"프로젝트 이름",name:project.name,back,async submit(name) {
-            await app.request("projectRename",{project:project.id,name});
+            const params = {project:project.id,name};
+            await app.change({about:project.name + " 프로젝트 이름",done:() => "바꿨습니다.",run:send => send("projectRename",params)});
             await store.load();
         }}));
     };
     const archive = async () => {
         if (!project.archived && !await app.confirm({title:"프로젝트를 보관할까요?",text:"목록에서 숨깁니다. 실행 중인 세션, 작업 사본, 파일은 그대로 유지됩니다.",action:"보관"})) return;
-        await run("projectArchive",{archived:!project.archived});
+        await run("프로젝트 보관",project.archived ? "복원했습니다." : "보관했습니다.","projectArchive",{archived:!project.archived});
     };
     const copyOf = (c: Project["checkouts"][number]) => h("div",{class:"checkout"},
         h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
@@ -59,7 +64,7 @@ function overview(app: App, project: Project) {
         project.checkouts.length > 1 && button("연결 해제",() => void disconnect(c)));
     const disconnect = async (c: Project["checkouts"][number]) => {
         const sure = await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"});
-        if (sure) await run("checkoutDisconnect",{checkout:c.id});
+        if (sure) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
     };
     return h("div",{class:"overview"},h("h1",{},project.name),
         h("div",{class:"line"},!project.archived && button("새 세션",() => page().newSession(project.id),{kind:"main",data:{action:"new-session"}}),
@@ -80,7 +85,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     root.append(terminal,project);
 
     async function complete(s: Session, completed: boolean) {
-        try { await app.request("sessionComplete",{project:s.project,id:s.id,completed}); }
+        const of = {project:s.project,session:s.id}, done = () => completed ? "완료로 표시했습니다." : "다시 목록에 표시했습니다.";
+        try { await app.change({about:"‘" + s.title + "’ 세션",of,done,run:send => send("sessionComplete",{project:s.project,id:s.id,completed})}); }
         catch (error) { app.failed(error); }
         await store.loadSessions(s.project);
     }
@@ -127,7 +133,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         project.hidden = !!scope.session;
         if (!scope.session) {
             surface.show(undefined);
-            if (changed) project.replaceChildren(p ? overview(app,p) : empty("이 프로젝트를 찾을 수 없습니다."));
+            const onScreen = (id: string) => scope.project === id && !scope.session;
+            if (changed) project.replaceChildren(p ? overview(app,p,() => onScreen(p.id)) : empty("이 프로젝트를 찾을 수 없습니다."));
             return;
         }
         if (!s) {
@@ -145,7 +152,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
-            if (changed) body.replaceChildren(empty(withoutTerminal(s.state),{title:runtimes[s.refs.runtime] ?? s.refs.runtime}),
+            if (changed) body.replaceChildren(empty(sessionState(s).text,{title:runtimes[s.refs.runtime] ?? s.refs.runtime}),
                 h("p",{class:"ui-quiet session-id"},"세션 ID " + s.id));
         } else surface.show(s,chosen);
     }

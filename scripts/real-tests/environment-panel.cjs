@@ -21,16 +21,31 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
    const w=window,handlers=new Set();w.log=[];w.emit=(events,gap)=>{for(const {types,handle} of [...handlers]){const own=events.filter(e=>types.includes(e.type));if(gap||own.length)handle(own,gap);}};w.listeners=()=>handlers.size;w.said=[];w.failures=[];
    const id="a".repeat(64);
    w.server={container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false,left:[],files:{total:3,groups:[{path:"/home/ccc/<b>x</b>",count:2},{path:"/tmp",count:1}]}};
-   let own=null,standard={environment:"docker",profile:"default"};
-   w.app={onEvents(types,handle){const entry={types,handle};handlers.add(entry);return()=>handlers.delete(entry);},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
+   // As in the server: a profile that the user did not pick stays open, and one that was picked stays.
+   let own=null,standard={environment:"docker"};
+   const saved=(choice,before)=>{if(!choice)return null;const {profile,...rest}={...before,...choice};return profile==null?rest:{...rest,profile};};
+   const usual=own=>{const {environment}=own??standard;return{environment,profile:own?.profile??standard.profile??"default"};};
+   w.app={async change({run}) { return {value:await run((...sent) => this.request(...sent)),told:false}; },
+    onEvents(types,handle){const entry={types,handle};handlers.add(entry);return()=>handlers.delete(entry);},say(t){w.said.push(t);},failed(e,next){w.failures.push([e.code,Object.keys(next??{})]);w.offered=next;},open(...where){w.opened=where;w.view.setVisible(true);},select(){},async confirm(){return true;},
     async request(action,params={}){
+     // Carried out, but the answer does not arrive, and for a moment nothing else does either.
+     if(w.lost===action){
+      await w.app.carry(action,params);
+      w.lost=undefined;
+      w.away=true;
+      throw new w.RequestError("unconfirmed","",undefined,{kind:"unsure",action});
+     }
+     return w.app.carry(action,params);
+    },
+    async carry(action,params){
      w.log.push([action,params]);
      if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});
      const s=w.server;
+     if(w.away&&!w.lost)throw new w.RequestError("offline","",undefined,{kind:"outside",action});
      if(w.fail?.[0]===action){const [,code,kind]=w.fail;w.fail=undefined;throw new w.RequestError(code,"",undefined,{kind,action});}
      if(action==="projectList")return{projects:projects.filter(p=>p.id!==w.archived)};
-     if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:w.usual?.[params.project]??own??standard};
-     if(action==="environmentChoose"){if(params.project)own=params.choice;else standard=params.choice;return{};}
+     if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:w.usual?.[params.project]??usual(own)};
+     if(action==="environmentChoose"){if(params.project)own=saved(params.choice,own);else standard=saved(params.choice,standard);return{};}
      if(action==="environmentState")return structuredClone(s);
      if(action==="environmentOperation")return{operation:structuredClone(s.operation)};
      if(action==="environmentLeft")return{containers:structuredClone(s.left)};
@@ -56,7 +71,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
 
   await root.getByLabel("이 프로젝트 (앱)").selectOption("local");
   await page.waitForFunction(()=>window.log.some(l=>l[0]==="environmentChoose"));
-  assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local",profile:"default"});
+  assert.deepEqual(await page.evaluate(()=>window.log.find(l=>l[0]==="environmentChoose")[1].choice),{environment:"local"},"no profile that nobody picked");
   await root.locator('[data-key="own-profile"]').waitFor({state:"hidden"});
   await page.evaluate(()=>{window.fail=["environmentChoose","busy","state"];});
   await root.getByLabel("이 프로젝트 (앱)").selectOption("docker");
@@ -143,6 +158,20 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
   await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
   assert.equal(await dialog.count(),0);
+  // Nobody can look at one of them. It says so, offers another look and does not hide the other one.
+  const running={name:"ccc-b",path:"/work/b",profile:"default",container:{state:"running",id:"d".repeat(64),kept:true},sessions:[],operation:null};
+  await page.evaluate(running=>{
+   window.server.left=[{name:"ccc-a",path:"/work/a",profile:"default",container:{state:"unverified"},sessions:[],operation:null},running];
+   window.emit([{type:"environment.changed",project:"other"}],false);
+  },running);
+  await root.getByText("확인 불가 · 아직 실행 중일 수 있습니다").waitFor();
+  assert.equal(await root.locator('[data-key="left-ccc-b"]').innerText(),"중지");
+  await picture("left-unknown");
+  await page.evaluate(running=>{window.server.left=[running];},running);
+  await button("다시 확인").and(root.locator('[data-key="left-ccc-a"]')).click();
+  await root.getByText("/work/a",{exact:true}).waitFor({state:"detached"});
+  await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
+  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
   // The answer is lost. Nothing is sent again, and the user can look at the present state.
   await page.evaluate(()=>{window.failures.length=0;});
   await button("중지").click();await dialog.waitFor();
@@ -314,6 +343,61 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   assert.equal(await profile(),"default");
   assert.deepEqual(await prepared(),Array(2).fill({project:page1.id,profile:"default"}));
   console.log("PASS the profile follows new sessions until the user chooses one");
+
+  // The answer of a change is lost. What the notice offers must not turn the profile of that moment into a choice of the user.
+  const checkedLater=async()=>{
+   await page.waitForFunction(()=>window.away);
+   await page.waitForFunction(()=>window.failures.length===1);
+   await page.evaluate(()=>{window.away=false;window.emit([],true);});
+  };
+  const usualDefault=()=>page.evaluate(()=>window.app.request("environmentChoose",{choice:{environment:"docker",profile:"default"}}));
+  const follows=async()=>{
+   await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="work");
+   await page.evaluate(()=>window.offered.check());
+   await page.waitForTimeout(300);
+   assert.equal(await profile(),"work","the check shows what new sessions use");
+   assert.deepEqual(await prepared(),Array(2).fill({project:page1.id,profile:"work"}));
+  };
+  await usualDefault();
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentChoose";});
+  await standardWork();
+  await checkedLater();
+  await follows();
+  // The same for a container that has no project any more.
+  await usualDefault();
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{
+   window.server.left=[{name:"ccc-old",path:"/work/old",profile:"default",container:{state:"running",id:"c".repeat(64),kept:true},sessions:[],operation:null}];
+   window.emit([],true);
+  });
+  await root.locator('[data-key="left-ccc-old"]').click();
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentStopLeft";});
+  await dialog.getByRole("button",{name:/중지$/}).click();
+  await dialog.waitFor({state:"detached"});
+  await page.evaluate(()=>{window.server.left=[];});
+  await checkedLater();
+  await standardWork();
+  await follows();
+  // A notice about one container leads to that one. The choice for one project leads to that project, and to nothing more.
+  await usualDefault();
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentPrepare";});
+  await button("준비").click();
+  await checkedLater();
+  await standardWork();
+  await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="work");
+  await page.evaluate(()=>window.offered.check());
+  await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="default");
+  await mounted({project:page1.id});
+  await page.evaluate(()=>{window.failures.length=0;window.lost="environmentChoose";});
+  await root.locator('[data-key="own-environment"]').selectOption("local");
+  await checkedLater();
+  await root.getByLabel("프로젝트",{exact:true}).selectOption(page2.id);
+  await button("준비").waitFor();
+  await page.evaluate(()=>window.offered.check());
+  await page.waitForFunction(id=>document.querySelector('[data-key="project"]').value===id,page1.id);
+  console.log("PASS a check after a lost answer keeps apart what the user chose and what was shown");
   await page.evaluate(()=>window.view.dispose());
   assert.equal(await root.innerHTML(),"");
   assert.equal(await page.evaluate(()=>window.listeners()),0);

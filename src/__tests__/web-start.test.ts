@@ -33,7 +33,7 @@ describe("the container of a new session", () => {
         const button = (answer: Parameters<typeof containerOf>[0]) => startButton("docker",containerOf(answer),true);
         expect(button({ready:true})).toEqual({label:"시작",blocked:""});
         for (const reason of ["none","stopped","busy"]) expect(button({ready:false,reason})).toEqual({label:"컨테이너 준비하고 시작",blocked:""});
-        for (const reason of ["unavailable","unverified","profile-missing","something-new"]) expect(button({ready:false,reason}).blocked).toBeTruthy();
+        for (const reason of ["unavailable","unverified","replace-needed","profile-missing","something-new"]) expect(button({ready:false,reason}).blocked).toBeTruthy();
         expect(startButton("local",unusable("x"),true)).toEqual({label:"시작",blocked:""});
         expect(startButton("local",unusable("x"),false).blocked).toBeTruthy();
         expect(startButton("local",unusable("x"),true,"Codex가 없습니다.").blocked).toBe("Codex가 없습니다.");
@@ -41,12 +41,15 @@ describe("the container of a new session", () => {
     it("names the reason for choosing this computer", () => {
         expect(containerOf({ready:false,reason:"unavailable",code:"engine-missing"}).instead).toBe("Docker가 설치되어 있지 않아");
         expect(containerOf({ready:false,reason:"unavailable",code:"constructor"}).instead).toBe("Docker가 꺼져 있거나 응답하지 않아");
+        expect(containerOf({ready:false,reason:"replace-needed"})).toMatchObject({text:expect.stringContaining("교체하세요"),instead:"기존 컨테이너를 교체해야 해"});
         expect(containerOf({ready:false,reason:"new"}).instead).toBeTruthy();
     });
 });
 
 describe("a changed setting", () => {
     const settings = (seconds: number, defaultTool = "claude") => ({defaultTool,inbox:{showRead:false,refreshSeconds:seconds},usage:{warningPercent:20}});
+    const through = (send: unknown) => ({change:async ({run}: {run(send: unknown): unknown}) => ({value:await run(send),told:false})}) as unknown as
+        Parameters<typeof changeSetting>[0];
     it("keeps what another window changed meanwhile", async () => {
         let current = settings(10), other = true;
         const request = vi.fn(async (action: string, params?: {candidate: typeof current; expected: typeof current}) => {
@@ -58,7 +61,7 @@ describe("a changed setting", () => {
         // Older settings do not say it. Then sessions get names, and the other settings stay as they are.
         expect(fields.names.get(settings(10))).toBe(true);
         expect(fields.names.set(settings(10),false)).toEqual({...settings(10),sessions:{nameFromPrompt:false}});
-        const {before,saved} = await changeSetting({request} as unknown as Parameters<typeof changeSetting>[0],"seconds",30);
+        const {before,saved} = await changeSetting(through(request),"seconds",30);
         expect(before).toBe(10);
         expect(saved).toEqual(settings(30,"codex"));
     });
@@ -68,9 +71,9 @@ describe("a changed setting", () => {
             throw Object.assign(new Error(code),{code});
         });
         const busy = failing("changed"), refused = failing("invalid");
-        await expect(changeSetting({request:busy} as never,"seconds",30)).rejects.toMatchObject({code:"changed"});
+        await expect(changeSetting(through(busy),"seconds",30)).rejects.toMatchObject({code:"changed"});
         expect(busy).toHaveBeenCalledTimes(6);
-        await expect(changeSetting({request:refused} as never,"seconds",30)).rejects.toMatchObject({code:"invalid"});
+        await expect(changeSetting(through(refused),"seconds",30)).rejects.toMatchObject({code:"invalid"});
         expect(refused).toHaveBeenCalledTimes(2);
     });
 });

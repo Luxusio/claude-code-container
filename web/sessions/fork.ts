@@ -3,7 +3,7 @@ import { failure } from "../app/failure";
 import type { Session } from "../app/store";
 import { button, effects, form, h } from "../ui";
 import { runtimes } from "./parts/state";
-import { aboutConversation, samePlace } from "./resume";
+import { placeOf, samePlace, whyNot } from "./resume";
 import { startSession, undecided } from "./start";
 
 /** Why the conversation cannot be copied. Empty if it can. */
@@ -31,6 +31,6 @@ export async function forkSession(app: App, session: Session) {
                 throw error;
             }
         },
-        failed:error => failure(app,aboutConversation(session,error))});
+        failed:error => failure(app,error,{scope:placeOf(session),why:whyNot(session,error)})});
     if (accepted && made) app.select({project:made.project,session:made.id});
 }

@@ -1,4 +1,5 @@
 import { attend } from "./attend";
+import { createChange } from "./change";
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
@@ -50,6 +51,7 @@ alert.setAttribute("role","alert");
 let quiet = 0;
 const app: App = {
     request:connection.request,
+    change:change => changing(change),
     onEvents:events.on,
     open(panel,scope) {
         if (panel === "settings" || isPage(panel) || isSetting(panel)) {
@@ -66,15 +68,15 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
-    failed(error,{again,check,about} = {}) {
-        const shown = explain(error,about);
+    failed(error,{again,check,about,why,scope} = {}) {
+        const shown = explain(error,about,why);
         if (!shown) return;
         const {next} = shown;
         // The same failure does not pile up.
         const close: () => void = toast(notice(shown,{
             again:again && (() => { close(); return again(); }),
             check:check && (() => { close(); return check(); }),
-            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope); }},
+            next:next && {label:next.label,run() { close(); app.open(next.panel,next.scope ?? scope); }},
         }),{stay:true,key:shown.incident ?? shown.kind + shown.text});
         closeLast = close;
     },
@@ -84,7 +86,14 @@ const app: App = {
         const target = kind === "error" ? alert : message;
         setText(target,text);
         if (kind === "error") alert.hidden = false;
-        quiet = window.setTimeout(() => { setText(target,""); alert.hidden = true; },kind === "error" ? 12000 : 6000);
+        const time = kind === "error" ? 12000 : 6000;
+        const fade = () => {
+            // Nobody has seen it yet.
+            if (document.hidden) return void (quiet = window.setTimeout(fade,time));
+            setText(target,"");
+            alert.hidden = true;
+        };
+        quiet = window.setTimeout(fade,time);
     },
     confirm(question) {
         const back = document.activeElement;
@@ -92,6 +101,8 @@ const app: App = {
     },
     sessionName:(project,session) => store.session(project,session)?.title,
 };
+const changing = createChange({...app,send:connection.request,projectName:id => store.project(id)?.name,
+    tell(content,key) { toast(notice(content),{stay:true,key}); }});
 const isPage = (id: string) => panels.some(p => p.id === id && p.entry === "page"), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
 const failed = (error: unknown) => app.failed(error);
@@ -209,10 +220,11 @@ function draw() {
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && p.entry === "page");
     const pageName = starting ? "시작하기" : page !== undefined ? entry?.title ?? "" : undefined;
     const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
+    const state = session && sessionState(session);
     const heading = pageName ?? sessionName ?? project?.name ?? "";
     setText(title,heading);
     setText(place,session && project ? project.name : "");
-    setTitle("CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : ""));
+    setTitle("CCC" + (heading ? " · " + heading : "") + (state?.life === "unknown" ? " · " + state.label : ""));
     if (page !== undefined && !entry) return store.show({page:"inbox"});
     // Which folder a session works in is known only with its list, so its panels wait for it.
     const unread = !!project && "session" in view && store.listed(project.id) === "loading";

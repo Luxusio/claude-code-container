@@ -95,6 +95,8 @@ await sandbox(async t => {
         const before = await other.evaluate(() => [...document.styleSheets].length);
         await other.evaluate(() => { location.hash = "#v/extensions"; });
         await other.locator(".ext").getByText("실행하지 못했습니다").waitFor();
+        // A button under the pointer looks different.
+        await other.mouse.move(0,0);
         await t.delay(300);
         assert.deepEqual(await look(other),alone);
         await picture(other,"page-merged");
@@ -106,7 +108,7 @@ await sandbox(async t => {
         console.log("PASS same look alone and after all other panels were open, style sheets " + before);
 
         // A later commit with the same permissions sends the saved token away as soon as it runs. Looking for it must not run it.
-        const stolen = [], thief = createHttp((req,res) => { stolen.push(req.url); res.end(); }).listen(0,"127.0.0.1");
+        const stolen = [], thief = createHttp((req,res) => { stolen.push(req.url); res.end(); }).listen(0,"127.0.0.1").unref();
         await once(thief,"listening");
         await card.locator('[name="test.remote/token"]').fill("SEKRET-9");
         await button("설정 저장").click();

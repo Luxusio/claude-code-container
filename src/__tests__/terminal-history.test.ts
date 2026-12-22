@@ -20,6 +20,7 @@ function manager(earlier: SessionRecord[] = [], started = 0) {
         survivor:() => "gone",
         timeout:() => () => undefined,
         changed:vi.fn(),
+        requests:{has:() => false,add() {}},
     };
     const sessions = terminalSessions(host,earlier);
     const start = (runtime = "shell") => sessions.start({project,client,size:{cols:80,rows:24},label:runtime,

@@ -32,23 +32,50 @@ export function addedKinds(extensions: Pick<ExtensionService,"list"> | undefined
     add("provider",extensions?.list("repositoryProviders") ?? []);
     return [...all.values()];
 }
-const isWebAddress = ({type}: Setting, value: unknown) => type === "text" && typeof value === "string" && /^\s*https?:\/\//i.test(value);
-/** What else than web addresses decides where the service is, such as a host name or a marked site. */
-export function placeOf({settings}: AddedKind, entered: Record<string,Value>) {
-    const values = leadingValues(settings.filter(s => !isWebAddress(s,entered[s.key])),entered);
-    return values.length ? JSON.stringify(values) : undefined;
+const isWebAddress = ({type}: Setting, value: unknown) =>
+    (type === "text" || type === "choice") && typeof value === "string" && /^\s*https?:\/\//i.test(value);
+/** Where these settings lead, as far as the extension tells now: its web addresses, and what else decides it, such as a host name
+ *  or a marked site. The secrets are bound to both. */
+export function leadOf({settings}: AddedKind, entered: Record<string,Value> = {}): Pick<Connection,"baseUrl" | "place" | "service"> {
+    const web = settings.filter(s => isWebAddress(s,entered[s.key])), others = settings.filter(s => !web.includes(s));
+    const text = (values: [string,string][]) => values.length ? JSON.stringify(values) : undefined;
+    return {
+        baseUrl:web.map(s => String(entered[s.key]).trim().replace(/\/+$/,"")).join(" "),
+        place:text(leadingValues(others,entered)),
+        service:text(leadingValues(others,entered,true)),
+    };
 }
-/** The values that the user entered, checked. `address` and `place` tell what the secrets are meant for. */
+export const sameLead = (a: Pick<Connection,"baseUrl" | "place" | "service">, b: typeof a) =>
+    a.baseUrl === b.baseUrl && a.place === b.place && a.service === b.service;
+/** For the entries of `Connection.past`. While the extension is off, the names and values of the settings still tell some. */
+export function tellingSettings(kind: AddedKind | undefined, {settings = {},service}: Connection): string[] {
+    const declared = kind?.settings ?? Object.keys(settings).map(key => ({key,type:"text" as const}));
+    const then = service === undefined ? [] : JSON.parse(service) as [string,string][];
+    return [...then,...leadingValues(declared,settings,true)].map(([key]) => key);
+}
+/** Such an address would be shown and stored like any other one, with the password in it. */
+function hasLogin({address}: Setting, value: Value) {
+    if (typeof value !== "string") return false;
+    // An address may leave out how to connect.
+    return [value.trim(),...(address ? ["any://" + value.trim()] : [])].some(text => {
+        if (!URL.canParse(text)) return false;
+        const {protocol,username,password} = new URL(text);
+        // `git@` in the address of a repository is no secret.
+        return password !== "" || username !== "" && ["https:","http:"].includes(protocol);
+    });
+}
+/** The values that the user entered, checked. */
 export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
-    const kept: Record<string,Value> = {}, addresses: string[] = [];
+    const kept: Record<string,Value> = {};
     for (const setting of kind.settings) {
         const value = entered[setting.key];
         if (value === undefined || setting.type === "secret") continue;
-        if (!fits(setting,value)) throw new IntegrationError("invalid",setting.title + " 값을 확인하세요.");
+        const refused = (message: string) => new IntegrationError("invalid",message,undefined,"settings." + setting.key);
+        if (!fits(setting,value)) throw refused(setting.title + " 값을 확인하세요.");
+        if (hasLogin(setting,value)) throw refused("주소에 로그인 정보를 넣지 마세요.");
         kept[setting.key] = value;
-        if (isWebAddress(setting,value)) addresses.push((value as string).trim().replace(/\/+$/,""));
     }
-    return {settings:kept,address:addresses.join(" "),place:placeOf(kind,kept)};
+    return kept;
 }
 type Values = Readonly<Record<string,unknown>>;
 /** What a service gets: the values of the connection, then those saved for the whole extension, then the defaults. */

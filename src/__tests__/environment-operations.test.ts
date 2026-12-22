@@ -10,7 +10,7 @@ import { environmentFeature } from "../environment/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
-import type { Feature, FeatureContext } from "../server/presentation/feature.js";
+import { askBeforeDisconnect, type Feature, type FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 import { startsManyProcesses } from "./helpers/limits.js";
@@ -133,6 +133,52 @@ it("offers a global default and a choice per project, and refuses a promise Loca
     expect((await server().ask("environmentList",{project})).project).toEqual({environment:"docker",profile:"work"});
 });
 
+it("stores a profile only when the user picked one, and keeps that one", async () => {
+    const {ask} = server(), effective = async () => (await ask("environmentList",{project})).effective;
+    const choose = (choice: object | null, own = true) => ask("environmentChoose",{...(own ? {project} : {}),choice});
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    await choose({environment:"docker",profile:"work"},false);
+    await choose({environment:"docker"});
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"local"},false);
+    // Local uses no profile. The one for Docker is still known, so that choosing Docker once does not end in another login.
+    expect((await ask("environmentList",{project})).effective).toEqual({environment:"docker",profile:"work"});
+    expect(await ask("environmentList")).toMatchObject({standard:{environment:"local",profile:"work"},effective:{environment:"local",profile:"work"}});
+    await choose({environment:"docker"},false);
+    expect((await ask("environmentList")).standard).toEqual({environment:"docker",profile:"work"});
+    // "default" is a choice too, once the user picked it.
+    await choose({environment:"docker",profile:"default"});
+    await choose({environment:"local"});
+    await choose({environment:"docker"});
+    expect(await effective()).toEqual({environment:"docker",profile:"default"});
+    await choose({environment:"docker",profile:null});
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    // The page can tell a picked profile from one that only applies, also when both have the same name.
+    expect((await ask("environmentList",{project})).project).toEqual({environment:"docker"});
+    await choose({environment:"docker",profile:"work"});
+    expect((await ask("environmentList",{project})).project).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"docker",profile:"default"},false);
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"local"});
+    expect(await effective()).toEqual({environment:"local",profile:"work"});
+    await choose(null);
+    expect(await effective()).toEqual({environment:"docker",profile:"default"});
+});
+
+it("reads choices of the first version, where this computer had a profile that nobody picked", async () => {
+    const {ask} = server(), file = join(home,".ccc/server/environment/settings.json");
+    mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
+    await ask("environmentChoose",{choice:{environment:"docker"}});
+    const first = (content: object) => writeFileSync(file,JSON.stringify({version:1,content}),{mode:0o600});
+    const work = {environment:"docker",profile:"work"}, local = {environment:"local",profile:"default"};
+    first({standard:work,projects:{[project]:local}});
+    expect(await ask("environmentList",{project})).toMatchObject({standard:work,project:{environment:"local"},effective:{environment:"local",profile:"work"}});
+    await ask("environmentChoose",{project,choice:{environment:"docker"}});
+    expect((await ask("environmentList",{project})).effective).toEqual(work);
+    first({standard:{environment:"docker"},projects:{}});
+    expect((await ask("environmentList",{project})).refused).toBe("state-unreadable");
+});
+
 it("shows the container and an existing mise.toml without touching either", async () => {
     const {ask} = server();
     expect(await ask("environmentState",{project})).toMatchObject({container:{state:"none"},sessions:[],mise:null,newSocket:false,operation:null});
@@ -236,6 +282,73 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+});
+
+it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {
+    const {ask} = server(), projects = nativeProjects(), path = join(home,"api");
+    mkdirSync(path);
+    const api = projects.connect(project,path).checkouts[1].id;
+    await ask("environmentPrepare",{project,checkout:api,requestId:randomUUID()});
+    await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
+    operationStore().update(all => { all[0].state = "done"; });
+    rmSync(join(home,"container.json"));
+    // Whoever deletes the folder needs the answer.
+    await expect(askBeforeDisconnect(features,path)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+    expect(projects.list()[0].checkouts).toHaveLength(1);
+    container({state:"running",id,kept:true,claims:[]});
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path,container:{state:"running",id}}]);
+});
+
+/** Two folders whose containers the page prepared once. */
+async function twoPrepared({ask}: ReturnType<typeof server>) {
+    const projects = nativeProjects(), paths = ["a","b"].map(name => join(home,name));
+    for (const path of paths) mkdirSync(path);
+    const checkouts = paths.map(path => projects.connect(project,path).checkouts.find(c => c.path === path)!.id);
+    for (const checkout of checkouts) await ask("environmentPrepare",{project,checkout,requestId:randomUUID()});
+    operationStore().update(all => { for (const one of all) one.state = "done"; });
+    return {paths,checkouts};
+}
+
+it("lists the other left containers although one cannot be looked at", async () => {
+    const running = server(), {ask} = running, {paths:[a,b],checkouts} = await twoPrepared(running);
+    writeFileSync(join(home,"worker.mjs"),`
+const [mode,root]=process.argv.slice(2);
+if(mode==="observe"&&root===${JSON.stringify(a)})process.exit(1);
+console.log(JSON.stringify(root===${JSON.stringify(b)}?{state:"running",id:"${id}",kept:true,claims:[]}:{state:"none",claims:[]}));`);
+    nativeProjects().disconnect(project,checkouts[1]);
+    expect((await ask("checkoutDisconnect",{project,checkout:checkouts[0]})).refused).toBeUndefined();
+    const {containers} = await ask("environmentLeft");
+    expect(containers).toMatchObject([{path:a,container:{state:"unverified"},sessions:[]},{path:b,container:{state:"running",id}}]);
+    // What nobody could look at is asked about again.
+    expect(operationStore().read()).toHaveLength(2);
+});
+
+it.each([
+    ["unverified",{state:"unverified",kept:true}],
+    ["unavailable",{state:"unavailable",reason:"engine-unavailable",kept:true}],
+])("deletes no folder while CCC still holds its container and Docker is %s, but disconnects it",async (state,answer) => {
+    const running = server(), {ask} = running, {paths:[a,b],checkouts:[checkout]} = await twoPrepared(running);
+    container({...answer,claims:[]});
+    await expect(askBeforeDisconnect(features,a)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path:a,container:{state}}]);
+    // No process of CCC holds it, so nothing keeps it running: for example after a restart of the computer, with Docker off.
+    container({...answer,kept:false,claims:[]});
+    expect((await ask("environmentLeft")).containers).toEqual([]);
+    await askBeforeDisconnect(features,b);
+});
+
+it("counts a running container as left while a claim on it cannot be read", async () => {
+    const running = server(), {ask} = running, {paths:[a],checkouts:[checkout]} = await twoPrepared(running);
+    // The claim that cannot be read may be the one that keeps it.
+    container({state:"running",id,claims:[{key:"unread",pid:5}]});
+    await expect(askBeforeDisconnect(features,a)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path:a,container:{state:"running"}}]);
+    expect(operationStore().read()).toHaveLength(2);
+    container({state:"running",id,kept:false,claims:[{key:"read",pid:5,tool:"codex"}]});
+    await askBeforeDisconnect(features,a);
 });
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {

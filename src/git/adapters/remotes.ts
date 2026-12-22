@@ -3,7 +3,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
 import { blocked, branchName, plan, refused, type Context, type Of, type Plan } from "./plan.js";
-import { digest, isAncestor, type Repository } from "./repository.js";
+import { commitOf, digest, isAncestor, type Repository } from "./repository.js";
 import { maybe, read, redact, text, write } from "./run.js";
 
 const names = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
@@ -37,7 +37,7 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
 export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
     const there = await remoteCommit(repo,address,target), here = now.head;
-    const present = there !== "" && await maybe(repo,["cat-file","-e",there + "^{commit}"]) !== undefined;
+    const present = there !== "" && await commitOf(repo,there) !== undefined;
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
@@ -53,7 +53,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
             "--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref]);
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
-            // A clear refusal, or a hook on this computer that stopped the push before anything was sent.
+            // A refusal of the remote, or something on this computer that stopped the push before anything was sent.
             const clear = mark ? mark[0] === "!" && !mark.includes("[remote failure]") : written.code === 1;
             // The remote may still be working on what it received. Asking again is safe, sending again is not.
             let now: string | undefined;
@@ -61,8 +61,13 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
                 if (tries) await delay(1000);
                 now = await remoteCommit(repo,address,target).catch(() => undefined);
             }
-            if (now !== here) throw clear ? refused("push-refused","push가 거절되었습니다. 원격은 그대로입니다.",written)
-                : new ServerError("unconfirmed","push 도중 연결이 끊겨 결과를 알 수 없습니다. 원격 상태를 확인한 뒤 다시 결정하세요.",{output:written.output,remote:now ?? null});
+            if (now !== here) {
+                // Only the answer of the remote says what is there now.
+                if (!clear || now === undefined)
+                    throw new ServerError("unconfirmed","push가 끝나지 않았고 결과를 알 수 없습니다. 원격 상태를 확인한 뒤 다시 결정하세요.",{output:written.output,remote:now ?? null});
+                throw refused("push-refused",now === there ? "push가 거절되었습니다. 원격은 그대로입니다."
+                    : "push가 거절되었습니다. 그 사이 원격 브랜치가 다른 커밋으로 바뀌었습니다.",written);
+            }
         }
         if (request.upstream) {
             await write(repo,["config","--replace-all","branch." + now.branch + ".remote",remote]);

@@ -13,7 +13,7 @@ const settle = () => new Promise(done => setTimeout(done));
 
 it("says that a result is being read only if the server says so, and shows the text when it is there", async () => {
     const {mount} = await import("../../web/messages/panel.js");
-    const job = {id:"job",title:"일",runtime:"codex",state:"exited",phase:"completed",mode:"job",receives:false,linked:false,relation:"child"};
+    const job = {id:"job",title:"일",runtime:"codex",state:"exited",phase:"completed",job:true,receives:false,linked:false,relation:"child"};
     const view = {session:{id:"s",title:"s",runtime:"claude",state:"running",phase:"open",receives:true,queued:0,delegates:false,parentMissing:false},
         others:[job],messages:[]};
     const answers: ((answer: object) => void)[] = [];

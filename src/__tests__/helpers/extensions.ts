@@ -59,7 +59,8 @@ export function serverWith(limits: Partial<Limits> = {}, live: {id: string; stat
     return {context,feature,events,sessions,projects,report,call,list,find,connect,service:context.services.extensions!};
 }
 export async function until<T>(check: () => T | Promise<T>, what: string, timeout = waitLimit): Promise<NonNullable<T>> {
-    for (const end = Date.now() + timeout; Date.now() < end; await new Promise(next => setTimeout(next,40))) {
+    // A test may move Date.
+    for (const end = performance.now() + timeout; performance.now() < end; await new Promise(next => setTimeout(next,40))) {
         const value = await check();
         if (value) return value;
     }

@@ -6,10 +6,10 @@ Code: `src/environment`, `web/environments`. Real checks: `scripts/real-tests/en
 
 | Environment | Isolation |
 | --- | --- |
-| Docker | One CCC container per project folder and profile. The project folder and the profile are mounted, the network is open. |
+| Docker | One CCC container per project folder and profile. Mounted are the project folder, the profile, `~/.ssh` (read-only), the SSH agent, the Git identity, and with write access the login folders of all supported tools, also those outside of the profile. The network is open. |
 | Local | None. Sessions have the rights, files and logins of the user. |
 
-`environmentList` returns a list with a `source`. It holds the two built-in ones. An environment of an extension is not in it and is given as `<extension>/<id>` when a session starts. The choice is a global default plus an optional choice per project. It only affects new sessions. A session stores the environment it started with.
+`environmentList` returns a list with a `source`. It holds the two built-in ones. An environment of an extension is not in it and is given as `<extension>/<id>` when a session starts. The choice is a global default plus an optional choice per project. It only affects new sessions. A profile is saved only when the user picks one. Until then a project uses the one of all projects, and without that `default`. A picked profile stays saved while Local is chosen, which itself uses none. In the answer, `standard` and `project` are what the user chose, without a profile that nobody picked. `effective` is what follows: its `profile` is the one for Docker, also while its environment is another one. A session stores the environment it started with.
 
 The dialog for a new session starts with this choice. Before the user chooses anything it is Docker with the profile `default`: Local gives a session all rights of the user, so it is never a silent default. The dialog says whether Docker can start now and what is missing, and prepares the container with one click. It follows that work, also after it was closed and opened again, and offers Local as the way that needs nothing. If Docker is not installed, not running, or Podman was chosen, it says so. A saved profile that no longer exists stays visible and is refused instead of being replaced by another login.
 
@@ -17,14 +17,14 @@ The dialog for a new session starts with this choice. Before the user chooses an
 
 | Request | Effect |
 | --- | --- |
-| `environmentList`, `environmentChoose` | Read and save defaults. `choice: null` returns a project to the global default. |
+| `environmentList`, `environmentChoose` | Read and save defaults. `choice: null` returns a project to the global default. Without `profile` the one picked before stays, or it stays open. `profile: null` opens it again. |
 | `environmentReady` | Whether a session could start now, for the saved default or a given choice. Other features use `services.environments`. |
 | `environmentState` | Container, sessions, last operation, name of a mise file. About one second. |
 | `environmentOperation` | Saved progress only. Use this for polling, it does not ask Docker. |
 | `environmentReview` | What stopping or replacing ends: sessions of the page and of terminals, and files that a replacement loses. |
 | `environmentPrepare` | Creates or starts the container and keeps it running. |
 | `environmentStop`, `environmentReplace` | Need the reviewed container ID and session keys. New sessions or another container give `changed`. |
-| `environmentLeft`, `environmentStopLeft` | Running containers of folders that were disconnected, moved or deleted, and stopping one of them. |
+| `environmentLeft`, `environmentStopLeft` | Containers of folders that were disconnected, moved or deleted, if they run or CCC cannot find out whether they do, and stopping one of them. |
 
 The writes answer at once with an operation ID. `environment.changed` reports the end. The panel asks before stopping or replacing in a dialog that stays open and shows the new state after `changed`.
 
@@ -32,14 +32,14 @@ The writes answer at once with an operation ID. `environment.changed` reports th
 
 - CCC's container code waits synchronously. It runs in `environment-process.js`, never in the server.
 - Preparing is the start of every `ccc` command: same locks, mount checks and worktree protection. It differs in three points. It does not trust or install mise tools, it never replaces an existing container, and it runs no command.
-- Agents of the page only join a container that already runs, like shells. Otherwise the start is refused with `environment-not-ready`, or without a usable Docker with `engine-missing`, `engine-unavailable` or `engine-unsupported`. The server hands the container ID to the `ccc` process in `CCC_PREPARED_CONTAINER`. That process never replaces a container. If `CCC_CLAUDE_ACCOUNTS`, `CCC_CODEX_ACCOUNTS` or `CCC_AGY_ACCOUNTS` choose another profile, its container may be created or started, but not replaced.
+- Agents of the page only join a container that already runs, like shells. Otherwise the start is refused with `environment-not-ready`, or without a usable Docker with `engine-missing`, `engine-unavailable` or `engine-unsupported`. A running container that can control Docker is refused with `replace-needed`, for shells too, unless the server was started with `CCC_DOCKER_SOCKET=1`. Sessions that are in it already go on. The server hands the container ID to the `ccc` process in `CCC_PREPARED_CONTAINER`. That process never replaces a container. If `CCC_CLAUDE_ACCOUNTS`, `CCC_CODEX_ACCOUNTS` or `CCC_AGY_ACCOUNTS` choose another profile, its container may be created or started, but not replaced.
 - After preparing, the process stays and holds an ordinary CCC session claim named `environment`. Other `ccc` commands therefore do not stop the container when their session ends. The process ends with the container, whoever stops it. If Docker does not answer, it keeps asking and does not leave. It uses about 100 MB, its guardian 55 MB.
 - While it holds the claim, `ccc stop` in a terminal needs `--force`.
 - A container that `ccc` in a terminal started is not kept. It stops with its last session, whichever that is. Agents of the page are `ccc` processes and take part in that by themselves, so the server adds no claim for them. A page shell is only a docker client. It gets a claim and, unless the container is kept, a process (`environment-process.js shell`) that waits for its end and then does what every `ccc` command does last. Other sessions hand the duty to stop the container over to it. That process registers about a second after the shell. A `ccc` command that ends in between waits for it for up to 8 seconds. This works without the server. The container stops about a second after its last session, and no event reports that, so the panel reads the state again a few times. It uses about 90 MB, its guardian 55 MB, for each such shell. Neither appears as a session.
 - Stop and replace compare the claims again under the container lock that every new session needs. Replacing stops and removes under one lock, so `changed` always means that nothing was ended.
-- Before a replacement the page says for each session whether its conversation stays. Claude and Codex keep theirs in the profile. Antigravity keeps those of a connected account in the container, so they are lost, also those of ended sessions, which are counted among the files. Without a connected account, or for a session of a terminal, CCC does not know the folder and says so. Stopping loses none.
+- Before a replacement the page says for each session whether its conversation stays. Claude and Codex keep theirs in the profile. Antigravity keeps those of a connected account in the container, so they cannot be continued afterwards, also those of ended sessions, which are counted among the files. CCC tries to move them and other work of sessions into the profile first ([where](../account/GUIDE__profiles-and-accounts.md#settings-and-login-are-apart)). Without a connected account, or for a session of a terminal, CCC does not know the folder and says so. Stopping loses none.
 - Every start of a container names its `replacementGuard` (`ContainerStartOptions`). Jobs and agents of the page pass one that always refuses. Without a guard a replacement fails.
-- A folder cannot be disconnected while its kept container runs. This also holds when a working copy is cleaned up or a worktree is removed in the Git panel. A deleted folder has only the CCC labels of the container left as proof. They are enough to stop it, not to replace it.
+- A folder cannot be disconnected while its kept container runs. This also holds when a working copy is cleaned up or a worktree is removed in the Git panel. If CCC cannot find out whether the container runs, because its own check fails or Docker does not answer, the folder can still be disconnected: its files stay, and `environmentLeft` lists the container as `unverified` or `unavailable`. It is not deleted then (`environment-unknown`), neither while it is connected nor after it was disconnected. The same holds for a folder around it. Without an answer of Docker the claim named `environment` decides: if no process holds it, nothing keeps the container running, so switching Docker off does not block a folder forever. A claim of a living process that cannot be read may be that one, so then it is unknown whether the container runs on. A deleted folder has only the CCC labels of the container left as proof. They are enough to stop it, not to replace it.
 - If the process dies during an operation, the result is `unconfirmed`. Nothing is repeated. The container itself shows what happened.
 
 ## mise files of a project
@@ -68,7 +68,7 @@ A container of a subfolder would be a separate one that the page does not list. 
 
 ## Limits
 
-- The Docker socket is connected only if the server was started with `CCC_DOCKER_SOCKET=1`. The page shows this and never sets it.
-- A stopped container that no longer matches the image or settings gives `replace-needed`.
+- The Docker socket is connected only if the server was started with `CCC_DOCKER_SOCKET=1`. The page shows this and never sets it. Without it, a container that has the socket gives `replace-needed`, whether it runs or not.
+- A stopped container that no longer matches the image or settings gives `replace-needed` when it is prepared.
 - Only Docker is supported in the page. Podman stays available in the CLI.
 - Ending a session, stopping a container and disconnecting a folder are separate.

@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild-wasm";
+import { pageStyles } from "../lib/page-styles.mjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 const pictures = process.argv[2], home = realpathSync(mkdtempSync("/tmp/ccc-gp-"));
@@ -44,7 +45,7 @@ const bundle = async minify => (await build({stdin:{contents:`import {mount} fro
     const request = async (action,params,signal) => { window.calls.push(action); const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params}),signal}); const v = await r.json(); if (!r.ok) throw new RequestError(v.code,v.message,v.details); return v; };
     (async () => { while (alive) try { const r = await (await fetch("/api",{method:"POST",body:JSON.stringify({action:"eventList",after,wait:5000})})).json(); if (r.sequence === undefined) throw 0; after = r.sequence; if (r.events.length || r.gap) for (const l of listeners) { const e = r.events.filter(e => l.types.includes(e.type)); if (e.length || r.gap) l.handle(e,r.gap); } } catch { await new Promise(r => setTimeout(r,200)); } })();
     const app = {request,onEvents(types,handle) { const l = {types,handle}; listeners.add(l); return () => listeners.delete(l); },open() {},select(s) { window.selected = s; },say() {},confirm:async q => window.confirm(q.text)};
-    window.panel = mount(root,app,scope); window.panel.setVisible(true); };`,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",target:"es2022",write:false,minify})).outputFiles[0].text;
+    window.panel = mount(root,app,scope); window.panel.setVisible(true); };`,resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",target:"es2022",write:false,minify,plugins:[pageStyles]})).outputFiles[0].text;
 const script = await bundle(false);
 console.log("  panel, minified",Math.round((await bundle(true)).length / 1024) + " KiB");
 const page0 = `<!doctype html><meta charset=utf-8><style>html,body{margin:0;height:100%;background:#111}#panel{height:100vh;width:100%}</style><div id=panel></div><script type=module src=/s.js></script>`;
@@ -124,7 +125,12 @@ const steps = {
 
         git("switch","-qc","topic","HEAD^1"); put("login.ts",readFileSync(join(root,"login.ts"),"utf8").replace("메인 5","토픽 5")); git("commit","-qam","토픽"); const tip = git("rev-parse","HEAD");
         for (const way of ["중단","계속"]) {
-            const main = page.locator(".git-refs .git-row",{hasText:/^main/}); await main.hover(); await main.getByRole("button",{name:"메뉴"}).click();
+            const main = page.locator(".git-refs .git-row",{hasText:/^main/});
+            // The list may move under the mouse while it learns about the commands of the terminal.
+            await until(async () => {
+                await main.hover();
+                return main.getByRole("button",{name:"메뉴"}).click({timeout:2000}).then(() => true,() => false);
+            },"menu of the branch");
             await page.getByRole("menuitem",{name:/이 위로 rebase/}).click(); await sheet().getByText("다시 적용할 커밋 1").waitFor(); if (way === "중단") await shot("rebase-preview");
             await sheet().getByRole("button",{name:"Rebase",exact:true}).click(); await page.getByText("Rebase 진행 중").waitFor();
             await end("SIGTERM"); await serve(root); await page.reload(); await page.waitForFunction(() => window.start); await page.evaluate(s => window.start(s),{project}); await page.getByText("Rebase 진행 중").waitFor();
@@ -300,5 +306,5 @@ finally {
     await browser?.close(); front.close(); front.closeAllConnections();
     try { process.kill(JSON.parse(readFileSync(join(home,".ccc/run/pty/owner.json"),"utf8")).identity.pid,"SIGTERM"); } catch { /* no terminal was started */ }
     if (server && server.child.exitCode === null && server.child.signalCode === null) server.child.kill("SIGKILL");
-    rmSync(home,{recursive:true,force:true});
+    rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:200});
 }

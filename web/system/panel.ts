@@ -1,5 +1,6 @@
 import "./panel.css";
-import { RequestError, type PanelModule } from "../app/contract";
+import { sessionWords } from "../../src/agent/domain/index.js";
+import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { button, h, notice, row, section, setButton, toggle, type ButtonOptions, type Child, type NoticeContent } from "../ui";
@@ -57,10 +58,12 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 row.remove();
                 entries.delete(id);
             }
-            for (const {id,project,projectName,title} of sessions) {
+            for (const {id,project,projectName,title:started} of sessions) {
+                // The name that the user reads everywhere else. The server only knows the one from the start.
+                const title = app.sessionName?.(project,id) ?? started;
                 const text = JSON.stringify([projectName,title]), old = entries.get(id);
                 if (old?.text === text) continue;
-                const made = row({title,detail:projectName,tone:"good",state:"실행 중",open:() => app.select({project,session:id})});
+                const made = row({title,detail:projectName,tone:"good",state:sessionWords({state:"running"}).label,open:() => app.select({project,session:id})});
                 if (old) old.row.replaceWith(made);
                 else root.append(made);
                 entries.set(id,{text,row:made});
@@ -160,7 +163,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         pressed = undefined;
         draw();
         try {
-            await server.during(() => app.request("systemLogin",{on}));
+            await app.change({about:"로그인할 때 서버 시작",done:() => on ? "켰습니다." : "껐습니다.",
+                run:send => server.during(() => send("systemLogin",{on}))});
             clear();
         } catch (error) {
             // One cause that also stops the reading is said once.
@@ -176,7 +180,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const text = "실행 중인 세션은 계속되지만 이 화면은 쓸 수 없습니다. 다시 열려면 " + startAgain;
         if (await app.confirm({title:"서버를 끌까요?",text,action:"서버 끄기"})) {
             try {
-                await app.request("systemStop");
+                // Without a server the footer says so wherever the user is.
+                await app.change({about:"서버 끄기",done:() => undefined,run:send => send("systemStop")});
                 say("서버를 껐습니다. 다시 열려면 " + startAgain);
             } catch (error) { failed(error); }
         }
@@ -198,7 +203,9 @@ export const mount: PanelModule["mount"] = (root, app) => {
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
         if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return;
         say("다시 시작하는 중입니다.");
-        try { await app.request("systemRestart",{requestId:crypto.randomUUID()}); }
+        // The footer tells wherever the user is that the server is gone, and that it is back.
+        const run = (send: Send) => send("systemRestart",{requestId:crypto.randomUUID()});
+        try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
         catch (error) { if (!lost(error)) return failed(error); }
         let next: State | undefined;
         for (const end = Date.now() + 40000; Date.now() < end && visible; await pause(500)) {

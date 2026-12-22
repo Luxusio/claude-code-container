@@ -8,8 +8,8 @@ import { panels } from "../../web/app/panels.js";
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
-const notMigrated = ["git","integrations"];
-const mostAreas = 2;
+const notMigrated = ["git"];
+const mostAreas = 1;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,
@@ -132,7 +132,7 @@ it("the first view takes the parts it shows, not the lists of all parts", () => 
     expect(first).toContain("ui/atoms/button.ts");
     // A list of parts brings every part along. The others wait until something needs them.
     const later = ["ui/index.ts","ui/atoms/index.ts","ui/molecules/index.ts","ui/molecules/layout.ts","ui/molecules/menu.ts","ui/molecules/tabs.ts",
-        "app/attention.ts","app/messages.ts","sessions/parts/work.ts"];
+        "app/attention.ts","app/messages.ts","sessions/parts/work.ts","ui/molecules/layout.css","sessions/parts/work.css"];
     expect(later.filter(file => !all.has(file))).toEqual([]);
     expect(later.filter(file => first.has(file))).toEqual([]);
 });

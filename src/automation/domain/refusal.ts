@@ -1,3 +1,5 @@
+import { blockedText, type BlockedReason } from "../../account/domain/index.js";
+
 /** What a refused start means for whoever wanted it.
  *  `event`: it waits for something that CCC announces, such as the end of a session.
  *  `again`: it passes by itself, so the same request is tried again.
@@ -17,6 +19,8 @@ export interface Refusal {
     slow?: true;
 }
 const environment = (means: Meaning, text: string): Refusal => ({means,about:"environment",text});
+/** Whoever has the details of the refusal says more with `blockedText`. */
+const account = (means: Meaning, reason: BlockedReason): Refusal => ({means,about:"account",text:blockedText({reason})});
 const container = (text: string): Refusal => ({means:"user",about:"container",text});
 const input = (text: string): Refusal => ({means:"final",about:"input",text});
 const noAnswer: Refusal = {...environment("again","터미널을 여는 프로그램이 응답하지 않습니다."),unclear:true};
@@ -36,10 +40,14 @@ const table = {
     "older-server":environment("user","이전 버전의 CCC 서버가 이 프로젝트를 쓰고 있습니다. 그 서버를 끝내세요."),
     "restart-needed":environment("user","새로 설치한 CCC를 쓰려면 설정의 서버에서 서버를 다시 시작하세요."),
     "runtime-missing":environment("user","선택한 CLI가 이 컴퓨터에 없습니다. 설치하세요."),
-    "account-limit":{means:"event",about:"account",text:"계정 한도가 풀리기를 기다립니다."},
-    "account-login":{means:"user",about:"account",text:"로그인이 필요합니다."},
-    "account-renewal":{means:"again",about:"account",text:"계정 로그인을 갱신하지 못했습니다. 잠시 뒤 다시 시도합니다."},
+    "account-limit":account("event","limit"),
+    "account-login":account("user","login"),
+    "account-changed":account("user","changed"),
+    "account-unread":account("again","unread"),
+    "account-missing":account("again","missing"),
+    "account-renewal":account("again","renewal"),
     "environment-not-ready":container("작업 폴더의 Docker 컨테이너가 준비되지 않았습니다. 실행 환경 화면에서 준비하세요."),
+    "replace-needed":container("작업 폴더의 기존 Docker 컨테이너가 현재 CCC 설정과 맞지 않습니다. 실행 환경 화면에서 교체하세요."),
     "engine-missing":container("Docker가 설치되어 있지 않습니다. 설치하고 실행하세요."),
     "engine-unavailable":container("Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행하세요."),
     "engine-unsupported":container("웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. CCC_RUNTIME=docker로 CCC 서버를 다시 시작하세요."),
