@@ -31,21 +31,23 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
             const status = links ? await git.status(path) : undefined;
             const newBranch = branch !== undefined && (!status || status.branch === branch);
             const rest = status ? await git.leftovers(path,newBranch ? branch : undefined) : undefined;
-            const submoduleWork = rest?.submoduleWork ?? (gone ? await git.registeredWork(gone,path) : []);
+            const registered = gone && !rest ? await git.registeredWork(gone,path) : undefined;
+            const submoduleWork = rest?.submoduleWork ?? registered?.work ?? [];
             // Other tasks may work further down, for example in .claude/worktrees.
             const here = all.filter(c => c.path === path || c.id === checkout?.id);
             const below = missing ? [] : all.filter(c => c.state !== "missing" && places.below(path,c.path));
-            const registered = links ? (await git.worktrees(links.common)).map(w => w.path).filter(p => places.below(path,p) && places.exists(p)) : [];
-            const folders = [...new Set([...below.map(c => c.path),...registered])], known = new Set(folders.map(folder => folder.slice(path.length + 1)));
+            const worktrees = links ? (await git.worktrees(links.common)).map(w => w.path).filter(p => places.below(path,p) && places.exists(p)) : [];
+            const folders = [...new Set([...below.map(c => c.path),...worktrees])], known = new Set(folders.map(folder => folder.slice(path.length + 1)));
             const sessions = await sessionsIn(path,checkout);
             let outside = 0;
             if (!missing) for (const folder of [path,...below.map(c => c.path)]) outside += await outsideUsers(folder);
-            const ignored = [...rest?.ignored ?? []].sort();
+            const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.tags ?? registered?.tags ?? []].sort();
             return {status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
                 /** Edited files that Git was told not to look at. */
                 hidden:rest?.hidden ?? [],
-                /** Files that Git ignores. The user has to see the names, and `contents` changes with any of them. */
-                ignored,contents:places.digest(JSON.stringify(ignored)),
+                /** Files that Git ignores, and tags that hold commits alone. The user has to see the names, and `contents`
+                 *  changes with any of them. */
+                ignored,tags,contents:places.digest(JSON.stringify([ignored,tags])),
                 /** Sessions of CCC. `facts` counts those of others too. */
                 sessions,
                 /** How the connected folders below can be released, and the project that has no other folder than this one. */

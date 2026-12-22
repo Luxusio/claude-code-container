@@ -20,8 +20,8 @@ const absent = (error: unknown) => {
     throw missing(error) ? new RepositoryError("git-missing","Git is not installed on this computer, or the folder is gone.") : error;
 };
 /** Never asks anything: Git uses the logins this computer already has, or fails. */
-export async function run(args: string[], cwd: string, timeout = 60000, env: NodeJS.ProcessEnv = {}): Promise<Result> {
-    const {code,out,err,stopped} = await ask(args,{cwd,timeout,limit,config,env:{...quiet,...env}}).catch(absent);
+export async function run(args: string[], cwd: string, timeout = 60000, env: NodeJS.ProcessEnv = {}, input?: string): Promise<Result> {
+    const {code,out,err,stopped} = await ask(args,{cwd,timeout,limit,config,input,env:{...quiet,...env}}).catch(absent);
     if (stopped) throw new RepositoryError("git-failed",stopped === "size" ? "Git answered with too much data." : "Git did not finish in time.");
     return {code,out:out.toString("utf8"),err};
 }
@@ -86,12 +86,12 @@ export async function withPrivateSettings<T>({directory,common}: {directory: str
         return await work({env:{GIT_DIR:directory,GIT_COMMON_DIR:place,...(path === undefined ? {} : {GIT_WORK_TREE:path})},filters:[...filters]});
     } finally { rmSync(place,{recursive:true,force:true,maxRetries:3}); }
 }
-type Runner = (args: string[], timeout?: number, env?: NodeJS.ProcessEnv) => Promise<Result>;
-export interface View { run: Runner; read(args: string[]): Promise<string>; lasting: Runner; filters: string[] }
+type Runner = (args: string[], timeout?: number, env?: NodeJS.ProcessEnv, input?: string) => Promise<Result>;
+export interface View { run: Runner; read(args: string[], input?: string): Promise<string>; lasting: Runner; filters: string[] }
 export const view = <T>(link: {directory: string; common: string}, path: string | undefined, work: (view: View) => Promise<T>, remote?: string) =>
     withPrivateSettings(link,path,({env,filters}) => {
         const cwd = path ?? link.common;
-        const runner: Runner = (args,timeout,extra) => run(args,cwd,timeout,{...env,...extra});
-        return work({run:runner,read:async args => output(await runner(args)),filters,
+        const runner: Runner = (args,timeout,extra,input) => run(args,cwd,timeout,{...env,...extra},input);
+        return work({run:runner,read:async (args,input) => output(await runner(args,undefined,undefined,input)),filters,
             lasting:(args,timeout = 60000,extra) => lasting(args,cwd,timeout,{...env,...extra})});
     },remote);

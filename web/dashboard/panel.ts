@@ -152,10 +152,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 const n = (e.target as HTMLInputElement).valueAsNumber; next.limit = Number.isNaN(n) ? undefined : n; }})));
         }
         for (const s of info?.settings ?? []) {
-            const set = (value: unknown) => { if (value === undefined || value === "") delete extra[s.key]; else extra[s.key] = value; next.settings = extra; }, value = extra[s.key] ?? s.default;
-            fields.push(s.type === "secret" ? field(s.title,h("span",{class:"dash-quiet"},"비밀 값은 연동 설정에 저장하세요."))
-                : field(s.title,s.type === "boolean" ? h("input",{type:"checkbox",checked:value === true,onchange:e => set((e.target as HTMLInputElement).checked)})
-                    : s.type === "choice" ? select(String(value ?? ""),[["",""],...(s.choices ?? []).map(c => [c,c] as [string,string])],set)
+            const set = (value: unknown) => {
+                // A removed value means the default. An emptied text replaces a default, so it is kept.
+                const removed = value === undefined || value === "" && (s.type !== "text" || s.default === undefined);
+                if (removed) delete extra[s.key]; else extra[s.key] = value;
+                next.settings = extra;
+            };
+            const value = extra[s.key] ?? s.default, choices = (s.choices ?? []).map(c => [c,c] as [string,string]);
+            fields.push(field(s.title,s.type === "boolean" ? h("input",{type:"checkbox",checked:value === true,onchange:e => set((e.target as HTMLInputElement).checked)})
+                    : s.type === "choice" ? select(String(value ?? ""),s.default === undefined ? [["",""],...choices] : choices,set)
                     : h("input",{type:s.type === "number" ? "number" : "text",value:String(value ?? ""),oninput:e => { const i = e.target as HTMLInputElement; set(s.type === "number" ? Number.isNaN(i.valueAsNumber) ? undefined : i.valueAsNumber : i.value); }}),s.description));
         }
         void dialog<boolean>(root,"위젯 설정",close => [...fields,h("div",{class:"dash-actions"},button("취소",() => close()),button("적용",() => close(true),"dash-button main"))])

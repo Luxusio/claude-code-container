@@ -17,6 +17,8 @@ export interface Leftovers {
     ignored: string[];
     submodules: boolean;
     submoduleWork: string[];
+    /** Tags in submodules and nested clones that hold commits alone, each with its repository and commit. */
+    tags: string[];
     /** Edited files that Git was told to skip. */
     hidden: string[];
     /** Repositories in ignored directories that hold work of their own. */
@@ -35,7 +37,7 @@ export interface Git {
     /** What would be lost with this folder. `branch` is deleted with it and does not count as another place. */
     leftovers(path: string, branch?: string): Promise<Leftovers>;
     /** Work in submodules that only the registration of a worktree still holds, for a folder that is gone. */
-    registeredWork(common: string, path: string): Promise<string[]>;
+    registeredWork(common: string, path: string): Promise<{work: string[]; tags: string[]}>;
     /** Files that are not as in the commit, also for a checkout that broke off. A new checkout would keep those that were added and overwrite the changed ones. */
     foreign(path: string, commit: string): Promise<{added: string[]; changed: string[]}>;
     /** Git holds the index of this worktree, as during its first checkout. */

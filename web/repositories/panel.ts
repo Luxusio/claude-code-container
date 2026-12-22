@@ -7,7 +7,7 @@ type Other = {copy: string; path: string; branch: string; state: string; missing
 type Overview = {folders: Folder[]; repositories: Repository[]; others: Other[]};
 type Candidate = {ref: string; sha: string};
 type Facts = {path: string; branch: string; head?: string; newBranch: boolean; missing: boolean; changes: number; unpushed: number; sessions: number; submoduleWork: string[]; nested: string[]; files: string[]; commits: {sha: string; subject: string}[];
-    ignored: string[]; ignoredCount: number; contents: string; release?: string; objections: {code: string; message: string}[]};
+    ignored: string[]; ignoredCount: number; tags: string[]; contents: string; release?: string; objections: {code: string; message: string}[]};
 type Remote = {id: string; name: string; cloneUrl: string; defaultBranch?: string};
 
 const css = `
@@ -283,7 +283,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             }
             const text = facts.missing ? "폴더는 이미 없습니다. 목록에서만 지웁니다." : facts.path + " 폴더를 지웁니다." + (facts.newBranch ? " CCC가 만든 " + facts.branch + " 로컬 브랜치도 지웁니다. 커밋은 다른 브랜치에 남아 있습니다." : " 브랜치는 남습니다.")
                 + (facts.ignoredCount ? " Git이 무시하는 파일 " + facts.ignoredCount + "개 항목도 함께 지워지고 되돌릴 수 없습니다: " + facts.ignored.slice(0,20).join(", ")
-                    + (facts.ignoredCount > 20 ? " 외 " + (facts.ignoredCount - 20) + "개" : "") : "");
+                    + (facts.ignoredCount > 20 ? " 외 " + (facts.ignoredCount - 20) + "개" : "") : "")
+                + (facts.tags.length ? " 다음 태그에만 있는 커밋도 함께 지워지고, 원격에 그 태그가 없으면 되찾을 수 없습니다: " + facts.tags.join(", ") : "");
             if (!await app.confirm({title:"작업 사본 정리",text,action:"정리",danger:true})) return;
             say("정리하는 중…");
             await write.clean("repositoryClean",{project,copy,...(facts.head ? {head:facts.head} : {}),contents:facts.contents});

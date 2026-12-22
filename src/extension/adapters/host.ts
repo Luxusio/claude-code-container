@@ -65,7 +65,7 @@ export function extensionHost(options: HostOptions): Host {
         try { const first = await process.started; items = latest ?? first; }
         catch (error) {
             current = undefined;
-            await process.exited;
+            await process.drained;
             throw new ExtensionError((error as ExtensionError).code,clean((error as Error).message));
         }
         ready = true;
