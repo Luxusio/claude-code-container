@@ -16,11 +16,9 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { extensionLauncher, until, writeExtension } from "./helpers/extensions.js";
-import { answersWhenStarted, waitLimit } from "./helpers/limits.js";
+import { waitLimit } from "./helpers/limits.js";
 import { standinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
-
-answersWhenStarted();
 
 /* The real extension, inbox, account, repository and automation features with the integration. Stand-ins: the outside
  * service behind the extension (a file), logins and quota, and the sessions. */
@@ -93,8 +91,8 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
             sessions.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
-        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2})].map(make => make(context));
+    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500,activate:waitLimit,event:waitLimit}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
+        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2,answerMs:2 * waitLimit})].map(make => make(context));
     const actions = Object.assign({},...features.map(f => f.actions)) as NonNullable<Feature["actions"]>;
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
     for (const f of features) await f.start?.();

@@ -23,7 +23,7 @@ function connect() {
 const start = (client: OwnerClient, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
     refs,command:localShell(home),...more},true);
 const type = (client: OwnerClient, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
-async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a", timeout = 8000) {
+async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a", timeout = 20000) {
     let output = "";
     for (const end = Date.now() + timeout; Date.now() < end;) {
         const part = await client.call("read",{project,id,client:me,after,wait:250});
@@ -212,7 +212,7 @@ local("accepts one writer, refuses late input and never types a retry twice", as
 local("a new server continues the same shell, command, cursor and size", async () => {
     const before = connect();
     const {id,pid} = await start(before);
-    await type(before,id,"stty -echo; cd /usr; i=0; while :; do i=$((i+1)); echo \"tick $i;\"; sleep 0.1; done\r");
+    await type(before,id,"stty -echo; cd /usr; i=0; while [ ! -e ~/enough ]; do i=$((i+1)); echo \"tick $i;\"; sleep 0.1; done; echo loop-$((1))over\r");
     const {cursor} = await until(before,id,"tick 3;");
     await before.call("resize",{project:"a",id,client:me,cols:101,rows:37});
     before.close();
@@ -225,23 +225,16 @@ local("a new server continues the same shell, command, cursor and size", async (
     expect(ticks).toEqual(Array.from({length:ticks.length},(_,i) => ticks[0] + i));
     expect(ticks[0]).toBeLessThanOrEqual(5);
     await after.call("claim",{project:"a",id,client:other});
-    // bash 3.2 of macOS loses about one in a hundred Ctrl+C between two commands of a loop, also without CCC. Press it again then.
-    let answer: string | undefined;
-    for (let press = 0; press < 5 && !answer; press++) {
-        await after.call("input",{project:"a",id,client:other,data:"\x03"});
-        await after.call("input",{project:"a",id,client:other,data:"pwd; stty size; echo $$\r"});
-        answer = (await until(after,id,"" + pid,cursor,"a",4000).catch(() => undefined))?.output;
-    }
+    // Ends by a file, not by Ctrl+C: a shell on macOS loses many of those between two short commands of a loop, also without CCC.
+    writeFileSync(join(home,"enough"),"");
+    await until(after,id,"loop-1over",cursor);
+    await after.call("input",{project:"a",id,client:other,data:"pwd; stty size; echo $$\r"});
+    const {output:answer} = await until(after,id,"" + pid,cursor);
     expect(answer).toMatch(new RegExp("/usr\\r\\n37 101\\r\\n" + pid));
 
     // More output than the buffer holds is reported, not silently skipped.
     await after.call("input",{project:"a",id,client:other,data:"seq 1 80000; echo all-$((1))done\r"});
-    let end = 0;
-    for (const limit = Date.now() + 10000; Date.now() < limit;) {
-        const part = await after.call("read",{project:"a",id,client:other,after:end});
-        end = part.cursor;
-        if (part.data.includes("all-1done")) break;
-    }
+    await until(after,id,"all-1done");
     expect(await after.call("read",{project:"a",id,client:other,after:cursor})).toMatchObject({gap:true,missing:{from:cursor}});
 });
 

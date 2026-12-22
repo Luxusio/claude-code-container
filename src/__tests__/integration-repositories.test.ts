@@ -15,11 +15,10 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
-import { answersWhenStarted, commandLimit, startsManyProcesses, waitLimit } from "./helpers/limits.js";
+import { commandLimit, startsManyProcesses, waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 startsManyProcesses();
-answersWhenStarted();
 
 const token = "tok-SECRET-1";
 let home: string;
@@ -63,7 +62,7 @@ async function world(folders: string[], issues: {key: string; cycle?: string}[])
             list.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const feature = createIntegrationFeature(context,{tickMs:50,watchUnitMs:2});
+    const feature = createIntegrationFeature(context,{tickMs:50,watchUnitMs:2,answerMs:2 * waitLimit});
     cleanup.push(() => feature.stop!());
     const actions = {...createRepositoryFeature(context).actions,...feature.actions};
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };

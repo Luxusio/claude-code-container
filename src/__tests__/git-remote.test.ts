@@ -98,7 +98,7 @@ it("reads the remote after a lost answer and never sends twice", async () => {
         expect(await code(f.run(push,ids,id))).toBe("unconfirmed");
         expect(await code(f.run(push,ids,id))).toBe("unconfirmed");
         // The remote finishes on its own time. Until then "unconfirmed" is the right answer.
-        await expect.poll(() => inBare("rev-parse","main"),{timeout:10000}).toBe(two);
+        await expect.poll(() => inBare("rev-parse","main")).toBe(two);
         line.mode = "open"; f = box.feature();
         expect(await f.run(push,ids,id)).toEqual({state:"done",head:two,branch:"main"});
         expect([inBare("rev-parse","main"),line.writes]).toEqual([two,2]);
