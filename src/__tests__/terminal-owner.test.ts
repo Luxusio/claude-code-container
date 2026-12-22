@@ -212,7 +212,8 @@ local("accepts one writer, refuses late input and never types a retry twice", as
 local("a new server continues the same shell, command, cursor and size", async () => {
     const before = connect();
     const {id,pid} = await start(before);
-    await type(before,id,"stty -echo; cd /usr; i=0; while [ ! -e ~/enough ]; do i=$((i+1)); echo \"tick $i;\"; sleep 0.1; done; echo loop-$((1))over\r");
+    // Without job control: bash 3.2 of macOS sometimes prints "child setpgid: Operation not permitted" between the lines of a busy computer.
+    await type(before,id,"set +m; stty -echo; cd /usr; i=0; while [ ! -e ~/enough ]; do i=$((i+1)); echo \"tick $i;\"; sleep 0.1; done; echo loop-$((1))over\r");
     const {cursor} = await until(before,id,"tick 3;");
     await before.call("resize",{project:"a",id,client:me,cols:101,rows:37});
     before.close();
@@ -233,7 +234,7 @@ local("a new server continues the same shell, command, cursor and size", async (
     expect(answer).toMatch(new RegExp("/usr\\r\\n37 101\\r\\n" + pid));
 
     // More output than the buffer holds is reported, not silently skipped.
-    await after.call("input",{project:"a",id,client:other,data:"seq 1 80000; echo all-$((1))done\r"});
+    await after.call("input",{project:"a",id,client:other,data:"seq 100000 140000; echo all-$((1))done\r"});
     await until(after,id,"all-1done");
     expect(await after.call("read",{project:"a",id,client:other,after:cursor})).toMatchObject({gap:true,missing:{from:cursor}});
 });
