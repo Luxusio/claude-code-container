@@ -15,10 +15,11 @@ export class Conflicts {
     /** The shown file has an edit that is not saved. */
     get editing() { return this.view.dirty; }
     private key(id: string) { return this.git.folder.checkout + id; }
-    /** Called before something else is shown. */
+    /** Called before something else is shown, or the same file again. */
     put(next?: Row) {
         const {id} = this.view;
-        if (id !== undefined && id !== next?.id && this.view.dirty) this.edits.set(this.key(id),this.view.edit);
+        if (id !== undefined && this.view.dirty) this.edits.set(this.key(id),this.view.edit);
+        if (id !== next?.id) this.clear();
     }
     /** Edits of files without a conflict are of no use any more. */
     keep(rows: Row[]) {
@@ -29,6 +30,8 @@ export class Conflicts {
     async load(row: Row, current: () => boolean) {
         const data = await this.git.folder.read<Conflict>("gitConflict",{id:row.id});
         if (!current()) return undefined;
+        // The user can go on typing while the same file is read again.
+        this.put(row);
         this.view.show(data);
         const key = this.key(data.id), kept = this.edits.get(key);
         this.edits.delete(key);

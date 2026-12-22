@@ -41,6 +41,10 @@ interface in `git.ts`. Controls, dialogs and notices come from `web/ui`, the tex
 can be changed (`blocked`). `list.ts` is the list of all of them: the list has the focus, the arrow keys, page keys, Home and
 End move the line, Enter opens it, Shift+F10 opens its menu.
 
+What only reads goes through `attempt(about, work)`. A failure is shown with 다시 시도, and only the next success of the same
+reading, or closing what it was for, removes it. Branches, graph, list of moves and recorded points that could not be read
+are read again with the next look at the state. The user hears of these repeats only once.
+
 ## Rules for changes
 
 - `gitRun` reads the state again in turn. Any difference from the given `ids` answers `changed` with the names of the
@@ -164,10 +168,12 @@ npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-history.test.
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [folder for pictures]
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-faults.cjs [part of a name]
 ```
 
 The first uses real Git and a stand-in for the session list. The second uses a built server and real Chromium. Only the
 page around the panel is a stand-in. The third uses the real page, with the panel at 400 px beside a shell and as a wide tab.
 The fourth checks in the real page that commands are asked about and that work in and around a copy is kept.
+The fifth lets reads fail or answer late in the real page, and checks what the user typed, double clicks and a cancelled fetch.
 Styles are in `web/git/panel.css`. The names starting with `git-` belong to this panel, and the colors of the graph and the
 diff are values of their own in `web/app/tokens.css`. (`g-` is taken by the dashboard, whose styles apply to the whole page.)

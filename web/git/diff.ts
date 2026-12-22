@@ -14,7 +14,7 @@ interface Line {
 export interface DiffActions {
     /** Text for staging or unstaging lines. Without it nothing can be selected. */
     verb?: string;
-    apply?(lines: number[]): void;
+    apply?(lines: number[]): Promise<void>;
 }
 function parse(diff: DiffResult): Line[] {
     const first = diff.lines.findIndex(l => l.startsWith("@@ "));

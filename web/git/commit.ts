@@ -24,13 +24,18 @@ export class CommitBox {
     readonly root = h("div",{class:"git-commit"},this.message,h("div",{class:"git-line"},this.amendLabel,this.commitButton,this.stashButton));
     constructor(private readonly git: Git) {}
 
-    get written() { return [...this.drafts.values()].some(text => text.trim()); }
+    get written() { return [this.place ? "" : this.message.value,...this.drafts.values()].some(text => text.trim()); }
     /** The message belongs to the folder that is shown. */
     private follow() {
         const {checkout} = this.git.folder;
         if (checkout === this.place) return;
+        // Typed while the folder was not known yet, so it is meant for this one.
+        const early = this.place ? "" : this.message.value, kept = checkout && this.drafts.get(checkout) || "";
+        const text = early.trim() ? [kept,early].filter(Boolean).join("\n\n") : kept;
         this.place = checkout;
-        this.message.value = checkout ? this.drafts.get(checkout) ?? "" : "";
+        if (checkout && text) this.drafts.set(checkout,text);
+        // Written again, it would disturb somebody who is typing.
+        if (this.message.value !== text) this.message.value = text;
         this.amend.checked = false;
     }
     draw() {
@@ -50,10 +55,10 @@ export class CommitBox {
     private async fillAmend() {
         const {status} = this.git.folder, wanted = () => this.amend.checked && !this.message.value.trim();
         if (wanted() && status?.head) {
-            try {
+            await this.git.attempt("last message",async () => {
                 const last = await this.detail(status.head);
                 if (wanted()) this.message.value = messageOf(last);
-            } catch (error) { this.git.failed(error); }
+            },{again:() => this.fillAmend()});
         }
         this.draw();
     }

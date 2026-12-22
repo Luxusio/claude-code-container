@@ -87,6 +87,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     }
     function change() {
         clearTimeout(timer);
+        // An answer to the earlier request says nothing about this one.
+        generation++;
         preview = undefined;
         failure = "";
         allow();

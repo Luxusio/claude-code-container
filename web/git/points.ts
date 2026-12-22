@@ -36,17 +36,23 @@ export class Points {
         history.show("points");
         message.say("Git 상태를 기록했습니다.");
     }
-    async load() {
-        const here = this.git.folder.here(), {project,session} = this.place;
-        if (!this.list.childElementCount) this.list.append(loading());
-        try {
+    reset() { this.list.replaceChildren(); }
+    /** Nothing is shown and nothing is on its way. */
+    get missing() { return !this.list.childElementCount; }
+    async load(repeat = false) {
+        const {project,session} = this.place, waiting = loading();
+        const here = () => this.place.project === project && this.place.session === session;
+        if (!project) return;
+        if (this.missing) this.list.append(waiting);
+        await this.git.attempt("points",async () => {
             const {points} = await this.git.folder.read<{points: Point[]}>("gitPointList",{project,checkout:undefined,...(session ? {session} : {})});
             if (!here()) return;
             this.list.replaceChildren(
                 h("p",{class:"ui-quiet"},"기록한 시점의 커밋만 다시 볼 수 있습니다. 당시 커밋하지 않은 파일은 되돌릴 수 없습니다."),
                 ...(points.length ? points.map(p => this.card(p)) : [empty("기록한 시점이 없습니다.",
                     session ? {action:{label:"지금 상태 기록",run:() => this.record()}} : {})]));
-        } catch (error) { if (here()) this.git.failed(error); }
+        },{again:() => this.load(),repeat});
+        waiting.remove();
     }
     private card(point: Point) {
         const remove = async () => {

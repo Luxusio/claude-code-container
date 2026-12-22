@@ -56,9 +56,9 @@ export class Compare {
     close() {
         this.conflicts.put();
         this.shown = undefined;
+        this.git.message.done("lines");
         this.git.main.classList.add("nofile");
         this.view.show();
-        this.conflicts.clear();
         this.git.detail.redraw();
         this.git.changes.draw();
     }
@@ -83,7 +83,7 @@ export class Compare {
         const {folder} = git;
         return folder.locked(before) !== folder.locked(next) && !conflicts.editing ? this.load() : undefined;
     }
-    private async load(news = "") {
+    private async load(news = ""): Promise<void> {
         const {shown,git} = this;
         if (!shown) return;
         const here = git.folder.here(), current = () => here() && this.shown === shown;
@@ -95,7 +95,7 @@ export class Compare {
         this.conflicts.root.hidden = !conflict;
         this.tools.hidden = conflict;
         this.view.body.hidden = conflict;
-        try {
+        const read = await git.attempt("lines",async () => {
             if (conflict) {
                 const data = await this.conflicts.load(shown.row,current);
                 if (!data) return;
@@ -104,12 +104,10 @@ export class Compare {
                 this.note.textContent = joined(data.kind,news);
             } else if (shown.kind === "row") await this.loadRow(shown,current,news);
             else await this.loadFile(shown,current);
-        } catch (error) {
-            if (!current()) return;
-            this.note.textContent = "";
-            this.view.show();
-            git.failed(error);
-        }
+        },{again:() => this.load(news),wanted:current});
+        if (read || !current()) return;
+        this.note.textContent = "";
+        this.view.show();
     }
     private async loadRow(shown: {row: Row}, current: () => boolean, news: string) {
         const {folder} = this.git, data = await folder.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.whitespace});
@@ -120,8 +118,13 @@ export class Compare {
         if (data.seen) row.seen = data.seen;
         if (listed && data.seen) listed.seen = data.seen;
         this.note.textContent = joined(layerName(row.layer),...this.about(data),!this.whitespace && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
-        const apply = (lines: number[]) => {
-            void this.git.run({kind:staged ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch});
+        // The numbers of the lines fit only this diff, and after the change there is a new one.
+        let running = false;
+        const apply = async (lines: number[]) => {
+            if (running) return;
+            running = true;
+            try { await this.git.run({kind:staged ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch}); }
+            finally { running = false; }
         };
         this.view.show(data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
     }

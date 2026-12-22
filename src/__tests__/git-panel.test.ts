@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Preview, Status } from "../git/domain/model.js";
-import type { App } from "../../web/app/contract.js";
+import { RequestError, type App } from "../../web/app/contract.js";
 import { newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
+import type { Git } from "../../web/git/git.js";
+import { Message } from "../../web/git/message.js";
 import { gitSandbox } from "./helpers/git-repository.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
@@ -35,7 +37,8 @@ function open() {
         : new Promise(done => { answers.push(done); });
     const ignore = () => { /* not part of this test */ };
     const folder = new Folder({request} as unknown as App,{project:"p"},{draw:ignore,references:ignore,readable:ignore,none:ignore,
-        failed(error) { throw error; },async status() { shown.push(folder.status!.stamp); }});
+        failed(error) { throw error; },async status() { shown.push(folder.status!.stamp); },same:async () => undefined,
+        attempt:(_about,work) => work().then(() => true)});
     return {folder,answers,shown};
 }
 const state = (stamp: string, more: Partial<Status> = {}) => ({stamp,changes:[],...more}) as unknown as Status;
@@ -67,4 +70,57 @@ it("says why nothing can be changed", () => {
     expect(folder.blocked).toContain("먼저 확인하세요");
     folder.status = state("3");
     expect([folder.locked(),folder.blocked]).toEqual([false,""]);
+});
+
+const broken = (code = "git-failed") => new RequestError(code,"",undefined,{kind:"outside",action:"gitStatus"});
+
+it("reads the folders and the branches again after a failure", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    const failing = new Set(["gitRepositories","gitReferences"]), sent: string[] = [], again: Record<string,(() => unknown) | undefined> = {};
+    const answers: Record<string,unknown> = {gitRepositories:{repositories:[{checkout:"c",name:"app"}]},gitStatus:state("1"),gitReferences:{branches:[]},
+        extensionContributed:{contributions:{}}};
+    const request = async (action: string) => {
+        sent.push(action);
+        if (failing.has(action)) throw broken();
+        return answers[action];
+    };
+    const ignore = () => { /* not part of this test */ };
+    const attempt: Git["attempt"] = (about,work,options) => {
+        again[about] = options?.again;
+        return work().then(() => true,() => false);
+    };
+    const folder = new Folder({request} as unknown as App,{project:"p"},{draw:ignore,references:ignore,readable:ignore,none:ignore,failed:ignore,
+        status:() => folder.loadReferences(),same:async () => undefined,attempt});
+    folder.show(true);
+    await vi.waitFor(() => expect(again.folders).toBeDefined());
+    expect([sent,folder.checkout]).toEqual([["gitRepositories"],undefined]);
+    failing.delete("gitRepositories");
+    await again.folders!();
+    expect([folder.checkout,folder.status?.stamp,folder.missed]).toEqual(["c","1",true]);
+    failing.clear();
+    await folder.loadReferences(true);
+    expect([folder.refs,folder.missed]).toEqual([answers.gitReferences,false]);
+});
+
+it("keeps the notice of a failed reading until that was read, and offers to read it again", () => {
+    const check = vi.fn(), again = vi.fn(), message = new Message({} as App,check), root = inPage(message.root);
+    const press = (label: string) => root.all.find(e => e.tag === "button" && e.textContent === label)!.press();
+    message.fail(broken(),{about:"branches",again});
+    const shown = root.children[0];
+    press("다시 시도");
+    expect([again.mock.calls.length,check.mock.calls.length]).toEqual([1,0]);
+    message.fail(broken(),{about:"branches",again});
+    expect(root.children[0],"the same failure does not take the focus from the button").toBe(shown);
+    message.done("state");
+    expect(root.hidden).toBe(false);
+    message.done("branches");
+    expect(root.hidden).toBe(true);
+    // What the panel repeats by itself does not come back after the user closed it.
+    message.fail(broken(),{about:"branches",again});
+    message.clear();
+    message.fail(broken(),{about:"branches",again,repeat:true});
+    expect(root.hidden).toBe(true);
+    message.reset();
+    message.fail(broken(),{about:"branches",again,repeat:true});
+    expect(root.hidden).toBe(false);
 });

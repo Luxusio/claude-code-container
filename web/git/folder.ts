@@ -1,5 +1,6 @@
 import type { Outcome, References, RepositorySummary, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Scope } from "../app/contract";
+import type { Git } from "./git";
 
 /** A command that an extension adds. */
 export interface ExtensionAction { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; extension: {id: string} }
@@ -9,9 +10,13 @@ interface Host {
     /** A new state was read. `own`: it comes from a change made here. */
     status(before: Status | undefined, own: boolean): Promise<unknown>;
     references(): void;
-    /** The folder can be read, after an earlier failure or as always. */
+    /** The state is the one that is shown. What could not be read for it is still missing. */
+    same(): Promise<unknown>;
+    /** The state was read, after an earlier failure or as always. */
     readable(): void;
+    /** It was not. */
     failed(error: unknown): void;
+    attempt: Git["attempt"];
     /** There is no folder to show. */
     none(why: string): void;
 }
@@ -25,6 +30,8 @@ export class Folder {
     visible = false;
     /** Running fetches: request ID and remote. */
     readonly fetches = new Map<string,string>();
+    /** The branches could not be read. */
+    missed = false;
     private stale = true;
     private generation = 0;
     private reads = new AbortController();
@@ -92,6 +99,7 @@ export class Folder {
         this.checkout = checkout;
         this.status = undefined;
         this.refs = undefined;
+        this.missed = false;
     }
     /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. */
     news(listed: boolean, touched: boolean) {
@@ -111,15 +119,18 @@ export class Folder {
         if (!this.scope.project) return this.host.none("프로젝트를 선택하세요.");
         const here = this.here();
         this.stale = false;
-        try {
+        const listed = await this.host.attempt("folders",async () => {
             const {repositories} = await this.read<{repositories: RepositorySummary[]}>("gitRepositories",{checkout:undefined});
             if (!here()) return;
             this.repositories = repositories;
             const wanted = this.checkout ?? this.scope.checkout;
             this.checkout = (repositories.find(r => r.checkout === wanted) ?? repositories.find(r => !r.problem) ?? repositories[0])?.checkout ?? this.checkout;
             this.host.draw();
-            if (this.checkout) await this.poll(); else this.host.none("연결된 폴더가 없습니다.");
-        } catch (error) { if (here()) this.host.failed(error); }
+        },{again:() => this.loadRepositories()});
+        if (!here()) return;
+        this.stale ||= !listed;
+        if (this.checkout) await this.poll();
+        else if (listed) this.host.none("연결된 폴더가 없습니다.");
     }
     /** Reads the real state. While the panel is visible it asks again, slower for repositories that need long to answer. */
     async poll() {
@@ -133,7 +144,7 @@ export class Folder {
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
             const late = turn < this.seen;
             if (!late) this.seen = turn;
-            if (!late && !("unchanged" in next)) await this.apply(next);
+            if (!late) await ("unchanged" in next ? this.host.same() : this.apply(next));
         } catch (error) { if (here()) this.host.failed(error); }
         if (own && !this.writing) this.own = false;
         if (!here() || !this.visible) return;
@@ -149,10 +160,11 @@ export class Folder {
     }
     /** Number of changed files. A file can be staged and changed again. */
     get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }
-    async loadReferences() {
+    /** `repeat`: nobody asked for it, it only failed before. */
+    async loadReferences(repeat = false) {
         const here = this.here();
         if (!this.checkout) return;
-        try {
+        const read = await this.host.attempt("branches",async () => {
             const refs = await this.read<References>("gitReferences");
             // Without the extension area there are simply no extra commands.
             const {contributions} = await this.app.request<{contributions: {gitActions?: ExtensionAction[]}}>("extensionContributed",{kinds:["gitActions"]},
@@ -161,7 +173,8 @@ export class Folder {
             this.actions = contributions.gitActions ?? [];
             this.refs = refs;
             this.host.references();
-        } catch (error) { if (here()) this.host.failed(error); }
+        },{again:() => this.loadReferences(),repeat});
+        if (here()) this.missed = !read;
     }
 }
 /** The request may have been carried out although nobody can say so. */

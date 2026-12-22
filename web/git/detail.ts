@@ -11,6 +11,7 @@ export class Detail {
     private shown: Chosen | undefined;
     /** A chosen commit is still being read. */
     private awaited = false;
+    private loads = 0;
     private timer = 0;
     private readonly head = h("div",{class:"git-head git-line"});
     private readonly box = h("div",{class:"git-detail"});
@@ -41,9 +42,11 @@ export class Detail {
         this.git.history.graph.mark(this.shown?.picked);
     }
     async load(sha: string, other?: string, parent?: string) {
-        const here = this.git.folder.here(), current = () => here() && this.git.history.graph.selected === sha;
+        const here = this.git.folder.here(), mine = ++this.loads;
+        // The same commit may have been chosen again since, with another one to compare or for another parent.
+        const current = () => here() && mine === this.loads && this.git.history.graph.selected === sha;
         this.awaited = true;
-        try {
+        const read = await this.git.attempt("commit",async () => {
             const next = other ? await this.between(sha,other) : await this.one(sha,parent);
             if (!current()) return;
             this.awaited = false;
@@ -52,11 +55,8 @@ export class Detail {
             // Beside the changes the lines of a file stay in view.
             if (this.git.main.dataset.tab === "graph" || this.git.compare.showsCommit()) this.git.compare.close();
             this.draw();
-        } catch (error) {
-            if (!here()) return;
-            this.awaited = false;
-            this.git.failed(error);
-        }
+        },{again:() => this.load(sha,other,parent)});
+        if (!read && here() && mine === this.loads) this.awaited = false;
     }
     private async between(from: string, to: string): Promise<Chosen> {
         return {picked:from,from,to,...await this.git.folder.read<{files: FileChange[]; truncated: boolean}>("gitCompare",{from,to})};
@@ -124,6 +124,7 @@ export class Detail {
     redraw() { if (this.shown) this.files.reset(this.shown.files.length); }
     close() {
         this.shown = undefined;
+        this.git.message.done("commit");
         this.git.main.classList.remove("chosen");
         // Lines of a commit would look like changes of the present file.
         if (this.git.compare.showsCommit()) this.git.compare.close(); else this.git.changes.draw();

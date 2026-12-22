@@ -14,15 +14,30 @@ interface More {
     output?: string;
     next?: {label: string; run(): unknown};
 }
+/** For a failure of something that only reads. */
+export interface Reading {
+    /** What was read. Only its next success removes the message. */
+    about?: string;
+    /** Reads it again. */
+    again?(): unknown;
+    /** Nobody hears of a failure that does not matter any more. */
+    wanted?(): boolean;
+    /** The panel tries again by itself. The user hears of that only the first time. */
+    repeat?: boolean;
+}
 /** The one line of the panel that says how the last action went. */
 export class Message {
     readonly root = h("div",{class:"git-notice",hidden:true});
-    /** Ends with the next answer, because it was only about reading. */
-    private passing = false;
+    /** The reading that the shown failure is about. */
+    private about = "";
+    private text = "";
     private code = "";
+    /** Readings whose failure the user has heard of. */
+    private readonly told = new Set<string>();
     constructor(private readonly app: App, private readonly check: () => unknown) {}
     private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node) {
-        this.passing = false;
+        this.about = "";
+        this.text = content.text;
         this.code = "";
         this.root.hidden = false;
         this.root.replaceChildren(notice(content,{...actions,close:() => this.clear()}),...(output ? [output] : []));
@@ -30,23 +45,33 @@ export class Message {
     say(text: string, {kind = "info",output,next}: More = {}) {
         this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined);
     }
-    /** `reading`: nothing was asked to change, and the panel reads again by itself. */
-    fail(error: unknown, {reading = false}: {reading?: boolean} = {}) {
+    fail(error: unknown, {about = "",again,repeat = false}: Reading = {}) {
         const shown = explain(error);
-        if (!shown) return;
+        if (!shown || (repeat && this.told.has(about))) return;
+        // Drawn again, it would take the focus from its buttons.
+        if (about && about === this.about && shown.text === this.text) return;
         const {next} = shown;
-        this.show(shown,{check:this.check,...(reading ? {again:this.check} : {}),
+        this.show(shown,{check:again ?? this.check,...(again ? {again} : {}),
             ...(next ? {next:{label:next.label,run:() => this.app.open(next.panel,next.scope)}} : {})},outputOf(error));
-        this.passing = reading;
+        this.about = about;
+        if (about) this.told.add(about);
         this.code = error instanceof RequestError ? error.code : "";
     }
-    /** The folder was read again. */
-    readable() { if (this.passing) this.clear(); }
+    /** This was read, so its earlier failure is over. */
+    done(about: string) {
+        this.told.delete(about);
+        if (this.about === about) this.clear();
+    }
     /** Git ended, so nobody has to wait for it any more. */
     idle() { if (this.code === "running") this.clear(); }
     clear() {
-        this.passing = false;
+        this.about = "";
         this.code = "";
         this.root.hidden = true;
+    }
+    /** Another folder is shown. */
+    reset() {
+        this.told.clear();
+        this.clear();
     }
 }

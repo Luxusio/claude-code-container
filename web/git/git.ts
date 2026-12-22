@@ -10,7 +10,7 @@ import type { Detail } from "./detail";
 import type { ExtensionActions } from "./extension-actions";
 import type { Folder } from "./folder";
 import type { History } from "./history";
-import type { Message } from "./message";
+import type { Message, Reading } from "./message";
 import type { SheetOptions } from "./sheet";
 import type { Stashes } from "./stash";
 
@@ -40,5 +40,9 @@ export interface Git {
     /** Runs at once. True if it went well. */
     run(request: Request, seen: Record<string,string>, done?: string): Promise<boolean>;
     openFolder(checkout: string): void;
+    /** Of a change. For what only reads there is `attempt`. */
     failed(error: unknown): void;
+    /** Reads something for the shown folder. A failure is shown with a way to read it again, by default the same `work`.
+     *  True if it went well. */
+    attempt(about: string, work: () => Promise<unknown>, options?: Omit<Reading,"about">): Promise<boolean>;
 }

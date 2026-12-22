@@ -42,6 +42,8 @@ class GitPanel implements Panel, Git {
     private readonly rowMenu: ReturnType<typeof createMenu>;
     private sheet: {close(): void} | undefined;
     private readonly stopEvents: () => void;
+    /** How often each thing was read. */
+    private readonly turns = new Map<string,number>();
 
     private readonly folders = select([],{label:"저장소",onchange:checkout => this.openFolder(checkout)});
     private readonly branch = button("",() => this.branchMenu(),{icon:"git"});
@@ -56,10 +58,13 @@ class GitPanel implements Panel, Git {
             status:(before,own) => this.follow(before,own),
             references:() => {
                 this.branches.draw();
+                this.history.drawStashes();
                 this.drawBar();
             },
-            readable:() => this.message.readable(),
-            failed:error => this.message.fail(error,{reading:true}),
+            same:() => this.look(false),
+            readable:() => this.message.done("state"),
+            failed:error => this.message.fail(error,{about:"state",again:() => this.folder.poll()}),
+            attempt:(about,work,options) => this.attempt(about,work,options),
             none:why => this.message.say(why),
         });
         this.message = new Message(app,() => this.folder.poll());
@@ -95,12 +100,28 @@ class GitPanel implements Panel, Git {
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     failed(error: unknown) { this.message.fail(error); }
+    attempt: Git["attempt"] = async (about,work,{again = () => this.attempt(about,work),wanted = () => true,repeat} = {}) => {
+        const here = this.folder.here(), turn = (this.turns.get(about) ?? 0) + 1;
+        this.turns.set(about,turn);
+        // The same thing may have been asked for again. Then only the later answer counts.
+        const current = () => here() && wanted() && this.turns.get(about) === turn;
+        try {
+            await work();
+            if (current()) this.message.done(about);
+            return true;
+        } catch (error) {
+            if (current()) this.message.fail(error,{about,again,repeat});
+            return false;
+        }
+    };
     async run(request: Request, seen: Record<string,string>, done?: string) {
         try {
             this.report(await this.folder.write(request,seen),done);
             return true;
         } catch (error) {
-            this.failed(error);
+            // The user wanted it to end.
+            if (error instanceof RequestError && error.code === "cancelled") this.message.say("가져오기를 취소했습니다.");
+            else this.failed(error);
             return false;
         } finally { await this.folder.poll(); }
     }
@@ -145,9 +166,13 @@ class GitPanel implements Panel, Git {
         if (!visible) this.rowMenu.close();
     }
     setScope(scope: Scope) {
-        const {folder} = this, same = scope.project === folder.scope.project && (!scope.checkout || scope.checkout === folder.checkout);
+        const {folder} = this, {project,session} = folder.scope;
+        const same = scope.project === project && (!scope.checkout || scope.checkout === folder.checkout);
         folder.scope = scope;
-        if (same) return this.drawBar();
+        if (same) {
+            if (scope.session !== session) this.history.resetPoints();
+            return this.drawBar();
+        }
         this.leave(scope.checkout);
         folder.forgetRepositories();
     }
@@ -165,7 +190,7 @@ class GitPanel implements Panel, Git {
         this.folder.leave(checkout);
         this.changes.reset();
         this.history.reset();
-        this.message.clear();
+        this.message.reset();
         this.branches.reset();
         this.draw();
     }
@@ -178,11 +203,16 @@ class GitPanel implements Panel, Git {
         this.draw();
         this.history.graph.setChanges(this.folder.changes);
         await Promise.all([
-            ...(before?.refs === next.refs ? [] : [this.folder.loadReferences(),this.history.follow()]),
+            this.look(before?.refs !== next.refs),
             this.compare.follow(before,next,own),
             // Whether it exists is asked again after the next change.
             this.commit.recall().catch(() => undefined),
         ]);
+    }
+    /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */
+    private look(moved: boolean) {
+        const {folder,history} = this;
+        return Promise.all([(moved || folder.missed) && folder.loadReferences(!moved),history.look(moved)]);
     }
     private draw() {
         this.drawBar();

@@ -32,8 +32,16 @@ export class Remotes {
             branch:remote ? up.slice(remote.length + 1) : this.git.folder.status?.branch ?? ""};
     }
     private async cancel() {
-        const {folder} = this.git;
-        try { await Promise.all([...folder.fetches.keys()].map(requestId => folder.read("gitCancel",{requestId}))); }
+        const {app,folder} = this.git, {project} = folder.scope;
+        const stop = async (requestId: string) => {
+            // The server may not have begun with it yet, and then has nothing to stop.
+            while (folder.fetches.has(requestId)) {
+                const {stopped} = await app.request<{stopped: boolean}>("gitCancel",{project,requestId});
+                if (stopped) return;
+                await new Promise(done => setTimeout(done,200));
+            }
+        };
+        try { await Promise.all([...folder.fetches.keys()].map(stop)); }
         catch (error) { this.git.failed(error); }
     }
     private chooseFetch() {

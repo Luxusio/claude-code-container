@@ -1,5 +1,6 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
 import { h, iconButton } from "../ui";
+import type { Git } from "./git";
 import { VirtualList, wantsMenu } from "./list";
 import { short, when } from "./words";
 
@@ -29,7 +30,9 @@ export interface GraphHost {
     /** Undefined: the uncommitted changes. */
     select(sha: string | undefined, compareWith: string | undefined, keys: boolean): void;
     menu(row: GraphRow, at: HTMLElement): void;
-    failed(error: unknown): void;
+    attempt: Git["attempt"];
+    /** The server was replaced and the history moved on. */
+    replaced(): void;
 }
 /** The history as one long list. Pages are loaded when they come into view and dropped again later. */
 export class GraphView {
@@ -119,18 +122,15 @@ export class GraphView {
         for (let p = Math.max(0,Math.floor((from - 1) / page)); p <= last && p * page < this.total; p++)
             if (!this.pages.has(p) && !this.loading.has(p)) void this.load(p);
     }
-    private async load(p: number) {
+    private async load(p: number): Promise<void> {
         const mine = this.generation;
         this.loading.add(p);
-        try {
+        const wanted = () => mine === this.generation;
+        const read = await this.host.attempt("commits " + p,async () => {
             const {graph,rows} = await this.host.load({graph:this.graph,scope:this.scope,from:p * page,count:page});
-            if (mine !== this.generation) return;
+            if (!wanted()) return;
             this.loading.delete(p);
-            if (graph !== this.graph) {
-                // The server was replaced and the history moved on. Start again at the same commit.
-                void this.reload().catch(this.host.failed);
-                return;
-            }
+            if (graph !== this.graph) return this.host.replaced();
             this.pages.set(p,rows);
             for (const row of rows) this.lanes = Math.max(this.lanes,row.lane + 1,...row.through.map(l => l + 1),...row.out.map(l => l + 1));
             for (const key of this.pages.keys()) {
@@ -138,11 +138,8 @@ export class GraphView {
                 if (Math.abs(key - p) > 2) this.pages.delete(key);
             }
             this.redraw();
-        } catch (error) {
-            if (mine !== this.generation) return;
-            this.loading.delete(p);
-            this.host.failed(error);
-        }
+        },{again:() => this.load(p),wanted});
+        if (!read && wanted()) this.loading.delete(p);
     }
     private choose(i: number, compare = false, keys = false) {
         this.list.at = i;

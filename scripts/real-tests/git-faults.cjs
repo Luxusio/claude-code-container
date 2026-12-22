@@ -1,0 +1,350 @@
+// What goes wrong around the Git panel in the real page of a built server: reads that fail once, late answers, a changed
+// project, double clicks, a cancelled fetch, and what the user typed meanwhile. Local Git only.
+//   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-faults.cjs [part of a name]
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
+const { writeFileSync } = require("node:fs");
+const { createServer } = require("node:net");
+const { join } = require("node:path");
+const { sandbox } = require("./web-support.cjs");
+
+const refused = "지금은 할 수 없습니다", patience = Number(process.env.WAIT ?? 70000);
+const json = (route, body, status) => route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
+const fail = route => json(route,{code:"git-failed",kind:"outside",message:"Git did not answer in time."},502);
+/** Answers with a failure as long as `broken` is set. */
+function breaking() {
+    const fault = {broken:true,answer:route => fault.broken ? fail(route) : route.continue()};
+    return fault;
+}
+/** Holds requests back until `go` is called. `answered`: the server has answered by then, and only the page waits. */
+function holding(answered = false) {
+    const gate = {waiting:0};
+    const open = new Promise(done => { gate.go = done; });
+    gate.answer = async route => {
+        const response = answered ? await route.fetch() : undefined;
+        gate.waiting++;
+        await open;
+        await (response ? route.fulfill({response}) : route.continue()).catch(() => undefined);
+    };
+    return gate;
+}
+
+sandbox(async t => {
+    const env = {HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
+    writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = T\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n");
+    const at = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
+    const lines = Array.from({length:40},(_,i) => "line " + i);
+    function repository(name) {
+        const root = t.folder(name), git = at(root), put = (file, text) => writeFileSync(join(root,file),text);
+        git("init","-q");
+        put("a.txt",lines.join("\n") + "\n");
+        put("c.txt","x\ny\nz\n");
+        git("add",".");
+        git("commit","-qm","first of " + name);
+        return {root,git,put};
+    }
+    const one = repository("one"), two = repository("two"), server = await t.serve(one.root);
+    await server.api("projectOpen",{path:two.root});
+    const {projects} = await server.api("projectList"), id = name => projects.find(p => p.name === name).id;
+    const start = name => server.api("sessionStart",{project:id(name),environment:"local",runtime:"shell",client:randomUUID(),
+        requestId:randomUUID(),cols:80,rows:24});
+    const sessions = {one:await start("one"),again:await start("one"),two:await start("two")};
+    const {browser} = await t.browser();
+
+    /** The page with the Git panel of one session. `answers` stands between the page and the server, by request. */
+    async function open(answers = {}, first = "s:" + sessions.one.id) {
+        const context = await browser.newContext({viewport:{width:1700,height:900}}), sent = [];
+        await context.route("**/api",async route => {
+            const body = route.request().postDataJSON() ?? {};
+            sent.push(body);
+            if (answers[body.action]) await answers[body.action](route,body); else await route.continue();
+        });
+        const page = await t.page(context,server.url), panel = page.locator('[data-panel="git"]');
+        page.setDefaultTimeout(patience);
+        const choose = async key => {
+            await page.locator(`.tree [data-key="${key}"]`).click();
+            await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,key);
+        };
+        const show = session => choose("s:" + session.id);
+        const tab = async name => {
+            const found = panel.locator(".git-tabs").getByRole("tab",{name,exact:true});
+            if (await found.isVisible()) await found.click();
+        };
+        await choose(first);
+        await page.locator('[data-tool="git"]').click();
+        await panel.locator(".git-bar").waitFor();
+        return {context,page,panel,sent,show,tab,sheet:page.locator(".git-sheet"),notice:panel.locator(".git-notice"),
+            button:name => panel.getByRole("button",{name,exact:true}),
+            row:name => panel.locator(".git-work .git-row",{hasText:name}),
+            subject:name => panel.locator(".git-graph .subject",{hasText:name}),
+            count:action => sent.filter(b => b.action === action).length};
+    }
+
+    const steps = {
+        async "conflict: selecting the same file again keeps the edit"() {
+            const {git,put} = one;
+            git("switch","-qc","side");
+            put("c.txt","x\nSIDE\nz\n");
+            git("commit","-qam","side");
+            git("switch","-q","main");
+            put("c.txt","x\nMAIN\nz\n");
+            git("commit","-qam","main side");
+            assert.throws(() => git("merge","side"));
+            const answers = {}, v = await open(answers), field = v.panel.locator(".git-conflict textarea");
+            const note = v.panel.locator(".git-diff .note"), read = () => t.until(async () => await note.textContent() !== "읽는 중…","read",patience);
+            await v.row("c.txt").click();
+            await field.fill("x\nby hand\nz\n");
+            await v.row("c.txt").click();
+            await t.until(() => v.count("gitConflict") >= 2,"read again");
+            await read();
+            assert.equal(await field.inputValue(),"x\nby hand\nz\n");
+            // The same while the answer is on its way and the user goes on typing.
+            const gate = holding();
+            answers.gitConflict = gate.answer;
+            await v.panel.locator(".git-work .git-list").press("Enter");
+            await t.until(() => gate.waiting,"held");
+            await field.fill("x\nby hand, longer\nz\n");
+            gate.go();
+            await read();
+            assert.equal(await field.inputValue(),"x\nby hand, longer\nz\n");
+            // Changed meanwhile: not put in by itself, but offered.
+            put("c.txt","x\n<<<<<<< HEAD\nMAIN\n=======\nOTHER\n>>>>>>> side\nz\n");
+            await v.notice.getByText("다른 곳에서 바뀌었습니다").waitFor();
+            await v.row("c.txt").click();
+            await v.notice.locator("pre",{hasText:"by hand, longer"}).waitFor();
+            // An edit that waits for its file does not speak for another one.
+            await field.fill("again\n");
+            put("a.txt","top 1\n" + lines.join("\n") + "\n");
+            await v.row("a.txt").click();
+            await v.panel.locator(".git-code .plus",{hasText:"top 1"}).first().waitFor();
+            put("a.txt","top 2\n" + lines.join("\n") + "\n");
+            await v.panel.locator(".git-code .plus",{hasText:"top 2"}).first().waitFor();
+            git("merge","--abort");
+            git("reset","-q","--hard");
+        },
+        async "a failed list of folders can be read again"() {
+            const fault = breaking(), v = await open({gitRepositories:fault.answer}), again = v.notice.getByRole("button",{name:"다시 시도"});
+            await again.waitFor();
+            await t.delay(1000);
+            const before = v.count("gitRepositories");
+            await again.click();
+            await t.until(() => v.count("gitRepositories") > before,"asked again");
+            // A busy button does not take a second press.
+            await t.until(async () => await again.getAttribute("aria-busy") !== "true","answered");
+            fault.broken = false;
+            await again.click();
+            await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
+            await v.notice.waitFor({state:"hidden"});
+        },
+        async "failed branches are read again, and their notice stays until then"() {
+            const fault = breaking(), v = await open({gitReferences:fault.answer});
+            await v.notice.getByRole("button",{name:"다시 시도"}).waitFor();
+            const before = v.count("gitStatus");
+            await t.until(() => v.count("gitStatus") > before + 1,"later states",patience);
+            assert(await v.notice.isVisible(),"another answer does not remove it");
+            fault.broken = false;
+            await v.tab("브랜치");
+            await v.panel.locator(".git-refs .git-row",{hasText:"main"}).first().waitFor();
+            await v.notice.waitFor({state:"hidden"});
+            assert.notEqual(await v.button("Push").getAttribute("aria-description"),"브랜치를 아직 읽지 못했습니다.");
+        },
+        async "a failed history, commit and list of moves can be read again"() {
+            const fault = breaking(), answers = {gitGraph:fault.answer}, v = await open(answers);
+            const again = v.notice.getByRole("button",{name:"다시 시도"});
+            await again.waitFor();
+            fault.broken = false;
+            await again.click();
+            await v.tab("기록");
+            await v.subject("first of one").waitFor();
+            await v.notice.waitFor({state:"hidden"});
+            const detail = breaking();
+            answers.gitCommitDetail = detail.answer;
+            await v.subject("first of one").click();
+            await again.waitFor();
+            detail.broken = false;
+            await again.click();
+            await v.panel.locator(".git-detail",{hasText:"first of one"}).waitFor();
+            await v.notice.waitFor({state:"hidden"});
+            const moves = breaking();
+            answers.gitReflog = moves.answer;
+            await v.panel.locator(".git-modes").getByRole("tab",{name:"복구"}).click();
+            await again.waitFor();
+            moves.broken = false;
+            await again.click();
+            await v.panel.locator(".git-card",{hasText:"first of one"}).first().waitFor();
+        },
+        async "the answer for one commit does not take the place of a comparison"() {
+            const {git} = one, gate = holding(), answers = {gitCommitDetail:gate.answer};
+            git("commit","-q","--allow-empty","-m","second of one");
+            const v = await open(answers);
+            await v.tab("기록");
+            await v.subject("second of one").click();
+            await t.until(() => gate.waiting,"held");
+            await v.subject("first of one").click({modifiers:["ControlOrMeta"]});
+            const title = v.panel.locator(".git-chosen .git-head strong",{hasText:"비교"});
+            await title.waitFor();
+            const answer = v.page.waitForResponse(r => r.request().postDataJSON()?.action === "gitCommitDetail");
+            gate.go();
+            await answer;
+            await t.delay(500);
+            assert(await title.isVisible());
+        },
+        async "what was cut off by hiding the panel is read when it is shown"() {
+            const graph = holding(), refs = holding(), answers = {gitGraph:graph.answer,gitReferences:refs.answer}, v = await open(answers);
+            await t.until(() => graph.waiting && refs.waiting,"both on their way");
+            await t.hidden(v.page,true);
+            await t.delay(300);
+            delete answers.gitGraph;
+            delete answers.gitReferences;
+            graph.go();
+            refs.go();
+            await t.hidden(v.page,false);
+            await v.tab("기록");
+            await v.subject("first of one").waitFor({timeout:15000});
+            await t.until(async () => await v.button("Push").getAttribute("aria-description") !== "브랜치를 아직 읽지 못했습니다.","branches");
+        },
+        async "a message typed before the first state stays"() {
+            const gate = holding(), v = await open({gitStatus:gate.answer},"p:" + id("one")), field = v.panel.locator(".git-commit textarea");
+            await t.until(() => gate.waiting,"held");
+            await field.fill("my message");
+            const asks = () => v.page.evaluate(() => {
+                const event = new Event("beforeunload",{cancelable:true});
+                window.dispatchEvent(event);
+                return event.defaultPrevented;
+            });
+            assert(await asks(),"unsaved from the start");
+            gate.go();
+            await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
+            await t.delay(300);
+            assert.equal(await field.inputValue(),"my message");
+            assert(await asks(),"a draft of the folder");
+        },
+        async "another project or session shows nothing of the former one"() {
+            const {git} = one;
+            for (const [name,session] of Object.entries(sessions)) await server.api("gitPointAdd",{project:id(name === "two" ? "two" : "one"),
+                session:session.id,requestId:randomUUID(),note:"point of " + name});
+            git("commit","-q","--allow-empty","-m","only in one");
+            const answers = {}, v = await open(answers), card = text => v.panel.locator(".git-card",{hasText:text});
+            const mode = name => v.panel.locator(".git-modes").getByRole("tab",{name}).click();
+            await v.tab("기록");
+            await mode("대화 시점");
+            await card("point of one").waitFor();
+            await v.show(sessions.again);
+            await card("point of again").waitFor();
+            assert.equal(await card("point of one").count(),0);
+            await v.show(sessions.two);
+            await card("point of two").waitFor();
+            assert.equal(await card("point of again").count(),0);
+            await v.show(sessions.one);
+            await mode("복구");
+            await card("only in one").first().waitFor();
+            // Also while the new folder is still being read, and if it cannot be read.
+            answers.gitStatus = fail;
+            await v.show(sessions.two);
+            await v.notice.getByRole("button",{name:"다시 시도"}).waitFor();
+            assert.equal(await card("only in one").count(),0);
+            delete answers.gitStatus;
+            await v.notice.getByRole("button",{name:"다시 시도"}).click();
+            await card("first of two").first().waitFor();
+        },
+        async "a double click stages lines once"() {
+            const {git,put} = one, v = await open();
+            put("a.txt",lines.join("\n").replace("line 5","LINE 5").replace("line 33","LINE 33") + "\n");
+            await v.row("a.txt").click();
+            await v.panel.getByRole("button",{name:"이 부분 스테이징"}).first().dblclick();
+            await v.panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
+            await t.delay(1500);
+            assert.equal(v.count("gitRun"),1);
+            assert.equal(await v.notice.getByText(refused).count(),0);
+            await v.row("a.txt").last().click();
+            await v.panel.locator(".git-code .plus",{hasText:"LINE 33"}).locator(".gutter").click();
+            await v.button("선택한 1줄 스테이징").dblclick();
+            await t.until(() => git("diff","--cached").includes("+LINE 33"),"staged");
+            await t.delay(1500);
+            assert.equal(v.count("gitRun"),2);
+            assert.equal(await v.notice.getByText(refused).count(),0);
+            git("reset","-q","--hard");
+        },
+        async "a cancelled fetch is no failure, also when cancelled at once"() {
+            const {git} = one, sockets = [], silent = createServer(s => {
+                s.on("error",() => undefined);
+                sockets.push(s);
+            }).listen(0,"127.0.0.1");
+            await new Promise(done => silent.once("listening",done));
+            git("remote","add","slow",`git://127.0.0.1:${silent.address().port}/x`);
+            const answers = {}, v = await open(answers), cancel = v.button("slow 가져오기 취소");
+            const over = async () => {
+                await v.notice.getByText("가져오기를 취소했습니다.").waitFor({timeout:15000});
+                assert.equal(await v.notice.getByText(refused).count(),0);
+                assert.equal(await cancel.count(),0);
+            };
+            try {
+                await t.until(async () => await v.button("Fetch").getAttribute("aria-disabled") !== "true","remote known",patience);
+                await v.button("Fetch").click();
+                await t.until(() => sockets.length,"fetch runs");
+                await cancel.click();
+                await over();
+                await v.notice.getByRole("button",{name:"닫기"}).click();
+                // The server hears of the end before it hears of the fetch.
+                answers.gitRun = async route => {
+                    await t.until(() => v.count("gitCancel") >= 2,"cancelled first");
+                    await t.delay(300);
+                    await route.continue();
+                };
+                await v.button("Fetch").click();
+                await cancel.click();
+                await over();
+            } finally {
+                silent.close();
+                for (const s of sockets) s.destroy();
+                git("remote","remove","slow");
+            }
+        },
+        async "a dialog never runs a request with the preview of another one"() {
+            const {git} = one, first = holding(true), second = holding();
+            git("switch","-qc","ahead");
+            git("commit","-q","--allow-empty","-m","ahead");
+            git("switch","-q","main");
+            const v = await open({gitPreview:(route, {request}) => (request.mode === "ff" ? first : second).answer(route)});
+            await v.tab("브랜치");
+            const branch = v.panel.locator(".git-refs .git-row",{hasText:"ahead"});
+            await branch.hover();
+            await branch.getByRole("button",{name:"메뉴"}).click();
+            await v.page.getByRole("menuitem",{name:"main에 병합"}).click();
+            await t.until(() => first.waiting,"first preview");
+            const go = v.sheet.getByRole("button",{name:"병합",exact:true});
+            await go.evaluate(button => {
+                window.free = 0;
+                new MutationObserver(() => { if (button.getAttribute("aria-disabled") !== "true") window.free++; }).observe(button,{attributes:true});
+            });
+            // The answer arrives in the short time before the new choice is asked about.
+            await v.page.exposeFunction("release",() => first.go());
+            await v.sheet.locator("select").evaluate(select => {
+                select.value = "no-ff";
+                select.dispatchEvent(new Event("change",{bubbles:true}));
+                void window.release();
+            });
+            await t.until(() => second.waiting,"second preview");
+            assert.equal(await v.page.evaluate(() => window.free),0);
+            second.go();
+            await t.until(async () => await go.getAttribute("aria-disabled") !== "true","can be run");
+        },
+    };
+    let failed = 0;
+    for (const [name,run] of Object.entries(steps)) {
+        if (process.argv[2] && !name.includes(process.argv[2])) continue;
+        try {
+            await run();
+            for (const context of browser.contexts()) await context.close();
+            console.log("PASS " + name);
+        } catch (error) {
+            failed++;
+            for (const context of browser.contexts()) await context.close();
+            one.git("reset","-q","--hard","main");
+            console.log("FAIL " + name + "\n  " + String(error.message).split("\n").slice(0,6).join("\n  "));
+        }
+    }
+    await server.end("SIGTERM");
+    if (failed) throw new Error(failed + " failed");
+});
