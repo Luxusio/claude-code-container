@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
-import { request as send } from "node:http";
+import { Agent, request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,11 +39,17 @@ export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) =>
 
 const restartNeeded = () => new TerminalError("restart-needed","Restart the CCC server to use the installed version.");
 
+/** One connection per request, closed from this side. With `agent: false` the owner closes it as soon as it has answered. On macOS
+ *  that can happen before the last part of a long request counts as written here, and the answer is lost with an EPIPE. */
+const connections = new Agent({keepAlive:true});
+// Never used again: the owner may have ended in the meantime. Node takes a limit of 0 free connections for no limit.
+connections.keepSocketAlive = () => false;
+
 function exchange(target: OwnerDescriptor, method: string, params: unknown, timeout: number, signal?: AbortSignal) {
     return new Promise<unknown>((done,fail) => {
         const body = JSON.stringify(params);
         let connected = false;
-        const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:false,signal,timeout,
+        const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:connections,signal,timeout,
             headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)}},res => {
             const chunks: Buffer[] = [];
             res.on("data",(chunk:Buffer) => chunks.push(chunk));
@@ -216,5 +223,18 @@ export async function callAboutListed<K extends "claim" | "stop" | "forget" | "c
         // Nobody received the request, so sending it to a new owner repeats nothing.
         if (!ownerIsAbsent(error) || !owner.leftovers(project).some(s => s.id === id)) throw error;
         return owner.call(method,params,true);
+    }
+}
+/** Removes an ended session and its output for good. Never ends a program. */
+export async function removeSession(owner: Listed, {project,id}: OwnerRequests["forget"]) {
+    try { return await callAboutListed(owner,"forget",{project,id}); }
+    catch (error) {
+        if (!(error instanceof TerminalError) || error.code !== "invalid") throw error;
+        // An owner of an earlier version removes an ended session only when it is stopped. This one refuses only running sessions.
+        const found = (await listSessions(owner,project)).find(s => s.id === id);
+        if (found?.state !== "exited" && found?.state !== "lost") throw error;
+        const client = randomUUID();
+        await owner.call("claim",{project,id,client});
+        return owner.call("stop",{project,id,client});
     }
 }

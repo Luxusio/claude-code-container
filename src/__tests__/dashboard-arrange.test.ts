@@ -173,7 +173,7 @@ it("a server that is away during a conflict or at the start does not end the sav
     // Nobody had seen the saved arrangement, so it is shown instead of being replaced.
     expect([a.asked,a.shown(),a.said.length]).toEqual([[],.2,1]);
     a.other(.3); a.offline(true); a.drag(.7); await vi.advanceTimersByTimeAsync(700);
-    expect(a.said.at(-1)).toBe("CCC 서버에 연결되어 있지 않습니다: 화면 배치를 저장하지 못했습니다. 다음에 배치를 바꿀 때 다시 저장합니다."
+    expect(a.said.at(-1)).toBe("서버 연결이 끊겼습니다: 화면 배치를 저장하지 못했습니다. 다음에 배치를 바꿀 때 다시 저장합니다."
         + " CCC 서버에 연결되어 있지 않습니다. 다시 연결하는 중입니다.");
     a.offline(false); a.drag(.8); await vi.advanceTimersByTimeAsync(700);
     a.drag(.9); await vi.advanceTimersByTimeAsync(700);

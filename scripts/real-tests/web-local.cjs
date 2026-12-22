@@ -203,6 +203,11 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     await page.locator(center + " [data-action=stop]").click();
     await page.locator("dialog").getByText(/하위|만든 다른 세션/).waitFor();
     await page.locator("dialog").getByRole("button",{name:"종료",exact:true}).click();
+    // It stays listed until it is removed.
+    const remove = page.locator(center + " [data-action=stop]").getByText("제거",{exact:true});
+    await remove.waitFor();
+    await remove.click();
+    await page.locator("dialog").getByRole("button",{name:"제거",exact:true}).click();
     // Without its session nothing leads to the terminal, so it is listed.
     await page.locator(`.tree [data-key="s:${other.id}"]`).waitFor();
     assert(!alive(s1.pid) && alive(other.pid),"the child outlives its creator");

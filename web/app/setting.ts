@@ -6,11 +6,13 @@ export interface Settings { version: 1; defaultTool: string; inbox: {showRead: b
     /** Missing in older files. The server then uses its default. */
     sessions?: {nameFromPrompt: boolean} }
 export const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
+/** The ccc command starts these, the page does not. */
+export const commandOnly = [{value:"opencode",label:"OpenCode"},{value:"gemini",label:"Gemini CLI"}];
 
 /** One setting as the user sees it. */
 export type Value = string | number | boolean;
 export interface Field { label: string; get(s: Settings): Value; set(s: Settings, value: Value): Settings; say(value: Value): string }
-const toolName = (id: Value) => tools.find(t => t.value === id)?.label ?? "OpenCode";
+const toolName = (id: Value) => [...tools,...commandOnly].find(t => t.value === id)?.label ?? String(id);
 export const fields = {
     tool:{label:"기본 도구",get:s => s.defaultTool,set:(s,v) => ({...s,defaultTool:String(v)}),say:toolName},
     names:{label:"자동 세션 이름",get:s => s.sessions?.nameFromPrompt ?? true,set:(s,v) => ({...s,sessions:{...s.sessions,nameFromPrompt:Boolean(v)}}),

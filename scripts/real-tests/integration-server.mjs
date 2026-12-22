@@ -85,7 +85,7 @@ try {
     const claudes = async () => (await server.api("sessionList",{project:project.id})).sessions.filter(s => s.refs.runtime === "claude" && s.state !== "exited");
 
     // CCC opened these sessions. The page takes the input right before it controls one.
-    const close = async id => { await server.api("sessionClaim",{project:project.id,id,client}); await server.api("sessionStop",{project:project.id,id,client}); };
+    const close = async id => { await server.api("sessionClaim",{project:project.id,id,client}); await server.api("sessionStop",{project:project.id,id,client}); await server.api("sessionForget",{project:project.id,id}); };
 
     tracker.issues = [1,2,3,4,5].map(n => issue(n));
     await server.api("integrationWatchSave",{connection,query:"assignee = currentUser()",everySeconds:30,enabled:true,autoStart:true});
