@@ -1,8 +1,10 @@
-import type { CleanInventoryResult, CleanMutationResult, CleanProgress, ContainerInfo, ImageInfo } from "../domain/clean.js";
+import type { CleanInventoryResult, CleanMutationResult, CleanProgress, CleanRescueResult, ContainerInfo, ImageInfo } from "../domain/clean.js";
 
 /** Mutation effects supplied by the captured cleanup runtime. */
 export interface CleanMutationPorts {
     readonly stopContainer: (containerId: string) => CleanMutationResult;
+    /** Moves work of sessions out of a stopped container. */
+    readonly rescueWork: (containerId: string) => CleanRescueResult;
     readonly removeContainer: (containerId: string) => CleanMutationResult;
     readonly removeImage: (imageId: string) => CleanMutationResult;
     readonly removeVolume: (volumeName: string) => CleanMutationResult;
