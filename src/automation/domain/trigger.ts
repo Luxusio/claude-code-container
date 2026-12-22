@@ -37,7 +37,9 @@ function written(value: unknown) {
 }
 const place = (value: unknown) => written(value).replace(/\/+$/,"");
 type Placed = Pick<Declared,"key" | "type" | "default" | "address">;
-const matters = ({type,address}: Placed) => type === "text" ? address !== false : address === true;
+/** A number or a switch says nothing by itself. Texts and choices may name a service unless the extension denies it. */
+const matters = ({type,address}: Placed) => type === "text" || type === "choice" ? address !== false : address === true;
+const isHost = (value: unknown) => hostName.test(written(value));
 
 /** The settings in which `given` differs from what the saved secrets were entered for.
  *  `elsewhere`: they lead to another service. `unsure`: only the extension knows what they mean. */
@@ -48,23 +50,26 @@ function differences<T extends Placed>(declared: T[], saved: Values, given: Valu
         const value = given[key], usual = saved[key] ?? setting.default;
         if (!matters(setting) || !written(value) || place(value) === place(usual)) continue;
         const known = address === true || namesAddress(key) || scheme.test(written(value)) || scheme.test(written(usual));
-        (known ? elsewhere : unsure).push(setting);
+        // The extension lists its choices itself. Most of them, such as a board, name no service.
+        const harmless = setting.type === "choice" && !isHost(value) && !isHost(usual);
+        if (known) elsewhere.push(setting);
+        else if (!harmless) unsure.push(setting);
     }
     return {elsewhere,unsure};
 }
-const isHost = (value: unknown) => hostName.test(written(value));
 /** Whether the values of a connection lead to another service than the one that the saved secrets were entered for.
  *  Nobody confirms these values like those of a rule, so a text that looks like a host name counts as well. */
 export function leadsElsewhere(declared: Placed[], saved: Values, given: Values) {
     const {elsewhere,unsure} = differences(declared,saved,given);
     return elsewhere.length > 0 || unsure.some(({key,default:usual}) => isHost(given[key]) || isHost(saved[key] ?? usual));
 }
-/** The values that decide where a connection leads, by the same rule as `leadsElsewhere`. Its own secrets are bound to them. */
-export function leadingValues(declared: Placed[], given: Values): [key: string, value: string][] {
+/** The values that decide where a connection leads, by the same rule as `leadsElsewhere`. Its own secrets are bound to them.
+ *  `certain` leaves out what only looks like a host name, because it may as well be the name of a user. */
+export function leadingValues(declared: Placed[], given: Values, certain = false): [key: string, value: string][] {
     return declared.flatMap((setting): [string,string][] => {
         const value = place(given[setting.key]);
         if (!matters(setting) || !value) return [];
-        const leads = setting.address === true || namesAddress(setting.key) || scheme.test(value) || isHost(value);
+        const leads = setting.address === true || namesAddress(setting.key) || scheme.test(value) || (!certain && isHost(value));
         return leads ? [[setting.key,value]] : [];
     });
 }
@@ -105,7 +110,7 @@ export function triggerValues(declared: Declared[], shared: Declared[], saved: V
     const known = declared.map(s => ({...s,address:s.address ?? shared.find(o => o.key === s.key)?.address}));
     const {elsewhere,unsure} = differences(known,saved,own);
     if (secret && elsewhere.length)
-        problems.push("규칙의 주소가 Extension 설정의 주소와 다릅니다. 저장한 비밀 값은 다른 주소로 보내지 않습니다. 규칙에서 주소를 지우고 Extension 설정에서 정하세요.");
+        problems.push("규칙의 주소가 확장 설정의 주소와 다릅니다. 저장한 비밀 값은 다른 주소로 보내지 않습니다. 규칙에서 주소를 지우고 확장 설정에서 정하세요.");
     // Also without a saved secret, because the user may save one later.
     const sent = !secrets.length ? [] : unsure.map(({key,title}): Sent =>
         ({title,value:written(own[key]),usual:written(saved[key]),kept:shared.some(s => s.key === key)}));

@@ -586,7 +586,7 @@ it("names a session after the runtime of the extension", async () => {
     const s = server(), projects = nativeProjects(), {project} = projects.open(home);
     await s.connect(writeExtension(join(home,"one"),code(`context.register("runtimes",{id:"psql",title:"DB 콘솔",command:async () => ({argv:["/bin/sh"]})});`),{capabilities:["queries","runtimes"],permissions:["session.provide"]}));
     const call = vi.fn(async (_name: string, input: unknown) => _name === "list" ? {sessions:[]} : requests.start.parse(input));
-    const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,extended:request => extendedCommand(s.service,request)});
+    const sessions = createSessions({projects,owner:{call} as never,entry:"/x",hosted:() => undefined,extended:(request,hold) => extendedCommand(s.service,request,hold)});
     expect(await sessions.start({project:project.id,environment:"local",runtime:"test.one/psql",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()})).toMatchObject({label:"DB 콘솔"});
 });
 

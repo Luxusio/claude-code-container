@@ -75,6 +75,11 @@ export function previewSettings(candidate: unknown) {
     return { current: portableSettings(), incoming: fileSchema.parse(candidate) };
 }
 
+/** What was saved, with only what the user changed. The page also sends back the defaults that it showed, and those are no choice. */
+function withChanges(saved: unknown, before: object, next: object) {
+    const known = new Map(Object.entries(before)), changed = Object.entries(next).filter(([name, value]) => known.get(name) !== value);
+    return changed.length ? {...saved as object | undefined, ...Object.fromEntries(changed)} : saved;
+}
 export function applySettings(candidate: unknown, expected: unknown) {
     const {defaultTool, inbox, usage, sessions} = fileSchema.parse(candidate);
     const base = fileSchema.parse(expected);
@@ -83,7 +88,13 @@ export function applySettings(candidate: unknown, expected: unknown) {
             if (JSON.stringify(strictSettings(config)) !== JSON.stringify(base)) {
                 throw new Error("Settings changed since preview");
             }
-            Object.assign(config, {defaultTool, inbox, usage, ...(sessions ? {sessions} : {})});
+            if (defaultTool !== base.defaultTool) config.defaultTool = defaultTool;
+            const parts = {
+                inbox: withChanges(config.inbox, base.inbox, inbox),
+                usage: withChanges(config.usage, base.usage, usage),
+                sessions: withChanges(config.sessions, base.sessions ?? {}, sessions ?? {}),
+            };
+            for (const [name, value] of Object.entries(parts)) if (value !== undefined) config[name] = value;
         });
         return portableSettings();
     });

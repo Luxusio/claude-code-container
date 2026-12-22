@@ -8,10 +8,11 @@ import { button, details, dot, field, form, h, iconButton, notice, section, sele
 import { containerActions, containerStatus, type ContainerState, type ContainerWork } from "./parts/container";
 import { explainCode } from "./words";
 
-interface Choice { environment: string; profile: string }
+/** What the user chose. Without `profile` nobody picked one. */
+interface Choice { environment: string; profile?: string }
 interface List {
     environments: {id: string; title: string; source: string; prepares: boolean}[]; profiles: string[];
-    standard: Choice; project: Choice | null; effective: Choice;
+    standard: Choice; project: Choice | null; effective: Required<Choice>;
 }
 interface Operation extends ContainerWork { id: string; state: "running" | "done" | "failed" | "unconfirmed"; code?: string; message?: string }
 interface Container { state: ContainerState; reason?: string; id?: string; outdated?: boolean; socket?: boolean; kept?: boolean }
@@ -50,11 +51,11 @@ function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     /** The pickers keep what they offer while something else is read. */
     let projects: Project[] = [], offered: List | undefined;
-    /** `profile` is only what the user chose. */
+    /** `profile` is only what the user chose, or the one of a container whose notice led the user here. */
     let {project,checkout,profile} = first, looks = 0;
     const reading = createReading(app), load = async () => { await reading.refresh(); };
-    /** Without a choice of the user it is the container that a new session of the project would use. */
-    const usual = ({effective}: List) => effective.environment === "docker" ? effective.profile : "default";
+    /** Without a choice of the user it is the container that a new session of the project would use in Docker. */
+    const usual = ({effective}: List) => effective.profile;
     function shownProfile() {
         const known = lists.value();
         return profile ?? (known && usual(known.list));
@@ -72,13 +73,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return question.next();
     };
     function turnTo(scope: Scope) {
+        if (!scope.project) return;
         const sameFolder = scope.project === project && scope.checkout === checkout;
-        if (!scope.project || sameFolder && (!scope.profile || scope.profile === shownProfile())) return;
+        // Without a profile it is about the container of new sessions, not about the one the user looked at before.
+        const sameProfile = scope.profile ? scope.profile === shownProfile() : !profile;
+        if (sameFolder && sameProfile) return;
         move(() => ({project,checkout,profile} = scope));
     }
-    /** A message stays on screen when the user leaves. What it offers happens here, with the container it is about. */
-    const here = (run: () => Promise<void>, at = target()) => () => {
-        turnTo(at);
+    /** A message stays on screen when the user leaves. What it offers happens here. `at`: the container it is about. Without
+     *  one nothing is turned: the profile on screen is not a choice of the user, and must not become one this way. */
+    const here = (run: () => Promise<void>, at?: Scope) => () => {
+        if (at) turnTo(at);
         app.open("environments",at);
         return run();
     };
@@ -89,7 +94,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         change();
         reading.moved();
     };
-    const pickProject = select([],{onchange:id => move(() => { project = id; checkout = undefined; profile = undefined; })});
+    const showProject = (id?: string) => {
+        if (id !== project) move(() => { project = id; checkout = undefined; profile = undefined; });
+    };
+    const pickProject = select([],{onchange:showProject});
     const pickCheckout = select([],{onchange:id => move(() => { checkout = id; })});
     const pickProfile = profilePicker([],{onchange:name => move(() => { profile = name; })});
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
@@ -120,16 +128,21 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Where new sessions start, for all projects or for the chosen one. */
     function choiceRow(own: boolean) {
         const key = own ? "own-" : "standard-", now = () => own ? offered?.project : offered?.standard;
-        const place = select([],{onchange:id => save(id ? {environment:id,profile:id === "local" ? "default" : now()?.profile ?? "default"} : null)});
-        const picker = profilePicker([],{onchange:name => save({environment:now()!.environment,profile:name})});
+        const place = select([],{onchange:id => save(id ? {environment:id} : null)});
+        const picker = profilePicker([],{onchange:name => save({environment:now()!.environment,profile:name || null})});
         place.dataset.key = key + "environment";
         picker.dataset.key = key + "profile";
         const placeField = field("모든 프로젝트",place).root, profileField = field("프로필",picker).root, title = placeField.querySelector("label")!;
         const row = h("div",{class:"env-row"},placeField,profileField);
-        async function save(choice: Choice | null) {
-            try { await lists.during(() => app.request("environmentChoose",{...(own ? {project} : {}),choice})); }
+        /** A profile only if the user picked it here, and `null` to follow all projects again. CCC finds the one that applies otherwise. */
+        async function save(choice: {environment: string; profile?: string | null} | null) {
+            const about = project, check = here(() => {
+                if (own) showProject(about);
+                return load();
+            });
+            try { await lists.during(() => app.request("environmentChoose",{...(own ? {project:about} : {}),choice})); }
             catch (error) {
-                app.failed(error,{check:here(load)});
+                app.failed(error,{check});
                 // Shows again what is saved.
                 renew.clear();
                 draw();
@@ -145,7 +158,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (own) options.unshift({value:"",label:"모든 프로젝트와 같게"});
             update(place,[options,choice],() => setOptions(place,options,choice?.environment ?? "","사용할 수 없음"));
             profileField.hidden = !choice || choice.environment === "local";
-            update(picker,[list.profiles,choice],() => setProfiles(picker,list.profiles.map(name => ({name})),choice?.profile ?? "default"));
+            const profiles = list.profiles.map(name => ({name})), all = list.standard.profile ?? "default";
+            // Its own entry for a profile that nobody picked: picking the one that applies now is a choice too, and stays when all projects change.
+            const open = own ? "모든 프로젝트와 같게 (" + all + (list.profiles.includes(all) ? "" : ", 사용할 수 없음") + ")" : undefined;
+            update(picker,[profiles,choice,open],() => setProfiles(picker,profiles,choice?.profile ?? (own ? "" : all),open));
         }};
     }
     const renew = new Map<HTMLElement,string>();
@@ -301,8 +317,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Shows what ends and carries it out. If something changed meanwhile, the user sees that and decides again.
      *  After a lost answer nobody knows whether it happened, so nothing here repeats it. */
     async function confirmEnd(signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
-        look: () => Promise<Review | undefined>, reader: Reader<unknown>) {
-        const box = h("div",{class:"env-review"}), check = here(async () => { await reader.refresh(); });
+        look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) {
+        const box = h("div",{class:"env-review"}), check = here(async () => { await reader.refresh(); },at);
         const label = () => (shown.sessions.length ? "세션을 끝내고 " : "") + containerActions[purpose];
         let main: (state: {label: string}) => void = () => undefined;
         const show = () => { box.replaceChildren(...reviewed(purpose,shown)); main({label:label()}); };
@@ -338,11 +354,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
         const send = (consent: Consent) => app.request(purpose === "stop" ? "environmentStop" : "environmentReplace",{...at,...consent});
         // Not awaited: the button that opened the question is not busy while the user reads.
-        void confirmEnd(signal,purpose,named(place,at.profile),shown,send,look,states);
+        void confirmEnd(signal,purpose,named(place,at.profile),shown,send,look,states,at);
     }
     async function start() {
-        const check = here(load);
-        try { await states.during(() => app.request("environmentPrepare",{...target(),requestId:crypto.randomUUID()})); }
+        const at = target(), check = here(load,at);
+        try { await states.during(() => app.request("environmentPrepare",{...at,requestId:crypto.randomUUID()})); }
         catch (error) { app.failed(error,{check}); }
     }
     return reading.panel({

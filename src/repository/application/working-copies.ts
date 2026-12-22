@@ -51,13 +51,13 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
         const sessions = await sessionsIn(path,checkout);
         let outside = 0;
         if (!missing) for (const folder of [path,...below.map(c => c.path)]) outside += await outsideUsers(folder);
-        const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.tags ?? registered?.tags ?? []].sort();
+        const ignored = [...rest?.ignored ?? []].sort(), tags = [...rest?.lost ?? registered?.lost ?? []].sort();
         return {[looked]:true as const,path,branch:newBranch ? branch : undefined,registration:registered !== undefined,
             status,newBranch,commits:rest?.commits ?? [],submodules:rest?.submodules ?? false,
             /** Edited files that Git was told not to look at. */
             hidden:rest?.hidden ?? [],
-            /** Files that Git ignores, and tags that hold commits alone. The user has to see the names, and `contents`
-             *  changes with any of them. */
+            /** Files that Git ignores, and commits that are lost with their submodule or clone. The user has to see all of
+             *  them, and `contents` changes with any. */
             ignored,tags,contents:places.digest(JSON.stringify([ignored,tags])),
             /** Sessions of CCC. `facts` counts those of others too. */
             sessions,
@@ -65,7 +65,7 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
             release:releaseFirst(below),onlyOf:here.find(c => c.alone)?.name,
             facts:{missing,unfinished:false,replaced:false,broken:false,
                 locked:!!links && git.locked(links.directory),operation:links && git.operation(links.directory),changes:(status?.changes ?? 0) + (rest?.hidden.length ?? 0),
-                unpushed:rest?.unpushed ?? 0,submoduleWork,
+                unpushed:rest?.unpushed ?? 0,submoduleWork,unreadable:rest?.unreadable ?? registered?.unreadable ?? [],
                 nested:[...folders,...(rest?.nested ?? []).filter(name => !known.has(name))],
                 sessions:sessions.length + outside,lastFolder:here.some(c => c.alone)}};
     }
@@ -93,7 +93,7 @@ export function createWorkingCopies({git,places,projects,sessionsIn,outsideUsers
             const otherwise = agreed.missing !== undefined && facts.missing !== agreed.missing;
             // Without a status nobody has looked into the folder.
             const moved = !facts.missing && (!status || (!begun && status.head !== agreed.head));
-            // Ignored files and some tags are deleted with the folder, so the user must have seen the names of all of them.
+            // Ignored files and some commits are deleted with the folder, so the user must have agreed to exactly these.
             const unseen = seen.ignored.length + seen.tags.length > 0 && seen.contents !== agreed.contents;
             if (otherwise || moved || unseen)
                 return {refused:{code:"changed",message:"This working copy changed since you looked at it. Check it again."}};

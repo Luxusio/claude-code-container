@@ -40,3 +40,10 @@ export function sessionLockClaimsForContainer(entries: string[], containerPrefix
 export function sessionLockClaimsForProjectFamily(entries: string[], projectId: string): string[] {
     return entries.filter((name) => name.endsWith(".lock") && name.startsWith(`${projectId}--`));
 }
+
+const incompleteResponsibility = "session-cleanup-responsibility-incomplete";
+/** Somebody else may still have to clean up, so this claim stays. `detail` is the message without its code. */
+export class CleanupResponsibilityIncomplete extends Error {
+    readonly code = incompleteResponsibility;
+    constructor(readonly detail: string, cause?: unknown) { super(incompleteResponsibility + ": " + detail, { cause }); }
+}

@@ -413,7 +413,7 @@ ccc runtime                # e.g. runtime=podman version=5.2.3 flavor=podman-roo
   enforcing. Gate via `CCC_SELINUX_RELABEL=auto|force|off` (default `auto`).
 - **podman machine (macOS/Windows)**: treated like Docker Desktop —
   `host.docker.internal` rewriting and the localhost proxy both apply.
-- **Host daemon access** is off by default. Use `CCC_DOCKER_SOCKET=1 ccc claude` only for trusted projects. This grants control of the host daemon. A legacy container with the socket is preserved and requires explicit opt-in or manual recreation after saving its files.
+- **Host daemon access** is off by default. Use `CCC_DOCKER_SOCKET=1 ccc claude` only for trusted projects. This grants control of the host daemon. A legacy container with the socket is preserved and requires explicit opt-in or manual recreation after saving its files. Containers of versions before this setting all have the socket: CCC then names the command that removes the container.
 - **Podman socket** (opt-in only): `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless) or
   `/run/podman/podman.sock` (rootful) is substituted for `/var/run/docker.sock`
   on the host side; containers still see `/var/run/docker.sock`. Start it

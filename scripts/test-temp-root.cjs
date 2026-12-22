@@ -7,6 +7,14 @@ if (process.platform !== "win32") {
     process.env.TMPDIR = require("node:fs").realpathSync(require("node:os").tmpdir());
 }
 
+// /usr/bin/git of macOS only looks up the real one, and keeps the answer for one home folder. With a home folder for each
+// test every call searches again, for more than a second. The folder of the real one has nothing but git.
+if (process.platform === "darwin") {
+    const { spawnSync } = require("node:child_process");
+    const folder = spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout?.trim();
+    if (folder && !process.env.PATH?.split(":").includes(folder)) process.env.PATH = folder + ":" + process.env.PATH;
+}
+
 // A test that forgets its own HOME must not find the user's projects, logins or CCC state.
 // Files of one run must not find each other's state either, so the HOME that scripts/test-regression.mjs gives to all of them counts the same.
 // Kept short: a Unix socket path below it is limited to about 100 bytes.

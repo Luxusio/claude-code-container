@@ -25,11 +25,11 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     /** Typed but not saved, by `<extension>/<key>`, with what it was typed for. Kept while the list is drawn again. */
     const drafts = new Map<string,{value: string | boolean; meant: string}>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
-    const cardList = h("div",{class:"ext-list"},loading());
+    const cardList = h("div",{class:"ext-list"},loading()), unread = h("div",{hidden:true});
     const adding = button("확장 추가",() => { void openAdding(); },{icon:"plus"});
     root.replaceChildren(h("div",{class:"ext"},h("div",{class:"ext-bar"},
         h("p",{class:"ui-quiet"},"확장은 CCC에 기능을 더하는 프로그램입니다. 내 계정으로 할 수 있는 일을 모두 할 수 있으니, 만든 사람을 믿을 때만 추가하세요."),
-        adding),cardList));
+        adding),unread,cardList));
     // A new card would end the syllable that is being composed in the old one.
     cardList.addEventListener("compositionstart",() => { composing = true; });
     cardList.addEventListener("compositionend",() => {
@@ -44,6 +44,7 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     }
     function accept(next: List) {
         list = next;
+        unread.hidden = true;
         const known = meanings(next);
         for (const [name,{meant}] of drafts) if (meant !== known.get(name)) drafts.delete(name);
     }
@@ -84,9 +85,12 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             draw();
         } catch (error) {
             if (disposed || mine !== sequence) return;
-            const shown = !list && explain(error);
-            if (shown) cardList.replaceChildren(notice(shown,{again:refresh,check:refresh}));
-            else app.failed(error,{again:refresh,check:refresh});
+            const shown = explain(error);
+            if (!shown) return;
+            // It stays in the panel and goes with the next reading that works.
+            const place = list ? unread : cardList;
+            place.replaceChildren(notice(shown,{again:refresh,check:refresh}));
+            place.hidden = false;
         }
     }
     async function openAdding() {

@@ -1,13 +1,17 @@
 import { z } from "zod";
 import { typed } from "../../server/presentation/feature.js";
-import { branch, connectionInput, limit, mapping, watchInput } from "../adapters/store.js";
+import { branch, branchRule, connectionInput, limit, mappingOf, watchInput } from "../adapters/store.js";
 
-const id = {id:z.uuid()}, record = {id:z.string().min(1).max(1000)}, key = typed(z.string().min(1).max(500),"이슈 번호를 입력하세요."),
+/** The address and the marked settings of an extension are part of it. */
+const recordId = z.string().min(1).max(100000);
+const id = {id:z.uuid()}, record = {id:recordId}, key = typed(z.string().min(1).max(500),"이슈 번호를 입력하세요."),
     query = typed(z.string().max(4000),"검색 조건은 4,000자까지 쓸 수 있습니다.");
 const title = typed(z.string().trim().min(1).max(255),"제목은 1자부터 255자까지 쓸 수 있습니다."), body = typed(z.string().max(20000),"설명은 20,000자까지 쓸 수 있습니다.");
+const mapping = mappingOf(typed);
 export const none = z.strictObject({});
 export const connectionSave = z.strictObject({id:z.uuid().optional(),...connectionInput,name:typed(connectionInput.name,"연결 이름을 확인하세요."),
-    baseUrl:typed(connectionInput.baseUrl.max(500),"서비스 주소를 500자 안으로 입력하세요.").default("")});
+    baseUrl:typed(connectionInput.baseUrl.max(500),"서비스 주소를 500자 안으로 입력하세요.").default(""),
+    email:typed(z.string().trim().max(200),"계정 이메일은 200자까지 쓸 수 있습니다.").optional()});
 export const byId = z.strictObject(id);
 /** Without a token the stored one is deleted. `baseUrl` and `place`: the service the token is meant for. Printable ASCII only: it becomes a header. */
 export const tokenSet = z.strictObject({...id,
@@ -17,13 +21,14 @@ export const tokenSet = z.strictObject({...id,
 export const watchSave = z.strictObject({id:z.uuid().optional(),...watchInput,query});
 export const mappingSave = z.strictObject({mapping,revision:z.int().nonnegative()});
 export const limitSave = z.strictObject({limit});
-export const preview = z.strictObject({mapping,samples:z.array(z.strictObject({solution:z.array(z.string().max(200)).max(20),cycle:z.array(z.string().max(200)).max(20)})).max(50).optional(),
+const sample = z.array(typed(z.string().max(200),"미리보기의 값은 하나에 200자까지 쓸 수 있습니다.")).max(100);
+export const preview = z.strictObject({mapping,samples:z.array(z.strictObject({solution:sample,cycle:sample})).max(50).optional(),
     issues:z.strictObject({connection:z.uuid(),query}).optional()});
 export const search = z.strictObject({connection:z.uuid(),query});
 export const start = z.strictObject({connection:z.uuid(),key,/** Answer to a record that waits because of `copy`. */ copy:z.enum(["keep","new"]).optional()});
 export const byRecord = z.strictObject(record);
 export const repositories = z.strictObject({project:z.uuid()});
-export const mergeCreate = z.strictObject({...record,connection:z.uuid(),repository:z.string().min(1).max(500),checkout:z.string().min(1).max(200),source:branch,target:branch,title,body,requestId:z.uuid()});
+export const mergeCreate = z.strictObject({...record,connection:z.uuid(),repository:z.string().min(1).max(500),checkout:z.string().min(1).max(200),source:branch,target:typed(branch,branchRule),title,body,requestId:z.uuid()});
 
 const name = z.string().max(200).optional();
 export const triggerInput = z.looseObject({connection:name,query,everySeconds:z.coerce.number().int().min(30).max(86400).default(300)});

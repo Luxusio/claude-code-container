@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
+import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, issueBranch, issueKey, issueUrl, matches, nextDelay, pastOf, repositoryAt, settingsThen, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
 import { work } from "./helpers/limits.js";
 
 const mapping: Mapping = {...emptyMapping(),prompt:"/talos:develop {{issue.key}}",solutions:[
@@ -83,4 +83,31 @@ it("names the field and the value that no solution or more than one fits", () =>
     expect(why("QMS 2","X")).toBe("이 값에 연결된 솔루션이 없습니다: fixVersions \"QMS 2\", \"X\".");
     expect(why("TMF 1")).toBe("솔루션이 여러 개라 하나로 정할 수 없습니다: fixVersions \"TMF 1\" → 하나, 둘.");
     expect(why("y".repeat(5000))!.length).toBeLessThan(200);
+});
+it("keeps of what a connection was only what tells its service, once for each service", () => {
+    const at = (tenant: number, more: Partial<Connection> = {}): Connection => ({id:"1",kind:"x.y/z",name:"x",baseUrl:"https://a.example",
+        service:JSON.stringify([["tenant",String(tenant)]]),settings:{address:"https://a.example",tenant,board:"A"},...more});
+    const telling = () => ["address","tenant"];
+    let now = at(1);
+    const save = (next: Connection) => { now = {...next,past:pastOf(now,next,telling)}; };
+    save(at(1,{name:"other"}));
+    expect(now.past).toBeUndefined();
+    for (let i = 0; i < 50; i++) for (const tenant of [1,2,3]) save(at(tenant,{settings:{address:"https://a.example",tenant,board:"B" + i}}));
+    expect(now.past!.map(p => [p.service,p.settings,p.unknown]).sort()).toEqual([1,2,3].map(tenant => ['[["tenant","' + tenant + '"]]',{tenant},["board"]]));
+    // What was missing at that time is known as well.
+    const before = at(1,{service:undefined,settings:{address:"https://a.example"}}), [past] = pastOf(before,at(1),telling)!;
+    expect(past).toMatchObject({settings:{tenant:""},unknown:["board"]});
+    expect(settingsThen(at(1),past,at(2))).toEqual({address:"https://a.example",tenant:"",board:"A"});
+});
+it("counts a value for every service when nobody knew that it named one", () => {
+    const none = (): string[] => [], settings = (tenant: number) => ({tenant});
+    const c = (tenant: number, past?: Connection["past"]): Connection => ({id:"1",kind:"x.y/z",name:"x",baseUrl:"",settings:settings(tenant),past});
+    const past = pastOf(c(1),c(9),none);
+    expect(past).toEqual([{kind:"x.y/z",baseUrl:"",service:undefined,settings:{},unknown:["tenant"]}]);
+    // Marked by now, and changed back.
+    expect(settingsThen(c(9,past),past![0],c(1))).toEqual({tenant:1});
+    // Another service took its place, and then this one came back with a further setting.
+    const other: Connection = {...c(9),kind:"a.b/c",settings:{tenant:5}}, left = pastOf(c(9),other,() => ["tenant"]);
+    const back = pastOf({...other,past:left},{...c(9),settings:{tenant:9,zone:"a"}},() => ["tenant","zone"])!.find(p => p.kind === "x.y/z")!;
+    expect(back.settings).toEqual({tenant:9,zone:""});
 });

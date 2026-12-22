@@ -387,7 +387,7 @@ it("puts back every unused login it can, and a busy one as soon as its renewal i
     expect(logins.refreshes).toMatchObject([{accepted:true}]);
 });
 
-it("drops the held login of a profile whose folder was deleted by hand, but not while all profiles are missing", async () => {
+it("drops the held login of a profile only when the profile is removed, not when folders are missing", async () => {
     const {company} = await two();
     createProfile("other");
     const folder = join(home,".ccc/profiles");
@@ -400,6 +400,8 @@ it("drops the held login of a profile whose folder was deleted by hand, but not 
     expect((await list()).accounts.map((a: {id: string}) => a.id)).toContain(company);
     removeProfile("work");
     await start();
+    expect(heldFile("work")?.account_id).toBe("B");
+    forgetProfile("work");
     expect(existsSync(join(home,".ccc/server/account/logins/work"))).toBe(false);
 });
 
