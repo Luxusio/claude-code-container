@@ -113,6 +113,8 @@ export class Detail {
     private open(i: number) {
         const d = this.shown, file = d?.files[i];
         if (!d || !file) return;
+        // Reading a file of this commit is turning to this commit.
+        this.leave();
         this.files.at = i;
         this.git.compare.openFile({kind:"commit",from:d.from,to:d.to,file});
         this.redraw();

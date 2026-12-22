@@ -73,12 +73,12 @@ class GitPanel implements Panel, Git {
             readable:() => this.message.done("state"),
             failed:error => {
                 this.message.fail(error,{about:"state",again:() => this.folder.poll()});
-                this.history.wait(false);
+                this.history.stall();
             },
             attempt:(about,work,options) => this.attempt(about,work,options),
             none:why => {
                 if (why) this.message.say(why);
-                this.history.wait(false);
+                this.history.stall();
             },
         });
         this.message = new Message(app,() => this.folder.poll());

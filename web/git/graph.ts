@@ -45,6 +45,8 @@ export class GraphView {
     private readonly list = new VirtualList(this.body,28,i => this.draw(i),(from,to) => this.need(from,to));
     private readonly pages = new Map<number,GraphRow[]>();
     private readonly loading = new Set<number>();
+    /** The lines of the commits of this history that were read so far. They stay known when their page is dropped. */
+    private readonly lines = new Map<string,number>();
     private graph: string | undefined;
     private total = 0;
     private lanes = 1;
@@ -57,6 +59,8 @@ export class GraphView {
     constructor(private readonly host: GraphHost) {}
     /** The selected commit, and the one it is compared with. */
     get chosen() { return [this.selected,this.other].filter(sha => sha !== undefined); }
+    /** The commit that was chosen last. The place in the list goes with it. */
+    private get last() { return this.other ?? this.selected; }
 
     private key(event: KeyboardEvent) {
         if (event.target !== this.body) return;
@@ -75,28 +79,37 @@ export class GraphView {
     get known() { return this.graph !== undefined; }
     /** Reads the history again. The selected commit and the place in the list stay. */
     async reload(current: Choice) {
-        const top = this.body.scrollTop, held = this.graph, locate = this.selected;
+        const held = this.graph, locate = this.last;
         const first = await this.host.load({scope:this.scope,from:0,count:1,...(locate ? {locate} : {})});
         if (!current()) return;
-        const {list} = this, offset = locate && held && first.at !== undefined ? (first.at + 1 - list.at) * list.height : 0;
+        const {list} = this, line = first.at === undefined ? undefined : first.at + 1;
+        // Now, because the user may have scrolled meanwhile.
+        const top = this.body.scrollTop, before = locate && this.lines.get(locate);
         // Rows of the former history do not fit into this one.
         this.host.choices.change("graph");
         this.graph = first.graph;
         this.total = first.total;
-        this.pages.clear();
-        this.loading.clear();
+        this.forget();
+        if (locate && line) this.lines.set(locate,line);
         list.reset(this.total + 1);
         // The user went on to something else while this was being read.
-        if (this.selected !== locate) return first;
+        if (this.last !== locate) return first;
         const {sought} = this;
         this.sought = false;
         // A commit without a line stays selected: its details are shown or on their way.
-        if (first.at !== undefined) {
-            list.at = first.at + 1;
-            if (sought || !held) list.show(list.at,true); else this.body.scrollTop = top + offset;
+        if (line) {
+            list.at = line;
+            if (sought || !held) list.show(line,true);
+            // Only the way of one and the same commit tells how far the lines moved.
+            else if (before) this.body.scrollTop = top + (line - before) * list.height;
         } else if (sought) this.host.absent();
         this.redraw();
         return first;
+    }
+    private forget() {
+        this.pages.clear();
+        this.loading.clear();
+        this.lines.clear();
     }
     /** What is selected stays. */
     clear() {
@@ -104,8 +117,7 @@ export class GraphView {
         this.graph = undefined;
         this.total = 0;
         this.lanes = 1;
-        this.pages.clear();
-        this.loading.clear();
+        this.forget();
         this.list.at = 0;
         this.body.scrollTop = 0;
         this.list.reset(0);
@@ -143,6 +155,7 @@ export class GraphView {
             this.loading.delete(p);
             if (graph !== this.graph) return this.host.replaced();
             this.pages.set(p,rows);
+            rows.forEach((row,i) => this.lines.set(row.sha,p * page + i + 1));
             for (const row of rows) this.lanes = Math.max(this.lanes,row.lane + 1,...row.through.map(l => l + 1),...row.out.map(l => l + 1));
             for (const key of this.pages.keys()) {
                 if (this.pages.size <= kept) break;

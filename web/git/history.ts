@@ -1,5 +1,6 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
 import { button, h, input, loading, setButton, tabs } from "../ui";
+import type { Choice } from "./choices";
 import type { Git } from "./git";
 import { GraphView } from "./graph";
 import { Points } from "./points";
@@ -16,6 +17,8 @@ export class History {
     private missed = false;
     /** The history is being read for the first time, or will be as soon as the state of the folder is known. */
     private waits = true;
+    /** The reading of the graph that is on its way. It is over as well when it does not count any more. */
+    private reading: Choice | undefined;
     private readonly waiting = loading("커밋 기록을 읽는 중");
     readonly graph: GraphView;
     readonly points: Points;
@@ -68,6 +71,8 @@ export class History {
         this.waits = waits;
         this.waiting.hidden = !waits || this.graph.known || this.mode !== "graph";
     }
+    /** There is no state of the folder now, so nothing more will be asked for. What is on its way still comes. */
+    stall() { if (!this.reading?.()) this.wait(false); }
     /** `moved`: branches, tags or stashes are different. Otherwise only what is still missing is read.
      *  `resumed`: what is being read again already. */
     look(moved: boolean, resumed: ReadonlySet<string>) {
@@ -82,11 +87,15 @@ export class History {
         this.missed = false;
         this.wait(true);
         const read = await this.git.attempt("graph",async current => {
+            this.reading = current;
             const page = await this.graph.reload(current);
+            if (!current()) return;
+            this.reading = undefined;
             if (page) this.search.title = page.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
             this.wait();
         },{again:() => this.reload(),repeat});
         if (read) return;
+        this.reading = undefined;
         this.missed = true;
         this.wait(false);
     }

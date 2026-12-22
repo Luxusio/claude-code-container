@@ -44,12 +44,13 @@ sandbox(async t => {
         git("commit","-qm","first of " + name);
         return {root,git,put};
     }
-    const one = repository("one"), two = repository("two"), server = await t.serve(one.root);
-    await server.api("projectOpen",{path:two.root});
+    const one = repository("one"), two = repository("two"), long = repository("long"), server = await t.serve(one.root);
+    for (let i = 1; i <= 150; i++) long.git("commit","-q","--allow-empty","-m",`long ${i}.`);
+    for (const {root} of [two,long]) await server.api("projectOpen",{path:root});
     const {projects} = await server.api("projectList"), id = name => projects.find(p => p.name === name).id;
     const start = name => server.api("sessionStart",{project:id(name),environment:"local",runtime:"shell",client:randomUUID(),
         requestId:randomUUID(),cols:80,rows:24});
-    const sessions = {one:await start("one"),again:await start("one"),two:await start("two")};
+    const sessions = {one:await start("one"),again:await start("one"),two:await start("two"),long:await start("long")};
     const {browser} = await t.browser();
 
     /** The page with the Git panel of one session. `answers` stands between the page and the server, by request. */
@@ -494,27 +495,46 @@ sandbox(async t => {
             state.go();
         },
         async "what the user turns to while a search runs takes its place"() {
-            const {git} = one;
-            for (const name of ["word one","word two","only match","turned to"]) git("commit","-q","--allow-empty","-m",name);
-            for (const words of ["only match","word"]) for (const next of ["commit","moves"]) {
+            const {git,put} = one;
+            for (const name of ["word one","word two","only match"]) git("commit","-q","--allow-empty","-m",name);
+            put("d.txt","line of the file\n");
+            git("add","d.txt");
+            git("commit","-qm","turned to");
+            const cases = ["only match","word"].flatMap(words => ["commit","moves","file"].map(next => [words,next,"gitSearch"]));
+            // The search has found the commit, and its details are on their way.
+            for (const [words,next,held] of [...cases,["only match","file","gitCommitDetail"]]) {
                 const answers = {}, v = await open(answers), search = holding();
                 await v.tab("기록");
                 await v.subject("turned to").waitFor();
-                answers.gitSearch = search.answer;
                 const field = v.panel.getByRole("searchbox",{name:"커밋 찾기"}), detail = v.panel.locator(".git-detail");
+                const added = v.panel.locator(".git-code .plus",{hasText:"line of the file"}).first(), name = [words,next,held].join(", ");
+                if (next === "file") {
+                    await v.subject("turned to").click();
+                    await detail.getByText("turned to").waitFor();
+                }
+                answers[held] = search.answer;
                 await field.fill(words);
                 await field.press("Enter");
                 await t.until(() => search.waiting,"held");
                 if (next === "commit") {
                     await v.subject("turned to").click();
                     await detail.getByText("turned to").waitFor();
+                } else if (next === "file") {
+                    await v.panel.locator(".git-chosen .git-row",{hasText:"d.txt"}).click();
+                    await added.waitFor();
                 } else await v.panel.locator(".git-modes").getByRole("tab",{name:"복구"}).click();
-                const before = v.count("gitCommitDetail"), read = v.page.waitForResponse(r => r.request().postDataJSON()?.action === "gitSearch");
+                const before = v.count("gitCommitDetail"), read = v.page.waitForResponse(r => r.request().postDataJSON()?.action === held);
                 search.go();
                 await read;
                 await t.delay(1000);
-                assert.equal(v.count("gitCommitDetail"),before,words + ", " + next);
-                assert.equal(await v.page.getByRole("menuitem").count(),0,words + ", " + next);
+                assert.equal(v.count("gitCommitDetail"),before,name);
+                assert.equal(await v.page.getByRole("menuitem").count(),0,name);
+                if (next === "file") {
+                    assert(await added.isVisible(),name);
+                    // A narrow panel shows the lines in place of the details.
+                    assert.equal(await detail.getByText("turned to").count(),1,name);
+                    assert.match(await v.panel.locator('.git-graph [aria-selected="true"]').textContent(),/turned to/,name);
+                }
                 await v.context.close();
             }
         },
@@ -529,6 +549,72 @@ sandbox(async t => {
                     await v.subject("first of one").waitFor();
                 } else await v.notice.getByRole("button",{name:"다시 시도"}).waitFor();
                 await waiting.waitFor({state:"hidden",timeout:5000});
+                await v.context.close();
+            }
+        },
+        async "a failed look at the state does not hide that the history is being read"() {
+            const gate = holding(), fault = breaking(), answers = {gitGraph:gate.answer}, v = await open(answers);
+            const waiting = v.panel.getByText("커밋 기록을 읽는 중");
+            await v.tab("기록");
+            await t.until(() => gate.waiting,"held");
+            await waiting.waitFor();
+            // The state is read again when the pointer comes back to the panel.
+            answers.gitStatus = fault.answer;
+            await v.page.mouse.move(5,5);
+            await v.panel.locator(".git-bar").hover();
+            const again = v.notice.getByRole("button",{name:"다시 시도"});
+            await again.waitFor();
+            assert(await waiting.isVisible(),"after the failure");
+            fault.broken = false;
+            await again.click();
+            await v.notice.waitFor({state:"hidden"});
+            assert(await waiting.isVisible(),"after the next state");
+            gate.go();
+            await v.subject("first of one").waitFor();
+            await waiting.waitFor({state:"hidden",timeout:5000});
+        },
+        async "the lines in view stay in their place when the branches change"() {
+            const {git} = long;
+            for (const next of ["left while it was read","failed and left","compared","scrolled meanwhile"]) {
+                const answers = {}, v = await open(answers,"s:" + sessions.long.id), details = holding(), graph = holding();
+                const list = v.panel.locator(".git-graph"), height = () => list.locator(".git-sizer").evaluate(e => e.offsetHeight);
+                const scroll = top => list.evaluate((e, to) => { e.scrollTop = to; },top);
+                const detail = v.panel.locator(".git-detail"), newest = git("log","-1","--format=%s"), line = v.subject("long 45.");
+                const place = async () => await line.count() ? (await line.boundingBox()).y : "not in view";
+                await v.tab("기록");
+                await v.subject(newest).click();
+                await detail.getByText(newest).waitFor();
+                await scroll(2800);
+                await line.waitFor();
+                if (next === "compared") {
+                    await line.click({modifiers:["ControlOrMeta"]});
+                    await v.panel.locator(".git-chosen .git-head strong",{hasText:"비교"}).waitFor();
+                } else if (next === "scrolled meanwhile") {
+                    await scroll(0);
+                    answers.gitGraph = graph.answer;
+                } else {
+                    answers.gitCommitDetail = next === "failed and left" ? fail : details.answer;
+                    await line.click();
+                    if (next === "failed and left") await v.notice.getByRole("button",{name:"다시 시도"}).waitFor();
+                    else await t.until(() => details.waiting,"held");
+                    await v.tab("변경");
+                    await v.panel.locator(".git-commit textarea").focus();
+                    await v.tab("기록");
+                }
+                const total = await height();
+                let before = await place();
+                git("commit","-q","--allow-empty","-m","made meanwhile, " + next);
+                if (next === "scrolled meanwhile") {
+                    await t.until(() => graph.waiting,"held",patience);
+                    await scroll(2800);
+                    await line.waitFor();
+                    before = await place();
+                    graph.go();
+                }
+                await t.until(async () => await height() > total,"the new history",patience);
+                await t.delay(700);
+                assert.equal(await place(),before,next);
+                details.go();
                 await v.context.close();
             }
         },
@@ -613,8 +699,8 @@ sandbox(async t => {
         },
         async "another project or session shows nothing of the former one"() {
             const {git} = one;
-            for (const [name,session] of Object.entries(sessions)) await server.api("gitPointAdd",{project:id(name === "two" ? "two" : "one"),
-                session:session.id,requestId:randomUUID(),note:"point of " + name});
+            for (const name of ["one","again","two"]) await server.api("gitPointAdd",{project:id(name === "two" ? "two" : "one"),
+                session:sessions[name].id,requestId:randomUUID(),note:"point of " + name});
             git("commit","-q","--allow-empty","-m","only in one");
             const answers = {}, v = await open(answers), card = text => v.panel.locator(".git-card",{hasText:text});
             const mode = name => v.panel.locator(".git-modes").getByRole("tab",{name}).click();

@@ -51,7 +51,8 @@ history, the drawn history, the file, and the message that is written. Every cha
 thing is chosen again. A reading gets the choice that it is made for and asks `current()` before it shows anything. As soon as
 that choice is over, its answer and its notice are both dropped. A new kind of choice calls `change`, and needs no flag.
 A search, the lookup of a commit, a comparison and another parent are all choices in the history, so each ends the others.
-Another tab or view, or work on the changes, ends what is still being read there and selects the shown commit again.
+Another tab or view, work on the changes, or a file of the shown commit ends what is still being read there and selects the
+shown commit again.
 `createReading` of `web/app/reading.ts` does not carry this: it knows its subject by value, so the same search or commit
 chosen twice is no change for it, and it has no place for answers that open a menu or for pages of one history.
 
@@ -62,6 +63,10 @@ A commit that is chosen outside the graph (`locate`) is selected at once. Its de
 and a failed history belongs to the folder and not to the lookup. The next reading of the history,
 whatever caused it, finds its line or says that it is on no branch (`sought` in `graph.ts`). A commit without a line stays
 selected until the user chooses something else.
+
+When the history is read again, the lines in view stay in their place. `graph.ts` keeps the lines of the commits it has read.
+How far the list moves is the way of the commit chosen last, from its line in the former history to its line in the new one.
+If one of the two is not known, the list is not moved.
 
 A commit message belongs to one folder. Until the folder of a project is known, it belongs to that project, and it goes to the
 folder that is shown first for it. It never goes to another project or to a folder that was chosen since then.
