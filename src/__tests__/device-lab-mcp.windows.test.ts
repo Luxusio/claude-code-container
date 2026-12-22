@@ -1247,6 +1247,8 @@ require('node:module').syncBuiltinESMExports();`);
         });
         expect(runningStart.isError).not.toBe(true);
 
+        // The start does not wait for the launcher that it opened, so its line can come late.
+        await vi.waitFor(() => expect(readFileSync(logPath, "utf8")).toMatch(/wsb connect --id/), { timeout: 10_000 });
         const logBeforeRefusal = await waitForStableLog(logPath);
         const runningDeleteRefused = await client.callTool({
             name: "delete",
