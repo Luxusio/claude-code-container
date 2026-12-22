@@ -228,7 +228,8 @@ it.skipIf(process.platform === "win32")("starts a child where its parent works, 
 it.skipIf(process.platform === "win32")("no longer lists an agent whose session was removed, also in the next server", {timeout:40000}, async () => {
     let s = await server();
     const listed = async () => (await s.sessions.list(project)).sessions.map(x => [x.id,x.source,x.state]);
-    const open = () => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"}} as never);
+    const open = () => s.sessions.start({project,environment:"local",runtime:"codex",client:s.client,cols:80,rows:24,
+        requestId:randomUUID(),prompt:{text:"hold",mode:"terminal"}});
     const phase = (id: string) => s.coordinator.registry.list().find(a => a.id === id)?.phase;
     const stop = async (id: string) => {
         await s.owner.call("claim",{project,id,client:s.client});
