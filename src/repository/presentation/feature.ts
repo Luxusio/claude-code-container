@@ -8,6 +8,7 @@ import { busySessions, nativeWorkingCopies } from "../composition/working-copies
 import { createRepositories } from "../application/repositories.js";
 import { parseRemote, RepositoryError } from "../domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
+import { nobodyCanTell } from "../../server/application/operations.js";
 import { action, typed, type FeatureContext, type FeatureFactory } from "../../server/presentation/feature.js";
 
 /** Codes and details of this feature reach the page like every other refusal. */
@@ -18,7 +19,7 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
 export function nativeRepositories({projects,sessions,events,operations,beforeDisconnect}: Pick<FeatureContext,"projects" | "sessions" | "events" | "operations" | "beforeDisconnect">, users = outsideUsers) {
     return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,clock:{id:randomUUID,now:Date.now},
         // The outcome is stored inside, so a repeated request needs the known kind of error there.
-        operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
+        operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile ?? nobodyCanTell)},
         busy:busySessions({projects,sessions}),
         changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }},nativeWorkingCopies({projects,sessions},users));
 }

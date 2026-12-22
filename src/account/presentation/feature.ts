@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { runtimeFacts } from "../../agent/domain/index.js";
+import { nobodyCanTell } from "../../server/application/operations.js";
 import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createAccounts } from "../application/index.js";
 import { nativeAccountPorts, stillSignedIn } from "../composition/native.js";
@@ -73,7 +74,7 @@ export const accountFeature = (ports?: (changed: () => void) => AccountPorts, ag
             context.operations.run(input.requestId,"account:" + JSON.stringify([input.change,input.stamp]),async () => {
                 await accounts.apply(input.change,input.stamp);
                 return {applied:true};
-            })),
+            },nobodyCanTell)),
     }};
 };
 export const createAccountFeature: FeatureFactory = accountFeature();
