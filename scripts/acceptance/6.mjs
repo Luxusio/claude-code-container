@@ -17,7 +17,7 @@ import { gitlab, jira } from "../real-tests/integration-standins.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)),"../..");
 process.env.PW ??= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
 process.env.BIN ??= join(homedir(),"Library/Caches/ms-playwright/chromium-1247/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
-const {sandbox,center,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
+const {sandbox,accept,center,alive} = createRequire(import.meta.url)("../real-tests/web-support.cjs");
 const began = Date.now(), token = "test-" + randomUUID();
 
 // Clauses ----------------------------------------------------------------------------------------------------------
@@ -117,8 +117,8 @@ await sandbox(async t => {
         const show = id => l(`aside [data-key="v:${id}"]`).click();
         const settings = async (section, tab) => { await l("#settings").click(); await l(`[data-section="${section}"]`).click(); if (tab) await page.getByRole("tab",{name:tab,exact:true}).click(); };
         const issues = l(".ccc-integrations section:not([hidden])"), item = text => issues.locator(".ig-item").filter({hasText:text}).first();
-        const notice = text => l("article.dash-card").filter({hasText:text}).first();
-        const accept = async () => { await l("dialog button[type=submit]").click(); await l("dialog").waitFor({state:"detached"}); };
+        const notice = text => l("article.inbox-card").filter({hasText:text}).first();
+        const agree = async () => { await l(accept).click(); await l("dialog").waitFor({state:"detached"}); };
         /** Opens one run of the main rule in the page. */
         async function openRun(key) {
             await show("automation");
@@ -433,7 +433,7 @@ await sandbox(async t => {
             await show("inbox");
             await notice("AB-1 병합 요청을 만들까요?").waitFor();
             await shot("13a-inbox-after-git");
-            const places = await l("article.dash-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
+            const places = await l("article.inbox-card").evaluateAll(all => all.map(c => c.getBoundingClientRect()).map(b => [b.x,b.y,b.width].map(Math.round)));
             assert(places.every(([x],i) => x === places[0][0] && (!i || places[i][1] > places[i - 1][1])),"cards at [x, y, width]: " + JSON.stringify(places));
         });
         await clause("restart-approval","server killed while the approval is open, second night: the same approval, no merge request yet",["place-free"],async () => {
@@ -450,7 +450,7 @@ await sandbox(async t => {
             await show("inbox");
             const card = notice("AB-1 병합 요청을 만들까요?");
             await shot("13-approval");
-            await card.locator(".dash-actions button.main").first().click();
+            await card.getByRole("button",{name:"승인",exact:true}).click();
             await until(() => posts() === 1,"creation");
             await settled({"AB-1":"unconfirmed"},"unclear merge request");
             assert.deepEqual([lab.merges.length,posts()],[1,1]);
@@ -464,7 +464,7 @@ await sandbox(async t => {
             assert.equal(posts(),1);
             lab.faults.length = 0;
             await show("inbox");
-            await l("article.dash-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
+            await l("article.inbox-card").filter({hasText:"실행됐는지 확인할 수 없습니다"}).getByRole("button",{name:"다시 확인"}).click();
             await settled({"AB-1":"done"},"finished run");
             const step = (await state())["AB-1"].steps.at(-1).activity;
             assert.deepEqual([lab.merges.length,posts(),lab.merges[0].source,lab.merges[0].target,step.how,step.output.requests[0].id],[1,1,"feature/AB-1","develop","reconciled","1"]);
@@ -487,7 +487,7 @@ await sandbox(async t => {
             await page.keyboard.press("Control+d");
             await settled({"AB-2":"approval"},"approval of AB-2");
             await show("inbox");
-            await notice("AB-2 병합 요청을 만들까요?").locator(".dash-actions button.main").first().click();
+            await notice("AB-2 병합 요청을 만들까요?").getByRole("button",{name:"승인",exact:true}).click();
             await settled({"AB-2":"done"},"finished AB-2");
             assert.deepEqual([lab.merges.length,posts()],[2,2]);
         });

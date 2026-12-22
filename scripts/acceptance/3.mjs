@@ -7,7 +7,7 @@
 //   stand-in  the Codex CLI in the containers, its logins, the CLI that renews them, the sign-in service and the usage service
 // The user's side is done in the page. The API is asked only where a clause says so. Docker, the log of the stand-in CLI and the
 // sign-in service are read directly, only to compare. The clipboard programs are stand-ins too, so the user's clipboard stays out.
-// A running session looks at its login only once a minute, and eight containers and sessions start, so this takes three and a half minutes.
+// A running session looks at its login only once a minute, and eight containers and sessions start, so this takes four to five minutes.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -221,8 +221,9 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         let one, two, three, first = {};
         const accounts = () => l(".acct"), card = name => accounts().locator("section").filter({has:page.getByRole("heading",{name,exact:true})});
         const running = await clause("Three sessions run at the same time: two in one profile with different accounts, one in another profile","stand-in",async () => {
-            // This login runs out soon after the sessions started. CCC renews four minutes before the end.
-            logins.codex("personal","private",Date.now() + 240_000 + 55_000);
+            // This login runs out after the sessions started. CCC renews four minutes before the end. On a busy computer the three
+            // accounts and sessions below need more than a minute, and nothing may be renewed before they run.
+            logins.codex("personal","private",Date.now() + 240_000 + 130_000);
             await settings("accounts");
             async function connect(profile, source, alias) {
                 await card(profile).getByLabel(profile + "에 연결할 로그인").selectOption("codex:" + source);
@@ -337,7 +338,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         const renewed = await clause("A login that runs out under two sessions is renewed exactly once, and both get it while they run, with the same account","stand-in",async () => {
             const old = first[two].token; assert.equal(first[three].token,old);
             const current = container => inside(container,"sh","-c","cat /dev/shm/ccc-login-*/credential").replaceAll("}{","}\n{").split("\n").filter(Boolean).map(claimsOf).filter(c => c.account === "private").map(c => c.token);
-            await until(() => ["work","personal"].every(p => { const tokens = current(containers[p]); return tokens.length === 1 && tokens[0] !== old; }),"both sessions get the new login",100000);
+            await until(() => ["work","personal"].every(p => { const tokens = current(containers[p]); return tokens.length === 1 && tokens[0] !== old; }),"both sessions get the new login",200000);
             const calls = renewals("private"); assert.deepEqual(calls.map(c => c.accepted),[true]);
             const [a,b,c] = [await say(two,"아직 되나"),await say(three,"아직 되나"),await say(one,"아직 되나")];
             assert.deepEqual([a.account,b.account,c.account],["private","private","company"]); assert.equal(a.token,b.token); assert.notEqual(a.token,old); assert.equal(c.token,first[one].token);
@@ -423,9 +424,9 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             await until(() => log(three).filter(e => e.kind === "sent").length === 2,"messages of the other session",15000);
             assert.equal(raw(helper),typed.get(helper)); await last();
             await l('[data-key="v:inbox"]').click();
-            const question = l(".dash-card").filter({hasText:"테스트가 통과했습니다. 부모 세션은 끝났습니다. 병합할까요?"}); await question.waitFor(); assert.equal(await question.count(),1); await picture("inbox-question");
+            const question = l(".inbox-card").filter({hasText:"테스트가 통과했습니다. 부모 세션은 끝났습니다. 병합할까요?"}); await question.waitFor(); assert.equal(await question.count(),1); await picture("inbox-question");
             // Once it is answered the card no longer shows the question.
-            const asked = l(`.dash-card[data-id="${await question.getAttribute("data-id")}"]`);
+            const asked = l(`.inbox-card[data-id="${await question.getAttribute("data-id")}"]`);
             await l("select[aria-label='표시할 알림']").selectOption("all"); await question.locator("textarea").fill("네, 병합하세요"); await question.getByRole("button",{name:"답변 보내기"}).click();
             await asked.getByText("답변을 전달하는 중입니다.").waitFor();
             await show(helper); const n = done(helper); await letters(helper,"과도 보여줘"); await enter(helper);
@@ -442,7 +443,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             const wrong = [], tree = await l(".tree").innerText();
             if (tree.includes("외부 터미널")) wrong.push("the parent, a session of this page that the user ended with 종료, is now listed as \"Codex · 외부 터미널\"");
             await l('[data-key="v:inbox"]').click(); await l("select[aria-label='표시할 알림']").selectOption("all");
-            const alarms = await l(".dash-card h3").allTextContents(), errors = alarms.filter(a => a.includes("오류로 끝났습니다"));
+            const alarms = await l(".inbox-card h3").allTextContents(), errors = alarms.filter(a => a.includes("오류로 끝났습니다"));
             await picture("inbox-all");
             if (errors.length) wrong.push("the sessions that the user agreed to end with the container are reported as failures: " + errors.join(", "));
             assert(!wrong.length,wrong.join("; "));
