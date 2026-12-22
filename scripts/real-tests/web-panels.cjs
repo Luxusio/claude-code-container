@@ -30,7 +30,7 @@ sandbox(async t => {
     await page.waitForLoadState("networkidle").catch(() => undefined);
     await t.delay(300);
     const first = await t.transfer(page), firstHeap = await t.heap(page);
-    assert(!(await files()).some(n => /^(dock|view|editor|surface|terminal)/.test(n)));
+    assert(!(await files()).some(n => /^(screen|dock|view|editor|surface|terminal|messages|old-form|confirm)/.test(n)));
     assert(first < 32653,first + " bytes, smaller than the inline page before");
     assert.equal(await l("nav.tools").isVisible(),false);
     console.log("first screen",kb(first),"JS heap",firstHeap.toFixed(1),"MiB");
@@ -212,8 +212,8 @@ sandbox(async t => {
     await t.until(async () => await l(".dv-groupview").count() === 3,"wide arrangement returns");
     // Rules of the page frame stay in the frame: a drawing of a panel keeps its own size.
     await page.evaluate(() => { location.hash = "#v/graph"; });
-    await l(".page[data-page=graph] svg").waitFor();
-    assert((await l(".page[data-page=graph] svg").boundingBox()).width > 100);
+    await l(".page[data-page=graph] .graph-canvas svg").waitFor();
+    assert((await l(".page[data-page=graph] .graph-canvas svg").boundingBox()).width > 100);
     console.log("PASS quota, settings, narrow and wide");
 
     // Tools below and on the right, opened in both orders. One of them closes again.

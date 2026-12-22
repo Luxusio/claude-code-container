@@ -6,6 +6,7 @@ const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSyn
 const { join } = require("node:path");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
+const { follow } = require("./theme-look.cjs");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 async function until(check, what, timeout = 10000) {
@@ -13,6 +14,14 @@ async function until(check, what, timeout = 10000) {
     throw new Error("Timed out: " + what);
 }
 const hide = text => String(text).replace(/http:\/\/127\.0\.0\.1:\d+\/\w+/g,"[page]");
+
+/** Smallest text and target of DESIGN__work-first section 7. Returns what is smaller. */
+const small = panel => panel.evaluate(root => [...root.querySelectorAll("*")].filter(e => e.checkVisibility()).flatMap(e => {
+    const {width,height} = e.getBoundingClientRect(), text = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
+    // A box inside its label is as large as the label.
+    const target = e.matches("button,select,label:has(input),input:not([type=checkbox])") && (width < 28 || height < 28);
+    return (text && parseFloat(getComputedStyle(e).fontSize) < 12) || target ? [e.tagName + "." + e.className + " " + e.textContent.slice(0,40)] : [];
+}));
 
 async function sandbox(run, extra = {}) {
     // A Unix socket path is limited to about 100 bytes.
@@ -22,10 +31,10 @@ async function sandbox(run, extra = {}) {
     // reach the user's keychain and the provider. The "default" profile lies in the temporary HOME and is empty.
     const env = {HOME:home,CCC_PROFILE:"default",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",...extra};
     const servers = new Set(), browsers = new Set();
-    const problems = [];
+    const problems = [], followed = new WeakSet();
     let last;
     const t = {
-        home, problems, until, delay,
+        home, problems, until, delay, small,
         folder(name) { const path = join(home,name); mkdirSync(path,{recursive:true}); return path; },
         program(name, source) { writeFileSync(join(bin,name),"#!" + process.execPath + "\n" + source); chmodSync(join(bin,name),0o755); },
         ownerPid() { const file = join(home,".ccc/server/pty/owner.json"); return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")).identity.pid : undefined; },
@@ -36,7 +45,9 @@ async function sandbox(run, extra = {}) {
             for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
             const url = await until(() => { if (child.exitCode !== null) throw new Error("Server failed: " + text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },"server");
             const api = async (action, params = {}) => {
-                const response = await fetch(url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(url).origin},body:JSON.stringify({action,...params})});
+                // Every call has its own connection: a check that was held up would use one that the server has closed.
+                const headers = {"Content-Type":"application/json",Origin:new URL(url).origin,Connection:"close"};
+                const response = await fetch(url + "/api",{method:"POST",headers,body:JSON.stringify({action,...params})});
                 const value = await response.json();
                 if (!response.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
                 return value;
@@ -51,6 +62,11 @@ async function sandbox(run, extra = {}) {
             return {browser,kill:() => server.kill()};
         },
         async page(context, url) {
+            // Every check of the page can also say what is hard to see in one of the themes: THEME_LOOK=<file>.
+            if (process.env.THEME_LOOK && !followed.has(context)) {
+                followed.add(context);
+                await follow(context,process.env.THEME_LOOK);
+            }
             const page = last = await context.newPage();
             page.setDefaultTimeout(6000);
             const calls = [];
@@ -70,12 +86,15 @@ async function sandbox(run, extra = {}) {
         async heap(page) { await page.cdp.send("HeapProfiler.collectGarbage"); return (await page.cdp.send("Runtime.getHeapUsage")).usedSize / 1048576; },
         transfer: page => page.evaluate(() => performance.getEntriesByType("navigation").concat(performance.getEntriesByType("resource").filter(e => /\.(js|css)$/.test(e.name))).reduce((n,e) => n + e.encodedBodySize,0)),
         /** Chooses the only runtime these checks may start. */
-        async start(page, project, runtime = "shell") {
+        async create(page, project, runtime = "shell") {
             await page.locator(".project").filter({hasText:project}).getByLabel(project + "에 새 세션").click();
             await page.locator("dialog select[name=runtime]").selectOption(runtime);
             await page.locator("dialog select[name=environment]").selectOption("local");
             await page.locator("dialog button[type=submit]").click();
             await page.locator("dialog").waitFor({state:"detached"});
+        },
+        async start(page, project, runtime) {
+            await t.create(page,project,runtime);
             await page.locator(center + " .stage[data-owner=true]").waitFor();
         },
         /** Opens a tool. The rarely used ones, panels of extensions and "layout" are behind one more button. */
@@ -102,7 +121,7 @@ async function sandbox(run, extra = {}) {
         await run(t);
         if (problems.length) throw new Error("Page problems:\n" + problems.join("\n"));
     } catch (error) {
-        console.error(hide(error.stack),hide(problems.join("\n")));
+        console.error(hide(error.stack),error.cause ? "Cause: " + hide(error.cause) : "",hide(problems.join("\n")));
         if (last && process.env.CCC_WEB_TEST_ARTIFACTS) await last.screenshot({path:join(process.env.CCC_WEB_TEST_ARTIFACTS,"failed.png")}).catch(() => undefined);
         process.exitCode = 1;
     } finally {
@@ -114,4 +133,4 @@ async function sandbox(run, extra = {}) {
     }
 }
 const center = '[data-panel="session"]', below = '[data-panel="terminal"]';
-module.exports = {sandbox,center,below,alive};
+module.exports = {sandbox,center,below,alive,small};

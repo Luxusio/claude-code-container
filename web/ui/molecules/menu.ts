@@ -1,5 +1,6 @@
 import { icon } from "../atoms";
 import { h, mark } from "../element";
+import "./menu.css";
 
 export interface MenuItem {
     label: string;

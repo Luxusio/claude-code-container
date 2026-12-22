@@ -4,7 +4,7 @@ import { normalizeProfile } from "../../home-layout.js";
 import { listProfiles } from "../../profile.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { action, type FeatureFactory } from "../../server/presentation/feature.js";
+import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
@@ -52,22 +52,23 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
     context.services.environments = {standard:environments.standard,ready:environments.ready};
     return {
         actions:{
-            environmentList:action(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),
+            environmentList:reading(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),
             environmentChoose:action(z.strictObject({project:z.uuid().optional(),choice}),({project,choice}) => {
                 const result = environments.choose(project,choice);
                 events.publish({type:"environment.chosen",...(project ? {project} : {})});
                 return result;
             }),
-            environmentReady:action(z.strictObject({...target,environment:z.string().min(1).max(200).optional()}),input => environments.ready(input)),
-            environmentState:action(z.strictObject(target),async input => ({...await environments.state(input),
+            environmentReady:reading(z.strictObject({...target,environment:z.string().min(1).max(200).optional()}),input => environments.ready(input)),
+            environmentState:reading(z.strictObject(target),async input => ({...await environments.state(input),
                 mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
                 // The user's own CCC setting for trusted work. The page shows it and never sets it.
                 newSocket:process.env.CCC_DOCKER_SOCKET === "1"})),
-            environmentOperation:action(z.strictObject(target),input => environments.operation(input)),
-            environmentReview:action(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
+            environmentOperation:reading(z.strictObject(target),input => environments.operation(input)),
+            environmentReview:reading(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
             environmentPrepare:action(z.strictObject({...target,requestId}),({requestId,...input}) => environments.prepare(input,requestId)),
             environmentStop:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.stop(input,requestId,{container,accepted})),
             environmentReplace:action(z.strictObject({...target,...consent}),({requestId,container,accepted,...input}) => environments.replace(input,requestId,{container,accepted})),
+            // Forgets the containers that no longer run.
             environmentLeft:action(z.strictObject({}),() => environments.left()),
             environmentStopLeft:action(z.strictObject({name:z.string().min(1).max(300),...consent}),({name,requestId,container,accepted}) => environments.stopLeft(name,requestId,{container,accepted})),
         },

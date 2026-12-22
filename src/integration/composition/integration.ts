@@ -189,7 +189,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
             return {checkouts,existing};
         },
         open:async (requestId,plan,[checkout,...others],prompt,title) => (await sessions.start({project:plan.project,checkout,...(others.length ? {checkouts:others} : {}),environment:plan.environment,runtime:plan.runtime,
-            profile:plan.profile,client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
+            profile:plan.profile,origin:"automation",client,cols:120,rows:32,requestId,title,...(prompt === undefined ? {} : {prompt:{text:prompt,mode:"terminal"}})}).catch((error: unknown) => {
                 if ((error as {code?: string}).code !== "environment-not-ready") throw error;
                 throw new CccError("environment-not-ready",(error as Error).message,{details:{path:folder(plan.project,checkout)}});
             })).id,
@@ -271,6 +271,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         // Known also while the extension is off.
         const offers = (c: Connection) => { const kind = kinds.find(k => k.kind === c.kind); return kind ? kind.provider !== undefined : c.repositories; };
         if (settings.read().connections.some(c => c.repositories !== offers(c))) settings.update(s => { for (const c of s.connections) c.repositories = offers(c); });
+        // An earlier CCC drops the place of a connection, and its token does not fit without it. Only the place it was entered for counts.
+        const placed = (c: Connection) => {
+            const kind = kinds.find(k => k.kind === c.kind);
+            const place = kind && c.place === undefined && !secrets.has(c) ? placeOf(kind,c.settings ?? {}) : undefined;
+            return place !== undefined && secrets.has({...c,place}) ? place : undefined;
+        };
+        if (settings.read().connections.some(placed)) settings.update(s => { for (const c of s.connections) c.place ??= placed(c); });
         contributed();
         // Their watches would otherwise rest until the pause after the last failure is over.
         for (const id of back) renew(id);

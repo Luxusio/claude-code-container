@@ -73,3 +73,9 @@ local("notices that the saved Node.js was removed by its version manager",async 
     await item().set(true);
     expect(await item().state()).toBe("on");
 });
+
+local("does not say that it is on when launchd did not answer",async () => {
+    await item().set(true);
+    writeFileSync(launchctl,"#!/bin/sh\nexit 1\n",{mode:0o755});
+    await expect(item().state()).rejects.toThrow();
+});

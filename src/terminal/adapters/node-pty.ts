@@ -1,8 +1,9 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { isatty } from "node:tty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
@@ -13,14 +14,38 @@ const graceMs = 1000;
 const load = createRequire(import.meta.url);
 const windows = process.platform === "win32";
 
+type Fork = (...args: unknown[]) => { fd: number };
+/** Every terminal device that this process has open. */
+const openTerminals = () => readdirSync("/dev/fd").map(Number).filter(fd => isatty(fd));
+
+/** node-pty 1.1.0 for macOS keeps a further terminal device and the program's side of every terminal it opens, and all of
+ *  them if the start fails. macOS has 511 for the whole computer. Nothing else in the owner opens such devices, and a start
+ *  is one step, so what is new and not the terminal itself is left over. A version that closes them leaves nothing to find. */
+function closeLeftOver(fork: Fork): Fork {
+    return (...args) => {
+        const before = new Set(openTerminals());
+        let kept: number | undefined;
+        try {
+            const started = fork(...args);
+            kept = started.fd;
+            return started;
+        } finally {
+            for (const fd of openTerminals()) {
+                if (before.has(fd) || fd === kept) continue;
+                try { closeSync(fd); } catch { /* The system took it back when the program ended. */ }
+            }
+        }
+    };
+}
+
 /** On macOS node-pty starts every terminal through a program in its own folder. An update replaces or moves that folder
  *  while the owner still runs, and npm may unpack the program without its executable bit. So the owner keeps the program
  *  that belongs to its loaded library and runs a private copy. */
 function keepDarwinHelper(directory: string) {
     if (process.platform !== "darwin") return;
     const utils = load.resolve("node-pty/lib/utils.js");
-    const {dir,module} = (load(utils) as {loadNativeModule(name: string): {dir: string; module: {fork(...args: unknown[]): unknown}}}).loadNativeModule("pty");
-    const original = resolve(dirname(utils),dir,"spawn-helper"), program = readFileSync(original), copy = helperFile(directory), {fork} = module;
+    const {dir,module} = (load(utils) as {loadNativeModule(name: string): {dir: string; module: {fork: Fork}}}).loadNativeModule("pty");
+    const original = resolve(dirname(utils),dir,"spawn-helper"), program = readFileSync(original), copy = helperFile(directory), fork = closeLeftOver(module.fork);
     const runnable = () => {
         try {
             const stat = lstatSync(copy);
@@ -59,7 +84,6 @@ async function foreground(pid: number) {
 async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
     const job = windows ? undefined : await foreground(pid);
     hangup();
-    if (windows) return true;
     const jobAlive = () => job !== undefined && signal(-job,0 as unknown as NodeJS.Signals);
     for (let waited = 0; waited < graceMs && (!exited() || jobAlive()); waited += 50) await new Promise(next => setTimeout(next,50));
     if (!exited()) signal(pid,"SIGKILL");
@@ -130,7 +154,9 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                 resize:(width,height) => pty.resize(width,height),
                 async kill() {
                     const cleaning = clean(command);
-                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },() => ended);
+                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },
+                        // Closing the console there does not always report the end of its process.
+                        () => ended || windows && probeDeviceRuntimeProcessLiveness(pty.pid) === "exited");
                     return await cleaning && done;
                 },
             };

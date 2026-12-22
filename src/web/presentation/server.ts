@@ -1,9 +1,10 @@
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { failed } from "../../failure/adapters/incidents.js";
 import { answerOf, CccError } from "../../failure/domain/index.js";
-import { builtAssets, type Assets } from "../adapters/assets.js";
+import { builtAssets, type Assets, type Encoding } from "../adapters/assets.js";
 import type { PageAddress } from "../adapters/address.js";
 import { maxImageBytes } from "../adapters/images.js";
 import { assetPath, linkHtml, pageHtml } from "./page.js";
@@ -16,6 +17,9 @@ export interface PageRoutes {
     outside?(req: IncomingMessage, res: ServerResponse): Promise<void>;
 }
 
+/** Fast rather than small: it is built anew for every request. */
+const packed = (text: string, encoding?: Encoding) => encoding === "gzip" ? gzipSync(text)
+    : encoding ? brotliCompressSync(text,{params:{[constants.BROTLI_PARAM_QUALITY]:5}}) : text;
 export async function received(req: IncomingMessage, limit: number) {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -59,14 +63,19 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         if (method === "GET") {
             if (req.headers.origin && req.headers.origin !== origin) return void res.writeHead(404).end();
             const html = {"Content-Type":"text/html; charset=utf-8"};
-            if (url === path && !req.headers.origin) return void res.writeHead(200,html).end(pageHtml(key,nonce,assets.build,assets.integrity));
+            const accepted = req.headers["accept-encoding"]?.split(",").map(e => e.trim()) ?? [];
+            const encoding = (["br","gzip"] as const).find(e => accepted.includes(e));
+            if (url === path && !req.headers.origin) {
+                const text = pageHtml(key,nonce,assets.build,assets.integrity);
+                if (encoding) res.setHeader("Content-Encoding",encoding);
+                return void res.writeHead(200,html).end(packed(text,encoding));
+            }
             if (url === "/" || /^\/[a-f0-9]{48}$/.test(url)) return void res.writeHead(404,html).end(linkHtml);
             const name = url.startsWith(assetPath) ? url.slice(assetPath.length) : "";
             if (!assets.has(name)) return void res.writeHead(404).end();
-            const gzip = req.headers["accept-encoding"]?.split(",").some(e => e.trim() === "gzip") ?? false;
-            if (gzip) res.setHeader("Content-Encoding","gzip");
+            if (encoding) res.setHeader("Content-Encoding",encoding);
             if (assets.fixed(name)) res.setHeader("Cache-Control","private, max-age=31536000, immutable");
-            return void res.writeHead(200,{"Content-Type":assets.type(name)}).end(assets.read(name,gzip));
+            return void res.writeHead(200,{"Content-Type":assets.type(name)}).end(assets.read(name,encoding));
         }
         if (method !== "POST") return void res.writeHead(404).end();
         // Still starting. An open page asks again.

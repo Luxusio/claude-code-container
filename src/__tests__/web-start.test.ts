@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { changeSetting } from "../../web/app/setting.js";
+import { changeSetting, fields } from "../../web/app/setting.js";
 import { typedFolder } from "../../web/app/folders.js";
 import { watchChanges } from "../../web/git/count.js";
 import { firstPlace, remember, remembered } from "../../web/app/last.js";
@@ -31,12 +31,12 @@ describe("the place where a page opens", () => {
 describe("the container of a new session", () => {
     it("says what the button will do and never offers a start that cannot work", () => {
         const button = (answer: Parameters<typeof containerOf>[0]) => startButton("docker",containerOf(answer),true);
-        expect(button({ready:true})).toEqual({action:"시작"});
-        for (const reason of ["none","stopped","busy"]) expect(button({ready:false,reason})).toEqual({action:"컨테이너 준비하고 시작"});
+        expect(button({ready:true})).toEqual({label:"시작",blocked:""});
+        for (const reason of ["none","stopped","busy"]) expect(button({ready:false,reason})).toEqual({label:"컨테이너 준비하고 시작",blocked:""});
         for (const reason of ["unavailable","unverified","profile-missing","something-new"]) expect(button({ready:false,reason}).blocked).toBeTruthy();
-        expect(startButton("local",unusable("x"),true)).toEqual({action:"시작"});
+        expect(startButton("local",unusable("x"),true)).toEqual({label:"시작",blocked:""});
         expect(startButton("local",unusable("x"),false).blocked).toBeTruthy();
-        expect(startButton("local",unusable("x"),true,"Codex").blocked).toBe("Codex가 이 컴퓨터에 설치되어 있지 않습니다.");
+        expect(startButton("local",unusable("x"),true,"Codex가 없습니다.").blocked).toBe("Codex가 없습니다.");
     });
     it("names the reason for choosing this computer", () => {
         expect(containerOf({ready:false,reason:"unavailable",code:"engine-missing"}).instead).toBe("Docker가 설치되어 있지 않아");
@@ -55,6 +55,9 @@ describe("a changed setting", () => {
             if (JSON.stringify(params!.expected) !== JSON.stringify(current)) throw Object.assign(new Error("changed"),{code:"changed"});
             return current = params!.candidate;
         });
+        // Older settings do not say it. Then sessions get names, and the other settings stay as they are.
+        expect(fields.names.get(settings(10))).toBe(true);
+        expect(fields.names.set(settings(10),false)).toEqual({...settings(10),sessions:{nameFromPrompt:false}});
         const {before,saved} = await changeSetting({request} as unknown as Parameters<typeof changeSetting>[0],"seconds",30);
         expect(before).toBe(10);
         expect(saved).toEqual(settings(30,"codex"));

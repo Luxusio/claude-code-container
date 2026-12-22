@@ -1,3 +1,4 @@
+import "../app/work-tokens.css";
 import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";

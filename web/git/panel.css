@@ -56,7 +56,7 @@
 .git-code .gutter.can{cursor:pointer}.git-code .gutter.can:hover{background:var(--selected);color:var(--text-strong)}
 .git-code .cell>b{flex:none;width:16px;text-align:center;font-weight:400}.git-code .plus{background:var(--diff-added);color:var(--on-diff-added)}.git-code .minus{background:var(--diff-removed);color:var(--on-diff-removed)}.git-code .empty{padding:0;background:var(--diff-none)}
 .git-code .chosen{box-shadow:inset 3px 0 var(--focus)}.git-code .chosen .gutter{background:var(--selected);color:var(--text-strong)}
-.git-code .git-row.hunk{background:var(--info);color:var(--on-info);gap:12px;padding:0 9px}.git-code .git-row.note{padding-left:104px}
+.git-code .git-row.hunk{background:var(--info);color:var(--on-info);gap:12px;padding:0 9px}.git-code .git-row.remark{padding-left:104px;color:var(--muted)}
 /* The line is lower than a button has to be, so the button reaches over its neighbors where nobody sees it. */
 .git-code .hunk .ui-button{position:sticky;right:9px;min-height:0;height:18px;padding:0 9px;border-color:currentColor;background:var(--info);font:var(--size-small)/1 var(--font)}.git-code .hunk .ui-button::before{content:"";position:absolute;inset:-6px 0}
 .git-code .git-row.hunk{z-index:1}

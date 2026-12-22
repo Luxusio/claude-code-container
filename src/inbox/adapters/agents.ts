@@ -13,13 +13,18 @@ const feature = "agent";
 /** A session ends once, whoever reports it first. */
 export const endKey = (session: string) => "ended:" + session;
 
-/** Connects the questions of running agents, which their coordinator only keeps in memory, with the stored inbox. */
-export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
+/** Connects the questions of running agents, which their coordinator only keeps in memory, with the stored inbox.
+ *  `runs` asks who holds the terminals. Undefined: nobody can tell now. */
+export function agentNotices(inbox: Inbox, agents: () => AgentReports[], runs: (project: string, session: string) => Promise<boolean | undefined>) {
     /** Notices of the coordinators that were handled. They live as long as this server. */
     const seen = new Set<string>();
+    /** What the coordinators said when it was last compared with the stored notices. */
+    let compared = "";
     /** Projects whose open questions were given back, with the way to stop listening to them. */
     const restored = new Map<string,() => void>();
     const waiting = new Map<string,{project: string; session: string; id: string; fail(error: Error): void}>();
+    /** Open questions of sessions that their coordinator does not know. */
+    const orphans = new Map<string,{key: string; project: string; session: string}>();
     const at = (project?: string) => agents().find(a => a.project === project)?.registry;
     const working = (project: string, session?: string) => at(project)?.list().some(s => s.id === session && (s.phase === "open" || s.phase === "running"));
     const mine = () => inbox.list().filter(n => n.source.feature === feature);
@@ -48,18 +53,47 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
         inbox.raise(incoming);
     }
     function poll() {
-        const hosted = agents();
-        if (hosted.some(host => !restored.has(host.project) || host.registry.notifications().length)) for (const host of hosted) {
-            if (!restored.has(host.project)) restore(host);
-            const reported = host.registry.notifications(), stored = new Map(mine().filter(n => n.state === "open").map(n => [n.source.id,n]));
+        const hosted = agents().map(host => ({...host,reported:host.registry.notifications()}));
+        const news = JSON.stringify(hosted.map(({project,reported}) => [project,reported.map(n => [n.id,n.status])]));
+        const fresh = hosted.filter(host => !restored.has(host.project));
+        for (const host of fresh) restore(host);
+        if (fresh.length || news !== compared) {
+            compare(fresh.length ? hosted.map(host => ({...host,reported:host.registry.notifications()})) : hosted);
+            // Only now: what could not be stored is tried again.
+            compared = news;
+        }
+        passOn();
+    }
+    /** Brings the stored notices in line with what the coordinators say. */
+    function compare(hosted: (AgentReports & {reported: Reported[]})[]) {
+        const stored = new Map(mine().filter(n => n.state === "open").map(n => [n.source.id,n]));
+        for (const host of hosted) {
+            const {reported} = host;
             for (const n of reported.reverse()) {
                 if (!seen.has(n.id)) tell(host.project,n);
                 // Answered through another view of the same coordinator, or the session ended.
                 else if (n.status !== "new" && asks(n.kind) && stored.has(n.id)) inbox.close(stored.get(n.id)!.key);
             }
-            // The session ended while no server ran, so nobody closed its question.
-            for (const n of stored.values()) if (n.project === host.project && asks(kindOf(n.kind)) && !reported.some(r => r.id === n.source.id)) inbox.close(n.key);
+            for (const n of stored.values()) {
+                if (n.project !== host.project || !asks(kindOf(n.kind)) || reported.some(r => r.id === n.source.id)) continue;
+                // The session ended while no server ran, so nobody closed its question. A coordinator that lost its records does not know that.
+                if (host.registry.list().some(s => s.id === n.session)) inbox.close(n.key);
+                else orphans.set(n.key,{key:n.key,project:host.project,session:n.session!});
+            }
         }
+    }
+    /** Closes only what surely ended. The user can still read any other question and answer it in the terminal.
+     *  Nobody else tells the end of such a session, so its question is looked at until it is no longer open. */
+    async function settle() {
+        const isOpen = (key: string) => inbox.list().some(n => n.key === key && n.state === "open");
+        for (const [key,{project,session}] of [...orphans]) {
+            const running = isOpen(key) ? await runs(project,session) : undefined;
+            if (running === false && isOpen(key)) inbox.close(key);
+            if (!isOpen(key)) orphans.delete(key);
+        }
+    }
+    /** Answers that wait for their session. */
+    function passOn() {
         for (const [notice,{project,session,id,fail}] of waiting) {
             const registry = at(project), ended = !working(project,session), state = registry?.delivery(id);
             if (!registry || !ended && state !== "undeliverable" && state !== "unconfirmed") continue;
@@ -90,6 +124,8 @@ export function agentNotices(inbox: Inbox, agents: () => AgentReports[]) {
     return {
         /** Questions and ends of jobs are stored at once. This finds what was missed: other views, ended sessions, new projects. */
         poll,
+        /** Repeats for questions whose session still runs or could not be looked up. */
+        settle,
         stop() { for (const unwatch of restored.values()) unwatch(); restored.clear(); },
         /** Keeps the coordinator from waiting for a question the user has put aside. */
         acknowledge(project: string | undefined, id: string) {

@@ -164,13 +164,13 @@ const orphans = scenario("children outlive their parent and the server, keep the
     assert.equal((await view(child)).others.find(s => s.id === parent.id).relation,"parent");
     assert.equal(await code("messageSend",{session:parent.id,requestId:randomUUID(),text:"x"}),"ended");
 
-    // Another folder than the first one of the project. The owner forgets the parent, and a server later the place still counts.
+    // Another folder than the first one of the project. The parent has ended, and a server later its place still counts.
     const lib = join(home,"work/lib");
     mkdirSync(lib);
     const {checkouts} = await api("checkoutConnect",{path:lib}), there = await open("codex",undefined,{checkout:checkouts.find(c => c.path === lib).id});
     await there.stop();
     for (const mode of ["job","terminal"]) {
-        await until(async () => (await api("sessionList")).sessions.find(s => s.id === there.id)?.source === "external","forgotten parent");
+        await until(async () => (await api("sessionList")).sessions.find(s => s.id === there.id)?.agent?.phase === "completed","ended parent");
         await api("delegateStart",{session:there.id,requestId:randomUUID(),runtime:"claude",mode,task:"폴더 " + mode});
         assert.equal((await until(() => runs().find(r => r.last.endsWith("폴더 " + mode)),"child of an ended parent")).cwd,lib);
         await replace("SIGTERM");
@@ -313,8 +313,23 @@ const honest = scenario("a fetched message is not called undelivered; a job of a
     assert.equal(runs().filter(r => r.last.endsWith("grandchild")).length,1);
 });
 
+const archived = scenario("an archived project refuses every kind of child alike and keeps nothing of it",async ({open,api,code,runs}) => {
+    const parent = await open("claude"), shell = await open("shell");
+    const ask = (session,mode,requestId = randomUUID()) => ({session,requestId,runtime:"codex",mode,environment:"local",task:"late"});
+    const before = ask(shell.id,"job"), {id} = await api("delegateStart",before);
+    await until(async () => (await api("delegateResult",{session:id})).phase === "completed","job before the archive");
+    const known = (await api("sessionList")).sessions.length, count = runs().length;
+    await api("projectArchive",{archived:true});
+    for (const session of [parent.id,shell.id]) for (const mode of ["job","terminal"]) assert.equal(await code("delegateStart",ask(session,mode)),"archived",mode);
+    for (const mode of ["job","terminal"]) await refused(() => parent.tool("spawn_agent",{provider:"codex",task:"late",mode}),/^Restore the project before starting a session\.$/);
+    assert.deepEqual([(await api("sessionList")).sessions.length,runs().length],[known,count]);
+    assert.equal((await api("delegateStart",before)).id,id,"a repeated request still finds its child");
+    await api("projectArchive",{archived:false});
+    for (const mode of ["job","terminal"]) assert((await api("delegateStart",ask(parent.id,mode))).id);
+});
+
 const chosen = process.argv[2];
-const all = {pairs,once,composing,orphans,permissions,bounded,retried,honest};
+const all = {pairs,once,composing,orphans,permissions,bounded,retried,honest,archived};
 const results = await Promise.allSettled(Object.entries(all).filter(([name]) => !chosen || name === chosen).map(([,run]) => run()));
 for (const result of results) if (result.status === "rejected") {
     console.error("FAIL",String(result.reason.stack).replace(/\/[a-f0-9]{48}/g,"/[key]"));

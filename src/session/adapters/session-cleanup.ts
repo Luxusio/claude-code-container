@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "fs";
 import { bindNativeRuntimeInvocation } from "../../runtime/adapters/container-runtime-invocation.js";
 import { captureNativeSessionOwnership, removeCapturedNativeSessionOwnership } from "./session-ownership.js";
+import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
 import { sessionLockOwner } from "../domain/session-lock.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
 import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
@@ -39,7 +40,8 @@ export function removeNativeOwnedSessionClaim(lockFile: string): undefined {
     const owner = sessionLockOwner(Buffer.from(receipt.bytes, "base64").toString("utf8"));
     if (owner?.ownershipKind !== "direct" || owner.pid !== process.pid
         || !owner.startToken || owner.startToken !== processStartToken(process.pid)) {
-        throw new Error("session-cleanup-responsibility-incomplete: Raw claim removal requires this process's direct claim; monitored or uncertain responsibility must be settled before retirement.");
+        throw new CleanupResponsibilityIncomplete("Raw claim removal requires this process's direct claim; "
+            + "monitored or uncertain responsibility must be settled before retirement.");
     }
     // The public facade or cleanup composition supplies the already-held guard.
     removeCapturedNativeSessionOwnership(receipt);

@@ -41,8 +41,16 @@ export function formatContainerLifecycleCommandHint(request: {
     return `${platform === "win32" ? "PowerShell" : "a POSIX shell"}:\n${fence}\n${command}\n${fence}`;
 }
 
+/** Errors that CCC raises on purpose. Their message is for the user, and a stack would hide it. They are known by name,
+ *  because this command does not load the server that defines them. */
+const expected = ["AgentError", "ProjectError", "ServerError", "TerminalError"];
+
 /** Keep unexpected failures and explicitly requested debug stacks intact. */
 export function formatContainerStartupError(error: unknown, debug = false, platform = process.platform): unknown {
+    if (!debug && error instanceof Error && expected.includes(error.name)) {
+        const damaged = "code" in error && error.code === "state-unreadable";
+        return `[ccc] ${error.message}${damaged ? "\nRepair this file, or move it to another place. Without it, CCC starts with none of the settings it holds." : ""}`;
+    }
     if (debug || !(error instanceof ContainerRestartRequiredError)) return error;
     return `[ccc] Container restart required: ${error.reason}.\n`
         + `Close the other CCC sessions for this workspace, then run in ${formatContainerLifecycleCommandHint({

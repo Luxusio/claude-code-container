@@ -9,8 +9,12 @@ import { createEvents } from "../../server/application/events.js";
 import { nativeOperations } from "../../server/composition/operations.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { sessionApi } from "../../server/presentation/api.js";
+import { startsManyProcesses, waitLimit } from "./limits.js";
 
-export const sample = fileURLToPath(new URL("../../../examples/extension-sample",import.meta.url));
+// Every extension is a process of its own.
+startsManyProcesses();
+
+export const sample = fileURLToPath(new URL("../../../packages/extension-sdk/example",import.meta.url));
 /** Runs the real extension process from the TypeScript sources. */
 export const extensionLauncher = {command:process.execPath,args:["--import",import.meta.resolve("tsx"),fileURLToPath(new URL("../../extension/composition/host-process.ts",import.meta.url))]};
 
@@ -26,8 +30,12 @@ export function copySample(folder: string) { cpSync(sample,folder,{recursive:tru
 export const edit = (file: string, change: (text: string) => string) => writeFileSync(file,change(readFileSync(file,"utf8")));
 
 export interface Listed {
-    id: string; state: string; active?: string; follow: boolean; inUse: number; output: string; problem?: {code: string; message: string; revision?: string};
-    waiting?: {revision: string; version: string; permissions: string[]; added: string[]};
+    id: string; state: string; active?: string; follow: boolean; inUse: number; output: string;
+    problem?: {code: string; message: string; revision?: string; output?: string};
+    waiting?: {revision: string; version: string; permissions: string[]; added: string[];
+        from?: string; commit?: string; files?: {path: string; change: string; doubtful: boolean}[]};
+    omitted: string[];
+    doubtful: string[];
     versions: {revision: string; version: string; approved: boolean; ran: boolean}[];
     settings: {key: string; value?: unknown; saved?: boolean}[]; contributions: {kind: string; id: string}[];
 }
@@ -50,7 +58,7 @@ export function serverWith(limits: Partial<Limits> = {}, live: {id: string; stat
     }
     return {context,feature,events,sessions,projects,report,call,list,find,connect,service:context.services.extensions!};
 }
-export async function until<T>(check: () => T | Promise<T>, what: string, timeout = 15000): Promise<NonNullable<T>> {
+export async function until<T>(check: () => T | Promise<T>, what: string, timeout = waitLimit): Promise<NonNullable<T>> {
     for (const end = Date.now() + timeout; Date.now() < end; await new Promise(next => setTimeout(next,40))) {
         const value = await check();
         if (value) return value;

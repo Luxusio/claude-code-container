@@ -57,7 +57,7 @@ export class Folder {
     /** Why nothing can be changed now. Empty if something can. */
     get blocked() {
         if (!this.status) return "저장소의 상태를 아직 읽지 못했습니다.";
-        if (this.status.untrusted) return "저장소 설정의 명령을 먼저 확인하세요.";
+        if (this.status.untrusted) return "저장소의 설정을 먼저 확인하세요.";
         return this.status.running ? "Git이 이 폴더에서 아직 작업 중입니다." : "";
     }
 

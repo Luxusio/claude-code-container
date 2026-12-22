@@ -27,7 +27,7 @@ export const writes = ({kind,data}: Pick<Described,"kind" | "data">, method: str
 export function admit(manifest: Manifest, files: readonly string[], items: Described[]): Described[] {
     const refuse = (item: Described, reason: string): never => { throw new ExtensionError("contribution-refused",item.kind + " " + item.id + ": " + reason); };
     const seen = new Set<string>(), queries = items.filter(i => i.kind === "queries").map(i => i.id);
-    if (items.length > 200) throw new ExtensionError("contribution-refused","Extension 하나는 기능 200개까지 등록할 수 있습니다.");
+    if (items.length > 200) throw new ExtensionError("contribution-refused","확장 하나는 기능 200개까지 등록할 수 있습니다.");
     for (const item of items) {
         const {kind,id,data} = item;
         const needs = (permission: Permission) => { if (!manifest.permissions.includes(permission)) refuse(item,permission + " 권한을 선언해야 합니다."); };
@@ -40,6 +40,8 @@ export function admit(manifest: Manifest, files: readonly string[], items: Descr
         const source = data.source as {page?: string; query?: string} | undefined;
         const page = kind === "panels" ? data.page as string : kind === "widgets" ? source?.page : undefined;
         if (page !== undefined && (!page.endsWith(".html") || !files.includes(page))) refuse(item,"화면 파일이 없습니다: " + page);
+        const secret = kind === "widgets" && (data.settings as {key: string; type: string}[]).find(s => s.type === "secret");
+        if (secret) refuse(item,"비밀 값은 위젯 설정이 될 수 없습니다. settings 기능으로 등록하세요: " + secret.key);
         if (kind === "widgets" && source?.query !== undefined && !queries.includes(source.query)) refuse(item,"등록하지 않은 조회입니다: " + source.query);
         if (kind === "sessionListeners") for (const event of data.events as string[]) {
             const area = event.split(".")[0];

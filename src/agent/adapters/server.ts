@@ -2,7 +2,9 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { z } from "zod";
 import { activityEvents, activityStates } from "../domain/activity.js";
-import { AgentError, type Place, type Provider, type SavedSession } from "../domain/session.js";
+import { origins } from "../../terminal/domain/index.js";
+import { CccError } from "../../failure/domain/index.js";
+import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
@@ -27,9 +29,10 @@ const savedState = z.object({
     keys:z.array(z.object({hash:z.string().regex(/^[a-f0-9]{64}$/),id:z.uuid()})),
     sessions:z.array(z.object({id:z.uuid(),parent:z.uuid().optional(),provider,
         phase:z.enum(["open","running","completed","failed","cancelling","cancelled","unknown"]),retrieved:z.int(),peers:z.array(z.uuid()),
-        job:z.boolean().optional(),lost:z.int().optional(),unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
+        job:z.boolean().optional(),lost:z.int().optional(),removed:z.boolean().optional(),over:z.boolean().optional(),
+        unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
-        request:z.object({id:z.string(),meaning:z.string()}).optional(),
+        request:z.object({id:z.string(),meaning:z.string()}).optional(),origin:z.enum(origins).optional(),forkOf:z.uuid().optional(),
         /** Missing for the agents of an earlier version, which report none. */
         activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
@@ -64,6 +67,7 @@ export interface Naming {
 export interface Surroundings {
     terminal?(request: TerminalRequest): Promise<string>;
     place?(parent?: string, wanted?: string): Promise<string>;
+    checkProject?(): void;
     fact?(fact: AgentFact): void;
     conversation?(session: string, id: string): void;
     naming?: Naming;
@@ -82,24 +86,41 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     let failing = false;
     let detached = false;
     let ready = false;
+    /** Texts that could not be stored yet. */
+    let unkept: {id: string; text: string}[] | undefined;
+    function later() {
+        clearTimeout(retry);
+        retry = setTimeout(save,saveRetryMs);
+        retry.unref();
+    }
+    function keep(texts: {id: string; text: string}[]) {
+        if (detached) return;
+        try { continuity?.texts?.keep(texts); }
+        catch (error) {
+            unkept = texts;
+            later();
+            throw error;
+        }
+        unkept = undefined;
+    }
     /** `again`: the stored copy is gone, so write it although nothing changed. False: it could not be stored and is tried again soon. */
     function save(again = false): boolean {
         if (!ready) return true;
         const address = server.address();
         if (!continuity || detached || !address || typeof address === "string") return true;
+        // Before the records, which would otherwise wait without their texts after a restart.
+        if (unkept) try { keep(unkept); } catch { /* It is tried again. */ }
         const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
             sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external)};
         const text = JSON.stringify(state);
         if (text === previous && !again) return true;
-        clearTimeout(retry);
         try { continuity.save(state); }
         catch (error) {
             // Whatever was stored before is no longer what this server knows.
             previous = "";
             if (!failing) continuity.report?.(new Error("Agent links not saved: " + (error as Error).message));
             failing = true;
-            retry = setTimeout(save,saveRetryMs);
-            retry.unref();
+            later();
             return false;
         }
         failing = false;
@@ -121,7 +142,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         now: Date.now,
         notify: id => signals.get(id)?.(),
         changed: () => save(),
-        keep: texts => { if (!detached) continuity?.texts?.keep(texts); },
+        keep,
         ...around,
         launch(id, provider, task, finish, parent, environment, request) {
             const key = grant(id);
@@ -226,7 +247,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 switch (req.url) {
                     case "/open": {
                         // The user chose where it runs. Its children use the defaults of the project.
-                        const id = registry.open(data.provider, undefined, "docker", undefined, {});
+                        const id = registry.open(data.provider, undefined, "docker", undefined, {}, {origin: "user"});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
                         const admitted = admit(id);
                         naming?.expect(id);
@@ -255,7 +276,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             res.writeHead(403).end();
         } catch (error) {
             if (!res.headersSent) res.writeHead(400);
-            res.end(error instanceof AgentError ? error.message : "Invalid or unavailable operation");
+            res.end(error instanceof CccError ? error.message : "Invalid or unavailable operation");
         }
     });
     function end() {
@@ -268,8 +289,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         /** Terminals of the user whose `ccc agent open` does not listen now. It may be reconnecting, or it was ended without saying so. */
         silent: () => Array.from(external).filter(([id]) => !signals.has(id)),
         /** Identity for a terminal that this server starts itself. */
-        open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place) {
-            return admit(registry.open(provider, parent, environment, request, place));
+        open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
+            return admit(registry.open(provider, parent, environment, request, place, beginning));
         },
         /** Ends the delegated work together with the coordinator. */
         shutdown() {

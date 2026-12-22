@@ -8,7 +8,9 @@ import { preparedContainerVariable } from "../../environment/domain/environment.
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
+import type { Origin } from "../../terminal/domain/index.js";
 import type { SessionReferences } from "../../terminal/domain/session.js";
+import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { executable, preparedContainer } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
@@ -41,8 +43,10 @@ export function checkAgentFolder(root: string, cwd: string) {
         + "하위 폴더에서 시작하려면 그 폴더를 프로젝트에 연결하고 컨테이너를 준비하세요.");
 }
 
-/** A CLI that reports no conversation opens the last one of the account. */
-function resumeArguments(provider: Provider, id: string) {
+/** A CLI that reports no conversation opens the last one of the account.
+ *  `fork`: opens a copy. As the documentation of both CLIs describes it; no real CLI was run to check it. */
+function resumeArguments(provider: Provider, id: string, fork: boolean) {
+    if (fork) return provider === "claude" ? ["--resume",id,"--fork-session"] : ["fork",id];
     if (!runtimeFacts[provider].reportsConversation) return ["--continue"];
     return [provider === "claude" ? "--resume" : "resume",id];
 }
@@ -73,6 +77,8 @@ export interface AgentCommand {
     task?: string;
     prompt?: Prompt;
     resume?: string;
+    /** Copies the conversation of `resume` instead of continuing it. */
+    fork?: boolean;
     folders?: string[];
     entry: string;
     account?: AccountAssignment;
@@ -80,9 +86,9 @@ export interface AgentCommand {
 }
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
 export function agentCommand(request: AgentCommand): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,resume,folders = [],entry,account,container} = request;
+    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],entry,account,container} = request;
     if (prompt) checkPrompt(provider,prompt);
-    const conversation = resume === undefined ? [] : resumeArguments(provider,resume);
+    const conversation = resume === undefined ? [] : resumeArguments(provider,resume,fork);
     // A container sees only the folder it was created with.
     if (environment !== "local" && folders.length) throw new ServerError("unsupported",oneFolder);
     const env = terminalEnvironment(cwd);
@@ -119,6 +125,8 @@ export interface AgentWork {
     folder?: string;
     others: {checkout: {id: string}; cwd: string}[];
     parent?: string;
+    origin: Origin;
+    forkOf?: string;
     /** A connected account. Docker only. */
     account?: string;
     prompt?: Prompt;
@@ -135,17 +143,15 @@ export interface AgentIdentity {
     resumeOf?: string;
     signIn?: boolean;
 }
-/** Exactly one of `started` and `failed` is called, once it is certain. Neither throws: what became of the process does not depend on it. */
-export interface StartingAgent { command: Command; started(pid: number): void; failed(): void }
 export interface PreparedAgent {
     refs: SessionReferences;
-    /** Takes an account and builds the command. If this throws, everything it took is given back. */
-    begin(identity: AgentIdentity): Promise<StartingAgent>;
+    /** Takes an account and builds the command. */
+    begin(identity: AgentIdentity, hold: Hold): Promise<Command>;
 }
 
 /** The common way to every agent, in a terminal or as a job. Refuses before anything is registered or reserved. The caller opens the process. */
 export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Promise<PreparedAgent> {
-    const {provider,environment,profile,checkout,cwd,folder,others,parent,prompt,joins = true} = work;
+    const {provider,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,prompt,joins = true} = work;
     const docker = environment === "docker";
     if (work.account && !docker) throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
     if (prompt) checkPrompt(provider,prompt);
@@ -157,27 +163,17 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
     const prepared = docker && joins ? agentContainer({provider,cwd,profile},ports.container) : undefined;
     const refs: SessionReferences = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(folder ? {folder} : {}),
-        environment,profile,runtime:provider,...(parent ? {parent} : {})};
+        environment,profile,runtime:provider,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
 
-    async function begin({session,key,port,task,resume,resumeOf,signIn}: AgentIdentity): Promise<StartingAgent> {
+    async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
         const accounts = ports.accounts?.();
         const account = docker ? await accounts?.assign({session,profile,runtime:provider,account:work.account,resumeOf,signIn}) : undefined;
-        function settle(tell: () => void) {
-            try { tell(); }
-            catch (error) { ports.report?.(error); }
-        }
-        const failed = () => settle(() => account?.failed());
-        try {
-            const container = prepared === "routed" && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
-            // Until its CLI reports, the new session shows the conversation it was opened with.
-            if (resume) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
-            const command = agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,folders:others.map(o => o.cwd),
-                entry:ports.entry,account,container});
-            return {command,started:pid => settle(() => account?.started(pid)),failed};
-        } catch (error) {
-            failed();
-            throw error;
-        }
+        if (account) hold.take({opened:({pid}) => account.started(pid),never:() => account.failed()});
+        const container = prepared === "routed" && account ? agentContainer({provider,cwd,profile,account},ports.container) : prepared;
+        // Until its CLI reports, the new session shows the conversation it was opened with. A copy is another conversation.
+        if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
+        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,folders:others.map(o => o.cwd),
+            entry:ports.entry,account,container});
     }
     return {refs,begin};
 }

@@ -224,10 +224,9 @@ it("separates MCP servers and shared folders of one profile and leaves the other
 it("creates separate profiles and rejects names, paths and unknown input", async () => {
     await apply({kind:"create",profile:"client-a"});
     expect((await list()).profiles.find((p: {name: string}) => p.name === "client-a")).toMatchObject({separate:true,accounts:[]});
-    expect(await request("accountPreview",{change:{kind:"create",profile:"mac"}})).toMatchObject({status:409,body:{code:"conflict"}});
-    for (const change of [{kind:"create",profile:"../x"},{kind:"connect",profile:"client-a",runtime:"claude",source:"/etc",alias:"x"}])
-        expect(await request("accountPreview",{change})).toMatchObject({status:400,body:{code:"invalid",kind:"input",message:expect.stringContaining("소문자")}});
-    expect(await request("accountPreview",{change:{kind:"delete",profile:"client-a"}})).toMatchObject({status:500,body:{code:"bad-request",kind:"defect"}});
+    expect(await request("accountPreview",{change:{kind:"create",profile:"mac"}})).toMatchObject({status:400,body:{code:"name-taken",kind:"input"}});
+    for (const [change,rule] of [[{kind:"create",profile:"../x"},"소문자"],[{kind:"rename",account:randomUUID(),alias:" "},"별칭"]] as const)
+        expect(await request("accountPreview",{change})).toMatchObject({status:400,body:{code:"invalid",kind:"input",message:expect.stringContaining(rule)}});
 });
 
 const later = (milliseconds: number) => { const now = Date.now(); vi.useFakeTimers({toFake:["Date"]}); vi.setSystemTime(now + milliseconds); };
@@ -388,7 +387,7 @@ it("puts back every unused login it can, and a busy one as soon as its renewal i
     expect(logins.refreshes).toMatchObject([{accepted:true}]);
 });
 
-it("drops the held login of a profile whose folder was deleted by hand, but not while all profiles are missing", async () => {
+it("drops the held login of a profile only when the profile is removed, not when folders are missing", async () => {
     const {company} = await two();
     createProfile("other");
     const folder = join(home,".ccc/profiles");
@@ -401,6 +400,8 @@ it("drops the held login of a profile whose folder was deleted by hand, but not 
     expect((await list()).accounts.map((a: {id: string}) => a.id)).toContain(company);
     removeProfile("work");
     await start();
+    expect(heldFile("work")?.account_id).toBe("B");
+    forgetProfile("work");
     expect(existsSync(join(home,".ccc/server/account/logins/work"))).toBe(false);
 });
 
@@ -574,4 +575,12 @@ it("asks the provider once for simultaneous readers of one account", async () =>
     await Promise.all([request("accountUsage"),request("accountUsage"),service.capacity("work","codex")]);
     expect([...asked].sort()).toEqual([loginIdentity("A","A"),loginIdentity("B","B")].sort());
     leaseAccount("codex",loginIdentity("A","A"),process.pid).dispose();
+});
+
+it("calls a profile that the page did not take from its list an error of the page, and only looks where nothing changes", async () => {
+    for (const change of [{kind:"separate",profile:"Not A Profile",separate:true},{kind:"connect",profile:"work",runtime:"codex",source:"../x",alias:"a"},
+        {kind:"delete",profile:"client-a"}])
+        expect(await request("accountPreview",{change})).toMatchObject({status:500,body:{code:"bad-request",kind:"defect"}});
+    // Asking for the usage can renew a login.
+    expect(Object.entries(feature.actions!).filter(([,action]) => action.reads).map(([name]) => name)).toEqual(["accountList","accountPreview"]);
 });

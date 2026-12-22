@@ -37,30 +37,39 @@ await sandbox(async t => {
         else if (name === "git") { await l('.tree [data-key^="s:"]').first().click(); await l('[data-tool="git"]').click(); }
         else await l('[data-key="v:' + name + '"]').click();
     };
-    const ready = {dashboard:".dash-widget .dash-row",graph:".dash-canvas .node",inbox:".inbox-card","settings-file":".dash-main h2"};
+    const ready = {dashboard:".dash-widget .ui-row",graph:".graph-canvas .node",inbox:".inbox-card","settings-file":".dash-file h2"};
     /** What the style sheets decide about every element of the shown panel. */
-    const look = () => page.evaluate(() => [...document.querySelectorAll(".dash-root,.inbox")].filter(r => r.offsetParent).flatMap(r => [r,
+    const look = () => page.evaluate(() => [...document.querySelectorAll(".dash-root,.graph,.dash-file,.inbox")].filter(r => r.offsetParent).flatMap(r => [r,
         ...r.querySelectorAll("*")]).map(e => {
         const s = getComputedStyle(e), b = e.getBoundingClientRect();
         return [e.tagName,e.getAttribute("class"),s.display,s.position,s.padding,s.margin,s.borderWidth,s.backgroundColor,s.color,s.font,s.flex,s.gridTemplateColumns,s.visibility,Math.round(b.width),Math.round(b.height)].join("|");
     }));
+    /** Text under 12 px and targets under 28 px of this area. A closed list and a hidden part count for nothing. */
+    const small = () => page.evaluate(() => [...document.querySelectorAll(".dash-root,.graph,.dash-file")].filter(r => r.offsetParent).flatMap(r =>
+        [...r.querySelectorAll("*")].filter(e => e.checkVisibility()).flatMap(e => {
+            const {width,height} = e.getBoundingClientRect(), own = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()), name = e.tagName + "." + e.getAttribute("class");
+            const target = e.matches("button,select,a,label,summary,textarea,.dash-handle") && !e.closest("[inert]");
+            return [own && parseFloat(getComputedStyle(e).fontSize) < 12 && "text " + name,target && (width < 28 || height < 28) && "target " + name + " " + [width,height]];
+        }).filter(Boolean)));
     const seen = {};
     for (const when of ["before","after"]) {
-        for (const width of [1440,700]) {
+        for (const width of [1440,700,390]) {
             await page.setViewportSize({width,height:900});
             for (const name of Object.keys(ready)) {
                 await go(name);
                 await l(ready[name] + ":visible").first().waitFor();
-                if (name === "graph") { await l(".dash-canvas .node:visible").first().click(); await l(".dash-side").waitFor(); }
+                if (name === "graph") { await l(".graph-canvas .node:visible").first().click(); await l(".graph-side").waitFor(); }
                 // The page sizes every svg like an icon.
-                if (name === "graph" || name === "dashboard") assert((await l(".dash-canvas:visible svg").first().boundingBox()).width > 200,"the graph has its own size");
+                if (name === "graph" || name === "dashboard") assert((await l(".graph-canvas:visible svg").first().boundingBox()).width > 200,"the graph has its own size");
                 await t.delay(700);
+                await t.until(async () => await l(".ui-spinner:visible").count() === 0,name + " has read everything");
                 await shot([name,width,when].join("-"));
+                assert.deepEqual(await small(),[],name + " can be read and pressed at " + width + " px");
                 const now = await look(), key = name + width;
                 assert(now.length > 3);
                 if (when === "before") seen[key] = now; else assert.deepEqual(now,seen[key],name + " at " + width + " px looks the same after the Git panel was open");
                 // Nothing is wider than the window, and nothing that belongs to the panel is cut off at its side.
-                assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".dash-root")].filter(r => r.offsetParent).every(r => [...r.querySelectorAll(".dash-bar>*,.dash-rest>*,.dash-side")].every(e => { const b = e.getBoundingClientRect(); return !b.width || b.right <= r.getBoundingClientRect().right + 1; }))),name + " fits into " + width + " px");
+                assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".dash-root,.graph,.dash-file")].filter(r => r.offsetParent).every(r => [...r.querySelectorAll(".dash-bar>*,.dash-end>*,.graph-bar>*,.graph-side")].every(e => { const b = e.getBoundingClientRect(); return !b.width || b.right <= r.getBoundingClientRect().right + 1; }))),name + " fits into " + width + " px");
             }
             await go("git");
             await l(".git-panel2").waitFor();
@@ -68,16 +77,17 @@ await sandbox(async t => {
             await shot(["git",width,when].join("-"));
         }
     }
-    console.log("PASS the panels look the same before and after a Git panel, at 1440 and 700 px");
+    console.log("PASS the panels look the same before and after a Git panel, at 1440, 700 and 390 px");
 
-    for (const width of [1440,700]) {
+    for (const width of [1440,700,390]) {
         await page.setViewportSize({width,height:900});
         await go("dashboard");
         for (const [kind,view] of [["대시보드","편집"],["대시보드","코드"],["화면 배치","편집"],["화면 배치","코드"]]) {
             const by = name => l(".dash-root:visible").getByRole("button",{name,exact:true});
             await by(kind).click(); await by(view).click(); await by("편집 끝내기").waitFor(); await t.delay(400);
             await shot(["edit",kind === "대시보드" ? "dashboard" : "layout",view === "편집" ? "visual" : "code",width].join("-"));
-            assert(await page.evaluate(() => [...document.querySelectorAll(".dash-root")].filter(r => r.offsetParent).every(r => r.scrollWidth <= r.clientWidth && [...r.querySelectorAll(".dash-rest>*")].every(e => { const b = e.getBoundingClientRect(); return !b.width || b.right <= r.getBoundingClientRect().right + 1; }))),kind + " " + view + " fits into " + width + " px");
+            assert(await page.evaluate(() => [...document.querySelectorAll(".dash-root")].filter(r => r.offsetParent).every(r => r.scrollWidth <= r.clientWidth && [...r.querySelectorAll(".dash-bar>*,.dash-end>*")].every(e => { const b = e.getBoundingClientRect(); return !b.width || b.right <= r.getBoundingClientRect().right + 1; }))),kind + " " + view + " fits into " + width + " px");
+            assert.deepEqual(await small(),[],kind + " " + view + " can be read and pressed at " + width + " px");
             await by("편집 끝내기").click();
         }
     }
@@ -86,7 +96,7 @@ await sandbox(async t => {
     await l(".git-graph .lanes svg:visible").first().waitFor();
     const lanes = await page.evaluate(() => [...document.querySelectorAll(".git-graph .lanes svg")].filter(e => e.checkVisibility()).map(e => { const b = e.getBoundingClientRect(); return [b.width,b.height,Number(e.getAttribute("width")),e.closest(".git-row").getBoundingClientRect().height]; }));
     assert(lanes.length >= 3 && lanes.every(([w,h,wide,row]) => w === wide && h === row),"every lane drawing fills its row: " + JSON.stringify(lanes));
-    console.log("PASS editing fits at 1440 and 700 px");
+    console.log("PASS editing fits at 1440, 700 and 390 px");
 
     // A reload directly after a change of the arrangement does not lose it.
     await page.setViewportSize({width:1440,height:900}); await go("git"); const kept = async () => JSON.stringify((await server.api("dashboardList",{kind:"layout"})).items[0].doc.root);
@@ -167,7 +177,7 @@ await sandbox(async t => {
     await l('[data-section="general"]').click();
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
-    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].map(e => e.type === "checkbox" ? e.checked : e.value));
+    const form = () => page.evaluate(() => [...document.querySelectorAll(".general select,.general input")].filter(e => !/이름|테마/.test(e.labels[0].textContent)).map(e => e.type === "checkbox" ? e.checked : e.value));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
     const settings = () => server.api("pageSettings"), says = text => l(".general").getByText(text).waitFor();
     await seconds.fill("30"); await page.keyboard.press("Enter"); await says("3초 → 30초");
@@ -193,15 +203,26 @@ await sandbox(async t => {
     assert.deepEqual(await settings(),values("claude",true,26,50));
     await seconds.fill("26");
     // OpenCode is offered only while it is the stored tool, also if that changes somewhere else.
-    const offered = () => l(".general select option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
+    const offered = () => l(".general select:not([name=theme]) option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
     const elsewhere = async (from, to) => { await l('[data-section="settings-file"]').click(); await server.api("pageSettingsApply",{candidate:to,expected:from}); await l('[data-section="general"]').click(); };
     assert.deepEqual(await offered(),usual);
     await elsewhere(values("claude",true,26,50),values("opencode",true,26,50));
     await t.until(async () => (await form())[0] === "opencode","the stored OpenCode");
     assert.deepEqual(await offered(),[...usual,"opencode"]);
-    await l(".general select").selectOption("codex"); await says("OpenCode → Codex");
+    await l(".general select:not([name=theme])").selectOption("codex"); await says("OpenCode → Codex");
     assert.deepEqual([await offered(),(await settings()).defaultTool],[usual,"codex"]);
     await l(".general").getByRole("button",{name:"되돌리기"}).click(); await says("되돌렸습니다.");
     assert.deepEqual([await offered(),(await form())[0]],[[...usual,"opencode"],"opencode"]);
-    console.log("PASS one place for settings files");
+    // Names after the first prompt: on without a word in the file, and off with one click.
+    const names = l(".general").getByLabel("첫 입력으로 세션 이름 붙이기");
+    assert.deepEqual([await names.isChecked(),(await settings()).sessions],[true,undefined]);
+    await names.click(); await says("자동 세션 이름: 켬 → 끔");
+    assert.deepEqual((await settings()).sessions,{nameFromPrompt:false});
+    await page.reload();
+    await t.until(async () => await names.isVisible() && !await names.isChecked(),"the switch after a reload");
+    await shot("general-names");
+    // What does not fit is said at the field, and nothing is stored.
+    await l(".general").getByLabel(/갱신 주기/).fill("1"); await page.keyboard.press("Enter"); await says("3부터 300까지의 정수를 입력하세요.");
+    await shot("general-number");
+    console.log("PASS one place for settings files, and a switch for the names of sessions");
 });

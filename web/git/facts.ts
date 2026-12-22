@@ -4,7 +4,7 @@ import { pathText, short } from "./words";
 
 type Facts = Preview["facts"];
 const names: Record<string,string> = {head:"현재 커밋",branch:"브랜치",index:"스테이징한 내용",remote:"원격 브랜치",target:"대상 커밋",source:"가져올 커밋",
-    onto:"새 기준",from:"시작 커밋",sessions:"실행 중인 세션",files:"작업 파일",operation:"진행 중인 작업",stamp:"작업 파일",ignored:"무시되는 파일",name:"이름",
+    onto:"새 기준",from:"시작 커밋",sessions:"실행 중인 세션",files:"작업 파일",operation:"진행 중인 작업",stamp:"작업 파일",ignored:"무시되는 파일 또는 태그",name:"이름",
     path:"폴더 위치",address:"원격 주소",stash:"stash",patch:"파일 내용",merging:"병합 상태",locked:"잠금",alias:"다른 이름",worktree:"작업 사본"};
 const shownFiles = 2000;
 
@@ -72,6 +72,7 @@ function files(request: Request, f: Facts): Child[] {
 export function factsOf(request: Request, {facts,warnings}: Preview): Child[] {
     return [...subject(request,facts),shape(request,facts),...commits(request,facts),...files(request,facts),
         !!facts.ignored?.length && listed("함께 사라지고 되돌릴 수 없는 파일",facts.ignored,{open:true}),
+        !!facts.tags?.length && listed("함께 사라지는 태그와 커밋",facts.tags,{open:true}),
         ...warnings.map(text => tinted("warn",text))];
 }
 

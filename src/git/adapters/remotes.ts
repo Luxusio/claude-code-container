@@ -3,7 +3,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
 import { blocked, branchName, plan, refused, type Context, type Of, type Plan } from "./plan.js";
-import { digest, isAncestor, type Repository } from "./repository.js";
+import { commitOf, digest, isAncestor, type Repository } from "./repository.js";
 import { maybe, read, redact, text, write } from "./run.js";
 
 const names = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
@@ -28,7 +28,7 @@ const silence = 120000;
 export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Promise<Plan> {
     await known(repo,remote);
     return plan({},{target:remote},async () => {
-        const written = await write(repo.cwd,["fetch","--progress","--no-recurse-submodules","--",remote],{idle:silence,signal});
+        const written = await write(repo,["fetch","--progress","--no-recurse-submodules","--",remote],{idle:silence,signal});
         if (written.cancelled) throw new ServerError("cancelled","가져오기를 취소했습니다.");
         if (written.code !== 0) throw refused("fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.",written);
         return {state:"done"};
@@ -37,7 +37,7 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
 export async function push({repo,now}: Context, request: Of<"push">): Promise<Plan> {
     const remote = await known(repo,request.remote), target = await branchName(repo,request.target), address = await pushAddress(repo,remote);
     const there = await remoteCommit(repo,address,target), here = now.head;
-    const present = there !== "" && await maybe(repo,["cat-file","-e",there + "^{commit}"]) !== undefined;
+    const present = there !== "" && await commitOf(repo,there) !== undefined;
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
@@ -49,7 +49,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         commits:sent?.commits,commitCount:sent?.total,lost:lost?.commits,remoteUrl:redact(address)},async (): Promise<Outcome> => {
         const ref = "refs/heads/" + target;
         // The remote takes the update only while its branch is still where the user saw it.
-        const written = await write(repo.cwd,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
+        const written = await write(repo,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
             "--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref]);
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
@@ -65,8 +65,8 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
                 : new ServerError("unconfirmed","push 도중 연결이 끊겨 결과를 알 수 없습니다. 원격 상태를 확인한 뒤 다시 결정하세요.",{output:written.output,remote:now ?? null});
         }
         if (request.upstream) {
-            await write(repo.cwd,["config","branch." + now.branch + ".remote",remote]);
-            await write(repo.cwd,["config","branch." + now.branch + ".merge",ref]);
+            await write(repo,["config","--replace-all","branch." + now.branch + ".remote",remote]);
+            await write(repo,["config","--replace-all","branch." + now.branch + ".merge",ref]);
         }
         return {state:"done",head:here,branch:target,...(written.code === 0 ? {} : {note:"answer-lost"})};
     },{...reason,...(lost ? {confirm:{field:"rewrite",message:`원격 ${remote}/${target}의 이력을 다시 씁니다. 원격에만 있는 커밋 ${lost.total}개가 그 브랜치에서 사라집니다.`}} : {})});

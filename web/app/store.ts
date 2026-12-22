@@ -2,6 +2,8 @@ import type { Connection } from "./connection";
 import type { Scope } from "./contract";
 import type { Events } from "./events";
 import { treeRows } from "./tree";
+import type { Helper } from "../sessions/parts/state";
+import type { Origin } from "../../src/terminal/domain/index.js";
 
 export interface Checkout { id: string; path: string; state: "ready" | "missing" | "replaced" }
 export interface Project { id: string; name: string; archived: boolean; checkouts: Checkout[] }
@@ -23,8 +25,18 @@ export interface Session {
     resumable?: boolean;
     createdAt?: number;
     parent?: string;
-    refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string};
-    agent?: {phase: string; queued: number; lost: number};
+    /** Who asked for it. Missing for sessions of an earlier version. */
+    origin?: Origin;
+    /** The session whose conversation the user copied into this one. */
+    forkOf?: string;
+    /** Whether the user can copy its conversation. Missing: it has none, or an agent started it. */
+    fork?: "ready" | "unknown" | "unsupported";
+    /** An agent started it, and the user wants it on the left. */
+    pinned?: boolean;
+    /** Agents inside its program. */
+    subagents?: Helper[];
+    refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string; origin?: Origin; forkOf?: string};
+    agent?: {phase: string; job?: boolean; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};
 export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number }
@@ -82,12 +94,16 @@ export function createStore(connection: Connection, events: Events, failed: (err
         const answer = await connection.request<{sessions: Session[]}>("sessionList",{project});
         sessions.set(project,answer.sessions);
     });
+    /** Whether its sessions are read with every poll. */
+    const polled = (id: string) => projects.some(p => p.id === id && (!p.archived || "project" in view && view.project === id));
     const load = () => once("",async () => {
         projects = (await connection.request<{projects: Project[]}>("projectList",{archived:true})).projects;
         for (const id of sessions.keys()) if (!projects.some(p => p.id === id)) sessions.delete(id);
+        // Nobody reads these again, so nothing would take the failure back.
+        for (const [id,came] of reads) if (id && came === "failed" && !polled(id)) reads.delete(id);
         // The sessions can take longer, for example while the terminal owner does not answer.
         changed();
-        await Promise.all(projects.filter(p => !p.archived || ("project" in view && view.project === p.id)).map(p => loadSessions(p.id)));
+        await Promise.all(projects.filter(p => polled(p.id)).map(p => loadSessions(p.id)));
         loaded = true;
         changed();
     });
@@ -118,6 +134,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         session: (project?: string, id?: string) => project && id ? sessions.get(project)?.find(s => s.id === id) : undefined,
         /** Whether an empty place in the lists means anything. Without a project it is about the projects. */
         listed: (project = ""): "loading" | "read" | "failed" => reads.get(project) ?? (reads.get("") === "failed" ? "failed" : "loading"),
+        /** Whether anything could not be read at the last attempt. */
+        failing: () => [...reads.values()].includes("failed"),
         rows: (project: string) => treeRows(sessions.get(project) ?? []),
         /** What a panel of the current view works on. */
         scope(): Scope {
@@ -134,8 +152,10 @@ export function createStore(connection: Connection, events: Events, failed: (err
             changed();
         },
         add(session: Session) {
+            // It may have been listed before its terminal was there.
+            sessions.set(session.project,(sessions.get(session.project) ?? []).filter(s => s.id !== session.id || s.source === "ccc"));
             const list = sessions.get(session.project) ?? [];
-            if (!list.some(s => s.id === session.id)) sessions.set(session.project,[...list,{...session,source:"ccc",parent:session.refs.parent}]);
+            if (!list.some(s => s.id === session.id)) sessions.set(session.project,[...list,{...session,source:"ccc",parent:session.refs.parent,origin:session.refs.origin,forkOf:session.refs.forkOf}]);
             changed();
         },
     };

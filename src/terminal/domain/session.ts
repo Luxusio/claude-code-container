@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import type { Origin } from "./origin.js";
 
 // "lost": the owner died and the process is gone. "unknown": it may still run,
 // but nobody holds its terminal. Neither state is ever restarted implicitly.
@@ -13,7 +14,13 @@ export interface SessionReferences {
     profile: string;
     runtime: string;
     parent?: string;
+    /** Missing in sessions of an earlier version. Nobody knows who asked for those. */
+    origin?: Origin;
+    /** The session whose conversation the user copied into this one. */
+    forkOf?: string;
 }
+/** The same without what owners of earlier versions refuse. */
+export function earlierReferences({origin: _origin,forkOf: _forkOf,...refs}: SessionReferences): SessionReferences { return refs; }
 
 /** Everything the owner persists. No environment, argv, input or output. */
 export interface SessionRecord {
@@ -29,6 +36,8 @@ export interface SessionRecord {
     started?: string;
     createdAt: number;
     state: TerminalState;
+    /** When CCC saw its end. Missing if an earlier version saw it. */
+    endedAt?: number;
     exitCode?: number;
     completed: boolean;
     /** Lets a repeated start find its session, even after the session was lost. */
@@ -44,19 +53,27 @@ export type TerminalErrorCode = "not-found" | "not-owner" | "stale-lease" | "inp
 export class TerminalError extends CccError {
     declare readonly code: TerminalErrorCode;
     /** `incident`: number of a defect in the log of the terminal owner. */
-    constructor(code: TerminalErrorCode, message: string, readonly incident?: string) {
-        super(code,message);
+    constructor(code: TerminalErrorCode, message: string, readonly incident?: string, details?: object) {
+        super(code,message,{details});
         this.name = "TerminalError";
+    }
+}
+
+/** The connection ended without an answer. `owner`: who may have carried the request out. */
+export class UnansweredRequest extends TerminalError {
+    constructor(readonly owner: string) {
+        super("unconfirmed","The terminal did not confirm this request.");
     }
 }
 
 /** Whether a request that failed like this may have taken effect all the same: its answer was lost, or this server closed while it was on its way.
  *  Then nothing that belongs to it may be released or repeated until the list of the owner shows what happened. */
-export const mayHaveHappened = (error: unknown) => error instanceof TerminalError && (error.code === "unconfirmed" || error.code === "closing");
+export const mayHaveHappened = (error: unknown) => error instanceof CccError && error.kind === "unsure";
 
-/** State of a journaled session once the owner that wrote it is gone. */
-export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable"): SessionRecord {
+/** State of a journaled session once the owner that wrote it is gone. `now` dates an end that nobody saw before. */
+export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable", now?: number): SessionRecord {
     if (record.state === "exited" || record.state === "lost") return record;
     // Losing a container client says nothing about the process inside.
-    return {...record, state: survivor === "gone" && !record.cleanup ? "lost" : "unknown"};
+    if (survivor !== "gone" || record.cleanup) return {...record, state:"unknown"};
+    return {...record, state:"lost", ...(now === undefined ? {} : {endedAt:now})};
 }

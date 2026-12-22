@@ -81,8 +81,9 @@ export class BranchActions {
                 wanted = text;
                 refresh();
             }}),{hint:"비우면 브랜치 없이 커밋만 엽니다."}).root],
-            done:({checkout}) => {
-                message.say("작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다.");
+            done:({checkout,note}) => {
+                // A note says what a hook did to the copy, and is shown already.
+                if (!note) message.say("작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다.");
                 if (checkout) void folder.loadRepositories();
                 void folder.loadReferences();
             },

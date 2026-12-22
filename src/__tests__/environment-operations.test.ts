@@ -13,6 +13,9 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { startsManyProcesses } from "./helpers/limits.js";
+
+startsManyProcesses();
 
 const id = "a".repeat(64), other = "b".repeat(64);
 let home: string, project: string, features: Feature[] = [], pageSessions: object[];
@@ -121,7 +124,7 @@ it("offers a global default and a choice per project, and refuses a promise Loca
     expect((await ask("environmentList",{project})).effective).toEqual({environment:"local",profile:"default"});
     mkdirSync(join(home,".ccc/profiles/work"),{recursive:true});
     expect((await ask("environmentChoose",{project,choice:{environment:"local",profile:"work"}})).refused).toBe("unsupported");
-    expect((await ask("environmentChoose",{project,choice:{environment:"docker",profile:"nobody"}})).refused).toBe("invalid");
+    expect((await ask("environmentChoose",{project,choice:{environment:"docker",profile:"nobody"}})).refused).toBe("unknown-profile");
     expect((await ask("environmentChoose",{project,choice:{environment:"podman",profile:"default"}})).refused).toBe("invalid");
     expect((await ask("environmentChoose",{choice:null})).refused).toBe("invalid");
     expect((await ask("environmentChoose",{project,choice:null})).effective).toEqual({environment:"docker",profile:"default"});
@@ -166,7 +169,7 @@ it("reports a process that died as unknown instead of repeating its work", async
     await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
     // A new request may start new work.
     expect((await ask("environmentPrepare",{project,requestId:randomUUID()})).operation).toBeDefined();
-},15000);
+});
 
 it("stops and replaces only what the user has seen", async () => {
     const {ask,published} = server(), checkout = nativeProjects().list()[0].checkouts[0].id, session = randomUUID();
@@ -233,7 +236,7 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
-},15000);
+});
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {
     const answers = [true,undefined,undefined,undefined,undefined,undefined,undefined,true,undefined,false], pauses: number[] = [];
@@ -242,9 +245,18 @@ it("keeps an environment while Docker does not answer and leaves only after a pr
     expect(pauses).toEqual([1000,2000,4000,8000,16000,30000,30000,1000,2000]);
 });
 
-it("uses class names in the page that no other area uses", () => {
-    const text = readFileSync(join(import.meta.dirname,"../../web/environments/panel.ts"),"utf8"), css = /const css = `([^`]*)`/.exec(text)![1];
-    const styled = new Set([...css.matchAll(/\.([a-z][\w-]*)/g)].map(m => m[1]));
-    expect([...styled].filter(name => !name.startsWith("env"))).toEqual([]);
-    expect([...text.matchAll(/"((?:danger|warning|state|row|review|env-[a-z]+))"/g)].map(m => m[1]).filter(name => !styled.has(name))).toEqual([]);
+it.each([["environments/panel","env"],["environments/parts/container","container-"],["accounts/panel","acct"],["accounts/parts/usage","usage-"]])(
+    "styles only class names of its own in %s",(file, own) => {
+        const css = readFileSync(join(import.meta.dirname,"../../web",file + ".css"),"utf8");
+        const rules = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(m => m[1]);
+        expect(rules.length).toBeGreaterThan(0);
+        // Shared parts may be placed, but only inside of the own ones.
+        expect(rules.flatMap(rule => rule.split(/,(?![^(]*\))/)).filter(part => !part.trim().startsWith("." + own))).toEqual([]);
+    });
+
+it("only looks where nothing changes", () => {
+    server();
+    const looks = Object.entries(features.at(-1)!.actions!).filter(([,action]) => action.reads).map(([name]) => name);
+    // `environmentLeft` forgets containers that no longer run.
+    expect(looks).toEqual(["environmentList","environmentReady","environmentState","environmentOperation","environmentReview"]);
 });

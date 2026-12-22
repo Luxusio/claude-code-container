@@ -129,6 +129,8 @@ local("refuses to repeat a start whose session was stopped, also after the owner
     const first = await sessions.start(request);
     expect((await sessions.start(request)).id).toBe(first.id);
     await call("sessionStop",{project,id:first.id,client});
+    expect(await sessions.start(request)).toMatchObject({id:first.id,state:"exited"});
+    await call("sessionForget",{project,id:first.id});
     // The next server asks an owner that still remembers.
     await expect(sessionsWith().start(request)).rejects.toMatchObject({code:"exited"});
     await endOwner();
@@ -139,7 +141,7 @@ local("refuses to repeat a start whose session was stopped, also after the owner
 local("keeps a folder connected while a session is being started in it", async () => {
     let go!: () => void;
     const waiting = new Promise<void>(done => { go = done; });
-    const extended = async ({path}: {path: string}) => { await waiting; return {command:localShell(path),failed:vi.fn()}; };
+    const extended = async ({path}: {path: string}) => { await waiting; return {command:localShell(path)}; };
     const sessions = sessionsWith({extended}), call = apiOf(sessions), [,second] = checkouts;
     const opening = sessions.start(shell({runtime:"sample/tool",checkout:second}));
     await vi.waitFor(() => expect(sessions.isStarting(project,second)).toBe(true));

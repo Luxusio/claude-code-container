@@ -1,7 +1,7 @@
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 
-export interface StartChoice { project: string; checkout?: string; checkouts?: string[]; environment: string; runtime: string; profile?: string; /** A connected account, only in Docker. */ account?: string; parent?: string; folder?: string; resumeOf?: string }
+export interface StartChoice { project: string; checkout?: string; checkouts?: string[]; environment: string; runtime: string; profile?: string; /** A connected account, only in Docker. */ account?: string; parent?: string; folder?: string; resumeOf?: string; /** Copies the conversation of this session. */ forkOf?: string }
 
 /** After these answers a session may exist. The same request asks for it again and opens nothing twice. */
 export const undecided = (error: unknown) => ["unconfirmed","offline","not-protected"].includes((error as {code?: string}).code ?? "");

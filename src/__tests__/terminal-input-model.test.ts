@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from "vitest";
+import { terminalSessions } from "../terminal/application/sessions.js";
+import type { TerminalHost } from "../terminal/ports/host.js";
+import { createInput } from "../../web/terminal/input.js";
+import { explore, type Bounds, type Rules } from "./models/terminal-input.js";
+
+const twoTabs: Bounds = {tabs:2,texts:1,faults:1,claims:1}, twoFaults: Bounds = {tabs:1,texts:3,faults:2,claims:0};
+const claiming: Bounds = {tabs:1,texts:2,faults:1,claims:2,nobody:true};
+const rulesOf = (rules: Rules, ...bounds: Bounds[]) => bounds.flatMap(b => explore(b,rules).violations).map(v => [v.rule,...v.steps].join("\n  "));
+
+describe("every order of typed input, lost answers, replaced servers and claims", () => {
+    it("keeps every promise while the terminal keeps the order of requests and a claim is answered before the next key", () => {
+        expect(rulesOf({late:false},twoTabs,twoFaults)).toEqual([]);
+    });
+    it("keeps every promise if a tab types before its claim was answered", () => {
+        expect(rulesOf({late:false},claiming)).toEqual([]);
+    });
+    // Not kept yet. Remove `.fails` together with the change.
+    it.fails("keeps every promise if a request of an ended server arrives late", () => {
+        expect(rulesOf({late:true},twoTabs,twoFaults)).toEqual([]);
+    });
+    it("would keep all of them if the page claimed again after a lost answer", () => {
+        expect(rulesOf({late:true,fence:true},twoTabs,twoFaults,claiming)).toEqual([]);
+    });
+    it.each([
+        ["reads-from-before",{late:false},twoFaults,"A text that was called undelivered is not written."],
+        ["no-sequence",{late:true},twoFaults,"The texts of a tab are written in the order in which they were typed."],
+        ["no-lease",{late:false},twoTabs,"Only the tab with the current claim writes."],
+        ["sent-again",{late:false},twoFaults,"A text is written at most once."],
+        ["lost-is-undelivered",{late:false},twoFaults,"A text that was called undelivered is not written."],
+        ["claim-counted-again",{late:false},claiming,"Nothing counts as a repetition before an answer was lost."],
+    ] as const)("finds the mistake %s",(broken,rules,bounds,rule) => {
+        expect(rulesOf({...rules,broken},bounds).some(found => found.startsWith(rule))).toBe(true);
+    });
+});
+
+/** The real modules, without the model, in the order that it found. */
+it("tells that a text was not written, also after a claim that a read reported first", async () => {
+    const written: string[] = [];
+    const host = {id:() => "s",now:() => 0,changed() {},
+        timeout:(done: () => void) => { queueMicrotask(done); return () => {}; },survivor:() => "gone",reclaim:async () => true,
+        open:() => ({pid:1,write:(data: string) => { written.push(data); },resize() {},kill:async () => true})} as unknown as TerminalHost;
+    const sessions = terminalSessions(host);
+    const {id} = sessions.start({project:"p",client:"other",size:{cols:80,rows:24},label:"Shell",command:{mode:"pty",file:"sh",args:[],cwd:"/",env:{}},
+        refs:{checkouts:[],cwdRef:"",environment:"local",profile:"default",runtime:"shell"}});
+    const settled = () => new Promise(done => setTimeout(done,0));
+    const problem = vi.fn();
+    let release = () => {}, lose = false;
+    const input = createInput({problem,ask() {},settle:async () => {},image:async () => "",async send(data,lease,sequence) {
+        if (lose) throw Object.assign(new Error(),{code:"unconfirmed"}); // the server ended before it passed this on
+        const answer = sessions.input("p",id,"tab",data,lease,sequence);
+        await new Promise<void>(done => { release = done; });
+        return answer;
+    }});
+    const read = async () => {
+        const mark = input.mark(), output = await sessions.read("p",id,0,"tab",0);
+        return () => input.accept(mark,output.lease!,output.sequence!);
+    };
+
+    const {lease} = sessions.claim("p",id,"tab"); // its answer is still on the way
+    (await read())(); // the read that the claim woke is faster
+    input.push("one");
+    input.push("two");
+    input.claimed(lease);
+    lose = true;
+    release();
+    await settled();
+    expect(problem.mock.calls.map(([kind]) => kind)).toEqual(["unknown"]);
+    (await read())();
+    expect(input.lease()).toBe(lease);
+    expect(written).toEqual(["one"]);
+    expect(problem.mock.calls.map(([kind]) => kind)).toEqual(["unknown","undelivered"]);
+});

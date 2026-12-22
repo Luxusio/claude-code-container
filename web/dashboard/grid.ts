@@ -1,7 +1,7 @@
 import { bounded, moved, place, readingOrder, removeWidget, type DashboardDocument, type Rect, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Scope } from "../app/contract";
 import { keepPut } from "../app/dom";
-import { button, h } from "./dom";
+import { h, iconButton } from "../ui";
 import { mountWidget, type Catalog, type Content } from "./widgets";
 
 export interface GridOptions {
@@ -11,11 +11,13 @@ export interface GridOptions {
     settings?(id: string): void;
 }
 const rowHeight = 64, gap = 10;
-const named = (entry: WidgetEntry, catalog: Catalog) => typeof entry.title === "string" && entry.title || catalog.widgets.find(w => w.id === entry.type)?.title || entry.type;
+const named = (entry: WidgetEntry, catalog: Catalog) =>
+    typeof entry.title === "string" && entry.title || catalog.widgets.find(w => w.id === entry.type)?.title || entry.type;
 
 /** One dashboard on the screen. Unchanged widgets keep their elements while others move. */
 export function createGrid(app: App, options: GridOptions) {
-    const root = h("div",{class:"dash-grid" + (options.mode === "edit" ? " dash-edit" : ""),attrs:{role:"list"}}), live = h("div",{class:"dash-hidden",attrs:{"aria-live":"polite"}});
+    const root = h("div",{class:"dash-grid" + (options.mode === "edit" ? " dash-edit" : ""),attrs:{role:"list"}});
+    const live = h("div",{class:"dash-hidden",attrs:{"aria-live":"polite"}});
     const parts = new Map<string,{element: HTMLElement; content: Content; key: string}>();
     let doc: DashboardDocument | undefined, catalog: Catalog, visible = false, scope: Scope = {}, drag: AbortController | undefined;
 
@@ -81,15 +83,14 @@ export function createGrid(app: App, options: GridOptions) {
         body.inert = options.mode !== "live";
         // One row has no room for a title above a button.
         const bare = !editing && entry.type === "ccc.action" && !entry.title;
-        const header = h("header",{hidden:bare},h("span",{class:"dash-clip"},title));
+        const header = h("header",{hidden:bare},h("span",{class:"ui-clip"},title));
         const element = h("section",{class:"dash-widget",data:{id:entry.id},ariaLabel:title,attrs:{role:"listitem"}},header,body);
         if (editing) {
             element.tabIndex = 0;
             element.setAttribute("aria-description","화살표로 이동, Shift와 화살표로 크기 변경, Enter로 설정, Delete로 빼기");
             element.addEventListener("keydown",event => keys(event,entry.id));
-            const tools = [button("설정",() => options.settings?.(entry.id),"dash-button dash-tool"),button("빼기",() => remove(entry.id),"dash-button dash-tool")];
+            const tools = [iconButton("edit","설정",() => options.settings?.(entry.id)),iconButton("close","빼기",() => remove(entry.id))];
             for (const tool of tools) tool.addEventListener("pointerdown",event => event.stopPropagation());
-            tools[0].style.marginLeft = "auto";
             header.append(...tools);
             header.addEventListener("pointerdown",event => follow(event,entry.id,false));
             const handle = h("div",{class:"dash-handle",title:"끌어서 크기 변경",attrs:{"aria-hidden":"true"}});
@@ -107,7 +108,10 @@ export function createGrid(app: App, options: GridOptions) {
             catalog = about;
             const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
             for (const w of next.widgets) {
-                const {rect:_rect,...rest} = w, key = JSON.stringify([rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0]), old = parts.get(w.id);
+                const {rect:_rect,...rest} = w, old = parts.get(w.id);
+                // A project can be archived and restored while its widget is on the screen.
+                const there = about.projects.some(p => p.id === w.project);
+                const key = JSON.stringify([rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0,there]);
                 if (old?.key === key) continue;
                 old?.content.dispose();
                 const made = build(w);

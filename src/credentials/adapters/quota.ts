@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { profileClaudeDir } from "../../home-layout.js";
 import { validateProfileName } from "../../home/application/profile-catalog.js";
@@ -9,6 +10,12 @@ import { readProfileJson } from "./private-file.js";
 import { windowsFrom } from "./quota-response.js";
 
 const services = {claude:"https://api.anthropic.com/api/oauth/usage",codex:"https://chatgpt.com/backend-api/wham/usage"};
+
+/** Undefined if the profile has none. Fails if the system does not say so. */
+function claudeFile(profile: string) {
+    const file = join(profileClaudeDir(profile), ".credentials.json");
+    return lstatSync(file, { throwIfNoEntry: false }) ? readProfileJson(file) : undefined;
+}
 
 /** Asks the provider for the remaining quota of one login. Never starts a model. `sources`: every place that may hold the login `expected`. */
 export async function quota(provider: Provider, profile: string, host: LoginHost = nativeLoginHost(), urls = services, expected?: string, sources: readonly string[] = [profile]): Promise<Quota> {
@@ -26,7 +33,7 @@ export async function quota(provider: Provider, profile: string, host: LoginHost
             // An expired token is not a missing login. Renew it like a session would.
             const found = await readLogin(provider, expected, held, host);
             if (found.state === "ready") payload = JSON.parse(found.login.payload);
-            else if (!others.length) return { ...row, state: found.state === "expired" ? "failed" : "login" };
+            else if (!others.length) return { ...row, state: found.state === "expired" || found.state === "unreadable" ? "failed" : "login" };
         }
         if (!payload) {
             // The CLI in the container renews such a login when it is used next. Until then its usage is unknown.
@@ -35,10 +42,12 @@ export async function quota(provider: Provider, profile: string, host: LoginHost
             if (!working && logins.some(({ login }) => login)) return row;
             profile = working?.source ?? others[0];
         }
-        if (provider === "agy") data = await readAntigravityUsage(host);
-        else {
+        if (provider === "agy") {
+            data = await readAntigravityUsage(host);
+            if (data === undefined) return { ...row, state: "unsupported" };
+        } else {
             const claude = provider === "claude";
-            const auth = payload ?? (claude ? readProfileJson(join(profileClaudeDir(profile), ".credentials.json")) : mountedCodexFile(profile));
+            const auth = payload ?? (claude ? claudeFile(profile) : mountedCodexFile(profile));
             const token = claude ? auth?.claudeAiOauth?.accessToken : auth?.tokens?.access_token;
             if (typeof token !== "string" || !token) return { ...row, state: "login" };
             const headers: Record<string,string> = { Authorization: "Bearer " + token, Accept: "application/json" };
@@ -52,9 +61,7 @@ export async function quota(provider: Provider, profile: string, host: LoginHost
         }
         row.windows = windowsFrom(provider, data);
         row.state = row.windows.length ? "ready" : "unsupported";
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") row.state = provider === "agy" ? "unsupported" : "login";
-    }
+    } catch { /* It stays "failed". */ }
     return row;
 }
 

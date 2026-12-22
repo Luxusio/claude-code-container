@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { Socket } from "node:net";
+import { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ExtensionError, type Described } from "../domain/index.js";
 import type { Stored } from "../ports/index.js";
@@ -50,11 +50,16 @@ function environment() {
     return Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.test(key)));
 }
 
+/** It named the error itself. What it printed before that explains the error. */
+const told = new Set(["activation-failed","crashed"]);
+
 /** One process. It is ended for a wrong protocol, too many messages, or no sign of life. */
 export function extensionProcess(options: ProcessOptions) {
     const {limits} = options, {command,args} = options.launcher ?? defaultLauncher();
     const child = spawn(command,args,{cwd:options.data,env:environment(),stdio:["ignore","pipe","pipe","pipe"],detached:process.platform !== "win32",windowsHide:true});
-    const pipe = child.stdio[3] as Socket;
+    // Without a free file descriptor Node.js returns a process without streams. Its "error" event follows and says why.
+    const streams = (child.stdio ?? []) as (Socket | null)[];
+    const pipe = streams[3] ?? new Socket().destroy();
     const pending = new Map<number,{resolve(value: unknown): void; reject(error: Error): void; late?: NodeJS.Timeout; given?: boolean}>();
     const emitters = new Map<number,(event: {id: string; data: unknown}) => void>();
     let next = 0, reason: {code: string; message: string} | undefined, stopping = false, closed = false, answering = 0, missed = 0, waiting = false;
@@ -97,13 +102,17 @@ export function extensionProcess(options: ProcessOptions) {
         return true;
     };
     const activation = setTimeout(() => kill("activation-timeout",limits.activate / 1000 + "초 안에 시작을 마치지 못했습니다."),limits.activate);
-    const life = setInterval(() => {
-        // Two in a row, so that waking the computer is not taken for a hanging process.
-        if (waiting && ++missed >= 2) return kill("hang","응답하지 않아 종료했습니다.");
-        waiting = true;
-        send({t:"ping"});
-    },limits.ping);
-    life.unref();
+    let life: NodeJS.Timeout | undefined;
+    /** From the end of the start on. Until then a process that still loads cannot answer, and `limits.activate` alone decides. */
+    function watchLife() {
+        life = setInterval(() => {
+            // Two in a row, so that waking the computer is not taken for a hanging process.
+            if (waiting && ++missed >= 2) return kill("hang","응답하지 않아 종료했습니다.");
+            waiting = true;
+            send({t:"ping"});
+        },limits.ping);
+        life.unref();
+    }
 
     const mute = lines(pipe,value => {
         count(0,1);
@@ -124,6 +133,7 @@ export function extensionProcess(options: ProcessOptions) {
                 catch (error) { return kill((error as ExtensionError).code ?? "contribution-refused",(error as Error).message); }
                 if (message.t === "contributions") return options.contributions(items);
                 clearTimeout(activation);
+                if (!life) watchLife();
                 ready(items);
                 break;
             }
@@ -149,9 +159,16 @@ export function extensionProcess(options: ProcessOptions) {
     },() => kill("protocol","잘못되었거나 너무 큰 메시지를 보내 종료했습니다."));
     pipe.on("data",(chunk: Buffer) => count(chunk.length));
     pipe.on("error",() => undefined);
-    for (const stream of [child.stdout!,child.stderr!]) stream.on("data",(chunk: Buffer) => { count(chunk.length); if (!reason) options.printed(chunk.toString("utf8")); });
+    for (const stream of streams.slice(1,3)) stream?.on("data",(chunk: Buffer) => {
+        count(chunk.length);
+        if (!reason || told.has(reason.code)) options.printed(chunk.toString("utf8"));
+    });
+    /** Everything that it printed has arrived. A program it left behind may keep the pipe open, so this does not wait long. */
+    const streamsClosed = new Promise<void>(done => { child.on("close",() => done()); });
+    const drained = Promise.race([streamsClosed,exited.then(() => new Promise<void>(done => { setTimeout(done,500).unref(); }))]);
 
-    function finish(exit: string) {
+    /** `unstarted`: the system could not begin the process, which is no failure of the extension. */
+    function finish(exit: string, unstarted?: Error) {
         if (closed) return;
         closed = true;
         clearInterval(life); clearTimeout(activation);
@@ -159,7 +176,7 @@ export function extensionProcess(options: ProcessOptions) {
         signal();
         const why = reason ?? {code:"crashed",message:"프로세스가 예기치 않게 끝났습니다" + exit + "."};
         const error = new ExtensionError(why.code,why.message);
-        failed(error);
+        failed(unstarted ?? error);
         for (const call of pending.values()) { clearTimeout(call.late); call.reject(error); }
         pending.clear();
         emitters.clear();
@@ -167,17 +184,17 @@ export function extensionProcess(options: ProcessOptions) {
         gone();
         if (!stopping) options.exited(why);
     }
-    child.on("error",error => finish(" (" + error.message + ")"));
+    child.on("error",error => finish(" (" + error.message + ")",child.pid === undefined ? error : undefined));
     child.on("exit",(code,sent) => finish(" (" + (sent ?? "종료 코드 " + code) + ")"));
     send({t:"start",directory:options.directory,main:options.main,id:options.id,version:options.version,settings:options.settings});
 
     return {
-        started,exited,pid:child.pid,
+        started,exited,drained,pid:child.pid,
         /** Rejects as soon as it is cancelled. Code that ignores the cancellation is ended, or with `lenient` only its late answer is dropped. */
         invoke(kind: string, id: string, method: string, args: unknown[], cancelled: AbortSignal, lenient = false) {
             return new Promise<unknown>((resolve,reject) => {
-                if (closed || reason) return reject(new ExtensionError("extension-stopped","Extension이 실행 중이 아닙니다."));
-                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","Extension이 처리 중인 요청이 너무 많습니다."));
+                if (closed || reason) return reject(new ExtensionError("extension-stopped","확장이 실행 중이 아닙니다."));
+                if (pending.size >= limits.calls) return reject(new ExtensionError("busy","확장이 처리 중인 요청이 너무 많습니다."));
                 const n = ++next;
                 send({t:"invoke",n,kind,id,method,args}); // Nothing is pending yet if this refuses the size.
                 const cancel = () => {
