@@ -1,12 +1,15 @@
 import { h, icon, iconButton } from "./dom";
-import { runtimes, sessionState } from "./labels";
+import { noticeSwitch } from "./attention";
+import type { App } from "./contract";
+import { field, form } from "./dialogs";
+import { found, nameOf, runtimes, sessionState } from "./labels";
 import { panels } from "./panels";
 import type { Project, Session, Store } from "./store";
 import type { Row } from "./tree";
 
 const nothing = {read:"＋ 버튼으로 작업할 폴더를 연결하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
-export function createSidebar(store: Store, actions: {newProject(): void; newSession(project: string): void}) {
+export function createSidebar(app: App, store: Store, actions: {newProject(): void; newSession(project: string): void}) {
     const search = h("input",{type:"search",placeholder:"프로젝트 · 세션 검색",ariaLabel:"검색",oninput:() => draw()});
     const pages = panels.filter(p => p.entry === "page").sort((a,b) => Number(b.id === "inbox") - Number(a.id === "inbox"))
         .map(p => h("button",{type:"button",data:{key:"v:" + p.id},onclick:() => go({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
@@ -15,13 +18,31 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
     const tree = h("nav",{class:"tree",ariaLabel:"프로젝트와 세션"});
     const settings = h("button",{type:"button",id:"settings",data:{key:"v:settings"},onclick:() => go({page:"settings"})},icon("account"),"계정 및 설정");
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC"),h("label",{class:"filter"},icon("search"),search,h("kbd",{},"⌘ K")),
-        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",actions.newProject)),tree,h("div",{class:"account-nav"},settings));
+        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),iconButton("plus","프로젝트 추가",actions.newProject)),tree,
+        h("div",{class:"account-nav"},settings,noticeSwitch(app,store)));
     const open = new Set<string>();
     let drawn = "";
 
     function go(view: Parameters<Store["show"]>[0]) {
         document.body.classList.remove("menu");
         store.show(view);
+    }
+    async function rename(s: Session) {
+        const {name} = nameOf(s), input = h("input",{type:"text",maxLength:200,value:name});
+        await form({title:"세션 이름",action:"저장",body:[field("이름",input,"비우면 자동으로 붙은 이름으로 돌아갑니다.")],async submit() {
+            if (input.value.trim() === name) return;
+            await app.request("sessionRename",{project:s.project,session:s.id,title:input.value});
+            await store.loadSessions(s.project);
+        }});
+        // The list was drawn anew meanwhile, so the row that opened the dialog is another element now.
+        tree.querySelector<HTMLElement>(`[data-key="s:${s.id}"]`)?.focus();
+    }
+    /** The second part of a row: what the user has to know first, else the tool. */
+    function besides(s: Session, tool?: string) {
+        const {tone,mark,label} = sessionState(s);
+        if (mark === "waiting" || mark === "ready") return h("small",{class:mark},label);
+        if (s.source === "external") return h("small",{},tone === "running" ? "외부 터미널" : "끝난 세션");
+        return tone === "running" ? tool && h("small",{},tool) : h("small",{},label);
     }
     function sessionRow(project: string, row: Row<Session>) {
         const s = row.session;
@@ -31,14 +52,23 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
             gone.style.cssText = indent;
             return gone;
         }
-        const {tone,label} = sessionState(s);
-        const button = h("button",{type:"button",class:"session",title:s.title + " · " + label,data:{key:"s:" + s.id,project},onclick:() => go({project,session:s.id})},
-            h("i",{class:"dot " + tone}),h("i",{class:"logo " + (Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension")}),h("span",{class:"clip"},s.source === "external" ? runtimes[s.refs.runtime] + (tone === "running" ? " · 외부 터미널" : " · 끝난 세션") : s.title),
-            tone === "running" ? undefined : h("small",{},label),
+        const {mark,label} = sessionState(s), {name,tool} = nameOf(s);
+        const button = h("button",{type:"button",class:"session",title:[name,tool,label].filter(Boolean).join(" · "),
+            data:{key:"s:" + s.id,project},onclick:() => go({project,session:s.id})},
+            h("i",{class:"dot " + mark}),h("i",{class:"logo " + (Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "extension")}),
+            h("span",{class:"names"},h("span",{class:"clip"},name),besides(s,tool)),
             s.agent?.queued ? h("span",{class:"count",title:"이 에이전트에 전달을 기다리는 메시지 " + s.agent.queued + "개"},String(s.agent.queued)) : undefined);
         button.style.cssText = indent;
         button.setAttribute("aria-level",String(row.depth + 2));
-        return button;
+        // The color of a dot says nothing to a screen reader.
+        button.ariaLabel = [name,tool,label].filter(Boolean).join(", ");
+        const edit = () => void rename(s);
+        button.ondblclick = edit;
+        button.onkeydown = event => { if (event.key === "F2") { event.preventDefault(); edit(); } };
+        const pencil = iconButton("edit","세션 이름 바꾸기 (F2)",edit);
+        // Keeps the focus when the list is drawn anew.
+        pencil.dataset.key = "e:" + s.id;
+        return h("div",{class:"session-row"},button,pencil);
     }
     function section(key: string, title: string, rows: HTMLElement[]) {
         if (!rows.length) return [];
@@ -48,7 +78,7 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
         return shown ? [toggle,...rows] : [toggle];
     }
     function projectRows(p: Project, query: string) {
-        const matches = (s?: Session) => !query || p.name.toLowerCase().includes(query) || !!s && (s.title + " " + (runtimes[s.refs.runtime] ?? "Extension") + " " + s.id).toLowerCase().includes(query);
+        const matches = (s?: Session) => !query || p.name.toLowerCase().includes(query) || !!s && found(s,query);
         const {active,archived} = store.rows(p.id);
         // A match keeps the rows it is nested in.
         const kept = new Set<Row<Session>>();
@@ -65,7 +95,28 @@ export function createSidebar(store: Store, actions: {newProject(): void; newSes
             iconButton("plus",p.name + "에 새 세션",() => actions.newSession(p.id))),
             ...rows.map(row => sessionRow(p.id,row)),...section(p.id,"보관한 세션",old.map(row => sessionRow(p.id,row)))];
     }
+    /** A click needs the same element from its beginning to its end, and under the pointer. Until then the list stays as it is. */
+    let pressed = false, letGo = 0;
+    function press() {
+        clearTimeout(letGo);
+        pressed = true;
+    }
+    function release() {
+        clearTimeout(letGo);
+        if (!pressed) return;
+        pressed = false;
+        draw();
+    }
+    tree.addEventListener("pointerdown",event => { if (event.button === 0) press(); });
+    tree.addEventListener("keydown",event => { if (event.key === " ") press(); });
+    window.addEventListener("click",release);
+    // The click comes right after these, if it comes at all. A menu or another window can take the end of a press away.
+    for (const end of ["pointerup","pointercancel","keyup","contextmenu","blur"]) window.addEventListener(end,() => {
+        clearTimeout(letGo);
+        letGo = window.setTimeout(release);
+    });
     function draw() {
+        if (pressed) return;
         const view = store.view(), selected = "page" in view ? "v:" + (panels.some(p => p.id === view.page && p.entry === "settings") ? "settings" : view.page) : view.session ? "s:" + view.session : "p:" + view.project;
         const query = search.value.trim().toLowerCase();
         const state = JSON.stringify([selected,query,[...open],store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);

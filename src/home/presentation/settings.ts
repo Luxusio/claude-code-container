@@ -14,22 +14,27 @@ const inbox = z.strictObject({
 const usage = z.strictObject({
     warningPercent: z.number().int().min(0).max(100).default(20),
 });
+/** Missing: everything as usual. */
+const sessions = z.strictObject({
+    /** Names a session after the first line of its first prompt. */
+    nameFromPrompt: z.boolean().default(true),
+});
 const fileSchema = z.strictObject({
     version: z.literal(1),
     defaultTool: z.enum(["claude", "codex", "agy", "opencode"]),
-    inbox, usage,
+    inbox, usage, sessions: sessions.optional(),
 });
 /** Version 2 adds the screens. Every part is optional, so one dashboard can travel alone. */
 const doc = z.record(z.string(), z.unknown());
 const fileSchemaV2 = z.strictObject({
     version: z.literal(2),
     defaultTool: fileSchema.shape.defaultTool.optional(),
-    inbox: inbox.optional(), usage: usage.optional(),
+    inbox: inbox.optional(), usage: usage.optional(), sessions: sessions.optional(),
     dashboards: z.array(doc).max(50).optional(),
     layouts: z.array(doc).max(50).optional(),
 });
 export type SettingsFile = z.infer<typeof fileSchemaV2>;
-export type General = Pick<z.infer<typeof fileSchema>, "defaultTool" | "inbox" | "usage">;
+export type General = Pick<z.infer<typeof fileSchema>, "defaultTool" | "inbox" | "usage" | "sessions">;
 
 export function portableSettings(config = readCccConfig()) {
     return fileSchema.parse({
@@ -37,6 +42,7 @@ export function portableSettings(config = readCccConfig()) {
         defaultTool: config.defaultTool === "antigravity" || config.defaultTool === "gemini"
             ? "agy" : config.defaultTool ?? getDefaultTool().name,
         inbox: config.inbox ?? {}, usage: config.usage ?? {},
+        ...(config.sessions ? {sessions: config.sessions} : {}),
     });
 }
 
@@ -45,21 +51,22 @@ export function previewSettings(candidate: unknown) {
 }
 
 export function applySettings(candidate: unknown, expected: unknown) {
-    const {defaultTool, inbox, usage} = fileSchema.parse(candidate);
+    const {defaultTool, inbox, usage, sessions} = fileSchema.parse(candidate);
     const base = fileSchema.parse(expected);
     return withSharedMutationLock(configFile() + ".web.lock", () => {
         updateCccConfig(config => {
             if (JSON.stringify(portableSettings(config)) !== JSON.stringify(base)) {
                 throw new Error("Settings changed since preview");
             }
-            Object.assign(config, {defaultTool, inbox, usage});
+            Object.assign(config, {defaultTool, inbox, usage, ...(sessions ? {sessions} : {})});
         });
         return portableSettings();
     });
 }
 
-const general = ({defaultTool, inbox, usage}: General): General => ({defaultTool, inbox, usage});
+const general = ({defaultTool, inbox, usage, sessions}: General): General => ({defaultTool, inbox, usage, ...(sessions ? {sessions} : {})});
 export const generalSettings = () => general(portableSettings());
+export const namesFromPrompt = () => portableSettings().sessions?.nameFromPrompt ?? true;
 
 /** Reads both versions. Throws for anything else, before any part of it is used. */
 export function readSettingsFile(candidate: unknown): SettingsFile {

@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import type { Activity } from "./activity.js";
 import type { CreatePermission } from "./permission.js";
 
 /** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. */
@@ -44,6 +45,10 @@ export interface Session {
     request?: {id: string; meaning: string};
     /** Messages whose text was missing after a server change. */
     lost?: number;
+    /** What the hooks of the CLI said last. Missing: they said nothing yet. */
+    activity?: Activity;
+    /** When the user last gave this session a prompt. Questions from before that no longer wait. */
+    prompted?: number;
 }
 /** What survives a server. Task and result texts are left out on purpose. */
 export type SavedSession = Omit<Session, "result" | "answered" | "subagents">;

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { z } from "zod";
+import { activityEvents, activityStates } from "../domain/activity.js";
 import { AgentError, type Place, type Provider, type SavedSession } from "../domain/session.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
@@ -17,6 +18,9 @@ const permission = z.object({enabled:z.boolean(),depth:z.int().min(0).max(3),chi
 export const createPermission = permission.strict();
 const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),id:z.string().regex(/^[\w.-]{1,128}$/),type:z.string().max(200).transform(t => t.slice(0,60))});
 const conversationEvent = z.object({id:z.guid()});
+/** The type of a notification is only compared, never kept. */
+const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200)});
+const firstLine = z.object({line:z.string().min(1).max(200)});
 const clientProcess = z.object({pid:z.int().positive(),started:z.string().min(1).max(256)});
 const savedState = z.object({
     port:z.int().min(1).max(65535),
@@ -25,7 +29,9 @@ const savedState = z.object({
         phase:z.enum(["open","running","completed","failed","cancelling","cancelled","unknown"]),retrieved:z.int(),peers:z.array(z.uuid()),
         job:z.boolean().optional(),lost:z.int().optional(),unlinked:z.boolean().optional(),create:permission.optional(),environment:z.string().max(64).optional(),
         place:z.object({checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).optional(),folder:z.string().optional(),profile:z.string().optional()}).optional(),
-        request:z.object({id:z.string(),meaning:z.string()}).optional()})).max(256),
+        request:z.object({id:z.string(),meaning:z.string()}).optional(),
+        /** Missing for the agents of an earlier version, which report none. */
+        activity:z.object({state:z.enum(activityStates),since:z.number()}).optional(),prompted:z.number().optional()})).max(256),
     /** States without texts. Missing in the state of earlier versions. */
     messages:z.array(z.object({id:z.string(),from:z.string(),to:z.string(),state:z.enum(["queued","received","processed","failed","undeliverable","unconfirmed"]),
         reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),
@@ -46,12 +52,26 @@ export interface Continuity {
     resume(id: string, provider: Provider, finish: Finish): () => void;
 }
 
+/** Sessions that take their name from their first prompt. */
+export interface Naming {
+    /** A session that has no name yet was opened. */
+    expect(session: string): void;
+    wanted(session: string): boolean;
+    /** The first line of a prompt. It is untrusted and may hold a secret. */
+    offer(session: string, line: string): void;
+}
 /** What the server around a coordinator offers. `conversation` hears which conversation the CLI of a session shows. */
-export interface Surroundings { terminal?(request: TerminalRequest): Promise<string>; place?(parent?: string, wanted?: string): Promise<string>; fact?(fact: AgentFact): void; conversation?(session: string, id: string): void }
+export interface Surroundings {
+    terminal?(request: TerminalRequest): Promise<string>;
+    place?(parent?: string, wanted?: string): Promise<string>;
+    fact?(fact: AgentFact): void;
+    conversation?(session: string, id: string): void;
+    naming?: Naming;
+}
 
 const saveRetryMs = 2000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,naming,...around}: Surroundings = {}) {
     const admin = secret();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -161,6 +181,16 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 registry.subagent(caller, id, type, event === "SubagentStart" ? "running" : "ended");
                 return reply({});
             }
+            if (caller && req.url === "/activity") {
+                const {event, type} = activityEvent.parse(data);
+                registry.heard(caller, event, type);
+                // The hook sends the first line of a prompt only if a name is still missing.
+                return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
+            }
+            if (caller && req.url === "/name") {
+                naming?.offer(caller, firstLine.parse(data).line);
+                return reply({});
+            }
             if (caller && req.url === "/conversation") {
                 conversation?.(caller, conversationEvent.parse(data).id);
                 return reply({});
@@ -191,6 +221,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                         // The user chose where it runs. Its children use the defaults of the project.
                         const id = registry.open(data.provider, undefined, "docker", undefined, {});
                         external.set(id, clientProcess.safeParse(data.process).data ?? null);
+                        naming?.expect(id);
                         return reply({id, key: grant(id)});
                     }
                     case "/close": {

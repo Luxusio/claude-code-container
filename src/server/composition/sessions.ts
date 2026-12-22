@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prompt } from "../../agent/adapters/native.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
+import { cleanName } from "../../agent/domain/name.js";
 import { isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
@@ -14,6 +15,7 @@ import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import { settleStart } from "../adapters/jobs.js";
+import type { SessionNames } from "../adapters/names.js";
 import type { AccountService } from "../presentation/services.js";
 import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer, type StartingAgent } from "./agent-start.js";
 
@@ -63,6 +65,7 @@ export interface SessionPorts {
     extended?(request: {session: string; project: string; checkout: string; path: string; environment: string; runtime: string}): Promise<{command: Command; title?: string; failed(): void}>;
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
+    names?: SessionNames;
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
     report?(error: unknown): void;
@@ -70,8 +73,8 @@ export interface SessionPorts {
 export const labels = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 /** One short line, as the terminal owner accepts it. The owner adds a number. `otherwise`: the name without a title. */
 export function named(title: string | undefined, runtime: string, otherwise = runtime) {
-    const about = [...(title ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g," ").trim()];
-    return about.length ? (about.length > 50 ? about.slice(0,49).join("").trimEnd() + "…" : about.join("")) + " · " + runtime : otherwise;
+    const about = cleanName(title ?? "",50);
+    return about ? about + " · " + runtime : otherwise;
 }
 
 const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
@@ -117,10 +120,22 @@ export function createSessions(ports: SessionPorts) {
         const ended = hosted.filter(s => isProvider(s.refs.runtime) && s.mode === "pty" && (s.state === "exited" || s.state === "lost"));
         const known = ended.length ? conversationsOf(ended) : undefined;
         const resumable = new Set(ended.filter(s => !reports(s.refs.runtime) || known!.has(s.id)).map(s => s.id));
+        const activities = new Map(agents.map(a => [a.id,a.activity]));
+        // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
+        const names = ports.names?.read(project,ports.hosted(project) && new Set([...hosted,...agents].map(s => s.id))) ?? new Map<string,string>();
+        /** The owner's title ends with tool and number, which is all it says unless the session was started with a name. */
+        const more = (id: string, title: string, live: boolean) => {
+            const activity = live ? activities.get(id) : undefined;
+            return {title:names.get(id) ?? title,label:title.split(" · ").at(-1)!,...(activity ? {activity} : {})};
+        };
         return {sessions:[
-            ...hosted.map(s => ({...s,...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,...(links.has(s.id) ? {agent:links.get(s.id)} : {})})),
+            ...hosted.map(s => ({
+                ...s,...more(s.id,s.title,s.state === "running"),
+                ...(resumable.has(s.id) ? {resumable:true as const} : {}),source:"ccc" as const,parent:s.refs.parent,
+                ...(links.has(s.id) ? {agent:links.get(s.id)} : {}),
+            })),
             // Opened in the user's own terminal, or a finished job whose output is no longer kept.
-            ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,title:labels[a.provider],
+            ...agents.filter(a => !hosted.some(s => s.id === a.id)).map(a => ({id:a.id,project,source:"external" as const,...more(a.id,labels[a.provider],true),
                 refs:{runtime:a.provider,parent:a.parent},parent:a.parent,state:a.phase === "open" || a.phase === "running" ? "running" as const : a.phase === "unknown" ? "unknown" as const : "exited" as const,
                 agent:links.get(a.id)})),
         ]};
@@ -213,6 +228,9 @@ export function createSessions(ports: SessionPorts) {
         const resume = resumeOf === undefined ? undefined : await conversation(request,checkout.id,profile);
         if (resumeOf && environment === "local") ports.accounts?.()?.checkComputer?.(resumeOf,runtime);
         const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs));
+        // A rule or an issue has named it already.
+        if (prompt && !request.title) ports.names?.given(project.id,id,prompt.text);
+        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,resumeOf);
         let agent: StartingAgent | undefined;
         try {
             agent = await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn});
@@ -239,6 +257,10 @@ export function createSessions(ports: SessionPorts) {
         reserve,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,
+        async rename(project: string, session: string, title: string) {
+            if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");
+            ports.names?.rename(project,session,title);
+        },
         /** Safe to repeat with the same request ID, also after a server change. */
         async start(request: StartSession) {
             const {client:_client,cols:_cols,rows:_rows,title:_title,...choice} = request;

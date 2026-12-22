@@ -30,7 +30,7 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
             const job = "mode" in s ? s.mode === "pipe" : phase === "running" || phase === "failed" || phase === "cancelling" || phase === "cancelled";
             return {id:s.id,project:p.id,projectName:p.name,title:s.title,runtime:refs.runtime,state:s.state,phase,job,exitCode:"exitCode" in s ? s.exitCode : undefined,external:s.source === "external",
                 completed:"completed" in s ? s.completed : false,createdAt:"createdAt" in s ? s.createdAt : undefined,parent:s.parent,peers:s.agent?.peers ?? [],
-                checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {})};
+                checkouts:"checkouts" in refs ? refs.checkouts : [],...(helpers ? {subagents:helpers} : {}),...(s.activity ? {activity:s.activity} : {})};
         });
     }
     async function graph(project?: string) {
@@ -70,8 +70,13 @@ export function dashboardQueries(context: FeatureContext, loadUsage: () => Promi
     }
     return async ({query,project,limit}: QueryRequest): Promise<object> => {
         switch (query) {
-            case "recentSessions": return {rows:(await rows(project)).sort((a,b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0,limit)
-                .map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}) => ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt}))};
+            case "recentSessions": {
+                // The user has put an archived session away, so it does not push itself to the front.
+                const waits = (s: {activity?: {state: string}; completed?: boolean}) => Number(s.activity?.state === "waiting" && !s.completed);
+                const sorted = (await rows(project)).sort((a,b) => waits(b) - waits(a) || (b.createdAt ?? 0) - (a.createdAt ?? 0));
+                return {rows:sorted.slice(0,limit).map(({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,activity}) =>
+                    ({id,project,projectName,title,runtime,state,phase,job,exitCode,completed,createdAt,...(activity ? {activity} : {})}))};
+            }
             case "graph": return graph(project);
             case "usage": {
                 if (!usage || usage.until <= Date.now()) {

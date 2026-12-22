@@ -141,7 +141,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // Links between agents and their helpers change without an event.
         if (visible && !mine.signal.aborted) timer = window.setTimeout(() => void read(),5000);
     }
-    const unwatch = app.onEvents(["session.*","project.*"],() => { if (visible) void read(); });
+    const unwatch = app.onEvents(["session.*","project.*","agent.*"],() => { if (visible) void read(); });
     return {
         setVisible(next) { if (next === visible) return; visible = next; if (visible) void read(); else { abort?.abort(); clearTimeout(timer); } },
         setScope(next) { if (next.project && next.project !== scope.project && projects.has(next.project)) { project.value = next.project; fitted = false; if (visible) void read(); } scope = next; },

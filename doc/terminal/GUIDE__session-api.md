@@ -8,15 +8,22 @@ Post JSON to `<private address>/api` from the page's own origin. Errors are 409 
 | `projectOpen` | `path` | The project of this folder, created if needed |
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
-| `sessionList` | `project` | Sessions with `parent`, `refs`, `state`, `pid`, `agent?` |
+| `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `agent?`, `activity?` |
 | `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was stopped or removed, the answer is `exited`, and nothing is started. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |
-| `sessionClaim` | `project, id, client` | `lease` |
+| `sessionClaim` | `project, id, client, open?` | `lease`. With `open`, the open tabs of the asking browser, it answers `not-owner` unless the holder is none of them and was silent for 20 seconds. |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
 | `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | - |
 | `sessionForget` | `project, id` | Drops an `unknown` session that cannot be reached. Ends nothing. |
 | `sessionComplete` | `project, id, completed` | Marks the work, not the process |
+| `sessionSeen` | `project, session` | The user looks at it: `ready` becomes `idle` |
+| `sessionRename` | `project, session, title` | The user's name. Empty returns to the automatic one. |
+| `folderBrowse` | `path?` | `path, parent?, entries: [{name, repository, project?}], cut?`. Folders only, from the home folder. Hidden ones and links are left out. At most 500, then `cut`. |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
+
+`activity` is `{state, since}` with `working`, `waiting`, `ready` or `idle`. It comes from the hooks of the CLI, see [delegation](../agent/REQ__session-delegation.md). It is missing if the CLI said nothing. The events are `agent.activity` with `state`, and `session.renamed`.
+
+An owner of an earlier version refuses `open`. The page then keeps the button.
 
 `checkoutDisconnect` answers `in-use` while a session works in the folder and also while one is being started in it.
 

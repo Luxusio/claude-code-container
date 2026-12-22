@@ -1,3 +1,4 @@
+import { activities } from "../app/labels";
 import { layoutGraph, node, type Drawing, type Graph, type GraphView, type Placed } from "../../src/dashboard/domain/index.js";
 
 const space = "http://www.w3.org/2000/svg";
@@ -8,22 +9,34 @@ function s(tag: string, attributes: Record<string,string | number>, ...children:
     return element;
 }
 const text = (value: string, x: number, y: number, name = "") => { const t = s("text",{x,y,class:name}); t.textContent = value; return t; };
-const short = (value: string, length: number) => value.length > length ? value.slice(0,length - 1) + "…" : value;
+/** `length` counts Latin letters. Those of Korean, Chinese and Japanese are wider. */
+function short(value: string, length: number) {
+    let room = length, cut = "";
+    for (const letter of value) {
+        room -= letter >= "\u1100" ? 1.5 : 1;
+        if (room < 0) return cut.slice(0,-1).trimEnd() + "…";
+        cut += letter;
+    }
+    return value;
+}
 export const runtimes: Record<string,string> = {shell:"Shell",claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
 
 type Session = Graph["sessions"][number];
 const phases: Record<string,string> = {completed:"완료",failed:"실패",cancelling:"취소하는 중",cancelled:"취소됨"};
 /** The end of a terminal is not the end of a task. Only delegated work has an outcome, and only the user marks a session as done. */
-export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime">): {tone: string; label: string} {
+export function stateOf(v: Pick<Session,"state" | "phase" | "completed" | "job" | "exitCode" | "runtime" | "activity">): {tone: string; label: string} {
     if (v.state === "lost") return {tone:"lost",label:"연결 유실"};
     if (v.state === "unknown" || v.phase === "unknown") return {tone:"unknown",label:"상태 미확인"};
     if (v.phase === "cancelling" || v.job && v.state !== "running" && v.phase && phases[v.phase]) return {tone:v.phase === "failed" ? "failed" : "ended",label:phases[v.phase!]};
-    if (v.state === "running") return {tone:"running",label:"실행 중"};
+    if (v.state === "running") return v.activity ? {tone:v.activity.state,label:activities[v.activity.state]} : {tone:"running",label:"실행 중"};
     if (v.completed) return {tone:"ended",label:"완료로 표시함"};
     // A shell passes on the result of its last command, and Ctrl+C ends a CLI on purpose.
     return v.exitCode && v.exitCode !== 130 && v.runtime !== "shell" ? {tone:"failed",label:"오류로 종료됨"} : {tone:"ended",label:"종료됨"};
 }
-const colors: Record<string,string> = {running:"#7acda2",failed:"#ff9185",lost:"#ff9185",unknown:"#e6be61",ended:"#87878c"};
+const colors: Record<string,string> = {
+    running:"#7acda2",working:"#7acda2",waiting:"#e6be61",ready:"#7db3ff",idle:"#77777c",
+    failed:"#ff9185",lost:"#ff9185",unknown:"#e6be61",ended:"#87878c",
+};
 export const helpersOf = (v: Session) => {
     const running = v.subagents?.filter(a => a.state === "running").length ?? 0;
     return v.subagents?.length ? "보조 " + (running ? running + "개 실행 중" : v.subagents.length + "개 종료") : "";
@@ -46,12 +59,14 @@ function box(item: Placed) {
     const {session,checkout} = item, state = session && stateOf(session);
     // A tool of an extension is known here only by its internal ID. Its session is named after it.
     const tool = session && runtimes[session.runtime];
-    const title = session ? !tool || session.title.includes(tool) ? session.title : session.title + " · " + tool : checkout!.name;
+    const title = session ? session.title : checkout!.name;
+    const named = tool && !session!.title.includes(tool) ? tool : session?.id.slice(0,7);
     const helpers = session ? helpersOf(session) : "";
-    const detail = session ? state!.label + (helpers ? " · " + helpers : " · " + session.id.slice(0,7)) : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
+    const detail = session ? state!.label + " · " + (helpers || named)
+        : checkout!.repository && checkout!.repository !== checkout!.name ? checkout!.repository : "작업 사본";
     const group = s("g",{class:"node " + (session ? "session" : "checkout") + (item.faint ? " faint" : ""),transform:`translate(${item.x} ${item.y})`,"data-id":item.id,role:"button",tabindex:-1,"aria-label":title + ", " + detail},
         s("rect",{width:node.width,height:node.height,rx:session ? 8 : 3}));
-    if (session) group.append(s("circle",{cx:16,cy:18,r:4.5,fill:colors[state!.tone]}));
+    if (session) group.append(s("circle",{cx:16,cy:18,r:4.5,class:"state " + state!.tone,fill:colors[state!.tone]}));
     group.append(text(short(title,session ? 20 : 23),session ? 27 : 12,22),text(short(detail,27),session ? 27 : 12,38,"sub"));
     return group;
 }
