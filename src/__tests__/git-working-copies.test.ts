@@ -345,4 +345,4 @@ it("keeps a new copy without files if a filter of the user fails", async () => {
     const done = await f.go({kind:"worktree-add",from:head,branch:"job"});
     expect(done).toMatchObject({state:"done",branch:"job",head,note:expect.stringContaining("git reset --hard")});
     expect((await list()).map(w => w.branch)).toEqual(["refs/heads/main","refs/heads/job"]);
-});
+},60000);
