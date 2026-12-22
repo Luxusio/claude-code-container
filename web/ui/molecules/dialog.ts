@@ -1,9 +1,10 @@
 import { button, setButton } from "../atoms";
 import { h, mark, newId, type Child } from "../element";
+import "./dialog.css";
 
-/** Remembers what has the focus. If it was drawn again meanwhile, the element with the same `data-key` in the same place gets it. */
-function focusKeeper(): () => void {
-    const before = document.activeElement, around: Element[] = [];
+/** Remembers `before`, by default what has the focus. If it was drawn again meanwhile, the element with the same `data-key` in the same place gets it. */
+function focusKeeper(before = document.activeElement): () => void {
+    const around: Element[] = [];
     for (let e = before; e; e = e.parentElement) around.push(e);
     return () => {
         const near = around.find(e => e.isConnected);
@@ -18,13 +19,15 @@ interface DialogOptions {
     wide?: boolean;
     /** Closes it like Escape, for example when the user leaves the page that asked. Not while a change is being sent. */
     signal?: AbortSignal;
+    /** Gets the focus at the end. Default: what has it now. */
+    back?: Element | null;
 }
 /** A modal dialog. `body` gets the way to close it. Resolves with the value it was closed with, and with nothing after Escape. */
-export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal}: DialogOptions = {}): Promise<T | undefined> {
+export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back}: DialogOptions = {}): Promise<T | undefined> {
     if (signal?.aborted) return Promise.resolve(undefined);
     return new Promise(done => {
         let value: T | undefined;
-        const giveBack = focusKeeper(), heading = h("h2",{id:newId()},title);
+        const giveBack = focusKeeper(back ?? undefined), heading = h("h2",{id:newId()},title);
         const box = h("dialog",{class:"ui-dialog" + (wide ? " wide" : ""),attrs:{"aria-labelledby":heading.id},onclose:() => {
             box.remove();
             giveBack();
@@ -53,7 +56,7 @@ export interface FormOptions extends DialogOptions {
 }
 /** A dialog with one form. Resolves with true after `submit` went well.
  *  It cannot be closed while `submit` runs: the change may already happen, and its failure has to be seen. */
-export function form({title,action,danger = false,wide = false,body,submit,failed,opened,signal}: FormOptions): Promise<boolean> {
+export function form({title,action,danger = false,wide = false,body,submit,failed,opened,signal,back}: FormOptions): Promise<boolean> {
     return dialog<true>(title,close => {
         const problem = h("div",{class:"ui-stack"}), accept = button(action,undefined,{kind:danger ? "danger" : "main",submit:true});
         const cancel = button("취소",() => close());
@@ -73,14 +76,15 @@ export function form({title,action,danger = false,wide = false,body,submit,faile
             catch (error) { const shown = failed(error); if (shown) problem.append(shown); }
             finally { sending(false); }
         }},h("div",{class:"ui-stack"},...body),problem,h("div",{class:"ui-actions end"},cancel,accept))];
-    },{wide,signal}).then(value => value === true);
+    },{wide,signal,back}).then(value => value === true);
 }
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */
 export function confirm({title,text,effects,action,
-    danger = false,signal}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean; signal?: AbortSignal}): Promise<boolean> {
+    danger = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean; signal?: AbortSignal;
+    back?: Element | null}): Promise<boolean> {
     return dialog<true>(title,close => {
         const no = button("취소",() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
         (danger ? no : yes).autofocus = true;
         return [text && h("p",{},text),effects,h("div",{class:"ui-actions end"},no,yes)];
-    },{signal}).then(value => value === true);
+    },{signal,back}).then(value => value === true);
 }

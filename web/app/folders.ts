@@ -1,5 +1,8 @@
 import type { App } from "./contract";
-import { folderName, h, icon, iconButton } from "./dom";
+import { button, h, icon, iconButton, input, setButton } from "../ui";
+import { newId } from "../ui/element";
+import { folderName, setText } from "./dom";
+import { failure } from "./failure";
 import { moveFocus } from "./keys";
 import { page } from "./page";
 import "./folders.css";
@@ -25,23 +28,34 @@ export function typedFolder(text: string, home?: string): {path: string} | {bloc
 
 /** Choosing a folder of this computer: walking through the list, or typing the path. The folder that is open is the choice. */
 export function createFolders(app: App, changed: () => void) {
-    const path = h("input",{type:"text",name:"path",autocomplete:"off",spellcheck:false,placeholder:"폴더를 고르거나 전체 경로를 입력하세요",ariaLabel:"폴더의 전체 경로"});
+    const path = input({code:true,placeholder:"폴더를 고르거나 전체 경로를 입력하세요",label:"폴더의 전체 경로"});
     const up = iconButton("up","상위 폴더",() => { if (shown?.parent !== undefined) void go(shown.parent,true); });
-    const list = h("ul",{ariaLabel:"폴더"},h("li",{},h("p",{},"폴더를 불러오는 중입니다."))), note = h("small",{});
-    const again = h("button",{type:"button",class:"plain",hidden:true,onclick:() => void go(undefined)},"다시 시도");
-    note.setAttribute("role","status");
-    up.disabled = true;
+    const list = h("ul",{ariaLabel:"폴더"},h("li",{},h("p",{},"폴더를 불러오는 중입니다."))), note = h("small",{class:"ui-quiet",attrs:{role:"status"}});
+    /** What is wrong with the typed path, and why a folder could not be read. */
+    const wrong = h("small",{class:"ui-problem",id:newId(),attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"});
+    const again = button("다시 시도",() => void go(undefined));
+    again.hidden = true;
+    path.name = "path";
+    path.setAttribute("aria-describedby",wrong.id);
+    const above = (folder?: Listing) => setButton(up,{blocked:folder?.parent === undefined ? "위에 다른 폴더가 없습니다." : ""});
+    above();
     let shown: Listing | undefined, home: string | undefined, turn = 0, typing = 0;
     /** The path as the user left it, until a folder that was clicked has been read. */
     let kept = "";
 
+    function told() {
+        const typed = typedFolder(path.value,home);
+        setText(wrong,"blocked" in typed && path.value.trim() ? typed.blocked : "");
+        changed();
+    }
     const buttons = () => [...list.querySelectorAll("button")];
     /** The list is one stop of the Tab key. The arrow keys move inside of it. */
     function rove(current: HTMLElement | undefined) { for (const b of buttons()) b.tabIndex = b === current ? 0 : -1; }
     function draw({path:at,entries,cut}: Listing) {
         const open = (name: string) => ({type:"button" as const,title:below(at,name),onclick:(event: MouseEvent) => void go(below(at,name),true,event.currentTarget as HTMLElement)});
         list.replaceChildren(...entries.map(entry => h("li",{},h("button",open(entry.name),
-            icon("folder"),h("span",{class:"clip"},entry.name),(entry.project || entry.repository) && h("small",{},entry.project ? "연결됨" : "Git")))));
+            icon("folder"),h("span",{class:"clip"},entry.name),
+            (entry.project || entry.repository) && h("small",{class:"ui-quiet"},entry.project ? "연결됨" : "Git")))));
         if (!entries.length) list.append(h("li",{},h("p",{},"안에 다른 폴더가 없습니다.")));
         note.textContent = cut ? "폴더가 많아 일부만 보여줍니다. 찾는 폴더가 없으면 경로를 입력하세요." : "";
         list.scrollTop = 0;
@@ -50,14 +64,14 @@ export function createFolders(app: App, changed: () => void) {
     /** A folder that was clicked is the choice at once. Reading it may take long, and a start meanwhile must not take its parent. */
     function choose(to: string) {
         path.value = to;
-        changed();
+        told();
     }
     function wait(row?: HTMLElement) {
         for (const b of buttons()) b.removeAttribute("aria-busy");
         row?.setAttribute("aria-busy","true");
     }
-    function failed(error: Error) {
-        note.textContent = error.message;
+    function failed(error: unknown) {
+        trouble.replaceChildren(failure(app,error) ?? "");
         wait();
         if (shown) return;
         // Without a first list there is nothing to click, so offer it again, also by itself once the server is back.
@@ -75,6 +89,7 @@ export function createFolders(app: App, changed: () => void) {
         const mine = ++turn;
         wait(row);
         again.hidden = true;
+        trouble.replaceChildren();
         if (chosen && to !== undefined) choose(to);
         try {
             const next = await app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to});
@@ -83,7 +98,7 @@ export function createFolders(app: App, changed: () => void) {
             const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;
             const focused = list.contains(document.activeElement);
             shown = next;
-            up.disabled = next.parent === undefined;
+            above(next);
             draw(next);
             if (chosen) choose(kept = next.path);
             // A path below the home folder can be followed only now.
@@ -95,7 +110,7 @@ export function createFolders(app: App, changed: () => void) {
         } catch (error) {
             if (mine !== turn) return;
             if (chosen) choose(kept);
-            failed(error as Error);
+            failed(error);
         }
     }
     /** Shows the folder that was typed, once the user stops. */
@@ -103,7 +118,7 @@ export function createFolders(app: App, changed: () => void) {
         clearTimeout(typing);
         const typed = typedFolder(path.value,home);
         if ("path" in typed) typing = window.setTimeout(() => void go(typed.path),350);
-        changed();
+        told();
     }
     path.addEventListener("input",() => {
         kept = path.value;
@@ -111,7 +126,7 @@ export function createFolders(app: App, changed: () => void) {
         if (shown) {
             turn++;
             wait();
-            note.textContent = "";
+            trouble.replaceChildren();
         }
         follow();
     });
@@ -123,12 +138,11 @@ export function createFolders(app: App, changed: () => void) {
     list.addEventListener("focusin",event => rove((event.target as Element).closest("button") ?? undefined));
     void go(undefined);
     return {
-        root:h("div",{class:"folders"},h("div",{class:"where"},up,path),list,h("div",{class:"line"},note,again)),
+        root:h("div",{class:"folders"},h("div",{class:"where"},up,path),wrong,list,note,trouble,again),
         /** The chosen folder and its name for a button, or why there is none. */
         choice() {
             const typed = typedFolder(path.value,home);
             return "path" in typed ? {...typed,name:folderName(typed.path)} : typed;
         },
-        empty:() => !path.value.trim(),
     };
 }

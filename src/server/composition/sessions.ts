@@ -88,6 +88,8 @@ export function named(title: string | undefined, runtime: string, otherwise = ru
 export function refuseArchived(project: {archived: boolean} | undefined) {
     if (project?.archived) throw new ProjectError("archived","Restore the project before starting a session.");
 }
+/** What a title of `named` says before the runtime and its number. */
+const aboutOf = (title = "") => title.includes(" · ") ? title.slice(0,title.lastIndexOf(" · ")) : undefined;
 
 const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
 
@@ -215,10 +217,10 @@ export function createSessions(ports: SessionPorts) {
         const {runtime,environment,cwdRef,folder} = earlier.refs;
         if (runtime !== request.runtime || environment !== request.environment || earlier.refs.profile !== profile || cwdRef !== checkout || folder !== request.folder)
             throw new ServerError("unsupported","A conversation continues only with the CLI, profile, environment and folder it had.");
-        const known = conversationsOf(all), id = known.get(earlier.id);
+        const known = conversationsOf(all), id = known.get(earlier.id), about = aboutOf(earlier.title);
         if ((forkOf || reports(runtime)) && id === undefined) throw new ServerError("conversation-unknown","The CLI of this session never reported a conversation.");
         // Nobody writes to the original, so it may be open.
-        if (forkOf) return id;
+        if (forkOf) return {id:id!,about};
         if (id !== undefined && isOpening(id,request.requestId)) throw stillOpen();
         if (all.some(s => (s.state === "running" || s.state === "unknown") && (s.id === earlier.id || (id !== undefined && known.get(s.id) === id))))
             throw stillOpen();
@@ -230,7 +232,7 @@ export function createSessions(ports: SessionPorts) {
                 && (own === undefined || [own,undefined].includes(accountOf(other))))) throw lastOpen();
             reserveConversation(hold,request.requestId,last);
         } else reserveConversation(hold,request.requestId,id);
-        return id ?? "";
+        return {id:id ?? "",about};
     }
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
@@ -261,7 +263,8 @@ export function createSessions(ports: SessionPorts) {
         if (others.length && environment === "docker") throw new ServerError("unsupported",oneFolder);
         const refs = {checkouts:[checkout.id,...others.map(o => o.checkout.id)],cwdRef:checkout.id,...(request.folder ? {folder:request.folder} : {}),
             environment,profile,runtime,...(parent ? {parent} : {}),origin,...(forkOf ? {forkOf} : {})};
-        const label = (title?: string) => named(request.title,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
+        let resumed: {id: string; about?: string} | undefined;
+        const label = (title?: string) => named(request.title ?? resumed?.about,title ?? labels[runtime as keyof typeof labels] ?? "Extension");
         const start = (id: string, command: Command, title?: string) => openTerminal(owner,{project:project.id,client:request.client,id,requestId,
             size:{cols:request.cols,rows:request.rows},label:label(title),refs,command},hold,() => ports.names?.began(project.id,id,{origin,forkOf}));
 
@@ -290,12 +293,13 @@ export function createSessions(ports: SessionPorts) {
         const prepared = await prepareAgent(ports,{provider:runtime,environment,profile,checkout,cwd,folder,others,parent,origin,forkOf,account,prompt});
         const host = await ports.host(project.id);
         // Refused before the coordinator knows it, so nothing is left in the lists.
-        const earlier = forkOf ?? resumeOf, resume = earlier === undefined ? undefined : await conversation(request,checkout.id,profile,hold);
+        const earlier = forkOf ?? resumeOf;
+        resumed = earlier === undefined ? undefined : await conversation(request,checkout.id,profile,hold);
         if (earlier && environment === "local") ports.accounts?.()?.checkComputer?.(earlier,runtime);
         const {id,key} = host.coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(forkOf ? {forkOf} : {})});
         // A rule or an issue has named it already.
         if (prompt && !request.title) ports.names?.given(project.id,id,prompt.text);
-        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,earlier);
+        else if (!request.title && !signIn && runtime !== "antigravity") ports.names?.expect(project.id,id,earlier,resumed?.about !== undefined);
         // The next server sees the end of a start that this one could not settle. Its key stays valid until then.
         // Callers that wait for room try again and again, so a refusal must leave nothing in the lists.
         const {registry} = host.coordinator;
@@ -307,7 +311,7 @@ export function createSessions(ports: SessionPorts) {
             },
             never:() => host.coordinator.close(id,"never"),
         });
-        return start(id,await prepared.begin({session:id,key,port:host.port,resume,resumeOf,signIn},hold));
+        return start(id,await prepared.begin({session:id,key,port:host.port,resume:resumed?.id,resumeOf,signIn},hold));
     }
     return {
         list,

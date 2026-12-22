@@ -29,18 +29,20 @@ sandbox(async t => {
     at(join(root,"lib"))("config","filter.evil.clean",inner);
     git("config","gpg.program",gpg);
     git("config","core.fsmonitor",trap("fsmonitor"));
+    git("config","http.proxy","http://me:HIDDEN-LOGIN@127.0.0.1:9"); git("config","http.sslVerify","false");
     put(join(root,"notes.md"),"2\n");
-    await panel.getByRole("button",{name:"명령 보기…"}).click();
+    await panel.getByRole("button",{name:"설정 보기…"}).click();
     const asked = await dialog.textContent();
     assert(asked.includes("gpg.program = " + gpg) && asked.includes("lib: filter.evil.clean = " + inner),asked);
+    assert(asked.includes("http.proxy = http://•••@127.0.0.1:9") && asked.includes("http.sslverify = false") && !asked.includes("HIDDEN-LOGIN"),asked);
     await shot("trust");
     await dialog.getByRole("button",{name:"허용",exact:true}).click();
-    await panel.getByRole("button",{name:"명령 보기…"}).waitFor({state:"detached"});
+    await panel.getByRole("button",{name:"설정 보기…"}).waitFor({state:"detached"});
     const row = panel.locator(".git-work .git-row",{hasText:"notes.md"});
     await row.hover(); await row.getByRole("button",{name:"스테이징"}).click();
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     for (const name of ["inner","gpg","fsmonitor"]) assert(!existsSync(mark(name)),name + " ran");
-    console.log("PASS the page names every command, also of a submodule, and none ran before");
+    console.log("PASS the page names every command and connection, also of a submodule, without a login, and none ran before");
 
     const reference = text => panel.locator(".git-refs .git-row",{hasText:text});
     const menu = async (text,item) => { await reference(text).hover(); await reference(text).getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:item,exact:true}).click(); };

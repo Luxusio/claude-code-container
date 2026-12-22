@@ -14,7 +14,8 @@ export function featureDirectory(name: string) {
     for (const path of [persistentDirectory(),directory]) {
         mkdirSync(path,{recursive:true,mode:0o700});
         const stat = lstatSync(path);
-        if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) throw new ServerError("state-unreadable","Expected a private directory: " + path);
+        if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
+            throw new ServerError("state-unreadable","Expected a private directory: " + path,{file:path});
         if (process.platform !== "win32") chmodSync(path,0o700);
     }
     return directory;
@@ -45,7 +46,7 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
         const file = path();
         const found = readPrivateJson(file);
         if (found.kind === "missing") return options.initial();
-        const damaged = () => new ServerError("state-unreadable","This saved state is damaged. It was left unchanged: " + file);
+        const damaged = () => new ServerError("state-unreadable","This saved state is damaged. It was left unchanged: " + file,{file});
         if (found.kind !== "value") throw damaged();
         const value = found.value as {version?: unknown; content?: unknown} | null;
         const version = value?.version;

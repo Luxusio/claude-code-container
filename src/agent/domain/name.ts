@@ -55,13 +55,16 @@ const random = (word: string) => /^[\w+/=-]{24,}$/.test(word) && /[a-z]/.test(wo
 /** A single word like `hunter2!`. A prompt has more words, or no such mixture. */
 const password = (line: string) => /^[\x21-\x7e]{8,}$/.test(line) && /\d/.test(line) && /[A-Za-z]/.test(line) && /[!@#$%^&*]/.test(line);
 
+/** The line that CCC writes above a task that one session gives to another. */
+export const delegatedLine = "Delegated task:";
 /** Undefined: this line gives no name, and the next prompt may. A command of the CLI itself says nothing about the work.
  *  A line that could hold a secret is not used at all, because guessing which part of it is secret would be wrong. */
 export function nameFrom(line: string): string | undefined {
     const text = line.trim();
-    if (!text || /^\/[\w:-]+(\s|$)/.test(text)) return undefined;
+    if (!text || text === delegatedLine || /^\/[\w:-]+(\s|$)/.test(text)) return undefined;
     if (looksSecret(text) || spoken(text) || commanded(text) || password(text) || text.split(/\s+/).some(random)) return undefined;
     return cleanName(text) || undefined;
 }
 /** The first line of a text that CCC gives to a session itself. */
-export const firstLine = (text: string) => text.replace(/^Delegated task:\n/,"").split("\n").find(l => l.trim())?.trim().slice(0,200) ?? "";
+export const firstLine = (text: string) => (text.startsWith(delegatedLine + "\n") ? text.slice(delegatedLine.length) : text)
+    .split("\n").find(l => l.trim())?.trim().slice(0,200) ?? "";

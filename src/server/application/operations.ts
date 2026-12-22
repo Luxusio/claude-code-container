@@ -1,3 +1,5 @@
+import type { Kind } from "../../failure/domain/index.js";
+
 export interface OperationRecord {
     id: string;
     /** What was asked. A different request under the same ID is refused. */
@@ -7,17 +9,21 @@ export interface OperationRecord {
     result?: unknown;
     code?: string;
     message?: string;
+    kind?: Kind;
     /** The process that carries it out. While it lives, its write may still be on the way. */
     executor?: Executor;
 }
 export interface Executor { pid: number; started?: string }
 export interface OperationStore { update<T>(change: (records: OperationRecord[]) => T): T }
+export interface Refusal { code: string; message: string; kind: Kind }
 export interface OperationErrors {
     conflict(): Error;
-    unconfirmed(): Error;
-    repeat(code: string | undefined, message: string): Error;
+    unconfirmed(cause?: unknown): Error;
+    repeat(refusal: Partial<Refusal>): Error;
     /** What to answer from now on if this error says for certain that nothing was done. Undefined for every other error. */
-    refusal(error: unknown): {code: string; message: string} | undefined;
+    refusal(error: unknown): Refusal | undefined;
+    /** What to answer to an error that is no refusal. Whoever asked must see that the write may have taken effect. */
+    unclear(error: unknown): Error;
     /** The cause of this refusal can go away, so the same request may work later. */
     passes?(code: string | undefined): boolean;
 }
@@ -36,50 +42,84 @@ export function createOperations(store: OperationStore, now: () => number, error
     const mine = (e?: Executor) => e?.pid === self.pid && e.started === self.started;
     const elsewhere = ({executor}: OperationRecord) => executor !== undefined && !mine(executor) && lives(executor);
     const running = new Map<string,{meaning: string; task: Promise<unknown>}>();
+    /** Outcomes that the store did not take, for example because the disk was full. Only this process knows them. */
+    const unsaved = new Map<string,OperationRecord>();
+    /** What happened stays true if it cannot be stored, so this never throws. */
+    function keep(record: OperationRecord) {
+        unsaved.set(record.id,record);
+        try {
+            store.update(records => { Object.assign(records.find(r => r.id === record.id) ?? {},record); });
+            unsaved.delete(record.id);
+        } catch { /* The next request with this ID tries again. */ }
+    }
     async function attempt<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: Reconcile<T>): Promise<T> {
         const open = (r: OperationRecord) => r.state === "started" || r.state === "failed" && reconcile !== nobodyCanTell && !!errors.passes?.(r.code);
-        const look = () => store.update(records => {
-            const found = records.find(r => r.id === id);
-            if (found) {
-                const before = {...found};
-                // Take over in the same step, so that two successors cannot both do it.
-                if (open(found) && found.meaning === meaning && !(found.state === "started" && elsewhere(found))) {
-                    found.state = "started";
-                    found.executor = self;
-                }
-                return before;
+        const intent: OperationRecord = {id,meaning,state:"started",at:now(),executor:self};
+        /** The record as it was. `taken`: this process carries the request out from now on. */
+        function look(): {earlier?: OperationRecord; taken: boolean} {
+            let earlier: OperationRecord | undefined;
+            try {
+                return store.update(records => {
+                    const found = records.find(r => r.id === id);
+                    if (!found) {
+                        records.push(intent);
+                        // Unfinished intents are evidence. Drop only finished ones.
+                        for (let i = 0; records.length > kept && i < records.length;) if (records[i].state === "started") i++; else records.splice(i,1);
+                        return {taken:true};
+                    }
+                    earlier = {...found};
+                    // Take over in the same step, so that two successors cannot both do it.
+                    const taken = open(found) && found.meaning === meaning && !(found.state === "started" && elsewhere(found));
+                    if (taken) {
+                        found.state = "started";
+                        found.executor = self;
+                    }
+                    return {earlier,taken};
+                });
+            } catch (error) {
+                // The record could be read but not taken over. What it says about the earlier attempt still holds.
+                if (!earlier) throw error;
+                return {earlier,taken:false};
             }
-            records.push({id,meaning,state:"started",at:now(),executor:self});
-            // Unfinished intents are evidence. Drop only finished ones.
-            for (let i = 0; records.length > kept && i < records.length;) if (records[i].state === "started") i++; else records.splice(i,1);
-        });
-        let earlier = look();
+        }
+        const missed = unsaved.get(id);
+        if (missed) keep(missed);
+        const memory = unsaved.get(id);
+        let {earlier,taken} = memory ? {earlier:memory,taken:false} : look();
         // Another process of this user is carrying it out right now. Its result is the answer.
-        for (let waited = 0; waited < 60000 && earlier?.state === "started" && earlier.meaning === meaning && elsewhere(earlier); waited += 250) {
+        for (let waited = 0; waited < 60000 && !taken && earlier?.state === "started" && earlier.meaning === meaning && elsewhere(earlier); waited += 250) {
             await pause(250);
-            earlier = look();
+            ({earlier,taken} = look());
         }
         if (earlier && earlier.meaning !== meaning) throw errors.conflict();
         if (earlier?.state === "done") return earlier.result as T;
-        const refused = earlier?.state === "failed" ? errors.repeat(earlier.code,earlier.message ?? "") : undefined;
-        if (refused && !open(earlier!)) throw refused;
-        const finish = (change: Partial<OperationRecord>) => store.update(records => { Object.assign(records.find(r => r.id === id) ?? {},change); });
+        const refused = earlier?.state === "failed" ? errors.repeat(earlier) : undefined;
+        if (!taken) throw refused ?? errors.unconfirmed();
+        const finish = (change: Partial<OperationRecord>) => keep({...intent,at:earlier?.at ?? intent.at,...change});
         if (earlier) {
-            if (!refused && elsewhere(earlier)) throw errors.unconfirmed();
-            const known = await reconcile();
+            let known: Awaited<ReturnType<Reconcile<T>>>;
+            try { known = await reconcile(); }
+            catch (error) {
+                // Only the look was refused. That says nothing about the write.
+                if (!refused) throw errors.refusal(error) ? errors.unconfirmed(error) : errors.unclear(error);
+            }
             if (known === undefined) {
                 if (!refused) throw errors.unconfirmed();
-                finish({state:"failed"});
+                finish({...earlier,executor:self});
                 throw refused;
             }
-            if (known !== "not-done") { finish({state:"done",result:known.result}); return known.result; }
+            if (known !== "not-done") {
+                finish({state:"done",result:known.result});
+                return known.result;
+            }
         }
         let result: T;
         try { result = await write(); }
         catch (error) {
-            const refused = errors.refusal(error);
+            const refusal = errors.refusal(error);
             // Anything else may have taken effect. It stays "started", so nobody treats it as safe to repeat.
-            if (refused) finish({state:"failed",...refused});
+            if (!refusal) throw errors.unclear(error);
+            finish({state:"failed",...refusal});
             throw error;
         }
         finish({state:"done",result});

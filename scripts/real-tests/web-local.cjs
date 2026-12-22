@@ -27,7 +27,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
     // A second project by full path, then one shell per project and one more.
     await page.getByLabel("프로젝트 추가").click();
     await page.locator("dialog input[name=path]").fill("relative/path");
-    await page.locator("dialog .blocked").getByText(/전체 경로/).waitFor();
+    await page.locator("dialog .ui-problem").getByText(/전체 경로/).waitFor();
     assert.equal(await page.locator("dialog button[type=submit]").isDisabled(),true);
     await page.locator("dialog input[name=path]").fill(two);
     await page.locator("dialog button[type=submit]").click();
@@ -130,7 +130,7 @@ process.stdin.on("data",d=>{text+=d;for(let m;(m=/\\x1b\\[200~([^\\x1b]*)\\x1b\\
         const began = Date.now();
         before = server.url;
         await server.end(signal);
-        await page.locator(center + " .note").getByText(/서버에 연결할 수 없습니다/).waitFor();
+        await page.locator(center + " .note").getByText(/CCC 서버에 연결되어 있지 않습니다/).waitFor();
         await page.locator(center + " .term-screen:not([hidden]) textarea").focus();
         await page.keyboard.insertText("\x03echo late > \"$HOME/late\"\n");
         await page.locator(center + " .note").getByText(/입력을 보내지 않았습니다/).waitFor();
