@@ -2,7 +2,7 @@ import "../app/tokens.css";
 import "../app/app.css";
 import "./gallery.css";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
-import { badge, button, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
+import { badge, button, checkbox, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
@@ -15,13 +15,15 @@ const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],[
 const long = "아주 긴 이름 ".repeat(12) + "끝";
 
 const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","inbox","graph","dashboard","automation","account","folder","git",
-    "repositories","editor","terminal","layout","sidebar","plus","close","usage","messages","extension","up","more","refresh","menu"];
+    "repositories","editor","terminal","layout","sidebar","plus","minus","close","usage","messages","extension","up","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
 const atoms = [
     part("button",line(...kinds.map(kind => button({main:"세션 시작",plain:"다시 읽기",danger:"삭제",quiet:"닫기"}[kind],() => wait(),{kind}))),
         line(...kinds.map(kind => button("막힘",() => { throw new Error("A blocked button ran."); },{kind,blocked:"Docker가 꺼져 있습니다. Docker를 실행하면 누를 수 있습니다."}))),
         line(...kinds.map(kind => button("진행 중인 버튼",() => { throw new Error("A busy button ran."); },{kind,busy:true}))),
         line(button("아이콘과 함께",undefined,{icon:"plus"}),changing,toggle("프로젝트 고르기",{onchange:on => setButton(changing,{blocked:on ? "" : "먼저 프로젝트를 고르세요."})}))),
+    part("button (pressed)",line(...[true,false].map(on => { const made: HTMLButtonElement = button(on ? "켜진 필터" : "꺼진 필터",
+        () => setButton(made,{pressed:made.ariaPressed !== "true"}),{pressed:on}); return made; }))),
     part("iconButton",line(iconButton("refresh","다시 읽기",() => wait()),iconButton("close","닫기",undefined,{blocked:"저장하지 않은 내용이 있습니다."}),
         iconButton("plus","추가",undefined,{busy:true}))),
     part("input",wide(input({label:"빈 입력",placeholder:"예: 결제 오류 수정"}),input({label:"입력",value:"내용"}),
@@ -29,6 +31,7 @@ const atoms = [
     part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"확장이 꺼져 있음"}],
         {label:"실행 위치",value:"local"}))),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
+    part("checkbox",line(checkbox("월"),checkbox("화",{checked:true}))),
     part("badge",line(...tones.map(([tone,name]) => badge(name,tone)))),
     part("dot",line(...tones.map(([tone,name]) => h("span",{class:"gallery-line"},dot(tone,name),name)))),
     part("icon",line(...icons.map(name => { const drawn = h("span",{title:name},""); drawn.append(icon(name)); return drawn; }))),

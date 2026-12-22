@@ -19,3 +19,10 @@ color-scheme:dark;
 --radius-small:5px;--radius:6px;--radius-card:8px;--radius-dialog:12px;
 --target:28px;
 }
+/* Git: what is selected in its lists, the lines of the history graph, and the lines of a diff. */
+:root{
+--selected:#2b384f;
+--lane-1:#8db7fb;--lane-2:#83cba4;--lane-3:#e6be61;--lane-4:#d79af0;--lane-5:#f29c9e;--lane-6:#71d0d8;--lane-7:#c5cc6b;--lane-8:#f0a56b;
+--diff-added:#1b3229;--on-diff-added:#a0dfba;--diff-removed:#3a252a;--on-diff-removed:#f1acb4;--diff-none:#161617;
+--info:#202d42;--on-info:#95bfee;
+}

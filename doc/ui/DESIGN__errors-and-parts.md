@@ -40,7 +40,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 
 | Layer | Place | Holds | Knows |
 | --- | --- | --- | --- |
-| 1 Atoms | `web/ui/atoms` | button (main, plain, danger, busy, blocked with reason), icon button, input, select, switch, badge, state dot, icon, time | no domain |
+| 1 Atoms | `web/ui/atoms` | button (main, plain, danger, busy, blocked with reason), icon button, input, select, switch, checkbox, badge, state dot, icon, time | no domain |
 | 2 Molecules | `web/ui/molecules` | field with label, hint and error, notice (one per kind), toast, dialog and confirm, menu, tabs, list row, preview of effects, empty state, loading, section, details, table | atoms |
 | 3 Domain parts | `web/<domain>/parts` | how one thing of the domain looks everywhere: its words for states, its colors by token | atoms, molecules, parts folders of other domains without cycles |
 | 4 Panels | `web/<domain>` | arrangement, data, actions | everything below |
