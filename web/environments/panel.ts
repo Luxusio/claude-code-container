@@ -116,7 +116,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         details("제한할 수 없는 것",[h("div",{class:"env-more"},h("ul",{},...["프로젝트 밖의 파일도 읽고 고칠 수 있습니다.",
             "이 컴퓨터의 로그인 정보, SSH 키, 다른 프로세스에 접근할 수 있습니다.","네트워크 접속과 CPU, 메모리 사용을 제한하지 않습니다.",
             "CCC 프로필로 로그인을 나눌 수 없습니다. 이 컴퓨터의 로그인을 사용합니다."].map(text => h("li",{},text))),
-        h("p",{},"분리가 필요하면 Docker 컨테이너를 선택하세요. 거기서도 프로젝트 폴더는 그대로 연결되고 네트워크는 열려 있습니다."))]))]);
+        h("p",{},"분리가 필요하면 Docker 컨테이너를 선택하세요. 거기서도 프로젝트 폴더와 SSH 키, 지원하는 도구의 로그인 폴더는 그대로 연결되고 네트워크는 열려 있습니다."))]))]);
     const view = h("div",{class:"environments"},
         section("Docker 컨테이너",[h("div",{class:"env-body"},pickers,status.root,wrong,problem,facts,actions,notes)],
             {actions:[iconButton("refresh","새로 고침",load,{data:{key:"refresh"}})]}),
@@ -237,7 +237,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             [now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.","off"]);
         if (now.outdated) found.push([now.state === "running" ? "더 새로운 이미지가 있습니다. 지금 세션은 계속 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다."
             : "이미지가 오래됐습니다. 시작하려면 교체하세요.","wait"]);
-        if (now.socket) found.push(["Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다.","wait"]);
+        if (now.socket) found.push(["Docker 소켓이 연결돼 있습니다. 안에서 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
+            + (newSocket ? "" : " 새 세션을 시작하려면 교체하세요."),"wait"]);
         else if (now.id) found.push(["Docker 소켓은 연결돼 있지 않습니다.","off"]);
         if (newSocket) found.push(["CCC 서버가 CCC_DOCKER_SOCKET=1로 시작됐습니다. 새 컨테이너에는 Docker 소켓이 연결됩니다.","wait"]);
         return found;

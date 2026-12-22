@@ -48,6 +48,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         busy:"작업 폴더의 Docker 컨테이너를 준비하거나 바꾸는 중입니다. 끝나면 이어서 진행합니다.",
         unavailable:"Docker가 응답하지 않습니다. Docker를 켜면 이어서 진행합니다.",
         unverified:"작업 폴더의 Docker 컨테이너를 확인하지 못했습니다. 실행 환경 화면에서 확인하세요.",
+        "replace-needed":refusal("replace-needed")!.text + " 교체하면 이어서 진행합니다.",
         "profile-missing":"기본으로 저장한 프로필이 없습니다. 실행 환경 화면에서 다시 고르세요.",
     };
     const goesOn = " 해결되면 이어서 진행합니다.";

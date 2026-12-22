@@ -493,7 +493,7 @@ server restarts: open pages reconnect by themselves, and running the command aga
 | --- | --- |
 | The server with its Git panel, and extensions | All rights of your account, on this computer |
 | A session on **이 컴퓨터** | All rights of your account. CCC cannot limit it, and the page says so |
-| A session in **Docker** | The project folder, the profile and an open network, in the container of that folder and profile |
+| A session in **Docker** | The container of that folder and profile. It has the project folder, the profile, your SSH keys (read-only) and SSH agent, your Git identity, the login folders of all supported tools (also those outside of the profile) and an open network, see [SSH](#ssh). Agents also get your environment variables |
 
 The page never creates, replaces or stops a container by itself. You prepare it, and replacing one first
 shows the affected sessions and the files that get lost. [Execution environments](doc/environment/GUIDE__execution-environments.md)
@@ -531,7 +531,7 @@ account, so add only ones you trust. [Writing an extension](doc/extension/GUIDE_
 | --- | --- |
 | Session | **종료** ends it, **제거** deletes its record |
 | Project folder | **연결 해제** forgets the folder and deletes nothing in it |
-| Container | `ccc rm` in the project folder. Files outside of the project and the mounted settings are lost |
+| Container | If the page keeps it running, first **계정 및 설정 → 실행 환경 → 중지**. Then `ccc rm` in the project folder, with `CCC_PROFILE=<name>` for another profile. Files outside of the project and the mounted settings are lost |
 | Profile | `ccc profile rm <name>`, with its logins |
 | Server | **계정 및 설정 → 서버 → 서버 끄기**. Turn off **로그인할 때 시작** first |
 | CCC | `npm run uninstall:global` in the source folder, or `npm uninstall -g claude-code-container`. `~/.ccc` stays, with logins and settings |
@@ -539,15 +539,17 @@ account, so add only ones you trust. [Writing an extension](doc/extension/GUIDE_
 ### After updating from an older version
 
 Containers made by older versions can control Docker on your computer. CCC no longer gives this access, so the
-first start in each of them is refused and nothing is changed. Then choose, for each container:
+first start in each of them is refused and nothing is changed. This also holds for one that still runs: sessions in
+it go on, but new ones do not start there. Then choose, for each container:
 
 - **Replace it** (recommended). Copy what you need from it, because files outside of the project and the mounted
   settings are deleted with it. Then run the `ccc rm` command that the refusal prints, and start again. On the page:
-  **계정 및 설정 → 실행 환경 → 교체 내용 확인**.
+  **계정 및 설정 → 실행 환경 → 교체**.
 - **Keep it**, for trusted work only: set `CCC_DOCKER_SOCKET=1` for `ccc`, or for `ccc agent serve` if you use the
-  page. A server that starts at login does not have this variable.
+  page. The server reads it only when it starts, so switch off one that already runs, as described under
+  [Undo and remove](#undo-and-remove). A server that starts at login does not have this variable.
 
-An older `~/.ccc` is moved into the present layout by itself, see [Files on the host](#files-on-the-host).
+An older `~/.ccc` keeps working where it is, with its logins. See [Files on the host](#files-on-the-host).
 
 ### Agents that work together
 
@@ -610,7 +612,7 @@ Everything ccc keeps on the host lives in `~/.ccc`:
 └── device-broker-private/ # host-only device broker state (keys, VM images)
 ```
 
-An older `~/.ccc` (with `claude/`, `codex/`, `locks/`, `remote/` at the top) is moved into this layout on the first start while no ccc session is running; each existing container is recreated once. Named profiles created before this layout sign in to Codex once. Details: [REQ__ccc-home-layout](doc/common/REQ__ccc-home-layout.md).
+An older `~/.ccc` (with `claude/`, `codex/`, `locks/`, `remote/` at the top) keeps working at its old paths, so a login stays for example in `~/.ccc/claude`. ccc moves it into this layout only when no session runs and it can prove that no container uses the old paths. It cannot prove that for a folder that is older than its record of containers. For old containers see [After updating from an older version](#after-updating-from-an-older-version). Named profiles created before this layout sign in to Codex once. Details: [REQ__ccc-home-layout](doc/common/REQ__ccc-home-layout.md).
 
 Profiles are for **credential directory isolation** only. For environment variables (API keys, backend URLs), use [mise environments](doc/mise-environments.md):
 

@@ -39,6 +39,7 @@ const table = {
     "account-login":{means:"user",about:"account",text:"로그인이 필요합니다."},
     "account-renewal":{means:"again",about:"account",text:"계정 로그인을 갱신하지 못했습니다. 잠시 뒤 다시 시도합니다."},
     "environment-not-ready":container("작업 폴더의 Docker 컨테이너가 준비되지 않았습니다. 실행 환경 화면에서 준비하세요."),
+    "replace-needed":container("작업 폴더의 기존 Docker 컨테이너가 현재 CCC 설정과 맞지 않습니다. 실행 환경 화면에서 교체하세요."),
     "engine-missing":container("Docker가 설치되어 있지 않습니다. 설치하고 실행하세요."),
     "engine-unavailable":container("Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행하세요."),
     "engine-unsupported":container("웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. CCC_RUNTIME=docker로 CCC 서버를 다시 시작하세요."),

@@ -211,6 +211,8 @@ it("waits with the reason while there is no container, login, limit or room, for
     // The chosen account is full, although another one of the profile has room.
     expect(await tried()).toMatchObject({status:"limit",wait:{cause:"account",until:clock + 5000000}});
     used = 50;
+    refusal = {code:"replace-needed"};
+    expect((await tried()).wait).toMatchObject({cause:"container",question:expect.stringContaining("교체하세요")});
     for (const [code,cause] of [["account-renewal","login"],["environment-not-ready","container"],["account-limit","account"]]) { refusal = {code}; expect(await tried(),code).toMatchObject({status:"limit",wait:{cause}}); }
     refusal = {code:"limit"};
     expect((await tried()).wait).toMatchObject({key:"delegate.changed:" + project,question:expect.stringContaining("가득 찼습니다")});
