@@ -11,6 +11,7 @@ import { relations } from "../app/tree";
 import { button } from "../ui";
 import { forkBlocked, forkSession } from "./fork";
 import { pathBack } from "./parts/session";
+import { withoutTerminal } from "./parts/state";
 import { stopLabel, stopSession } from "./stop";
 import { createWork } from "./work";
 import "./view.css";
@@ -123,11 +124,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             surface.show(undefined);
-            const text = s.state === "running" ? "사용자의 터미널에서 직접 연 세션입니다. 화면과 입력은 그 터미널에 있습니다."
-                : s.state === "unknown" ? "CCC는 이 세션이 끝났는지 모릅니다. 화면에 다시 연결할 수 없습니다."
-                : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다.";
             if (changed) body.replaceChildren(h("div",{class:"empty"},h("h2",{},runtimes[s.refs.runtime] ?? s.refs.runtime),
-                h("p",{},text),
+                h("p",{},withoutTerminal(s.state)),
                 h("p",{class:"quiet"},"세션 ID " + s.id)));
         } else surface.show(s,chosen);
     }

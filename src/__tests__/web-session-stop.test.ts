@@ -62,5 +62,5 @@ it("says how much work goes on below a session that ends or is removed, also whe
     await act(root);
     await act(ended);
     const texts = app.confirm.mock.calls.map(([question]) => question.text);
-    for (const text of texts) expect(text).toContain("하위 작업 1개는 계속 실행됩니다");
+    for (const text of texts) expect(text).toContain("하위 작업 1개는 함께 종료되지 않습니다");
 });

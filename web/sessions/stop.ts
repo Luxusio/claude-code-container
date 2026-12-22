@@ -26,12 +26,12 @@ function question(session: Session) {
     }
     return {title:"세션을 완전히 제거할까요?",text:"이 세션의 출력" + (agent ? "과 여기서 대화를 이어가는 버튼이" : "이") + " 사라지며 되돌릴 수 없습니다. 하위 세션과 작업 파일은 그대로 둡니다.",action:"제거",danger:true};
 }
-/** What goes on although this session ends. */
+/** What does not end with this session. Whether work of unknown state still runs is not claimed. */
 export function goesOn(session: Session) {
     const {known,work} = relations(page().store.sessions(session.project)), listed = known.get(session.id);
     // The helpers inside the program end with it.
     const count = listed ? work({...listed,subagents:[]}).running : 0;
-    return count ? " 하위 작업 " + count + "개는 계속 실행됩니다." : "";
+    return count ? " 하위 작업 " + count + "개는 함께 종료되지 않습니다." : "";
 }
 /** Ends the program, or removes an ended session for good. True if the session is no longer listed. */
 export async function stopSession(app: App, session: Session) {

@@ -3,6 +3,7 @@ import type { EdgeKind, Graph } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { showReadingFailure } from "../dashboard/failure";
+import { withoutTerminal } from "../sessions/parts/state";
 import { button, dot, empty, h, iconButton, input, loading, row, select, setButton, setOptions, toggle, type Child } from "../ui";
 import { drawGraph, stateOf } from "./draw";
 
@@ -126,12 +127,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             related("이 폴더를 쓰는 세션",pick("uses","to")));
         if (session) {
             const {tone,label} = stateOf(session);
-            const elsewhere = session.state === "running" ? "다른 터미널에서 연 세션입니다. 화면은 그 터미널에만 있습니다."
-                : "끝난 세션입니다. 출력은 더 이상 보관하지 않습니다.";
             content.push(h("header",{},h("h2",{},session.title),close),
                 facts(["상태",h("span",{class:"graph-state"},dot(tone),label)],["도구",runtimes[session.runtime] ?? "확장 · " + session.runtime],
                     ["프로젝트",projects?.get(session.project)]),
-                session.external ? h("p",{class:"ui-quiet"},elsewhere)
+                session.external ? h("p",{class:"ui-quiet"},withoutTerminal(session.state))
                     : button("세션 열기",() => app.select({project:session.project,session:session.id}),{kind:"main"}),
                 related("만든 세션",pick("created","to")),related("여기서 만든 세션",pick("created","from")),
                 related("메시지를 주고받은 세션",[...pick("talks","from"),...pick("talks","to")]),
