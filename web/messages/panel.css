@@ -9,7 +9,7 @@
 .msgs textarea{width:100%;min-height:64px;resize:vertical;box-sizing:border-box;border:1px solid #ffffff24;background:#262627;border-radius:6px;padding:7px 8px;font:inherit;color:inherit}
 .msgs button{border:1px solid #454548;border-radius:6px;padding:4px 9px;font:inherit;font-size:12px;background:none;color:inherit;cursor:pointer}
 .msgs button:hover{background:#ffffff0e}.msgs button[aria-disabled=true]{opacity:.5;cursor:default}
-.msgs button.msgs-main{background:#e4e4e6;color:#151515;border-color:transparent;font-weight:550}
+.msgs button.msgs-main{background:#e4e4e6;color:#151515;border-color:transparent;font-weight:550}.msgs button.msgs-main:focus-visible{outline-offset:1px}
 .msgs .msgs-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .msgs .msgs-row>.msgs-name{flex:1;min-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .msgs .msgs-list{display:grid;gap:6px;outline:none}

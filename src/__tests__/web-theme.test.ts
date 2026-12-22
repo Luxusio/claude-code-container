@@ -68,6 +68,13 @@ const others: [string,string[],number][] = [
     // The side of a field, a button and a switch, the ring around what has the focus, and dots that say a state.
     ...["border-field","border-control","focus","off","green","yellow","red","blue"].flatMap(c =>
         ["bg","bg-side","bg-bar","bg-raised","group"].map((g): [string,string[],number] => [c,[g],3])),
+    // A dot in a row that is chosen or under the pointer.
+    ...["off","green","yellow","red","blue"].flatMap(c => ["hover","active"].map((g): [string,string[],number] => [c,["bg-side",g],3])),
+    // The ring inside of a chosen row, tab or button.
+    ...[["selected"],["bg","active"],["bg-side","active"],["bg-raised","active"],["group","yellow-soft"],["alert"]]
+        .map((g): [string,string[],number] => ["focus",g,3]),
+    // Search in the editor.
+    ["text",["editor-side"],4.5],["text",["editor-side","active"],4.5],["border-field",["editor-side"],3],["border-control",["editor-side"],3],
     ["border-field",["bg-field"],3],["border-field",["bg-code"],3],["focus",["bg-code"],3],["focus",["tab-shown"],3],["focus",["terminal"],3],
     ["knob",["off"],3],["on-main",["green"],3],["meter-fill",["meter"],3],["yellow",["meter"],3],["main",["bg"],3],["danger",["bg"],3],
 ];
@@ -103,6 +110,46 @@ it.each(themes)("text has a contrast of 4.5 and controls of 3 in the %s theme", 
     }
     for (const [front,ground,least] of others) check(front,ground,least);
     expect([...new Set(low)]).toEqual([]);
+});
+
+/** Every rule with its selector. A nested rule comes without the selector around it. */
+const rules = [...files].filter(([file]) => file !== "app/tokens.css")
+    .flatMap(([file,text]) => [...bare(text).matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([,selector,rule]) => ({file,selector:selector.trim(),rule})));
+/** The ground of a filled button. Colors that are no token are only in panels that stay dark. */
+const solid = (tokens: Tokens, value: string | undefined) => {
+    if (tokens === light && !value?.startsWith("--")) return undefined;
+    const color = value?.startsWith("--") ? tokens.get(value.slice(2)) : value;
+    return color && isColor(color) && rgba(color)[3] === 1 ? color : undefined;
+};
+
+it.each(themes)("the ring of the focus is not drawn inside of a filled button without contrast in the %s theme", (_name,tokens) => {
+    const filled = rules.flatMap(({file,selector,rule}) => {
+        const back = solid(tokens,/(?:^|[;\s])background:(?:var\()?(--[a-z0-9-]+|#[0-9a-f]+)/.exec(rule)?.[1]);
+        if (!back || contrast(tokens.get("focus")!,back) >= 3) return [];
+        return selector.split(",").flatMap(part => /\.((?:[a-z]+-)?(?:primary|main|danger))$/.exec(part)?.[1] ?? []).map(name => ({file,name}));
+    });
+    expect(filled.map(f => f.file)).toEqual(expect.arrayContaining(["app/app.css","git/style.ts","ui/atoms/atoms.css"]));
+    const inside = filled.filter(({file,name}) => !rules.some(r => r.file === file && r.selector.includes(":focus-visible")
+        && /outline-offset:[1-9]/.test(r.rule)
+        // One rule for all of the file, or one that names this button.
+        && (r.selector.includes("." + name) || /^\.[a-z-]+ :focus-visible/.test(r.selector) || r.selector.includes(".ui-button"))));
+    expect(inside).toEqual([]);
+});
+
+it.each(themes)("the edge of every button and field has a contrast of 3 in the %s theme", (_name,tokens) => {
+    const control = /(?:^|[ (,>])(?:button|input|select|textarea)|\.(?:ui-button|ui-input|plain|filter)$/;
+    const edges = rules.filter(({selector}) => control.test(selector) && !/disabled/.test(selector))
+        .flatMap(({file,selector,rule}) => [...rule.matchAll(/(?:^|[;\s])border:[^;]*var\(--([a-z0-9-]+)\)/g)].map(([,color]) => ({file,selector,color})));
+    expect(edges.map(e => e.file)).toEqual(expect.arrayContaining(["app/app.css","terminal/terminal.css","files/files.css","git/style.ts"]));
+    const low = edges.filter(({color}) => ["bg","bg-side","bg-bar","bg-raised","group"].some(g => contrast(tokens.get(color)!,tokens.get(g)!) < 3));
+    expect(low).toEqual([]);
+});
+
+it("the editor names the colors of the search itself", () => {
+    // Otherwise the library draws edges of its own there, which no check here sees.
+    const text = files.get("editor.ts")!;
+    for (const [part,color] of [["cm-textfield","border-field"],["cm-button","border-control"],["cm-panels","editor-side"]])
+        expect(text).toMatch(new RegExp(`"\\.${part}":\\{[^}]*var\\(--${color}\\)`));
 });
 
 it("knows the contrast of WCAG", () => {

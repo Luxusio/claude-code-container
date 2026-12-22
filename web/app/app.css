@@ -13,6 +13,8 @@ small,.quiet{font-size:var(--size-small);color:var(--muted)}
 .warn{color:var(--yellow)!important}.clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .primary{color:var(--on-main);background:var(--main);font-weight:550}.primary:hover{background:var(--main-hover)}
 .danger{color:var(--on-danger);background:var(--danger);font-weight:550}.danger:hover{background:var(--danger-hover)}
+/* The ring has no contrast to a filled button, so it lies around it. */
+:is(.primary,.danger):focus-visible{outline-offset:1px}
 .plain{border:1px solid var(--border-control)}
 .icon{padding:6px}:is(.dialog,.start,.tools) button{min-height:var(--target)}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -23,7 +25,7 @@ body>aside button{height:32px;color:var(--text-side);width:100%}
 body>aside .icon{width:28px;height:28px;flex:none;color:var(--muted)}
 body>aside [aria-current]{background:var(--active);color:var(--text-strong)}
 .brand{height:49px;display:flex;align-items:center;gap:9px;font-weight:650;font-size:var(--size-title);padding:0 9px}.brand svg{width:21px;height:21px}
-.filter{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--border-strong);background:var(--bg-filter);border-radius:var(--radius);color:var(--muted);margin-bottom:10px}
+.filter{display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--border-field);background:var(--bg-filter);border-radius:var(--radius);color:var(--muted);margin-bottom:10px}
 .filter:focus-within{border-color:var(--border-focus)}.filter input{flex:1;outline:none;border:0;background:none;padding:0;color:var(--text)}
 kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}
 .group{margin:18px 0 4px 8px;color:var(--muted);font-size:var(--size-small);font-weight:550;display:flex;align-items:center;justify-content:space-between}

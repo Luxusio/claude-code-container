@@ -30,6 +30,10 @@ const surface = EditorView.theme({
     ".cm-cursor, .cm-dropCursor":{borderLeftColor:"var(--focus)"},
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
         {backgroundColor:"var(--editor-selected)"},
+    ".cm-panels":{backgroundColor:"var(--editor-side)",color:"var(--text)"},
+    ".cm-textfield":{backgroundColor:"var(--bg-field)",border:"1px solid var(--border-field)"},
+    ".cm-button":{backgroundImage:"none",border:"1px solid var(--border-control)",
+        "&:active":{backgroundImage:"none",backgroundColor:"var(--active)"}},
 });
 /** What the library draws itself: search, tooltips, brackets, the current line. */
 const widgets = () => theme() === "dark" ? oneDarkTheme : [];

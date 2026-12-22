@@ -13,4 +13,4 @@
 .term .term-screen .xterm .xterm-viewport{background:none}
 .term .term-screen .xterm-helper-textarea{min-height:0}
 .term .note{flex:none;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:5px 12px;font-size:12px;color:var(--yellow);border-top:1px solid var(--border);background:var(--bg-bar)}
-.term .note button{border:1px solid var(--yellow-line);padding:2px 9px;font-size:12px}
+.term .note button{border:1px solid var(--yellow);padding:2px 9px;font-size:12px}

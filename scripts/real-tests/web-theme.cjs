@@ -130,6 +130,100 @@ sandbox(async t => {
     assert.equal(await lane(),before);
     console.log("PASS the history follows");
 
+    // What is drawn beside text: the ring of the focus, edges of buttons and fields, dots. Measured, because libraries draw some of it.
+    const measured = [];
+    const visible = async (what, target, kind) => {
+        for (const value of ["light","dark"]) {
+            await set(value);
+            // Changes of a color may take a moment.
+            await t.delay(200);
+            const found = await target.first().evaluate((element,k) => {
+                const numbers = color => { const [r,g,b,a = 1] = color.match(/[\d.]+/g).map(Number); return [r,g,b,a]; };
+                const over = (front, back) => front.slice(0,3).map((v,i) => v * front[3] + back[i] * (1 - front[3]));
+                const ground = e => e ? over(numbers(getComputedStyle(e).backgroundColor),ground(e.parentElement)) : [255,255,255];
+                const level = color => {
+                    const [r,g,b] = color.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+                    return .2126 * r + .7152 * g + .0722 * b;
+                };
+                const contrast = (a, b) => { const [low,high] = [level(a),level(b)].sort((x,y) => x - y); return (high + .05) / (low + .05); };
+                const style = getComputedStyle(element), around = ground(element.parentElement);
+                if (k === "ring") {
+                    if (!element.matches(":focus-visible") || style.outlineStyle !== "solid") return 0;
+                    const below = parseFloat(style.outlineOffset) < 0 ? ground(element) : around;
+                    return contrast(over(numbers(style.outlineColor),below),below);
+                }
+                const edge = parseFloat(style.borderTopWidth) ? contrast(over(numbers(style.borderTopColor),around),around) : 1;
+                return Math.max(edge,contrast(ground(element),around));
+            },kind);
+            measured.push(`${what} ${value} ${found.toFixed(2)}`);
+            assert(found >= 3,`${what} in the ${value} theme: ${found.toFixed(2)}`);
+            await shot(`${value}-edge-${what.replaceAll(" ","-")}`);
+        }
+        await set("light");
+    };
+    /** Goes there with the keyboard, as only that shows the ring. */
+    const tabTo = async target => {
+        for (let n = 0; n < 60; n++) {
+            if (await target.evaluate(e => e === document.activeElement)) return;
+            await page.keyboard.press("Tab");
+        }
+        assert.fail("the keyboard does not reach the button");
+    };
+    await visible("filter of the sidebar",l(".filter"),"edge");
+    await l(".project").filter({hasText:"app"}).getByLabel("app에 새 세션").click();
+    const start = l("dialog button[type=submit]");
+    await tabTo(start);
+    await visible("ring of start",start,"ring");
+    await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
+
+    await panel.getByRole("tab",{name:"브랜치"}).click().catch(() => undefined);
+    const branch = panel.locator(".git-refs .git-row",{hasText:"feature"}).first();
+    await branch.hover();
+    await branch.getByLabel("메뉴").click();
+    await panel.getByRole("menuitem",{name:"삭제"}).click();
+    const remove = panel.locator(".git-sheet button.danger");
+    await t.until(() => remove.isEnabled(),"the branch can be deleted");
+    await tabTo(remove);
+    await visible("ring of delete",remove,"ring");
+    await page.keyboard.press("Escape");
+
+    await l('.dv-default-tab[data-tab="editor"]').click();
+    await l(".cm-content").click();
+    await page.keyboard.press("ControlOrMeta+f");
+    await visible("search field",l(".cm-search input[name=search]"),"edge");
+    await visible("replace field",l(".cm-search input[name=replace]"),"edge");
+    await visible("search button",l(".cm-search button[name=next]"),"edge");
+    await page.keyboard.press("Escape");
+    // Changed here and on the disk.
+    await l(".cm-content").click();
+    await page.keyboard.type("x");
+    const save = l(".file-bar .primary");
+    // Tab writes into the text, so the button is reached from the other side.
+    await l('.dv-default-tab[data-tab="editor"]').click();
+    await tabTo(save);
+    await visible("ring of save",save,"ring");
+    writeFileSync(join(root,"login.ts"),"// anders\n");
+    await l(".file-status [data-action=reread]").waitFor({timeout:12000});
+    await visible("button in the file status",l(".file-status [data-action=reread]"),"edge");
+    await l(".file-status [data-action=reread]").click();
+
+    const watcher = await t.page(context,server.url);
+    await watcher.locator("body>aside .tree .session").first().click();
+    await watcher.locator(center + " [data-action=claim]").click();
+    await watcher.locator(center + " .stage[data-owner=true]").waitFor();
+    await l('.dv-default-tab[data-tab="session"]').click();
+    await visible("button in the terminal note",l(center + " .note [data-action=claim]"),"edge");
+    await watcher.locator(center + " .xterm-helper-textarea").focus();
+    await t.line(watcher,"exit");
+    await watcher.locator("body>aside .session .dot.ended").waitFor();
+    await watcher.close();
+    const dot = l("body>aside .session[aria-current] .dot.ended");
+    await dot.waitFor();
+    await page.mouse.move(700,500);
+    await visible("dot of an ended session",dot,"edge");
+    console.log("PASS edges, rings and dots:",measured.join(", "));
+
     // An extension page follows and keeps what was typed into it.
     await server.api("extensionConnect",{path:kit});
     const {extensions:[e]} = await server.api("extensionList");

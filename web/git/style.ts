@@ -7,7 +7,7 @@ button{font:inherit;color:inherit;background:var(--bg-raised);border:1px solid v
 button:hover:not(:disabled){background:var(--tab-shown)}button:disabled{opacity:.45;cursor:default}
 button.primary,button.primary:hover:not(:disabled){background:var(--main);border-color:var(--main);color:var(--on-main)}button.danger,button.danger:hover:not(:disabled){background:var(--danger);border-color:var(--danger);color:var(--on-danger)}
 :is(input,select,textarea){font:inherit;color:inherit;background:var(--bg-field);border:1px solid var(--border-field);border-radius:5px;padding:4px 7px;min-width:0}
-:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}button:is(.primary,.danger):not([role=menuitem]):focus-visible{outline-offset:1px}
 [hidden]{display:none!important}
 :is(h3,h4,p,ul,pre){margin:0}
 .git-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.git-line.end{justify-content:flex-end}
