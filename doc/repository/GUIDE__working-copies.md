@@ -35,7 +35,7 @@ The first clone runs under one lock per address, into a partial folder that is r
 | `folder-missing` | The connected folder is gone. Connect its new place or remove the copy. |
 | `files-changed` | An interrupted copy has files that are not as in its start commit. Move or delete them, then continue. |
 | `last-folder` | The copy is the only folder of the project. Connect another folder first. |
-| `filter-local` | Files need a Git filter that only the settings of the repository define |
+| `filter-local` | Files need a Git filter that only the settings of the repository define and that the user has not allowed |
 | `branch-in-use` | Checked out in the folder of `details.path` |
 | `branch-exists`, `branch-invalid`, `folder-in-way` | Choose another branch name or move the folder |
 | `links-broken` | The folder and its Git registration name different paths. CCC reports it and changes nothing. |
@@ -43,11 +43,13 @@ The first clone runs under one lock per address, into a partial folder that is r
 
 ## Removing a copy
 
-Only copies in the records can be removed, and only if the folder is still the one CCC made. Refused while a session, a `ccc` command or a running container uses it, while it has changes, an unfinished Git operation or a lock, and while it has commits that no other branch contains. Commits on a branch that stays are not lost, so a folder made only for a merge can always be removed. Submodules are checked the same way, also after `git submodule deinit`, because their commits disappear with the worktree, and files in the folder of a submodule that was never filled count as changes, although Git does not report them. Edits of files marked `skip-worktree` or `assume-unchanged` count as changes. Worktrees, folders of any CCC project and repositories with work of their own below the copy refuse it as `nested`, and their sessions count as well. Files that Git ignores are listed before the user confirms.
+Only copies in the records can be removed, and only if the folder is still the one CCC made. Refused while a session, a `ccc` command or a running container uses it, while it has changes, an unfinished Git operation or a lock, and while it has commits that no other branch or tag contains. Another name of its own branch (`git symbolic-ref`) does not count. Commits on a branch that stays are not lost, so a folder made only for a merge can always be removed. Submodules are checked the same way, also after `git submodule deinit`, because their commits disappear with the worktree, and files in the folder of a submodule that was never filled count as changes, although Git does not report them. Edits of files marked `skip-worktree` or `assume-unchanged` count as changes. Worktrees, folders of any CCC project and repositories with work of their own below the copy refuse it as `nested`, and their sessions count as well. Files that Git ignores are listed before the user confirms. `repositoryInspect` answers `contents`, which changes with any of their names, and `repositoryClean` has to send it back. A different one answers `changed` and deletes nothing.
+
+The Git panel uses the same service for the place, the inspection, the objections and the removal (`src/repository/application/working-copies.ts`), so both panels protect a folder in the same way.
 
 An interrupted copy can be removed without completing it. Its files are compared one by one with its commit, so nothing new, edited or staged in it is lost. While CCC or Git still prepares it, the answer is `unfinished`.
 
-A moved copy that is connected again stays a copy if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it still points at the checked commit.
+A moved copy that is connected again stays a copy if it is the same folder or has the same Git registration. Any other folder is treated as one of the user, and the record of the lost copy is kept apart. A branch that CCC created is deleted with the copy if it is checked out there and still points at the checked commit. With a detached HEAD or another branch it stays.
 
 If the folder is already gone, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`.
 
@@ -61,9 +63,9 @@ A program that is not a CCC session but has its working directory in the copy is
 
 Hooks, prompts and remote helpers are off. Addresses must be https, http, ssh or file, without a login in them. Logins stay with the user's own Git and SSH setup. A managed original is always fetched from the address that CCC recorded. Git files are read without waiting, so a pipe in their place cannot stop the server. New worktrees do not run `post-checkout` hooks and do not fill submodules; the panel says when they are empty. As with `git worktree add`, they take over the sparse checkout of the main folder and the settings made there with `git config --worktree`, and `worktree.useRelativePaths` counts.
 
-A session in a container can write the settings of a repository, and Git runs hooks, filters and other programs that they name. So Git gets a private copy of the harmless settings whenever it reads files, contacts a remote or changes branches and worktrees. The lists behind `core.excludesFile` and `core.attributesFile` are copied too. The real settings are only used for questions that run nothing, and for the entries of a branch in them. Filters, SSH commands and login helpers come from the user's own Git settings.
+A session in a container can write the settings of a repository, and Git runs hooks, filters and other programs that they name. So Git gets a private copy of the harmless settings whenever it reads files, contacts a remote or changes branches and worktrees. The lists behind `core.excludesFile` and `core.attributesFile` are copied too. The real settings are only used for questions that run nothing, and for the entries of a branch in them. SSH commands and login helpers come from the user's own Git settings, and so do filters. A filter that only the repository defines is used if the user allowed it in the [Git panel](../git/GUIDE__git-panel.md#commands-of-a-repository).
 
-`src/repository/adapters/safe-git.ts` is the one place for this. Another module that reads a folder uses it with its own way of running Git:
+Git itself is started by `src/git/adapters/process.ts`, as everywhere in CCC. `src/repository/adapters/safe-git.ts` adds the private settings. The Git panel makes its copy with the same functions (`src/git/adapters/settings.ts`), but keeps every setting that names no command, because it shows and pushes with the settings of the user. Another module that reads a folder can use it like this:
 
 ```ts
 const link = linked(cwd); // {directory, common}
