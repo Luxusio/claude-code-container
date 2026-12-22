@@ -4,6 +4,7 @@ import { common, steps, titlesByCode, type Next } from "./errors";
 /** Loaded with the first refusal of the server. */
 Object.assign(common,{
     "conversation-gone":"컨테이너가 교체되어 이 대화가 함께 삭제되었습니다. 새 세션을 여세요.",
+    "conversation-unverified":"이 대화가 남아 있는지 확인할 기록이 없습니다. 컨테이너가 교체되었다면 대화도 함께 삭제되었습니다.",
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
@@ -33,6 +34,7 @@ Object.assign(common,{
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 맡고 있습니다. 그 서버를 종료한 뒤 다시 시도하세요.",
     limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요.",
     "history-full":"이 프로젝트의 세션 기록 16개가 모두 보관했거나 실행 중이거나 확인되지 않은 세션입니다. 필요 없는 세션을 제거한 뒤 다시 시도하세요. 보관한 기록은 자동으로 지우지 않습니다.",
+    "request-used":"이미 처리한 요청이고 그 결과는 더 이상 보관하지 않습니다. 이번에는 아무것도 하지 않았습니다. 현재 상태를 확인한 뒤 필요하면 새로 시작하세요.",
     conflict:"같은 요청이 다른 내용으로 이미 처리되었습니다.",
     "not-owner":"다른 창이 입력권을 가지고 있습니다.",
     "stale-lease":"다른 창이 입력권을 가져갔습니다.",
