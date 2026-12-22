@@ -77,9 +77,10 @@ await sandbox(async ({serve,root,runs}) => {
 
         // Styles of other panels stay out, and nothing of this panel leaks into them.
         const measure = () => panel.evaluate(root => {
+            const parts = ["main","plain","quiet","good","wait","bad","off"]; // variants of the shared parts
             const all = [...root.querySelectorAll("*")].filter(e => e.checkVisibility()), width = root.getBoundingClientRect().right;
             return {outside:all.filter(e => e.getBoundingClientRect().right > width + 1).map(e => e.tagName + "." + e.className),
-                foreign:[...new Set(all.flatMap(e => [...e.classList]))].filter(c => !c.startsWith("msgs")),
+                foreign:[...new Set(all.flatMap(e => [...e.classList]))].filter(c => !/^(msgs|ui-)/.test(c) && !parts.includes(c)),
                 style:all.map(e => { const s = getComputedStyle(e); return [e.tagName,e.className,s.display,s.color,s.backgroundColor,s.padding,s.margin,s.fontSize,s.border].join(); }).join("\n")};
         });
         await page.mouse.move(700,500);
