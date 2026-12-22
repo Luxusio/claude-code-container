@@ -4,7 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import type { App, RequestError } from "../app/contract";
 import { h } from "../app/dom";
-import { createInput, droppedPath, pastedText, type InputProblem } from "./input";
+import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText, type InputProblem } from "./input";
 
 export interface TerminalTarget { project: string; id: string }
 type State = "running" | "exited" | "lost" | "unknown";
@@ -59,22 +59,31 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         ask:() => { abort?.abort(); schedule(0); },
     });
     term.onData(data => {
+        if (!status.owner) return;
         // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
-        if (replaying || !status.owner) return;
+        // A program that prints without pause keeps this state, so keys must still get through.
+        if (replaying && automaticAnswer(data)) return;
         if (status.note) tell({note:""});
         input.push(data);
     });
+    // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
+    for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},() => replaying);
     root.addEventListener("paste",event => {
-        const images = Array.from(event.clipboardData?.files ?? []).filter(f => f.type.startsWith("image/"));
+        const content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",Array.from(event.clipboardData?.files ?? []));
         event.preventDefault();
         event.stopPropagation();
-        if (!images.length) {
-            const text = pastedText(event.clipboardData?.getData("text/plain") ?? "");
-            if (text) term.paste(text);
+        if (!status.owner || status.state !== "running") return tell({note:"입력권이 있는 실행 중인 세션에만 붙여넣을 수 있습니다."});
+        if ("images" in content) {
+            for (const image of content.images) input.push(image);
             return;
         }
-        if (!status.owner || status.state !== "running") return tell({note:"입력권이 있는 실행 중인 세션에만 붙여넣을 수 있습니다."});
-        for (const image of images) input.push(image);
+        const text = pastedText(content.text);
+        if (text) term.paste(text);
+    },true);
+    // Every other state in which keys are not taken has its own note.
+    root.addEventListener("keydown",event => {
+        const types = event.key.length === 1 || event.key === "Enter";
+        if (types && status.state === "connecting") tell({note:"아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요."});
     },true);
 
     // xterm reads a completed syllable a moment later from its input field.

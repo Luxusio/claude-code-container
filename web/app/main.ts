@@ -108,6 +108,7 @@ function loadDock() {
         draw();
     }).catch(error => { loadingDock = undefined; failed(error); });
 }
+const lists = {read:"이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.",loading:"프로젝트를 불러오는 중입니다.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 function draw() {
     const view = store.view(), page = "page" in view ? view.page : undefined;
     const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
@@ -119,10 +120,11 @@ function draw() {
     setText(place,session && project ? project.name : "");
     document.title = "CCC" + (heading ? " · " + heading : "") + (session && sessionState(session).tone === "unknown" ? " · 미확인" : "");
     if (page !== undefined && !entry) return store.show({page:"inbox"});
-    const missing = page === undefined && store.ready() && !project;
-    welcome.hidden = !missing;
-    if (missing) welcome.textContent = "이 프로젝트를 찾을 수 없습니다. 왼쪽 목록에서 선택하세요.";
-    const usable = !!project;
+    // Which folder a session works in is known only with its list, so its panels wait for it.
+    const unread = !!project && "session" in view && store.listed(project.id) === "loading";
+    const usable = !!project && !unread;
+    welcome.hidden = page !== undefined || usable;
+    if (!welcome.hidden) setText(welcome,unread ? "세션 목록을 불러오는 중입니다." : lists[store.listed()]);
     toolbar.hidden = dockRoot.hidden = !usable;
     buttons.get("terminal")!.hidden = !session;
     pageRoot.hidden = page === undefined;

@@ -47,7 +47,7 @@ export function createSurface(app: App) {
         stage.dataset.owner = String(s.owner);
     }
     claim.onclick = () => void view?.claim().catch(error => app.say((error as Error).message,"error"));
-    again.onclick = () => { page().connection.start(); view?.wake(); };
+    again.onclick = () => { void page().connection.start(); view?.wake(); };
     return {
         nodes:[stage,note],
         show(next: Session | undefined, focus = false) {

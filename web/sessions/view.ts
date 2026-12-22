@@ -12,6 +12,13 @@ import "./view.css";
 
 const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 폴더로 바뀜"};
 
+/** Why a session is not in the list. Only a list that was read can tell that it is gone. */
+const absent = {
+    read:"이 세션은 목록에 없습니다. 종료 후 제거되었습니다.",
+    loading:"세션 목록을 불러오는 중입니다.",
+    failed:"세션 목록을 읽지 못했습니다. 세션은 아직 실행 중일 수 있습니다. 목록을 자동으로 다시 읽습니다.",
+};
+
 function overview(app: App, project: Project) {
     const {store} = page();
     const run = async (action: string, params: object) => {
@@ -87,7 +94,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             surface.show(undefined);
             bar.replaceChildren();
             body.hidden = false;
-            body.replaceChildren(h("p",{class:"empty"},"이 세션은 목록에 없습니다. 종료 후 제거되었습니다."));
+            body.replaceChildren(h("p",{class:"empty"},absent[store.listed(scope.project)]));
             return;
         }
         if (changed) sessionBar(s,p);
