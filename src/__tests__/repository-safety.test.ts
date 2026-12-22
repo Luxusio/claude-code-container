@@ -632,6 +632,9 @@ describe("work below a copy", () => {
         expect(await repositories.inspect(p,copy)).toMatchObject({objections:[{code:"submodule-work"}],submoduleWork:["l2"]});
         const module = join(work,".git/worktrees/work--job/modules/l2");
         git(home,"--git-dir=" + module,"push","-q",two,lost + ":refs/heads/kept");git(home,"--git-dir=" + module,"fetch","-q");
+        git(home,"--git-dir=" + module,"tag","keep",git(home,"--git-dir=" + module,"commit-tree","-p",lost,"-m","tagged",lost + "^{tree}"));
+        expect(await repositories.inspect(p,copy)).toMatchObject({objections:[{code:"submodule-work"}],submoduleWork:["l2 (tag: keep)"]});
+        git(home,"--git-dir=" + module,"tag","-d","keep");
         writeFileSync(join(job.path,"l1/.env"),"secret");
         expect(await repositories.inspect(p,copy)).toMatchObject({objections:[],ignored:["l1/.env"]});
 
@@ -643,7 +646,7 @@ describe("work below a copy", () => {
         writeFileSync(join(job.path,"a.txt"),"one\n");
         await remove(repositories,p,copy);
         expect(existsSync(job.path)).toBe(false);
-    },30000);
+    },60000);
     it("names files in the folder of a submodule that was never filled", async () => {
         const work = repository("work");
         git(work,"submodule","--quiet","add",repository("library"),"sub");git(work,"commit","-qm","library");

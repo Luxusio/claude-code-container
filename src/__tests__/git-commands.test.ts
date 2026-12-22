@@ -243,3 +243,20 @@ it("removes the settings that a killed process left, and leaves those of a runni
     expect([existsSync(left),existsSync(used)]).toEqual([false,true]);
     expect(readdirSync(temporary).some(name => name.startsWith(`ccc-git-view-${process.pid}-`))).toBe(true);
 });
+
+it("removes the private settings of a server that was killed while Git worked", {timeout:60000}, async () => {
+    const temporary = join(box.home,"temporary"), module = (path: string) => JSON.stringify(new URL("../" + path,import.meta.url).href);
+    mkdirSync(temporary);
+    box.git("config","remote.origin.url","https://user:password@example.invalid/x.git");
+    const program = (work: string) => `import { withPrivateSettings } from ${module("repository/adapters/safe-git.ts")};
+        const common = ${JSON.stringify(join(box.root,".git"))};
+        await withPrivateSettings({directory:common,common},undefined,async () => { ${work} });`;
+    const run = (work: string) => spawnSync(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",program(work)],
+        {cwd:process.cwd(),env:{...process.env,TMPDIR:temporary,TEMP:temporary},encoding:"utf8"});
+    expect(run('process.kill(process.pid,"SIGKILL"); await new Promise(() => {});').signal).toBe("SIGKILL");
+    const [left] = readdirSync(temporary).filter(name => name.startsWith("ccc-git-"));
+    expect(readdirSync(join(temporary,left))).not.toContain("raw");
+    const next = run("");
+    expect(next.status,next.stderr).toBe(0);
+    expect(readdirSync(temporary).filter(name => name.startsWith("ccc-git-"))).toEqual([]);
+});

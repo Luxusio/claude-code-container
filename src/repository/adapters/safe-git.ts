@@ -1,12 +1,13 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { text } from "../../git/adapters/files.js";
 import { ask, change, missing } from "../../git/adapters/process.js";
-import { allowedFilters, fillPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
+import { allowedFilters, fillPlace, temporaryPlace, writeSettings, type Setting } from "../../git/adapters/settings.js";
 import { RepositoryError } from "../domain/index.js";
 
 export { line, linked, readLink, real, text } from "../../git/adapters/files.js";
+export { temporaryPlace } from "../../git/adapters/settings.js";
 
 // Hooks are programs. Pruning would drop registrations of folders that are only temporarily away.
 const config = ["core.hooksPath=" + devNull,"credential.interactive=false","gc.worktreePruneExpire=never","gc.auto=0","maintenance.auto=false",
@@ -60,14 +61,16 @@ export interface PrivateSettings {
  * the path of the main folder in `git worktree list` and `%(worktreepath)`, which Git derives from the place of the settings.
  */
 export async function withPrivateSettings<T>({directory,common}: {directory: string; common: string}, path: string | undefined, work: (git: PrivateSettings) => Promise<T>, remote?: string): Promise<T> {
-    const place = mkdtempSync(join(tmpdir(),"ccc-git-"));
+    const place = temporaryPlace("copy");
     try {
         const kept: Setting[] = [], filters = new Set<string>();
         let own = false;
         for (const file of [join(common,"config"),join(directory,"config.worktree")]) {
             if (!existsSync(file) || (file.endsWith(".worktree") && !own)) continue;
             writeFileSync(join(place,"raw"),text(file,1024 * 1024));
-            for (const entry of output(await run(["config","--file",join(place,"raw"),"--no-includes","--null","--list"],place)).split("\0").filter(Boolean)) {
+            const listed = await run(["config","--file",join(place,"raw"),"--no-includes","--null","--list"],place);
+            rmSync(join(place,"raw"));
+            for (const entry of output(listed).split("\0").filter(Boolean)) {
                 const end = entry.indexOf("\n"), key = end < 0 ? entry : entry.slice(0,end), value = end < 0 ? "true" : entry.slice(end + 1);
                 if (key.startsWith("filter.")) filters.add(key.slice(7,key.lastIndexOf(".")));
                 if (key === "extensions.worktreeconfig") own = value !== "false";

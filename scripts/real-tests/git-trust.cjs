@@ -3,7 +3,7 @@
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-trust.cjs [picture folder]
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { chmodSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
 
@@ -76,4 +76,34 @@ sandbox(async t => {
     await repos.locator(".repos-status",{hasText:"작업 사본을 정리했습니다"}).waitFor();
     assert(!existsSync(made.path));
     console.log("PASS an ignored file that appeared late is named before it is deleted");
+
+    const second = await server.api("repositoryFork",{project:project.id,requestId:crypto.randomUUID(),repository:repository.id,branch:"tagged"});
+    const sub = at(join(second.path,"lib"));
+    at(second.path)("submodule","--quiet","update","--init");
+    const start = sub("rev-parse","HEAD");
+    sub("switch","-q","--detach"); sub("commit","-q","--allow-empty","-m","only here"); sub("tag","keep"); sub("checkout","-q",start);
+    await repos.locator(".repos-folder",{hasText:"app--tagged"}).getByRole("button",{name:"정리"}).click();
+    await repos.locator(".repos-status",{hasText:"lib (tag: keep)"}).waitFor(); await shot("tag-repositories");
+    await page.locator('[data-tool="git"]').click();
+    await menu("app--tagged","제거");
+    await sheet.locator(".bad",{hasText:"lib (tag: keep)"}).waitFor(); await shot("tag");
+    assert(await sheet.getByRole("button",{name:"제거",exact:true}).isDisabled());
+    await sheet.getByRole("button",{name:"닫기"}).click();
+    renameSync(second.path,second.path + "-moved");
+    await menu("app--tagged",/제거|정리/);
+    await sheet.locator(".bad",{hasText:"lib (tag: keep)"}).waitFor(); await shot("missing");
+    await sheet.getByRole("button",{name:"닫기"}).click();
+    assert(existsSync(join(root,".git/worktrees/app--tagged/modules/lib")));
+    console.log("PASS a commit that only a tag in a submodule holds is kept in both panels, also when the folder is gone");
+
+    const late = trap("late");
+    put(join(root,".gitattributes"),"*.md filter=late\n"); git("add",".gitattributes"); git("commit","-qm","attributes");
+    git("config","includeIf.gitdir:**/worktrees/**.path","extra"); put(join(root,".git/extra"),`[filter "late"]\n\tsmudge = ${late}\n`);
+    const {checkouts} = (await server.api("projectList")).projects[0], checkout = checkouts.find(c => c.path === root).id;
+    const request = {kind:"worktree-add",from:git("rev-parse","HEAD"),branch:"conditional"}, place = {project:project.id,checkout};
+    const look = await server.api("gitPreview",{...place,request});
+    const added = await server.api("gitRun",{...place,request,seen:look.ids,requestId:crypto.randomUUID()});
+    assert.match(added.note,/filter\.late\.smudge/);
+    assert(!existsSync(mark("late")) && existsSync(join(look.facts.path,"notes.md")));
+    console.log("PASS a filter that counts only in a new working copy does not run there");
 });
