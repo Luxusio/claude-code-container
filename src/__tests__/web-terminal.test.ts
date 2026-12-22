@@ -24,7 +24,7 @@ it("limits open and retained sessions and wakes blocked readers during shutdown"
     const exits: Array<() => void> = [];
     const cancel = vi.fn();
     const manager = terminalSessions({
-        id:randomUUID, now:()=>1, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone",
+        id:randomUUID, now:()=>1, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone",
         open(_command,_size,_output,exit) {
             exits.push(exit);
             return {pid:exits.length,write:vi.fn(),resize:vi.fn(),kill:close};
@@ -62,7 +62,7 @@ it("limits open and retained sessions and wakes blocked readers during shutdown"
 it("removes the oldest ended session for a new one, but never an archived one", async () => {
     const exits: Array<() => void> = [];
     const manager = terminalSessions({
-        id:randomUUID, now:() => 1, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone", timeout:() => vi.fn(),
+        id:randomUUID, now:() => 1, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone", timeout:() => vi.fn(),
         open(_command,_size,_output,exit) { exits.push(exit); return {pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true}; },
     });
     const refs = {checkouts:["c"],cwdRef:"c",environment:"local",profile:"default",runtime:"shell"};
@@ -89,7 +89,7 @@ it("removes the oldest ended session for a new one, but never an archived one", 
 it("gives the input to a window that asks by itself only if the holder is gone", async () => {
     let now = 1000;
     const manager = terminalSessions({
-        id:randomUUID, now:() => now, changed:vi.fn(), reclaim:vi.fn(async () => true), survivor:() => "gone",
+        id:randomUUID, now:() => now, changed:vi.fn(), requests:{has:() => false,add() {}}, reclaim:vi.fn(async () => true), survivor:() => "gone",
          timeout:wake => { setTimeout(wake); return () => undefined; },
         open:() => ({pid:1,write:vi.fn(),resize:vi.fn(),kill:async () => true}),
     });

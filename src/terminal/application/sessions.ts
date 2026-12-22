@@ -50,7 +50,7 @@ function writable(s: Session, client: string, lease?: number) {
     if (lease !== undefined && lease !== s.lease) throw new TerminalError("stale-lease","This input belongs to an earlier claim.");
 }
 /** A repeated start whose session is gone. Opening another one would do the same work twice. */
-export const alreadyEnded = () => new TerminalError("exited","This request already opened a session, which has ended or was removed. Start a new one instead.");
+const alreadyEnded = () => new TerminalError("exited","This request already opened a session, which has ended or was removed. Start a new one instead.");
 /** When it ended. A record of an earlier version does not tell, so its start stands in. */
 const endOf = ({record}: Session) => record.endedAt ?? record.createdAt;
 function active(s: Session) {
@@ -61,8 +61,6 @@ function active(s: Session) {
 /** Sessions of every project of one OS user. Each call names the project it may touch. */
 export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = []) {
     const sessions = new Map<string,Session>();
-    /** Requests whose session was removed. Repeating one must not open another session, however late it comes. */
-    const answered = new Set<string>();
     /** Sessions that were removed. They did exist. */
     const removed = new Set<string>();
     /** IDs of starts that somebody was told never happened. One that still arrives must not make that wrong. */
@@ -77,10 +75,13 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         record.state = state;
         record.endedAt = host.now();
     }
+    /** Before its session is removed. Repeating the request must not open another one, however late it comes. */
+    function useUp({record}: Session) {
+        if (record.requestId) host.requests.add(record.requestId);
+    }
     function remove({record}: Session) {
         sessions.delete(record.id);
         removed.add(record.id);
-        if (record.requestId) answered.add(record.requestId);
     }
     function get(project: string, id: string) {
         const session = sessions.get(id);
@@ -147,7 +148,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 if (meaning(repeated.record) !== meaning({project,refs,cwd:command.cwd})) throw new TerminalError("conflict","This request ID already started a different session.");
                 return describe(repeated);
             }
-            if (request.requestId && answered.has(request.requestId)) throw alreadyEnded();
+            if (request.requestId && host.requests.has(request.requestId)) throw alreadyEnded();
             if (request.id && sessions.has(request.id)) throw new TerminalError("conflict","The session already exists.");
             recheck(project);
             const all = [...sessions.values()];
@@ -164,6 +165,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,
                     cwd:command.cwd, cols:size.cols, rows:size.rows, pid:0, createdAt:host.now(), state:"running", completed:false,
                     ...(request.requestId ? {requestId:request.requestId} : {}), ...(command.cleanup ? {cleanup:command.cleanup} : {})}};
+            if (evicted) useUp(evicted);
             const shell = host.open(command, size, chunk => {
                 s.replay.append(chunk);
                 wake(s);
@@ -261,6 +263,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
         forget(project: string, id: string) {
             const s = get(project,id);
             if (s.shell || s.ending) throw new TerminalError("invalid","End this session first.");
+            useUp(s);
             remove(s);
             wake(s);
             host.changed();

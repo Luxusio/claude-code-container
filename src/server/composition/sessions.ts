@@ -10,7 +10,6 @@ import { ProjectError } from "../../project/domain/registry.js";
 import { listSessions, openTerminal, removeSession, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
-import { alreadyEnded } from "../../terminal/application/sessions.js";
 import type { Origin } from "../../terminal/domain/index.js";
 import { Hold } from "../../terminal/application/hold.js";
 import { TerminalError } from "../../terminal/domain/session.js";
@@ -148,8 +147,6 @@ export function createSessions(ports: SessionPorts) {
     const hold = (project: string, checkout: string) => keepOut(start => start.project === project && start.checkouts.includes(checkout));
     /** The same for a folder that will be deleted: for every project, and also for the folders below it. */
     const holdFolder = (path: string) => keepOut(start => start.folders.some(folder => inside(path,folder)));
-    /** Requests that opened a session here. The owner forgets them when it ends, soon after its last session. */
-    const answered = new Set<string>();
     const conversationsOf = (all: {id: string}[]) => ports.accounts?.()?.conversationsOf?.(all.map(s => s.id)) ?? new Map<string,string>();
     /** Conversations that starts have taken and no list shows yet. */
     const opening = new Set<{request: string; conversation: string}>();
@@ -288,10 +285,7 @@ export function createSessions(ports: SessionPorts) {
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
         return Hold.during(async taking => {
             reserve(taking,project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id),request.folder);
-            taking.take({opened(session) {
-                answered.add(request.requestId);
-                ports.started?.(session);
-            }});
+            taking.take({opened:session => ports.started?.(session)});
             return openIn(request,{project,checkout,cwd,others},taking);
         },ports.report);
     }
@@ -394,12 +388,10 @@ export function createSessions(ports: SessionPorts) {
             const task = (async () => {
                 const earlier = (await terminalsForStart(request.project)).find(s => s.requestId === request.requestId);
                 if (!earlier) {
-                    if (answered.has(request.requestId)) throw alreadyEnded();
                     const session = await open(request);
                     await protect(session);
                     return session;
                 }
-                answered.add(request.requestId);
                 const r = earlier.refs;
                 if (r.runtime !== request.runtime || r.environment !== request.environment || r.parent !== request.parent || r.profile !== sessionProfile(request) || r.folder !== request.folder
                     || (r.forkOf !== undefined && r.forkOf !== request.forkOf)
