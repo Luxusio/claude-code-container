@@ -57,6 +57,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const target = () => ({project,...(checkout ? {checkout} : {}),...(profile ? {profile} : {})});
     const chosen = () => projects.find(p => p.id === project);
     const question = questions();
+    /** The project that the open question is about. None for a container that has no project any more. */
+    let asked: string | undefined;
+    const nextQuestion = (about?: string) => {
+        asked = about;
+        return question.next();
+    };
     function turnTo(scope: Scope) {
         const sameFolder = scope.project === project && scope.checkout === checkout;
         if (!scope.project || sameFolder && (!scope.profile || scope.profile === profile)) return;
@@ -229,7 +235,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         };
         return h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
             stopping && h("span",{class:"ui-quiet"},"중지하는 중"),
-            button("중지",() => void confirmEnd(question.next(),"stop",named(item.path,item.profile),item,send,look,loadLeft),
+            button("중지",() => void confirmEnd(nextQuestion(),"stop",named(item.path,item.profile),item,send,look,loadLeft),
                 {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""}));
     }
     async function loadLeft() {
@@ -255,7 +261,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!current()) return;
             projects = found;
             known = true;
-            if (!projects.some(p => p.id === project)) { question.end(); project = projects[0]?.id; checkout = undefined; }
+            if (asked && !projects.some(p => p.id === asked)) question.end();
+            if (!projects.some(p => p.id === project)) { project = projects[0]?.id; checkout = undefined; }
             const offered = await app.request<List>("environmentList",project ? {project} : {});
             if (!current()) return;
             list = offered;
@@ -324,7 +331,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function ask(purpose: Ending, at = target()): Promise<void> {
         const look = () => app.request<Review>("environmentReview",{...at,purpose});
         // Docker can take a moment. The question must not open over another container or another page.
-        const signal = question.next();
+        const signal = nextQuestion(at.project);
         let shown: Review;
         try { shown = await look(); }
         catch (error) {
