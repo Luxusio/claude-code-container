@@ -64,7 +64,7 @@ function facts(request: Request, preview: Preview): Node[] {
         if (more > 0) rows.push(el("p",{class:"warn"},`목록이 길어 ${more}개는 표시하지 않습니다. 표시하지 않은 파일도 모두 포함됩니다.`)); }
     if (f.ignored?.length) { const ignored = list("함께 사라지고 되돌릴 수 없는 파일",f.ignored.map(x => el("span",{},x))); ignored.open = true; rows.push(ignored); }
     if (f.tags?.length) {
-        const tags = list("커밋과 함께 사라지는 태그",f.tags.map(x => el("span",{},x)));
+        const tags = list("함께 사라지는 태그와 커밋",f.tags.map(x => el("span",{},x)));
         tags.open = true;
         rows.push(tags);
     }

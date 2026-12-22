@@ -22,7 +22,7 @@ sandbox(async t => {
     const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
     page.setDefaultTimeout(70000);
     await t.start(page,"app");
-    await page.locator('[data-tool="git"]').click();
+    await t.tool(page,"git");
     await panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
 
     const inner = trap("inner"), gpg = trap("gpg");
@@ -64,7 +64,7 @@ sandbox(async t => {
     console.log("PASS a working copy with another one inside is not removed");
 
     at(made.path)("worktree","remove","--force",nested);
-    await page.locator('[data-tool="repositories"]').click();
+    await t.tool(page,"repositories");
     const agree = dialog.getByRole("button",{name:"정리",exact:true});
     const clean = async () => { await repos.locator(".repos-folder",{hasText:"app--job"}).getByRole("button",{name:"정리"}).click(); await agree.waitFor(); return dialog.textContent(); };
     assert.doesNotMatch(await clean(),/\.env/);
@@ -84,10 +84,10 @@ sandbox(async t => {
     const start = sub("rev-parse","HEAD");
     sub("switch","-q","--detach"); sub("commit","-q","--allow-empty","-m","only here"); sub("tag","keep"); sub("checkout","-q",start);
     await repos.locator(".repos-folder",{hasText:"app--tagged"}).getByRole("button",{name:"정리"}).click();
-    await dialog.getByText(/태그에만 있는 커밋도.*lib: keep \(/).waitFor(); await shot("tag-repositories");
+    await dialog.getByText(/태그나 서브모듈 기록에만 남은 커밋도.*lib: keep \(/).waitFor(); await shot("tag-repositories");
     await dialog.press("Escape"); await dialog.waitFor({state:"detached"});
     assert(existsSync(second.path));
-    await page.locator('[data-tool="git"]').click();
+    await t.tool(page,"git");
     await menu("app--tagged","제거");
     await sheet.getByText(/^lib: keep \(/).waitFor(); await shot("tag");
     assert(await sheet.getByRole("button",{name:"제거",exact:true}).isDisabled());

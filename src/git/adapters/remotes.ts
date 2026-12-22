@@ -28,7 +28,7 @@ const silence = 120000;
 export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Promise<Plan> {
     await known(repo,remote);
     return plan({},{target:remote},async () => {
-        const written = await write(repo.cwd,["fetch","--progress","--no-recurse-submodules","--",remote],{idle:silence,signal});
+        const written = await write(repo,["fetch","--progress","--no-recurse-submodules","--",remote],{idle:silence,signal});
         if (written.cancelled) throw new ServerError("cancelled","가져오기를 취소했습니다.");
         if (written.code !== 0) throw refused("fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.",written);
         return {state:"done"};
@@ -49,7 +49,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         commits:sent?.commits,commitCount:sent?.total,lost:lost?.commits,remoteUrl:redact(address)},async (): Promise<Outcome> => {
         const ref = "refs/heads/" + target;
         // The remote takes the update only while its branch is still where the user saw it.
-        const written = await write(repo.cwd,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
+        const written = await write(repo,["push","--porcelain","--no-follow-tags","--recurse-submodules=" + submodules,
             "--force-with-lease=" + ref + ":" + there,"--",remote,here + ":" + ref]);
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
@@ -65,8 +65,8 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
                 : new ServerError("unconfirmed","push 도중 연결이 끊겨 결과를 알 수 없습니다. 원격 상태를 확인한 뒤 다시 결정하세요.",{output:written.output,remote:now ?? null});
         }
         if (request.upstream) {
-            await write(repo.cwd,["config","branch." + now.branch + ".remote",remote]);
-            await write(repo.cwd,["config","branch." + now.branch + ".merge",ref]);
+            await write(repo,["config","--replace-all","branch." + now.branch + ".remote",remote]);
+            await write(repo,["config","--replace-all","branch." + now.branch + ".merge",ref]);
         }
         return {state:"done",head:here,branch:target,...(written.code === 0 ? {} : {note:"answer-lost"})};
     },{...reason,...(lost ? {confirm:{field:"rewrite",message:`원격 ${remote}/${target}의 이력을 다시 씁니다. 원격에만 있는 커밋 ${lost.total}개가 그 브랜치에서 사라집니다.`}} : {})});

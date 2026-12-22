@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
+import type { Args } from "./process.js";
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
-import { maybe, read, text, write, type WriteOptions, type Written } from "./run.js";
+import { maybe, read, text, write, type Trusted, type WriteOptions, type Written } from "./run.js";
 
 /** What a request would do right now. `run` is only called after the user's view was compared with `preview.ids`.
  *  What is refused has nothing to run. */
@@ -26,13 +27,16 @@ export interface Surroundings {
     disconnect(path: string): void;
 }
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;
-export interface Context { repo: Repository; now: Snapshot; around: Surroundings; signal?: AbortSignal }
+export interface Context { repo: Trusted<Repository>; now: Snapshot; around: Surroundings; signal?: AbortSignal }
 
 export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, {blocked,...more}: Partial<Preview> = {}): Plan =>
     blocked ? {preview:{ids,facts,warnings:[],...more,blocked}} : {preview:{ids,facts,warnings:[],...more},run};
+/** A plan that can only say why not. */
+export const refusal = (ids: Preview["ids"], facts: Preview["facts"], {blocked}: {blocked: NonNullable<Preview["blocked"]>}): Plan =>
+    ({preview:{ids,facts,warnings:[],blocked}});
+/** The same reason, found only when the plan was carried out. */
+export const late = ({blocked}: {blocked: NonNullable<Preview["blocked"]>}) => new ServerError(blocked.code,blocked.message);
 export const blocked = (code: string, message: string) => ({blocked:{code,message}});
-/** The same refusal for a plan that is being carried out already. */
-export const stopped = ({blocked:{code,message}}: ReturnType<typeof blocked>) => new ServerError(code,message);
 export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;
 export const listed = (rows: FileChange[]) => ({files:rows.slice(0,listLimit).map(({id,seen,path,from,code}) => ({id,seen,path,code,...(from ? {from} : {})})),fileCount:rows.length});
@@ -47,10 +51,10 @@ export async function aftermath(repo: Repository, before: Snapshot, otherwise = 
 }
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
-export const refused = (code: string, message: string, {output,timedOut}: Written) =>
+export const refused = (code: string, message: string, {output,timedOut}: Pick<Written,"output" | "timedOut">) =>
     new ServerError(code,timedOut ? "시간이 너무 오래 걸려 중단했습니다. " + message : message,{output});
-export async function must(repo: Repository, args: string[], code: string, message: string, options?: WriteOptions) {
-    const written = await write(repo.cwd,args,options);
+export async function must(repo: Trusted, args: Args<"change" | "note">, code: string, message: string, options?: WriteOptions) {
+    const written = await write(repo,args,options);
     if (written.code !== 0) throw refused(code,message,written);
     return written;
 }

@@ -32,7 +32,7 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
     // A pipe in the place of the file would hold Git up until its time is over.
     if ("common" in link && existsSync(join(link.common,"config"))) try { text(join(link.common,"config"),sizeLimit); }
     catch { throw new ServerError("not-readable","저장소의 설정 파일을 읽을 수 없습니다."); }
-    const {code,out,truncated} = await read({cwd},["config","--show-scope","--null","--list"],{codes:[0,1,128]});
+    const {code,out,truncated} = await read({cwd},["config","--list","--show-scope","--null"],{codes:[0,1,128]});
     if (code === 128 || truncated) return undefined;
     const parts = out.toString("utf8").split("\0"), user = new Set<string>(), own: Setting[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) {

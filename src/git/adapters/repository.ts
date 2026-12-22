@@ -7,7 +7,7 @@ import type { FileChange, Layer, Operation, OperationKind, Row, Status } from ".
 import { conflicted, parseRaw, parseStatus2, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
 import { digest, fileState } from "./files.js";
-import { maybe, read, text, type Place } from "./run.js";
+import { maybe, read, text, type Place, type Trusted } from "./run.js";
 import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, trust, viewOf, type Setting } from "./settings.js";
 
 export { digest, fileState } from "./files.js";
@@ -29,6 +29,8 @@ const rowLimit = 1000;
 
 const rowId = (layer: Layer, path: string) => digest(layer,path);
 
+/** The only way to a repository that can be changed. */
+export const trusted = (repo: Repository): repo is Trusted<Repository> => !repo.untrusted;
 export function allow(repo: Repository, id: string) {
     if (repo.untrusted?.id !== id) throw new ServerError("changed","저장소 설정이 바뀌었습니다. 명령을 다시 확인하세요.");
     trust(repo.common,repo.refused);
@@ -78,7 +80,7 @@ export async function series(repo: Repository) {
 export type Series = NonNullable<Awaited<ReturnType<typeof series>>>;
 /** Options of the series that applying one of its commits again has to repeat. Undefined: some that are not repeated here. */
 export async function repeated(repo: Repository) {
-    const raw = await maybe(repo,["config","--file",join(repo.gitDir,"sequencer","opts"),"-z","--list"]) ?? "", options: string[] = [];
+    const raw = await maybe(repo,["config","--list","-z","--file",join(repo.gitDir,"sequencer","opts")]) ?? "", options: string[] = [];
     for (const entry of raw.split("\0").filter(Boolean)) {
         const [key,value = ""] = entry.split("\n");
         // Git also stores this one, without a key, if the user signs every commit.

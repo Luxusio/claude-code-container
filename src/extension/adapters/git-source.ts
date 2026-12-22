@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { ask, missing } from "../../git/adapters/process.js";
+import { ask, missing, type Args } from "../../git/adapters/process.js";
 import { checkFiles, ExtensionError, isPrivatePath, limits, withoutPrivate, type SourceFile } from "../domain/index.js";
 
 /** The signal of a request ends earlier. */
@@ -17,8 +17,8 @@ export function checkRepository(url: string, ref?: string) {
 }
 
 // The user's own Git settings stay in use, because they hold the login for company servers. Nothing else may run or change.
-const config = ["core.hooksPath=" + devNull,"fetch.fsckObjects=true","fetch.recurseSubmodules=false","submodule.recurse=false","fetch.writeCommitGraph=false"];
-async function git(cwd: string, args: string[], input: string | undefined, limit: number, signal: AbortSignal) {
+const config = ["core.hooksPath=" + devNull,"fetch.fsckObjects=true","fetch.recurseSubmodules=false","submodule.recurse=false","fetch.writeCommitGraph=false","fetch.unpackLimit=1"];
+async function git(cwd: string, args: Args, input: string | undefined, limit: number, signal: AbortSignal) {
     const own = Object.fromEntries(Object.keys(process.env).filter(name => name.startsWith("CCC_")).map(name => [name,undefined]));
     const env = {...own,GIT_ALLOW_PROTOCOL:"https:http:ssh",GIT_LFS_SKIP_SMUDGE:"1"};
     const {code,out,err,stopped} = await ask(args,{cwd,config,input,limit,signal,timeout:maximum,env})
@@ -46,10 +46,10 @@ export async function readRepository(url: string, ref?: string, cancelled?: Abor
     const size = setInterval(() => void packed(directory).then(bytes => {
         if (bytes > limits.bytes + 5 * 1024 * 1024) large.abort(new ExtensionError("package-too-large","저장소의 파일이 너무 큽니다. 20MB까지 설치할 수 있습니다."));
     }).catch(() => undefined /* not there yet */),50);
-    const run = (args: string[], input?: string, most = 4 * 1024 * 1024) => git(directory,args,input,most,signal);
+    const run = (args: Args, input?: string, most = 4 * 1024 * 1024) => git(directory,args,input,most,signal);
     try {
         await run(["init","--quiet","--bare","--template=","."]);
-        await run(["-c","fetch.unpackLimit=1","fetch","--quiet","--depth=1","--no-tags","--end-of-options",url,ref ?? "HEAD"]);
+        await run(["fetch","--quiet","--depth=1","--no-tags","--end-of-options",url,ref ?? "HEAD"]);
         clearInterval(size);
         const commit = (await run(["rev-parse","--verify","FETCH_HEAD^{commit}"])).toString("utf8").trim();
         const all = (await run(["ls-tree","-r","-z","-l","--full-tree",commit])).toString("utf8").split("\0").filter(Boolean).map(line => {

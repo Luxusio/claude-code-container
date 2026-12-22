@@ -45,7 +45,7 @@ export const displaced = (now: Snapshot): Target[] => now.all.filter(row => row.
  */
 async function replaced(repo: Repository, all: Target[]) {
     if (!all.length) return [];
-    const [index,loose] = await Promise.all([text(repo,["ls-files","-s","-z"],large),maybe(repo,["config","--type=bool","core.ignorecase"])]);
+    const [index,loose] = await Promise.all([text(repo,["ls-files","-s","-z"],large),maybe(repo,["config","--get","--type=bool","core.ignorecase"])]);
     // On such a disk another spelling of a name is the same file.
     const key = (name: string) => loose === "true" ? name.normalize("NFC").toLowerCase() : name;
     const tracked = new Map(split(index).map(line => [key(line.slice(line.indexOf("\t") + 1)),line.startsWith(gitlink)]));
