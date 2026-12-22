@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loginIdentity } from "../credentials/adapters/login.js";
 import { stageLogin } from "../credentials/adapters/mac-login.js";
+import { endFolder } from "../credentials/adapters/session-folder.js";
 import type { BoundNativeRuntimeRunner } from "../container-runtime.js";
 import { folderContainer } from "./helpers/login-container.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
@@ -168,6 +169,30 @@ it("keeps work that a CLI creates for the first time, although the profile did n
         "output-styles","plans","plugins","projects","rules","settings.json","skills","tasks","todos"]);
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("already has its own both.md."));
     expect(existsSync(session)).toBe(false);
+});
+
+it("mixes no work of sessions in several containers that share a profile, also after a copy was broken off", () => {
+    const one = folderContainer(join(home,"one")), two = folderContainer(join(home,"two")), profile = join(home,"profile");
+    const ids = ["1","2"].map(n => "/home/ccc/.ccc-session-00000000-0000-4000-8000-00000000000" + n);
+    mkdirSync(profile);
+    // Process numbers repeat in other containers. The number of an ended process stands for the one of a killed copy.
+    const ended = spawnSync("/bin/sh",["-c","echo $$"],{encoding:"utf8"}).stdout.trim();
+    const run = (container: typeof one, id: string, number: string) => container.runner.spawnSync(["exec","c","/bin/sh","-c",endFolder("claude",true).replaceAll("$$",number),"ccc-login","/dev/shm/x",id,profile],{encoding:"utf8"});
+    for (const [n,container] of [one,two].entries()) {
+        mkdirSync(join(container.path(ids[n]),"work-" + n),{recursive:true});
+        writeFileSync(join(container.path(ids[n]),"work-" + n,"file"),"of " + n);
+    }
+    // The other session is in the middle of its copy, and an earlier copy of this one was killed.
+    const [mine,other] = ids.map((id,n) => join(profile,".ccc-keep-" + id.split(".ccc-session-")[1] + "-" + (n ? process.pid : ended)));
+    for (const place of [mine,other]) { mkdirSync(place); writeFileSync(join(place,"part"),"part"); }
+    expect(String(run(one,ids[0],String(process.pid)).stdout)).toBe("");
+    expect(readdirSync(profile).sort()).toEqual([other.slice(profile.length + 1),"work-0"]);
+    expect(readdirSync(join(profile,"work-0"))).toEqual(["file"]);
+    expect(readdirSync(other)).toEqual(["part"]);
+    rmSync(other,{recursive:true});
+    expect(String(run(two,ids[1],String(process.pid)).stdout)).toBe("");
+    expect(readFileSync(join(profile,"work-1/file"),"utf8")).toBe("of 1");
+    expect(readdirSync(profile).sort()).toEqual(["work-0","work-1"]);
 });
 
 it("keeps such work also after CCC was killed or the container was stopped under the session", {timeout:30000}, async () => {
