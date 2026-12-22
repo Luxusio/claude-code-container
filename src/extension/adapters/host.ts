@@ -52,7 +52,7 @@ export function extensionHost(options: HostOptions): Host {
     async function launch(delay = 0): Promise<ExtensionProcess> {
         if (delay) await new Promise<void>(done => { const timer = setTimeout(done,delay); timer.unref(); wake = () => { clearTimeout(timer); done(); }; });
         await options.prepare();
-        if (stopped) throw new ExtensionError("extension-stopped","Extension이 꺼졌습니다.");
+        if (stopped) throw new ExtensionError("extension-stopped","확장이 꺼졌습니다.");
         let ready = false, latest: Described[] | undefined;
         const process = extensionProcess({...options,settings,
             problem:message => events.problem("extension-error",clean(message)),
@@ -72,7 +72,7 @@ export function extensionHost(options: HostOptions): Host {
         for (const watch of watches) watch.off = process.watch(watch.trigger,watch.settings,watch.emit);
         return process;
     }
-    const running = (delay = 0): Promise<ExtensionProcess> => given ? Promise.reject(new ExtensionError("extension-stopped","여러 번 실패해 실행을 멈췄습니다. Extension을 껐다가 다시 켜세요."))
+    const running = (delay = 0): Promise<ExtensionProcess> => given ? Promise.reject(new ExtensionError("extension-stopped","여러 번 실패해 실행을 멈췄습니다. 확장을 껐다가 다시 켜세요."))
         : launching ?? (current ? Promise.resolve(current) : launching = launch(delay).finally(() => { launching = undefined; }));
     function crashed(code: string, message: string) {
         current = undefined;
@@ -98,7 +98,7 @@ export function extensionHost(options: HostOptions): Host {
     /** A start that only this use asked for. Failing counts like a crash, so that a queue of events cannot repeat it forever. */
     const used = () => given || launching || current ? running() : running().catch((error: ExtensionError) => { crashed(error.code,error.message); throw error; });
     async function invoke({kind,id,method,args,signal,timeout = 30000,write}: Invocation, lenient = false) {
-        const lost = (error: ExtensionError) => write ? new ExtensionError("unconfirmed","Extension의 응답을 받지 못했습니다. 실제 결과를 확인한 뒤 다시 시도하세요. " + error.message) : error;
+        const lost = (error: ExtensionError) => write ? new ExtensionError("unconfirmed","확장의 응답을 받지 못했습니다. 실제 결과를 확인한 뒤 다시 시도하세요. " + error.message) : error;
         const own = new AbortController();
         const timer = setTimeout(() => own.abort(new ExtensionError("timeout",Math.round(timeout / 1000) + "초 안에 끝나지 않았습니다.")),timeout);
         const cancel = () => own.abort(new ExtensionError("cancelled","취소했습니다."));

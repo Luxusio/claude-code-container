@@ -65,10 +65,11 @@ await sandbox(async t => {
     process.chdir(installed);
     const server = await t.serve(t.folder("project")), {browser} = await t.browser();
     const page = await t.page(await browser.newContext(),server.url + "#v/extensions");
-    await page.getByText("Extension 추가").click();
+    await page.getByRole("button",{name:"확장 추가"}).click();
+    await page.getByText("직접 만들려면").click();
     await page.getByText(kit).waitFor();
     await page.locator("[name=path]").fill(extension);
-    await page.locator(".ext-add form",{has:page.locator("[name=path]")}).getByRole("button",{name:"추가"}).click();
+    await page.locator("dialog").getByRole("button",{name:"추가",exact:true}).click();
     await page.getByRole("button",{name:"확인하고 실행"}).click();
     await page.locator(".ext article").getByText("사용 중",{exact:true}).first().waitFor();
     assert.equal((await server.api("extensionQuery",{extension:"example.session-notes",query:"summary"})).value.version,"1.0.0");

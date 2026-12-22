@@ -47,7 +47,7 @@ export async function readFolder(path: string): Promise<Content & {path: string}
         root = await realpath(path);
         // Checked first, so a wrong choice such as the home folder is never read.
         if (!lstatSync(join(root,manifestFile)).isFile()) throw new Error();
-    } catch { throw new ExtensionError("folder-invalid","이 폴더에 " + manifestFile + " 파일이 없습니다. Extension 폴더를 선택하세요."); }
+    } catch { throw new ExtensionError("folder-invalid","이 폴더에 " + manifestFile + " 파일이 없습니다. 확장 폴더를 선택하세요."); }
     const named: string[] = [];
     const all = await readTree(root,(p,directory) => {
         if (/(^|\/)(\.git|\.DS_Store|node_modules\/\.bin|node_modules\/\.cache)$/.test(p)) return true;
@@ -92,7 +92,7 @@ export const copies: Copies & {directory: typeof folder; verify(extension: strin
         let files;
         try { files = await readTree(folder(extension,revision),() => false); } catch { /* reported below */ }
         if (!files || revisionOf(files) !== revision)
-            throw new ExtensionError("integrity","저장된 사본이 설치할 때와 다릅니다. 실행하지 않았습니다. Extension이 자기 코드 폴더에 파일을 썼을 수도 있습니다. 다른 버전으로 되돌리거나 다시 불러오세요.");
+            throw new ExtensionError("integrity","저장된 사본이 설치할 때와 다릅니다. 실행하지 않았습니다. 확장이 자기 코드 폴더에 파일을 썼을 수도 있습니다. 다른 버전으로 되돌리거나 다시 불러오세요.");
         return files;
     },
     async hashes(extension,revision) { return (await copies.verify(extension,revision)).map(({path,bytes}) => ({path,sha256:sha256(bytes)})); },
@@ -118,7 +118,7 @@ export function decodePackage(text: string): Content {
     if (text.length > packageLimit) throw new ExtensionError("package-too-large","패키지 파일은 12MB까지 설치할 수 있습니다.");
     let value;
     try { value = packageFormat.parse(JSON.parse(text)); }
-    catch { throw new ExtensionError("package-invalid","CCC Extension 패키지 파일이 아니거나 손상되었습니다."); }
+    catch { throw new ExtensionError("package-invalid","CCC 확장 패키지 파일이 아니거나 손상되었습니다."); }
     const files = value.files.map(({path,sha256:expected,content}) => {
         checkPath(path);
         const bytes = Buffer.from(content,"base64");

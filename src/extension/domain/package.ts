@@ -26,6 +26,11 @@ export function checkFiles(files: readonly {path: string; size: number}[]) {
 }
 /** Code, pages and documents. An extension may well have a module or a screen about secrets. */
 const sourceCode = /\.([cm]?[jt]sx?|vue|svelte|wasm|map|html?|css|s[ac]ss|less|mdx?|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)$/i;
+/** Scripts, sources and definitions in other languages. The extension may need them, so their names never keep them out. */
+const programs = new RegExp("\\.(" + [
+    "sh|bash|zsh|fish|ps1|psm1|psd1|bat|cmd|awk|applescript","py|pyi|rb|pl|pm|php|lua|r|jl","go|rs|c|h|cc|cpp|hpp|cs|m|mm|swift|java|kt|kts|scala|dart|ex|exs|erl|clj|hs|zig",
+    "sql|proto|graphql|gql|thrift|avdl","node|so|dylib|dll|exe|jar|class",
+].join("|") + ")$","i");
 const template = /[._-](example|sample|template)(\.[a-z]+)?$/i;
 const privateFolder = /^\.(ssh|aws|azure|gnupg|gcloud|kube|docker|env|secrets?|credentials?)$/i;
 /** Private apart from the code in them. */
@@ -36,6 +41,8 @@ const privateNames = [
     /^id_(rsa|dsa|ecdsa|ed25519)[^.]*$/i,/\.(key|p12|pfx|jks|keystore|kdbx|ppk)$/i,/^(client_secret|service[-_]account).*\.json$/i,
 ];
 const secretName = /^(.*[-_.])?(credentials?|secrets?)(\.[^.]+)?$/i;
+/** In a package only the names of plain values count: nobody can rename its files. */
+const secretData = /^(.*[-_.])?(credentials?|secrets?)(\.(json|ya?ml|toml|ini|txt|csv))?$/i;
 /** Published packages. Their names and folders say nothing about secrets of the user. */
 const inPackages = (folders: readonly string[]) => folders.includes("node_modules");
 
@@ -47,11 +54,12 @@ export function isPrivatePath(path: string): boolean {
     if (folders.some(folder => privateFolder.test(folder))) return true;
     if (template.test(name)) return false;
     if (privateNames.some(pattern => pattern.test(name))) return true;
-    if (sourceCode.test(name)) return false;
-    return secretName.test(name) || (!inPackages(folders) && folders.some(folder => secretFolder.test(folder)));
+    if (sourceCode.test(name) || programs.test(name)) return false;
+    if (inPackages(folders)) return secretData.test(name);
+    return secretName.test(name) || folders.some(folder => secretFolder.test(folder));
 }
 const doubtfulWords = /secret|credential|passw|token(?!iz)|private|api[-_.]?key|service[-_]?account|(^|[/._-])(env|auth|login|keys?)([/._-]|$)/i;
-/** Copied, but its name may stand for a secret value, so the user is told to look at it. */
+/** Copied, but its name may stand for a secret value, so the user is told to look at it. Also a script: it often sets such values. */
 export function isDoubtfulPath(path: string): boolean {
     return doubtfulWords.test(path) && !sourceCode.test(path) && !template.test(path) && !inPackages(path.split("/"));
 }
