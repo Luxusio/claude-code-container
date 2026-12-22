@@ -93,6 +93,12 @@ export interface Registry {
     relink(project: string, checkout: string, path: string): ProjectView;
     disconnect(project: string, checkout: string): ProjectView;
 }
+/** Removals of folders that run right now, whichever panel began them. */
+export interface Removals {
+    during<T>(path: string, work: () => Promise<T>): Promise<T>;
+    /** Also true while a Git process goes on that outlived its server. */
+    isRunning(path: string): boolean;
+}
 export interface Ports {
     git: Git;
     places: Places;
@@ -113,6 +119,7 @@ export interface Ports {
     beforeDisconnect?(project: string, checkout: string): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
     holdFolder?(path: string): () => void;
+    removals: Removals;
     changed(project: string): void;
     clock: {id(): string; now(): number};
 }

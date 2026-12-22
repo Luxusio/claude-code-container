@@ -7,7 +7,8 @@ export interface Prepared { repository: string; checkout: string; path: string; 
 interface Member { checkout: ProjectView["checkouts"][number]; link: GitLink; repository?: Repository; copy?: Copy }
 
 /** What makes or deletes a folder or branch is left out: `folders` does that, and deletes only after a look. */
-type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder"> & {git: Omit<Git,"removeWorktree" | "deleteBranch" | "addWorktree" | "createBranch">};
+type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder" | "removals">
+    & {git: Omit<Git,"removeWorktree" | "deleteBranch" | "addWorktree" | "createBranch">};
 export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     const {git,places,store,projects,exclusive,operations,clock} = ports;
     const copyOf = (id: string) => store.read().copies.find(c => c.id === id);
@@ -405,7 +406,9 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         if (!copy || copy.project !== project) throw new RepositoryError("not-ours","CCC removes only working copies it made.");
         return copy;
     }
-    async function clean(copy: Copy, agreed: Agreed) {
+    /** From the first moment on, also while it waits for the lock, so that nobody takes the copy off the list meanwhile. */
+    const clean = (copy: Copy, agreed: Agreed) => folders.removals.during(copy.path,() => cleanNow(copy,agreed));
+    async function cleanNow(copy: Copy, agreed: Agreed) {
         // Waiting for the lock would remove the copy as soon as it is complete.
         if (making.has(copy.id)) throw stillMaking();
         const repository = store.read().repositories.find(r => r.id === copy.repository)!;
@@ -491,14 +494,19 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 async () => copyOf(copy) ? "not-done" : {result:{removed:"",branch:"unknown" as const}});
         },
         /** Only takes the copy off the list. The folder, its registration and its branch stay as they are, so nothing outside is asked
-         *  and nothing outside can prevent it. Repeatable. */
-        forget(project: string, id: string) {
+         *  and nothing outside can prevent it. Only a removal that still runs needs the record: without it nobody could finish one
+         *  that breaks off. Repeatable. Answers what is left of the folder, or nothing if the copy was not in the list any more. */
+        forget(project: string, id: string): {left?: "folder" | "rest" | "nothing"} {
             const copy = copyOf(id);
-            if (!copy) return;
+            if (!copy) return {};
             if (copy.project !== project) throw new RepositoryError("not-ours","This working copy belongs to another project.");
             if (making.has(id)) throw stillMaking();
+            if (folders.removals.isRunning(copy.path))
+                throw new RepositoryError("busy","This working copy is being removed right now. Wait until that has ended.");
             store.update(records => { records.copies = records.copies.filter(c => c.id !== id); });
             ports.changed(project);
+            if (!places.exists(copy.path)) return {left:"nothing"};
+            return {left:copy.state === "removing" ? "rest" : "folder"};
         },
         /** Checks that the new folder really is the same repository. Never changes Git links. */
         async relink(project: string, checkout: string, path: string) {

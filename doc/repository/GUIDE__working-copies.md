@@ -69,7 +69,7 @@ A moved copy that is connected again, with the panel or as a new folder, stays a
 
 If the folder is already gone and no removal had begun, only the CCC record is dropped. The Git registration and the branch stay until the user runs `git worktree prune`. If a removal had begun, but Git cannot say what is registered, the same happens and `branchEnd` is `unknown`.
 
-Taking a copy off the list never depends on Git. Only deleting files and branches does. `repositoryForget` drops the record of a copy, asks nothing outside and deletes nothing: the folder, its registration and its branch stay. The panel offers it for every copy that is not connected, for example if its repository is damaged, another folder is in its place or the user wants to keep it. Only a copy that CCC prepares right now answers `unfinished`.
+Taking a copy off the list never depends on Git. Only deleting files and branches does. `repositoryForget` drops the record of a copy, asks nothing outside and deletes nothing: the folder, its registration and its branch stay. The panel offers it for every copy that is not connected, for example if its repository is damaged, another folder is in its place or the user wants to keep it. A copy that CCC prepares right now answers `unfinished`. One whose removal still runs answers `busy`, whichever panel began it and also if its Git outlived the server: without the record nobody could finish a removal that breaks off. The answer `left` says what is there afterwards: `folder`, the `rest` of a removal that broke off, or `nothing`.
 
 A program that is not a CCC session but has its working directory in the copy is not detected.
 

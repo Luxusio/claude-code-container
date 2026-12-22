@@ -431,15 +431,20 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         });
     }
     /** For a copy that cannot be cleaned up, or whose folder the user wants to keep. Asks nothing outside, so it always works. */
-    function forget({copy,path,branch,missing}: Other) {
+    function forget({copy,path,branch,state,missing}: Other) {
         const {project} = scope;
         return change(path + " 작업 사본","",async send => {
-            const effects = [missing ? "폴더는 이미 없습니다." : path + " 폴더와 그 안의 파일은 그대로 남습니다.",
+            const whole = path + " 폴더와 그 안의 파일은 그대로 남습니다.";
+            const rest = path + " 폴더에 남은 파일은 지우지 않습니다. 정리가 중단되어 일부 파일은 이미 지워졌을 수 있습니다.";
+            const present = state === "removing" ? rest : whole;
+            const effects = [missing ? "폴더는 이미 없습니다." : present,
                 "Git에 있는 " + branch + " 브랜치와 작업 폴더 등록은 지우지 않습니다. 필요 없으면 Git에서 직접 지우세요."];
             if (!await app.confirm({title:"목록에서만 뺄까요?",text:effects.join(" "),action:"목록에서 빼기"})) return undefined;
             if (!left(project)) show("목록에서 빼는 중입니다.");
-            await send("repositoryForget",{project,copy});
-            return "목록에서 뺐습니다. " + (missing ? "Git에 남은 것은 그대로 두었습니다." : "폴더는 그대로 있습니다.");
+            const {left:remaining} = await send<{left?: "folder" | "rest" | "nothing"}>("repositoryForget",{project,copy});
+            if (!remaining) return "이미 목록에 없는 작업 사본입니다.";
+            const ends = {folder:"폴더는 그대로 있습니다.",rest:"남은 파일은 그대로 두었습니다.",nothing:"Git에 남은 것은 그대로 두었습니다."};
+            return "목록에서 뺐습니다. " + ends[remaining];
         });
     }
     function disconnect({checkout,path}: Folder) {
