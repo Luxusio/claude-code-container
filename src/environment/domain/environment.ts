@@ -1,15 +1,18 @@
 import { factsOf } from "../../agent/domain/index.js";
 
-/** Where new sessions run. Only a default: a running session keeps the environment it started with. */
+/** Where new sessions run. Only a default: a running session keeps the environment it started with.
+ *  `profile` is the one that Docker uses, also while the environment is another one, which uses none. */
 export interface Choice { environment: string; profile: string }
 /** What the user chose. `profile` is there only if the user picked one. It is for Docker, and stays while another environment is chosen. */
 export interface Saved { environment: string; profile?: string }
+/** A change of it. Without `profile` the picked one stays, `null` takes it back. */
+export interface Wish { environment: string; profile?: string | null }
 export interface Settings { standard: Saved; projects: Record<string,Saved> }
 export const initialSettings = (): Settings => ({standard:{environment:"docker"},projects:{}});
 /** Where new sessions of a project run, or of all projects. A profile that was left open is the one of all projects. */
 export function usualChoice({standard,projects}: Settings, project?: string): Choice {
     const own = project === undefined ? undefined : projects[project], {environment} = own ?? standard;
-    return {environment,profile:environment === "docker" ? own?.profile ?? standard.profile ?? "default" : "default"};
+    return {environment,profile:own?.profile ?? standard.profile ?? "default"};
 }
 
 /** Internal hand-over from the server to the `ccc` process of one agent: the ID of the container it joins,

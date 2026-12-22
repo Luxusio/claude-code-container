@@ -8,10 +8,11 @@ import { button, details, dot, field, form, h, iconButton, notice, section, sele
 import { containerActions, containerStatus, type ContainerState, type ContainerWork } from "./parts/container";
 import { explainCode } from "./words";
 
-interface Choice { environment: string; profile: string }
+/** What the user chose. Without `profile` nobody picked one. */
+interface Choice { environment: string; profile?: string }
 interface List {
     environments: {id: string; title: string; source: string; prepares: boolean}[]; profiles: string[];
-    standard: Choice; project: Choice | null; effective: Choice;
+    standard: Choice; project: Choice | null; effective: Required<Choice>;
 }
 interface Operation extends ContainerWork { id: string; state: "running" | "done" | "failed" | "unconfirmed"; code?: string; message?: string }
 interface Container { state: ContainerState; reason?: string; id?: string; outdated?: boolean; socket?: boolean; kept?: boolean }
@@ -53,8 +54,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** `profile` is only what the user chose, or the one of a container whose notice led the user here. */
     let {project,checkout,profile} = first, looks = 0;
     const reading = createReading(app), load = async () => { await reading.refresh(); };
-    /** Without a choice of the user it is the container that a new session of the project would use. */
-    const usual = ({effective}: List) => effective.environment === "docker" ? effective.profile : "default";
+    /** Without a choice of the user it is the container that a new session of the project would use in Docker. */
+    const usual = ({effective}: List) => effective.profile;
     function shownProfile() {
         const known = lists.value();
         return profile ?? (known && usual(known.list));
@@ -128,13 +129,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function choiceRow(own: boolean) {
         const key = own ? "own-" : "standard-", now = () => own ? offered?.project : offered?.standard;
         const place = select([],{onchange:id => save(id ? {environment:id} : null)});
-        const picker = profilePicker([],{onchange:name => save({environment:now()!.environment,profile:name})});
+        const picker = profilePicker([],{onchange:name => save({environment:now()!.environment,profile:name || null})});
         place.dataset.key = key + "environment";
         picker.dataset.key = key + "profile";
         const placeField = field("모든 프로젝트",place).root, profileField = field("프로필",picker).root, title = placeField.querySelector("label")!;
         const row = h("div",{class:"env-row"},placeField,profileField);
-        /** A profile only if the user picked it here. CCC finds the one that applies otherwise. */
-        async function save(choice: {environment: string; profile?: string} | null) {
+        /** A profile only if the user picked it here, and `null` to follow all projects again. CCC finds the one that applies otherwise. */
+        async function save(choice: {environment: string; profile?: string | null} | null) {
             const about = project, check = here(() => {
                 if (own) showProject(about);
                 return load();
@@ -157,7 +158,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (own) options.unshift({value:"",label:"모든 프로젝트와 같게"});
             update(place,[options,choice],() => setOptions(place,options,choice?.environment ?? "","사용할 수 없음"));
             profileField.hidden = !choice || choice.environment === "local";
-            update(picker,[list.profiles,choice],() => setProfiles(picker,list.profiles.map(name => ({name})),choice?.profile ?? "default"));
+            const profiles = list.profiles.map(name => ({name})), all = list.standard.profile ?? "default";
+            // Its own entry for a profile that nobody picked: picking the one that applies now is a choice too, and stays when all projects change.
+            const open = own ? "모든 프로젝트와 같게 (" + all + (list.profiles.includes(all) ? "" : ", 사용할 수 없음") + ")" : undefined;
+            update(picker,[profiles,choice,open],() => setProfiles(picker,profiles,choice?.profile ?? (own ? "" : all),open));
         }};
     }
     const renew = new Map<HTMLElement,string>();

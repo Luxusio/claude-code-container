@@ -138,7 +138,9 @@ it("stores a profile only when the user picked one, and keeps that one", async (
     await choose({environment:"docker"});
     expect(await effective()).toEqual({environment:"docker",profile:"work"});
     await choose({environment:"local"},false);
-    expect((await ask("environmentList")).standard).toEqual({environment:"local",profile:"default"});
+    // Local uses no profile. The one for Docker is still known, so that choosing Docker once does not end in another login.
+    expect((await ask("environmentList",{project})).effective).toEqual({environment:"docker",profile:"work"});
+    expect(await ask("environmentList")).toMatchObject({standard:{environment:"local",profile:"work"},effective:{environment:"local",profile:"work"}});
     await choose({environment:"docker"},false);
     expect((await ask("environmentList")).standard).toEqual({environment:"docker",profile:"work"});
     // "default" is a choice too, once the user picked it.
@@ -146,8 +148,18 @@ it("stores a profile only when the user picked one, and keeps that one", async (
     await choose({environment:"local"});
     await choose({environment:"docker"});
     expect(await effective()).toEqual({environment:"docker",profile:"default"});
-    await choose(null);
+    await choose({environment:"docker",profile:null});
     expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    // The page can tell a picked profile from one that only applies, also when both have the same name.
+    expect((await ask("environmentList",{project})).project).toEqual({environment:"docker"});
+    await choose({environment:"docker",profile:"work"});
+    expect((await ask("environmentList",{project})).project).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"docker",profile:"default"},false);
+    expect(await effective()).toEqual({environment:"docker",profile:"work"});
+    await choose({environment:"local"});
+    expect(await effective()).toEqual({environment:"local",profile:"work"});
+    await choose(null);
+    expect(await effective()).toEqual({environment:"docker",profile:"default"});
 });
 
 it("reads choices of the first version, where this computer had a profile that nobody picked", async () => {
@@ -157,7 +169,7 @@ it("reads choices of the first version, where this computer had a profile that n
     const first = (content: object) => writeFileSync(file,JSON.stringify({version:1,content}),{mode:0o600});
     const work = {environment:"docker",profile:"work"}, local = {environment:"local",profile:"default"};
     first({standard:work,projects:{[project]:local}});
-    expect(await ask("environmentList",{project})).toMatchObject({standard:work,project:local});
+    expect(await ask("environmentList",{project})).toMatchObject({standard:work,project:{environment:"local"},effective:{environment:"local",profile:"work"}});
     await ask("environmentChoose",{project,choice:{environment:"docker"}});
     expect((await ask("environmentList",{project})).effective).toEqual(work);
     first({standard:{environment:"docker"},projects:{}});

@@ -59,13 +59,45 @@ sandbox(async t => {
     const picked = (key, value) => t.until(async () => await saved(key).inputValue() === value,key + " shows " + value);
     await save("standard-profile","work");
     await save("own-environment","docker");
+    // A profile that nobody picked for the project looks different from a picked one, so the one that applies now can be picked.
+    const followed = () => saved("own-profile").locator("option:checked").textContent();
+    const effective = async () => (await server.api("environmentList",{project})).effective;
+    await picked("own-profile","");
+    assert.equal(await followed(),"모든 프로젝트와 같게 (work)");
+    assert.deepEqual(await effective(),{environment:"docker",profile:"work"});
+    // With the keyboard, like a user: selectOption() reports a change even for the value that is already there.
+    const picking = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose",{timeout:5000});
+    await saved("own-profile").focus();
+    await page.keyboard.press("w");
+    await picking;
     await picked("own-profile","work");
-    assert.deepEqual((await server.api("environmentList",{project})).effective,{environment:"docker",profile:"work"});
+    await save("standard-profile","default");
+    assert.deepEqual(await effective(),{environment:"docker",profile:"work"},"a picked profile stays when all projects change");
+    await save("own-profile","");
+    await t.until(async () => await followed() === "모든 프로젝트와 같게 (default)","the profile is open again");
+    assert.deepEqual(await effective(),{environment:"docker",profile:"default"});
+    await save("standard-profile","work");
+    console.log("PASS a picked profile and one that follows all projects are told apart");
     await save("standard-environment","local");
     await save("standard-environment","docker");
     await picked("standard-profile","work");
+    // While this computer is the usual place, for all projects or for this one, Docker still has its usual login.
+    for (const [key,own] of [["standard-environment",""],["own-environment","local"]]) {
+        await save("own-environment",own);
+        if (key === "standard-environment") await save(key,"local");
+        await create();
+        assert.deepEqual(await chosen(),["local","default"]);
+        await pick("environment").selectOption("docker");
+        assert.deepEqual(await chosen(),["docker","work"],"choosing Docker uses another login than the settings say");
+        await dialog.locator(".further summary").getByText("work").waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"detached"});
+        await settings();
+        await save("standard-environment","docker");
+    }
+    await save("own-environment","docker");
     await save("standard-profile","default");
-    await picked("own-profile","default");
+    await t.until(async () => await followed() === "모든 프로젝트와 같게 (default)","the project follows");
     console.log("PASS choosing only the place keeps the profile that applies");
     await save("own-profile","work");
     // The settings page names no project, so the first one is chosen there. Its container is the one that a new session would use.
@@ -164,8 +196,8 @@ sandbox(async t => {
     await question.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
     assert.equal(await question.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
     await look("replace","dialog");
-    // Nobody chose a profile here. "work" was the usual one until new sessions were set to this computer.
-    await question.getByText("app · 프로필 default",{exact:true}).waitFor();
+    // Nobody chose a profile here. "work" is the one of the project in Docker, also while its sessions start on this computer.
+    await question.getByText("app · 프로필 work",{exact:true}).waitFor();
     const confirm = answer("세션을 끝내고 교체");
     await confirm.hover();
     await look("replace-hover","dialog");

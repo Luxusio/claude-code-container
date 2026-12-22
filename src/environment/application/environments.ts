@@ -1,4 +1,4 @@
-import { active, affected, record, unseen, usualChoice, type Action, type Observation, type Operation, type Place, type Saved } from "../domain/environment.js";
+import { active, affected, record, unseen, usualChoice, type Action, type Observation, type Operation, type Place, type Saved, type Wish } from "../domain/environment.js";
 import type { EnvironmentPorts } from "../ports/environments.js";
 
 export interface Target { project: string; checkout?: string; profile?: string }
@@ -98,7 +98,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
         /** Whether a session could start now. Only Docker needs a preparation. */
         async ready({project,checkout,...wanted}: Target & {environment?: string}) {
             const usual = standard(project), {environment = usual.environment} = wanted;
-            const choice = {environment,profile:wanted.profile ?? (environment === usual.environment ? usual.profile : "default")};
+            const choice = {environment,profile:wanted.profile ?? (environment === "docker" ? usual.profile : "default")};
             // The same refusals as for saving and starting. An answer that every start contradicts would be worthless.
             if (!list().some(e => e.id === environment) && !ports.extended(environment)) throw ports.refuse("invalid","Select a listed environment.");
             if (environment === "local" && choice.profile !== "default") throw ports.refuse("unsupported",local);
@@ -112,23 +112,23 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (state === "running") return {...choice,ready:true as const};
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
+        /** `standard` and `project` are what the user chose, without a profile that nobody picked. `effective` is what follows from both. */
         list(project?: string) {
-            const settings = ports.settings.read(), effective = usualChoice(settings,project);
-            const own = project !== undefined && settings.projects[project] !== undefined;
-            return {environments:list(),profiles:ports.profiles(),standard:usualChoice(settings),project:own ? effective : null,effective};
+            const settings = ports.settings.read(), own = project === undefined ? undefined : settings.projects[project];
+            return {environments:list(),profiles:ports.profiles(),standard:settings.standard,project:own ?? null,effective:usualChoice(settings,project)};
         },
         /** Without a project this is the default of all projects. `null` returns a project to that default.
-         *  Without a profile the one that the user picked before stays, or it stays open. */
-        choose(project: string | undefined, choice: Saved | null) {
+         *  Without a profile the one that the user picked before stays, or it stays open. The profile `null` opens it again. */
+        choose(project: string | undefined, choice: Wish | null) {
             if (choice) {
                 if (!list().some(e => e.id === choice.environment)) throw ports.refuse("invalid","Select a listed environment.");
-                if (choice.profile !== undefined) profile(choice.profile);
+                if (typeof choice.profile === "string") profile(choice.profile);
                 // A host CLI uses the host login. Saving a profile here would promise a separation that does not exist.
                 if (choice.environment === "local" && (choice.profile ?? "default") !== "default") throw ports.refuse("unsupported",local);
             }
-            const saved = ({environment,profile}: Saved, before?: Saved): Saved => {
+            const saved = ({environment,profile}: Wish, before?: Saved): Saved => {
                 const picked = environment === "docker" && profile !== undefined ? profile : before?.profile;
-                return {environment,...(picked === undefined ? {} : {profile:picked})};
+                return {environment,...(typeof picked === "string" ? {profile:picked} : {})};
             };
             ports.settings.update(settings => {
                 if (project === undefined) {

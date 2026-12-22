@@ -106,6 +106,11 @@ it("tells other features where new sessions run and whether one could start ther
     // Local needs no preparation and uses no profile of CCC. Docker is not asked.
     expect(await ready({project,environment:"local"})).toEqual({environment:"local",profile:"default",ready:true});
     expect(asked()).toBe(before);
+    // Docker chosen once has the login that the user picked for it, also while Local is the usual place.
+    await ask("environmentChoose",{project,choice:{environment:"local"}});
+    expect(await ready({project})).toEqual({environment:"local",profile:"default",ready:true});
+    expect(await ready({project,environment:"docker"})).toEqual({environment:"docker",profile:"work",ready:true});
+    await ask("environmentChoose",{project,choice:{environment:"docker"}});
     // Without Docker it names what a start would be refused with.
     container({state:"unavailable",reason:"engine-missing",claims:[]});
     expect(await ready({project})).toEqual({environment:"docker",profile:"work",ready:false,reason:"unavailable",code:"engine-missing"});

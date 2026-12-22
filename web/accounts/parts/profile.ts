@@ -13,4 +13,6 @@ const options = (profiles: ProfileChoice[]): Option[] => profiles.map(({name,log
 export const profilePicker = (profiles: ProfileChoice[], {value = "default",label,
     onchange}: {value?: string; label?: string; onchange?(name: string): void} = {}) =>
     select(options(profiles),{value,missing,label,onchange});
-export const setProfiles = (picker: HTMLSelectElement, profiles: ProfileChoice[], value = picker.value) => setOptions(picker,options(profiles),value,missing);
+/** `open`: names the way back from a picked profile. It is the first entry and has the value "". */
+export const setProfiles = (picker: HTMLSelectElement, profiles: ProfileChoice[], value = picker.value, open?: string) =>
+    setOptions(picker,[...(open === undefined ? [] : [{value:"",label:open}]),...options(profiles)],value,missing);
