@@ -68,6 +68,10 @@ ends, unless the table leaves it out or the profile already has something of tha
 also happens after CCC was killed, and at the next start with an account after the container was
 stopped. It cannot happen if the container is removed first.
 
+If a file cannot be copied, for example because the disk is full or the profile folder is read-only, it
+stays in the session folder in the container. CCC says so, and the next start with an account in this
+container tries again. The login is removed from that folder in any case.
+
 While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
 broken off, the next cleanup of the same session removes it and copies again. If the container was
 removed before that, the incomplete copy stays, because CCC cannot know from another container that this

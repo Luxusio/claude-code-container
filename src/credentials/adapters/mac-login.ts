@@ -5,7 +5,7 @@ import { profileClaudeJsonFile } from "../../home-layout.js";
 import { sessionClaudeState } from "../domain/session-account.js";
 import { nativeLoginHost, readLogin, type LoginHost, type LoginResult, type Tool } from "./login.js";
 import { readProfileJson } from "./private-file.js";
-import { endFolder, loginFiles, prepareFolder, secret } from "./session-folder.js";
+import { endFolder, loginFiles, prepareFolder, secret, stillUnsaved, unsaved } from "./session-folder.js";
 
 export interface StagedLogin {
     tool: Tool;
@@ -33,8 +33,9 @@ function execute(runner: BoundNativeRuntimeRunner, target: string, script: strin
         catch { return resolve(null); }
         child.once("error", () => resolve(null));
         child.once("close", resolve);
-        child.stdin!.on("error", () => { /* The exit code tells the result. */ });
-        child.stdin!.end(input ?? "");
+        // Without a free file descriptor there are no streams, only the "error" event.
+        child.stdin?.on("error", () => { /* The exit code tells the result. */ });
+        child.stdin?.end(input ?? "");
     });
 }
 
@@ -51,7 +52,14 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, prepare: string,
         child.once("error", failed);
         child.once("close", failed);
         child.stdin!.on("error", () => { /* Closed by the container. */ });
-        child.stdout!.once("data", () => {
+        let opened = false;
+        let output = "";
+        child.stdout!.on("data", (chunk: Buffer) => {
+            output += chunk.toString("utf8");
+            const lines = output.split("\n");
+            if (opened || !lines.includes("ready")) return;
+            opened = true;
+            if (lines.includes(stillUnsaved)) reportUnsaved("an earlier session");
             clearTimeout(timer);
             child.unref();
             let released = false;
@@ -61,6 +69,10 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, prepare: string,
     });
 }
 
+function reportUnsaved(whose: string) {
+    console.error(`[ccc] Files of ${whose} could not be copied into the profile. Check the free disk space and the permissions of the profile folder. `
+        + "They are still in the container, and the next session with an account of its own tries again. Do not remove the container before that.");
+}
 /** Names come from the container. They are only shown. */
 function reportLeft(output: string) {
     const names = output.split("\n").filter(Boolean).map(name => name.replace(/[^\w.@+ -]/g, "?").slice(0, 80));
@@ -130,15 +142,16 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
         environment,
         dispose() {
             clearInterval(timer);
-            let removed = false;
+            let known = false;
             try {
                 const ended = runner.spawnSync(["exec", target, "/bin/sh", "-c", endFolder(tool, shared), "ccc-login", memory, directory, store],
                     { timeout: 30000, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
-                removed = ended.status === 0;
+                known = ended.status === 0 || ended.status === unsaved;
                 reportLeft(ended.stdout);
+                if (ended.status === unsaved) reportUnsaved("this session");
             } catch { /* Reported below. */ }
             release();
-            if (!removed) console.error("[ccc] Login cleanup could not be verified. Stop the container to clear its shared memory.");
+            if (!known) console.error("[ccc] Login cleanup could not be verified. Stop the container to clear its shared memory.");
         },
     };
 }
