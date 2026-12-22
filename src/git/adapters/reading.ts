@@ -1,5 +1,5 @@
-import { lstat } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readdir } from "node:fs/promises";
+import { join, sep } from "node:path";
 import { parseWorktrees } from "../domain/porcelain.js";
 import type { Args } from "./process.js";
 
@@ -29,16 +29,38 @@ function* batches(rows: Entry[], limit = 16000) {
     }
     if (part.length) yield part;
 }
+/** Undefined only if nothing is there. With any other error nobody knows. */
+const unlessMissing = (error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+    return "unknown" as const;
+};
+/** A name that is not UTF-8 was read with this character in it and leads to no file, or to another one. */
+const isInexact = (name: string) => name.includes("\ufffd");
+/** Whether something on disk reads like this inexact name. */
+async function mayExist(folder: Buffer, [name,...rest]: string[]): Promise<boolean> {
+    const all = await readdir(folder,{encoding:"buffer"}).catch(unlessMissing);
+    if (all === "unknown") return true;
+    for (const entry of all ?? []) {
+        if (entry.toString("utf8") !== name) continue;
+        if (!rest.length || await mayExist(Buffer.concat([folder,Buffer.from(sep),entry]),rest)) return true;
+    }
+    return false;
+}
 /**
  * Edits of files that Git was told not to look at. `git status` keeps quiet about them.
  * A reset spares files with skip-worktree, but not those that only have assume-unchanged.
+ * A file that cannot be compared counts as edited, because nobody knows.
  */
 export async function hiddenEdits(read: Read, folder: string, rows: Entry[], by: "all" | "reset" = "all") {
     const marked = by === "reset" ? /^h$/ : /^[a-zS]$/, found: string[] = [], files: Entry[] = [];
     for (const row of rows) if (marked.test(row.flag) && row.mode !== "160000") {
-        const stat = await lstat(join(folder,row.name)).catch(() => undefined);
+        if (isInexact(row.name)) {
+            if (await mayExist(Buffer.from(folder),row.name.split("/"))) found.push(row.name);
+            continue;
+        }
+        const stat = await lstat(join(folder,row.name)).catch(unlessMissing);
         if (!stat) continue; // left out on purpose, for example by a sparse checkout
-        if (stat.isFile() && row.mode !== "120000") files.push(row); else found.push(row.name);
+        if (stat !== "unknown" && stat.isFile() && row.mode !== "120000") files.push(row); else found.push(row.name);
     }
     // As arguments, because `--stdin-paths` changes names: it drops a carriage return at the end and removes quotation marks.
     for (const part of batches(files)) {

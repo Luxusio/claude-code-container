@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
@@ -137,10 +137,10 @@ const nothing = (): Holdings => ({work:[],users:[],ignored:[],lost:[],unreadable
 function include(all: Holdings, more: Holdings) {
     for (const key of Object.keys(all) as (keyof Holdings)[]) all[key].push(...more[key]);
 }
-/** The way from a folder to one inside of it. */
+/** The way from a folder to one inside of it, whose name may begin with two dots as well. */
 function below(folder: string, path: string) {
-    const name = relative(folder,path);
-    return name.startsWith("..") || isAbsolute(name) ? undefined : name;
+    const name = relative(folder,path), isOutside = name === ".." || name.startsWith(".." + sep) || isAbsolute(name);
+    return isOutside ? undefined : name;
 }
 /** The Git directory of a submodule below `directory` lies at the same place below those that stay. */
 function counterparts(stays: string[], directory: string, place: string) {
