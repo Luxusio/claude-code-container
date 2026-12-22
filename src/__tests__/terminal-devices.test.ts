@@ -11,13 +11,18 @@ import { localShell } from "../terminal/adapters/shell.js";
 import { launcher, ownerPid, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
 // Really using up all terminals would stop every other program of this computer.
-const device = vi.hoisted(() => ({full:false}));
+const device = vi.hoisted(() => ({free:Infinity,open:new Set<number>()}));
 vi.mock("node:fs",async original => {
     const fs = await original<typeof import("node:fs")>();
-    return {...fs,openSync:(...args: Parameters<typeof fs.openSync>) => {
-        if (device.full && args[0] === "/dev/ptmx") throw Object.assign(new Error("ENXIO"),{code:"ENXIO"});
-        return fs.openSync(...args);
-    }};
+    return {...fs,
+        openSync:(...args: Parameters<typeof fs.openSync>) => {
+            if (args[0] !== "/dev/ptmx") return fs.openSync(...args);
+            if (device.open.size >= device.free) throw Object.assign(new Error("ENXIO"),{code:"ENXIO"});
+            const fd = fs.openSync(...args);
+            device.open.add(fd);
+            return fd;
+        },
+        closeSync:(fd: number) => { device.open.delete(fd); fs.closeSync(fd); }};
 });
 
 let home: string;
@@ -28,7 +33,8 @@ beforeEach(() => {
     vi.stubEnv("ENV","");
 });
 afterEach(async () => {
-    device.full = false;
+    device.free = Infinity;
+    device.open.clear();
     await stopOwner(home);
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
@@ -66,7 +72,10 @@ it.skipIf(process.platform === "win32")("says that the computer has no free term
         const host = nativeTerminalHost(() => undefined,directory);
         const open = () => host.open(localShell(home),{cols:80,rows:24},() => undefined,() => undefined);
         expect(open).toThrow("posix_spawnp failed.");
-        device.full = true;
-        expect(open).toThrow(expect.objectContaining({code:"terminals-exhausted"}));
+        // On macOS the library opens two for one start, so a single free one is not enough.
+        const needed = process.platform === "darwin" ? 2 : 1;
+        for (device.free = 0; device.free < needed; device.free++) expect(open).toThrow(expect.objectContaining({code:"terminals-exhausted"}));
+        expect(open).toThrow("posix_spawnp failed.");
+        expect(device.open.size).toBe(0);
     } finally { module.fork = fork; }
 });

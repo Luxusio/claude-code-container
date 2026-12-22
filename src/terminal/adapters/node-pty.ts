@@ -44,11 +44,17 @@ function withoutLeftovers(fork: Native["fork"]): Native["fork"] {
         }
     };
 }
-/** Whether the computer can open one more terminal. The library reports every failure with the same words. */
-function terminalLeft() {
+/** How many terminals one start of the library opens at the same time. */
+const terminalsPerStart = process.platform === "darwin" ? 2 : 1;
+/** Whether the computer has the terminals that a start needs. The library reports every failure with the same words. */
+function terminalsLeft() {
     if (windows) return true;
-    try { closeSync(openSync("/dev/ptmx",constants.O_RDWR | constants.O_NOCTTY)); return true; }
-    catch { return false; }
+    const opened: number[] = [];
+    try {
+        while (opened.length < terminalsPerStart) opened.push(openSync("/dev/ptmx",constants.O_RDWR | constants.O_NOCTTY));
+        return true;
+    } catch { return false; }
+    finally { opened.forEach(fd => closeSync(fd)); }
 }
 
 /** On macOS node-pty starts every terminal through a program in its own folder. An update replaces or moves that folder
@@ -149,7 +155,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
     function start({file,args,cwd,env}: Command, size: TerminalSize) {
         try { return spawn(file,args,{name:"xterm-256color",cwd,env,...size}); }
         catch (error) {
-            if (terminalLeft()) throw error;
+            if (terminalsLeft()) throw error;
             throw new TerminalError("terminals-exhausted","This computer has no free terminal left. Close terminals of other programs or end sessions.");
         }
     }
