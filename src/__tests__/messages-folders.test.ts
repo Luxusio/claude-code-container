@@ -45,7 +45,8 @@ beforeEach(() => {
 });
 afterEach(() => box.close());
 
-const start = (checkout: string) => sessions.start({project,checkout,environment:"local",runtime:"shell",client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
+const start = (checkout: string) => sessions.start({project,checkout,environment:"local",runtime:"shell",
+    client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
 const context = () => ({projects,sessions,events:createEvents(Date.now,vi.fn()),operations:nativeOperations(),services:{},origin:() => "",report() {},
     holdFolder:sessions.hold}) as unknown as FeatureContext;
 const connected = () => projects.list()[0].checkouts.map(c => c.id);
@@ -114,7 +115,8 @@ it("starts nothing in a folder while the page disconnects it, and again after a 
         refused = await code(start(checkout));
         throw new Error("still needed");
     }};
-    const handle = sessionApi({projects,owner:undefined as never,sessions,events:createEvents(Date.now,vi.fn()),features:[feature],changed:async () => undefined});
+    const handle = sessionApi({projects,owner:undefined as never,sessions,events:createEvents(Date.now,vi.fn()),
+        features:[feature],changed:async () => undefined});
     await handle({action:"checkoutDisconnect",project,checkout});
     expect(refused).toBe("in-use");
     expect(connected()).toContain(checkout);

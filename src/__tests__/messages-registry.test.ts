@@ -457,7 +457,8 @@ it("tells a parent that its child ended although that could not be stored at onc
     vi.useFakeTimers();
     let broken = false, saved: SavedCoordinator | undefined, texts: SavedMessages["texts"] = [];
     const finish: ((ok: boolean, result: string) => void)[] = [];
-    const store = {save(value: SavedCoordinator) { if (broken) throw new Error("no folder"); saved = structuredClone(value); },report:vi.fn(),resume:() => vi.fn(),
+    const store = {save(value: SavedCoordinator) { if (broken) throw new Error("no folder"); saved = structuredClone(value); },
+        report:vi.fn(),resume:() => vi.fn(),
         texts:{read:() => texts,keep(value: typeof texts) { if (broken) throw new Error("no folder"); texts = value; }}};
     const host = coordinator((_key,_provider,_task,done) => { finish.push(done); return vi.fn(); },20000,store);
     try {
@@ -474,7 +475,8 @@ it("tells a parent that its child ended although that could not be stored at onc
         expect(saved).toMatchObject({messages:ends});
         // The next server still has the words.
         expect(texts.map(t => t.id)).toEqual(ends.map(e => e.id));
-        expect(host.registry.inbox(parent).messages).toMatchObject([{from:job,text:expect.stringContaining("completed")},{from:terminal,text:expect.stringContaining("closed")}]);
+        expect(host.registry.inbox(parent).messages).toMatchObject([
+            {from:job,text:expect.stringContaining("completed")},{from:terminal,text:expect.stringContaining("closed")}]);
     } finally { host.shutdown(); vi.useRealTimers(); }
 });
 

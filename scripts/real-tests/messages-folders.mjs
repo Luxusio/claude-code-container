@@ -21,7 +21,8 @@ await sandbox(async ({home,root,env,serve}) => {
         const path = join(home,"copy-" + n);
         git("worktree","add","-q","-b","copy-" + n,path);
         const checkout = (await server.api("checkoutConnect",{project,path})).checkouts.find(c => c.path === path).id;
-        const place = {project,checkout:main}, request = {kind:"worktree-remove",worktree:(await server.api("gitReferences",place)).worktrees.find(w => w.path === path).id};
+        const place = {project,checkout:main}, {worktrees} = await server.api("gitReferences",place);
+        const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path).id};
         const {ids} = await server.api("gitPreview",{...place,request});
         const removing = server.post("gitRun",{...place,request,seen:ids,requestId:randomUUID()});
         await delay(wait);
