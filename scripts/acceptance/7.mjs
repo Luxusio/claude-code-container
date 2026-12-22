@@ -110,7 +110,8 @@ await sandbox(async t => {
         return `median ${ms(median(times))}, slowest ${ms(Math.max(...times))} of 3, ${kb(bytes)} (load ${load()})`;
     });
 
-    // 2. The history, beside a shell.
+    // 2. The history, beside a shell. `line`: the height of one commit in pixels.
+    const line = 28;
     let box;
     const listed = await clause(commits + " commits open beside the shell","real",async () => {
         const at = performance.now();
@@ -122,7 +123,7 @@ await sandbox(async t => {
         box = await l(graph).boundingBox();
         const rows = await l(graph + " .git-row").count(), height = await l(graph + " .git-sizer").evaluate(e => e.offsetHeight);
         assert(rows < 60,rows + " rows were drawn");
-        assert.equal(height,(count + 1) * 26);
+        assert.equal(height,(count + 1) * line);
         await picture("history");
         return `${ms(took)} from the click to the first commits, ${rows} of ${count + 1} rows drawn`;
     });
@@ -154,7 +155,7 @@ await sandbox(async t => {
         assert.equal(order.length,count);
         for (const part of [.5,.08,.93,.31,1]) {
             const at = performance.now();
-            await place(Math.round(count * 26 * part));
+            await place(Math.round(count * line * part));
             times.push(performance.now() - at);
             const seen = await l(graph + " .git-row:not(.changes) .subject").allTextContents();
             assert.equal(new Set(seen).size,seen.length,"A commit is shown twice");
@@ -176,7 +177,7 @@ await sandbox(async t => {
         return frameText(f) + ", the output is complete";
     },listed);
     await clause("A commit made in the shell appears and the chosen old commit stays in place","real",async () => {
-        await place(26 * 30000);
+        await place(line * 30000);
         // By place on the screen: the rows are not in order in the document, and some lie outside the visible part.
         const middle = {x:box.x + box.width / 2,y:box.y + box.height / 2}, tab = name => l(panel).getByRole("tab",{name});
         const subject = await page.evaluate(({x,y}) => document.elementFromPoint(x,y).closest(".git-row").querySelector(".subject").textContent,middle);
@@ -190,7 +191,7 @@ await sandbox(async t => {
         assert.equal(await chosen.locator(".subject").textContent(),subject);
         const at = await y();
         await type("git commit -q --allow-empty -m 'from the shell'");
-        const began = performance.now(), f = await frames(page,() => t.until(async () => await height() === was + 26,"the new commit in the list",70000)), took = performance.now() - began;
+        const began = performance.now(), f = await frames(page,() => t.until(async () => await height() === was + line,"the new commit in the list",70000)), took = performance.now() - began;
         await t.until(async () => await chosen.count() && !await l(graph + " .loading").count(),"the chosen commit after the new one");
         assert.equal(await chosen.locator(".subject").textContent(),subject);
         most(Math.abs(await y() - at),2,"pixels moved");
@@ -202,7 +203,7 @@ await sandbox(async t => {
         await answered;
         await t.delay(200);
         await tab("기록").click();
-        await t.until(async () => await height() === was + 52,"both commits in the list");
+        await t.until(async () => await height() === was + 2 * line,"both commits in the list");
         await t.until(async () => await chosen.count() && !await l(graph + " .loading").count(),"the chosen commit after a commit that came while the list was hidden").catch(async error => { await picture("chosen-commit-lost"); throw error; });
         most(Math.abs(await y() - at),box.height,"pixels moved");
         await place(0);

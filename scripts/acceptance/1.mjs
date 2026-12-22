@@ -255,7 +255,7 @@ await sandbox(async t => {
         const before = state();
         await panel.locator(".git-bar .git-branch").click();
         await page.getByRole("menuitem",{name:"새 브랜치"}).click();
-        await sheet.getByLabel("브랜치 이름").fill("feature/discount");
+        await sheet.getByLabel("이름",{exact:true}).fill("feature/discount");
         await sheet.getByLabel("만든 뒤 전환").check();
         await confirm("만들기","new-branch");
         await panel.locator(".git-bar .git-branch",{hasText:"feature/discount"}).waitFor();

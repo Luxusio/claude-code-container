@@ -299,8 +299,10 @@ sandbox(async t => {
         await tab("변경").click();
         await t.delay(1500);
         assert.equal(await front("변경"),true);
-        // It waits where it was asked for.
+        // Going to the changes ended the question (doc/git/GUIDE__git-panel.md). A click asks again.
         await tab("기록").click();
+        assert.equal(await l(".git-chosen").getByText("commit 2").isVisible(),false);
+        await l(".git-graph .subject",{hasText:"commit 2"}).click();
         await l(".git-chosen").getByText("commit 2").waitFor();
         // Working on a change drops the question, so its lines stay.
         await l(".git-graph .subject",{hasText:"commit 1"}).click();
