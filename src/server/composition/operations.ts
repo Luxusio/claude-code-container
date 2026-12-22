@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { refusal } from "../../automation/domain/index.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { survivor } from "../../terminal/adapters/node-pty.js";
 import { TerminalError } from "../../terminal/domain/session.js";
@@ -16,6 +17,7 @@ export const nativeOperations = () => createOperations(store,Date.now,{
     conflict:() => new ServerError("conflict","This request ID was already used for something else."),
     unconfirmed:() => new ServerError("unconfirmed","CCC cannot tell whether this was carried out. Check the current state before trying again."),
     repeat:(code,message) => new ServerError(code ?? "failed",message),
+    passes:code => { const known = refusal(code); return known !== undefined && known.means !== "final"; },
     // The text of an unexpected error can contain an address with a password.
     describe:error => error instanceof ServerError || error instanceof ProjectError || error instanceof TerminalError
         ? {code:error.code,message:error.message} : {code:"failed",message:"The request could not be completed."},

@@ -1,7 +1,7 @@
 import { RequestError, type App, type PanelModule } from "../app/contract";
 import { add, area, button, css, input, select, time } from "./dom";
 import { visualEditor } from "./editor";
-import { stateText, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary } from "./model";
+import { stateText, type Catalog, type Choices, type Definition, type Json, type Problem, type RuleDetail, type RuleSummary, type RunDetail, type RunSummary, type Sent, type StepDefinition } from "./model";
 
 const empty = (): Definition => ({trigger:{type:"manual",settings:{}},steps:[],limit:3});
 const noChoices: Choices = {checkouts:[],repositories:[],profiles:[],accounts:[]};
@@ -75,7 +75,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             item.setAttribute("aria-pressed",String(work?.rule?.id === r.id));
             add(item,"b","",r.name);
             const place = projects.find(p => p.id === r.project)?.name ?? "모든 프로젝트";
-            if (r.trouble) add(item,"span","auto-problem","시작하지 못함");
+            if (r.trouble) item.append(" "), add(item,"span","auto-problem","시작하지 못함");
             add(item,"small","",[r.enabled ? "켜짐" : "꺼짐",place,r.open ? `진행 ${r.open}` : "",r.failed ? `실패 ${r.failed}` : "",r.changed ? "적용 전 변경 있음" : "",r.next ? "다음 " + time(r.next) : ""].filter(Boolean).join(" · "));
         }
     }
@@ -106,13 +106,19 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         await list();
         return rule;
     }
+    const reviewing = ({id,grants,code}: StepDefinition) => ({title:"코드 검토: " + id,action:"검토함",text:"허용한 작업: " + (grants?.join(", ") || "없음") + "\n\n" + code});
+    const sending = (sent: Sent[]) => ({title:"비밀 값과 함께 보내는 값",action:"확인함",
+        text:"이 자동화는 Extension에 저장한 비밀 값을 아래 값과 함께 사용합니다. 나중에 저장하는 비밀 값도 같습니다. 모르는 서비스나 서버를 가리키는 값이면 취소하세요.\n\n"
+            + sent.map(s => s.title + ": " + s.value + (s.usual ? " (Extension 설정: " + s.usual + ")" : "")).join("\n")});
     async function apply() {
         let rule = dirty() || !work!.rule ? await save() : work!.rule!;
         if (rule.problems.some(p => !p.warning)) { app.say("표시된 문제를 먼저 고치세요.","error"); return; }
+        // The settings of an extension may have changed since the form was opened.
+        const now = await app.request<RuleDetail>("automationRead",{rule:rule.id});
+        if (now.revision === rule.revision) rule = now;
         if (rule.unread.length) {
-            for (const {step,hash} of rule.unread) {
-                const s = rule.definition!.steps.find(s => s.id === step)!;
-                if (!await app.confirm({title:"코드 검토: " + step,action:"검토함",text:"허용한 작업: " + (s.grants?.join(", ") || "없음") + "\n\n" + s.code})) return;
+            for (const {step,sent,hash} of rule.unread) {
+                if (!await app.confirm(sent ? sending(sent) : reviewing(rule.definition!.steps.find(s => s.id === step)!))) return;
                 rule = await app.request<RuleDetail>("automationReview",{rule:rule.id,hashes:[hash]});
             }
         }

@@ -19,7 +19,7 @@ export type ToExtension =
 const name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/), title = z.string().trim().min(1).max(120), page = z.string().min(1).max(400);
 const scalar = z.union([z.string().max(8000),z.number(),z.boolean()]);
 const setting = z.strictObject({key:name,title,type:z.enum(["text","number","boolean","choice","secret"]),choices:z.array(z.string().max(200)).max(100).optional(),
-    default:scalar.optional(),description:z.string().max(500).optional()});
+    default:scalar.optional(),description:z.string().max(500).optional(),address:z.boolean().optional()});
 const settings = z.array(setting).max(50);
 const effect = z.enum(["read","write"]), schema = z.record(z.string(),z.unknown());
 /** Only plain data that the core understands is kept. */

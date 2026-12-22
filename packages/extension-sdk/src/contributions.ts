@@ -1,5 +1,16 @@
 /** What an extension can add. Data only: an extension never receives keys, databases, locks or processes. */
-export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string }
+export interface Setting {
+    key: string;
+    title: string;
+    type: "text" | "number" | "boolean" | "choice" | "secret";
+    choices?: string[];
+    default?: string | number | boolean;
+    description?: string;
+    /** Whether this value decides which service is asked, for example an address or the name of a site. Saved secrets
+     *  are never used with another value than the saved one. `false` for a filter or a name. Without it CCC goes by the
+     *  name of the setting and by a scheme such as `https:`, and asks the user about other texts of an automation. */
+    address?: boolean;
+}
 
 export interface StepContext {
     run: string;

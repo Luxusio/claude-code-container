@@ -13,7 +13,10 @@ A rule is one JSON document. The form and the code view edit the same document, 
 ## Triggers
 
 - A rule fills in only settings that its trigger declares. An unknown setting, a value of another type or a secret in the rule is a problem, and the rule does not start.
-- Saved secrets of an extension belong to the address in its settings. While a rule names another address, its trigger does not run at all.
+- Saved secrets of an extension belong to the address in its settings, or to the default address. While a rule names another address, its trigger does not run at all.
+- What counts as an address: a setting marked `address: true` in the SDK, one with a name such as `baseUrl` or `host`, or a value with a scheme. `address: false` excludes a setting.
+- Any other text that differs from the settings of the extension may still name a service, for example a site. The user confirms these values, like code, before a rule with such an extension is turned on. If the settings of the extension change afterwards, the trigger waits for a new confirmation.
+- When the settings of an extension change, its triggers end before its process gets the new values, and begin again with them.
 - A trigger that cannot work is marked in the list, explained at the rule and told in the Inbox: at once if only the user can change it, after 30 minutes if it may pass, such as a service that gives no answer. The Inbox tells of a missing extension after one minute. The notice closes when the trigger works again or the rule is turned off.
 - The trigger `issue.assigned` looks its connection up in every round. A new, corrected or replaced connection counts at once.
 - An event may have 256 KB. A larger one starts nothing: a webhook gets 413, and the Inbox names the rule.
@@ -21,6 +24,8 @@ A rule is one JSON document. The form and the code view edit the same document, 
 ## Refused starts
 
 [refusal.ts](../../src/automation/domain/refusal.ts) lists every code with which the start of a session or the preparation of a folder can be refused, for automations and for issues: wait for an event, try again, wait for the user, or final. Automations wait with the reason in all cases but the last one. Issues also wait after a final one that the mapping can correct. A code that is not in the table is a failure.
+
+A step keeps its request ID while it waits. The operations store therefore carries a refused request out again when its cause can pass and `reconcile` finds that nothing was done.
 
 ## Agents
 

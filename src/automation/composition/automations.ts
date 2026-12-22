@@ -113,7 +113,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             if (type === "schedule" && typeof settings.zone === "string" && !knownZone(settings.zone)) return undefined;
             if (known) return known;
             const found = triggerOf(type);
-            return found && {id:type,title:found.title,output:found.output as Schema,problems:valuesFor(found,settings).problems};
+            if (!found) return undefined;
+            const {problems,sent} = valuesFor(found,settings);
+            return {id:type,title:found.title,output:found.output as Schema,problems,sent};
         },
     };
     const code = sandbox(), runs = fileRuns(now,report,kept), aborter = () => new AbortController();
@@ -214,6 +216,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         try { services.inbox?.close(troubleKey(rule)); } catch (error) { report(error); }
         if (known) events.publish({type:"automation.rules"});
     }
+    const unconfirmed = "규칙의 값이 Extension 설정과 다릅니다. 저장한 비밀 값을 이 값과 함께 써도 되면 '적용하고 켜기'를 눌러 확인하세요.";
     const watchers = new Map<string,{key: string; abort: AbortController}>();
     /** Triggers that did not begin to watch. They are asked again, like the ones that report their trouble themselves. */
     let refusedAt: number | undefined;
@@ -222,14 +225,16 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function watch() {
         const wanted = new Map<string,Watched>(), missing = new Map<string,{rule: Rule; type: string}>();
         for (const rule of rules.list()) {
-            const given = rule.enabled ? activeVersion(rule)?.definition.trigger : undefined;
-            if (!given || triggers.some(t => t.id === given.type)) continue;
+            const active = rule.enabled ? activeVersion(rule)?.definition : undefined, given = active?.trigger;
+            if (!active || !given || triggers.some(t => t.id === given.type)) continue;
             const trigger = triggerOf(given.type);
             if (!trigger) {
                 missing.set(rule.id,{rule,type:given.type});
                 continue;
             }
             const values = valuesFor(trigger,given.settings);
+            // The settings of the extension changed since the user turned the rule on.
+            if (values.secret && values.sent.some(s => s.kept) && rules.unread(rule,active).some(r => r.sent)) values.problems.push(unconfirmed);
             const key = JSON.stringify([rule.active,trigger.extension.revision ?? trigger.extension.version,values]);
             wanted.set(rule.id,{key,rule,trigger,type:given.type,values});
         }
@@ -397,6 +402,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     function happened(e: ServerEvent) {
         if (e.type.startsWith("automation.")) return;
+        // New settings change what a trigger gets, and whether it may run at all.
+        if (e.type === "extension.changed") watch();
         const keys = [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session,...(typeof e.data?.id === "string" ? [(e.type + ":" + e.data.id).slice(0,200)] : [])];
         engine.event(w => keys.includes(w.key) || w.reason === "limit" && e.type.startsWith("account."),e.type === "integration.issue" && e.data?.state === "started");
         if (internal.test(e.type)) return;

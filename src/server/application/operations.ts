@@ -17,24 +17,31 @@ export interface OperationErrors {
     unconfirmed(): Error;
     repeat(code: string | undefined, message: string): Error;
     describe(error: unknown): {code?: string; message: string};
+    /** The cause of this refusal can go away, so the same request may work later. */
+    passes?(code: string | undefined): boolean;
 }
 const kept = 2000;
 
 /** Writes that must not happen twice: commits, pushes, clones, merge requests, automation steps.
  *  The intent is stored first. If the server ends before the outcome is known, repeating the
- *  request reports `unconfirmed` instead of writing again. `reconcile` may look up what happened. */
+ *  request reports `unconfirmed` instead of writing again. `reconcile` may look up what happened.
+ *  A refusal whose cause can pass is no final answer either: where `reconcile` finds nothing done, the request is carried out. */
 export function createOperations(store: OperationStore, now: () => number, errors: OperationErrors, self: Executor, lives: (executor: Executor) => boolean,
     pause: (milliseconds: number) => Promise<void> = async () => undefined) {
     const mine = (e?: Executor) => e?.pid === self.pid && e.started === self.started;
     const elsewhere = ({executor}: OperationRecord) => executor !== undefined && !mine(executor) && lives(executor);
     const running = new Map<string,{meaning: string; task: Promise<unknown>}>();
     async function attempt<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T> {
+        const open = (r: OperationRecord) => r.state === "started" || r.state === "failed" && !!reconcile && !!errors.passes?.(r.code);
         const look = () => store.update(records => {
             const found = records.find(r => r.id === id);
             if (found) {
                 const before = {...found};
                 // Take over in the same step, so that two successors cannot both do it.
-                if (found.state === "started" && found.meaning === meaning && !elsewhere(found)) found.executor = self;
+                if (open(found) && found.meaning === meaning && !(found.state === "started" && elsewhere(found))) {
+                    found.state = "started";
+                    found.executor = self;
+                }
                 return before;
             }
             records.push({id,meaning,state:"started",at:now(),executor:self});
@@ -49,12 +56,17 @@ export function createOperations(store: OperationStore, now: () => number, error
         }
         if (earlier && earlier.meaning !== meaning) throw errors.conflict();
         if (earlier?.state === "done") return earlier.result as T;
-        if (earlier?.state === "failed") throw errors.repeat(earlier.code,earlier.message ?? "");
+        const refused = earlier?.state === "failed" ? errors.repeat(earlier.code,earlier.message ?? "") : undefined;
+        if (refused && !open(earlier!)) throw refused;
         const finish = (change: Partial<OperationRecord>) => store.update(records => { Object.assign(records.find(r => r.id === id) ?? {},change); });
         if (earlier) {
-            if (elsewhere(earlier)) throw errors.unconfirmed();
+            if (!refused && elsewhere(earlier)) throw errors.unconfirmed();
             const known = await reconcile?.();
-            if (known === undefined) throw errors.unconfirmed();
+            if (known === undefined) {
+                if (!refused) throw errors.unconfirmed();
+                finish({state:"failed"});
+                throw refused;
+            }
             if (known !== "not-done") { finish({state:"done",result:known.result}); return known.result; }
         }
         let result: T;
