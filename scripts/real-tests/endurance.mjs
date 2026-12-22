@@ -17,7 +17,7 @@ const only = process.argv[3]?.split(",");
 const probe = pathToFileURL(join(import.meta.dirname,"fixtures/endurance-probe.mjs")).href;
 /** Growth per round that is no leak: noise of the garbage collection and of what is kept up to a limit. The heap of the page
  *  fills for about 20 rounds and then stays. Its nodes and listeners show a leak sooner. */
-const allowed = {fds:0.2,kqueues:0.2,children:0.1,ptys:0.1,timers:0.2,handles:0.2,listeners:0.1,functions:20,promises:10,heap:60e3,external:30e3,
+const allowed = {fds:0.2,sockets:0.9,kqueues:0.2,children:0.1,ptys:0.1,timers:0.2,handles:0.2,listeners:0.1,functions:20,promises:10,heap:60e3,external:30e3,
     files:0.2,bytes:3000,pageHeap:200e3,pageNodes:10,pageListeners:5,pageIntervals:0.1};
 const standIn = `const args=process.argv.slice(2),name=require("node:path").basename(process.argv[1]);
 if(args.includes("-p")||args[0]==="exec"){const text="done";
@@ -37,7 +37,9 @@ function descendants(root) {
 function descriptors(pid) {
     const lines = execFileSync("/usr/sbin/lsof",["-nP","-p",String(pid),"-F","ftn"],{encoding:"utf8"}).split("\n");
     const kqueues = lines.filter(line => line === "tKQUEUE").length;
-    return {fds:lines.filter(line => /^f\d/.test(line)).length - kqueues,kqueues,ptys:lines.filter(line => line === "n/dev/ptmx").length};
+    // The browser keeps a changing number of connections open.
+    const sockets = lines.filter(line => /^tIPv[46]$/.test(line)).length;
+    return {fds:lines.filter(line => /^f\d/.test(line)).length - kqueues - sockets,sockets,kqueues,ptys:lines.filter(line => line === "n/dev/ptmx").length};
 }
 function files(root) {
     const all = {files:0,bytes:0}, places = {};
