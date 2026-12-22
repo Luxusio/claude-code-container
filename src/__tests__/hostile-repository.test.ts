@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import * as extensionSource from "../extension/adapters/git-source.js";
@@ -14,6 +14,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import { createEvents } from "../server/application/events.js";
 import { gitServer } from "./helpers/git-http.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
+import * as worktrees from "../worktree.js";
 
 /**
  * One repository that names a program everywhere Git would run one. Every request of the page and every other use of Git
@@ -327,14 +328,25 @@ it("starts none of its programs for the repositories, which leave them out witho
     expect(Object.keys(services.repositories!).sort()).toEqual(["list","prepare"]);
 });
 
-it("starts none of its programs for any single use of Git by repositories, integrations and extensions",{timeout:300000},async () => {
+const source = fileURLToPath(new URL("..",import.meta.url));
+/** Files of the product with their text, by their path in `src`. */
+const files = () => readdirSync(source,{recursive:true,encoding:"utf8"}).filter(name => name.endsWith(".ts") && !name.startsWith("__tests__"))
+    .map(name => ({path:name.replaceAll("\\","/"),text:readFileSync(join(source,name),"utf8")}));
+/** What the page can reach of `worktree.ts`: everything imported from it, except by `ccc` in a terminal. */
+function fromWorktrees() {
+    const lists = files().filter(({path}) => path !== "index.ts").flatMap(({text}) => [...text.matchAll(/import \{([^}]*)\} from "[^"]*\/worktree\.js"/g)]);
+    return [...new Set(lists.flatMap(([,names]) => names.split(",").map(name => name.trim()).filter(Boolean)))];
+}
+
+it("starts none of its programs for any single use of Git by repositories, integrations, extensions and containers",{timeout:300000},async () => {
     build();
     http = await gitServer(box.home);
     hooks(join(box.root,".git/hooks"),"own-");
     plant([...silent(),...named()]);
     change();
     const common = join(box.root,".git"), [name] = readdirSync(join(common,"worktrees")), directory = join(common,"worktrees",name), main = box.git("rev-parse","main~1");
-    const place = join(box.home,"--new folder"), gone = realpathSync(join(box.home,"--copy of it")), server = http.url + "/server.git";
+    const copy = realpathSync(join(box.home,"--copy of it"));
+    const place = join(box.home,"--new folder"), server = http.url + "/server.git";
     ran();
     const uses: Record<string,Record<string,() => unknown>> = {
         nativeGit:{
@@ -362,12 +374,21 @@ it("starts none of its programs for any single use of Git by repositories, integ
             complete:() => nativeGit.complete(directory),
             removeWorktree:() => nativeGit.removeWorktree(common,place,true),
             deleteBranch:async () => expect(await nativeGit.deleteBranch(common,"made",main)).toBe(true),
-            registeredWork:() => { rmSync(gone,{recursive:true}); return nativeGit.registeredWork(common,gone); },
+            registeredWork:() => { rmSync(copy,{recursive:true}); return nativeGit.registeredWork(common,copy); },
         },
         checkouts:{
             describeCheckout:async () => expect(await checkouts.describeCheckout(box.root)).toMatchObject({branch:"main"}),
             mergeTarget:() => checkouts.mergeTarget(box.root,"main"),
             hasBranch:async () => expect(await checkouts.hasBranch(box.root,"side")).toBe(true),
+        },
+        // What an action on the container of a working copy looks at. Nobody is asked before that.
+        worktrees:{
+            isWorktreeWorkspace:() => expect(worktrees.isWorktreeWorkspace(copy)).toBe(true),
+            assertWorkspaceReady:() => worktrees.assertWorkspaceReady(copy,undefined,box.root,{allowTrackedGitlinks:true}),
+            getWorktreeGitMounts:() => expect(worktrees.getWorktreeGitMounts(copy)).not.toEqual([]),
+            enclosingGitWorkingTree:() => expect(worktrees.enclosingGitWorkingTree(copy)).toBe(copy),
+            getWorkspacePath:() => worktrees.getWorkspacePath(box.root,"side"),
+            validateBranchName:() => worktrees.validateBranchName("side"),
         },
         extensionSource:{
             checkRepository:() => extensionSource.checkRepository(server),
@@ -387,8 +408,9 @@ it("starts none of its programs for any single use of Git by repositories, integ
             },
         },
     };
-    for (const [area,present] of Object.entries({nativeGit,checkouts,extensionSource})) {
-        expect(Object.keys(uses[area]).sort(),area).toEqual(Object.keys(present).sort());
+    const present = {worktrees:fromWorktrees(),nativeGit:Object.keys(nativeGit),checkouts:Object.keys(checkouts),extensionSource:Object.keys(extensionSource)};
+    for (const [area,names] of Object.entries(present)) {
+        expect(Object.keys(uses[area]).sort(),area).toEqual(names.sort());
         for (const [use,work] of Object.entries(uses[area])) {
             const {code:outcome} = await quietly(area + "." + use,Promise.resolve().then(work));
             expect(outcome,area + "." + use).toBe("done");
@@ -397,15 +419,13 @@ it("starts none of its programs for any single use of Git by repositories, integ
 });
 
 it("knows every file that starts Git or uses the part that does",() => {
-    const source = fileURLToPath(new URL("..",import.meta.url)), found: Record<string,string[]> = {starts:[],uses:[]};
-    for (const name of readdirSync(source,{recursive:true,encoding:"utf8"})) {
-        if (!name.endsWith(".ts") || name.startsWith("__tests__")) continue;
-        const text = readFileSync(join(source,name),"utf8"), path = relative(".",name).replaceAll("\\","/");
-        if (/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|runner)\(\s*["'`]git\b/.test(text)) found.starts.push(path);
-        // `files.js` only reads files, and `lock.js` only keeps others waiting.
-        if (/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/.test(text)) found.uses.push(path);
-    }
-    // `ccc` in a terminal works in a folder that the user opened there, and starts Git like the user does.
-    expect(found.starts.sort()).toEqual(["git/adapters/process.ts","worktree.ts"]);
-    expect(found.uses.sort()).toEqual(["extension/adapters/git-source.ts","integration/adapters/checkout.ts","repository/adapters/safe-git.ts"]);
+    const all = files(), having = (pattern: RegExp) => all.filter(({text}) => pattern.test(text)).map(({path}) => path).sort();
+    // The page reaches only a part of `worktree.ts`, which is compared above. The rest is for `ccc` in a terminal, in a folder that the user opened there.
+    expect(having(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|startProgram|runner)\(\s*["'`]git\b/))
+        .toEqual(["git/adapters/process.ts","worktree.ts"]);
+    // `files.js` only reads files, and `lock.js` only keeps others waiting.
+    expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
+        .toEqual(["extension/adapters/git-source.ts","integration/adapters/checkout.ts","repository/adapters/safe-git.ts"]);
+    // It passes on what starts Git. Everything that `git.ts` makes of it is compared above.
+    expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });
