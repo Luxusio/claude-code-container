@@ -221,8 +221,91 @@ sandbox(async t => {
     await save.click();
     await status.getByText(confirmed).waitFor();
     assert.match(readFileSync(join(one,"c.txt"),"utf8"),/later /);
+    // The user types on and saves again before the page has looked at the disk. `reads`: what becomes of the looks meanwhile.
+    const conflicts = () => page.evaluate(() => window.seen.filter(text => text.includes("다른 프로그램이 이 파일을")));
+    const record = () => status.evaluate(e => {
+        window.watcher?.disconnect();
+        window.seen = [];
+        window.watcher = new MutationObserver(() => window.seen.push(e.textContent));
+        window.watcher.observe(e,{childList:true,subtree:true,characterData:true});
+    });
+    const loseSave = async (words, reads) => {
+        // Right after a look of the page, so the next one is about four seconds away.
+        const looks = page.calls.filter(c => c === "fileRead").length;
+        await t.until(() => page.calls.filter(c => c === "fileRead").length > looks,"a look at the disk");
+        await type(words);
+        await record();
+        let lost = false;
+        await page.route("**/api",async route => {
+            const {action,known} = route.request().postDataJSON();
+            if (action === "fileRead" && known && lost) return reads(route);
+            if (action !== "fileWrite" || lost) return route.continue();
+            lost = true;
+            await route.fetch();
+            await route.abort("connectionreset");
+        });
+        await save.click();
+        await status.getByRole("button",{name:"상태 확인"}).waitFor();
+        assert.ok(readFileSync(join(one,"c.txt"),"utf8").includes(words),"the first save is on the disk");
+    };
+    await loseSave("again ",route => route.continue());
+    await type("soon ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await status.getByText(confirmed).waitFor();
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/soon /);
+    assert.deepEqual(await conflicts(),[]);
+    await page.unroute("**/api");
+    // The look before the second save fails too, so the server refuses that save because of the first one.
+    let failing = true;
+    await loseSave("twice ",route => {
+        if (!failing) return route.continue();
+        failing = false;
+        return route.abort("connectionreset");
+    });
+    await type("over ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await t.until(async () => (await status.textContent()) === further,"the first of two saves is recognised",12000);
+    assert.equal(failing,false);
+    assert.deepEqual(await conflicts(),[]);
+    await page.unroute("**/api");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
+    // Two looks are on their way at the same time. Both find the own save.
+    let held = 0, answerAll;
+    const answered = new Promise(done => { answerAll = done; });
+    await loseSave("both ",async route => {
+        held++;
+        await answered;
+        await route.continue();
+    });
+    await type("looks ");
+    // Typing changes nothing about the notice, so its button is still there.
+    await status.getByRole("button",{name:"상태 확인"}).click();
+    await t.until(() => held === 2,"two looks at the same time");
+    answerAll();
+    await t.until(async () => (await status.textContent()) === further,"the own save after two looks");
+    await t.delay(500);
+    assert.deepEqual(await conflicts(),[]);
+    assert.equal(await status.textContent(),further);
+    await page.unroute("**/api");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
+    // A change of another program is still one, also after a save whose answer was lost.
+    await loseSave("mine again ",route => route.continue());
+    writeFileSync(join(one,"c.txt"),"theirs\n");
+    await type("more ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await status.getByText(conflict).waitFor();
+    assert.equal(readFileSync(join(one,"c.txt"),"utf8"),"theirs\n");
+    await page.unroute("**/api");
+    await action("keep").click();
+    await status.getByText(confirmed).waitFor();
+    assert.match(readFileSync(join(one,"c.txt"),"utf8"),/more /);
     console.log("PASS a save whose answer was lost is recognised and not called a change of somebody else");
 
+    await type("pointer ");
+    await save.click();
+    await status.getByText(confirmed).waitFor();
     // The pointer is still on the button that the save has blocked. Its look is that of any blocked button.
     assert.equal(await save.getAttribute("aria-disabled"),"true");
     assert.equal(await save.evaluate(b => b.matches(":hover")),true);
@@ -248,10 +331,7 @@ sandbox(async t => {
         if (after) await type(after);
         const wanted = await status.textContent();
         // Every text that appears from now on, also one that the next look replaces.
-        await status.evaluate(e => {
-            window.seen = [];
-            new MutationObserver(() => window.seen.push(e.textContent)).observe(e,{childList:true,subtree:true,characterData:true});
-        });
+        await record();
         const looks = page.calls.filter(c => c === "fileRead").length;
         release();
         await t.delay(500);

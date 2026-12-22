@@ -13,9 +13,9 @@ const same = (a: Scope, b: Scope) => a.project === b.project && a.checkout === b
 interface Content { revision: string; text?: string }
 interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: "\n" | "\r\n";
     saved: string; message: string;
-    /** The text of the last save until its result is certain. The disk may have it although the save seemed to fail. */
-    sent?: string;
-    /** Goes up when a save starts or ends and when the disk is adopted. An answer of the disk from before is out of date. */
+    /** The texts of all saves since the page and the disk last agreed. The disk may have any of them, also of a save that seemed to fail. */
+    sent: Set<string>;
+    /** Goes up when a save starts or ends and when the page and the disk agree. An answer of the disk from before is out of date. */
     turn: number;
     /** What the disk has instead of the version that was read: another revision, or no file at all (null). */
     outside?: string | null;
@@ -94,15 +94,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (d.editor.text() !== next.text) d.editor.replace(next.text);
-        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,sent:undefined,
+        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,sent:new Set(),
             outside:undefined,refused:undefined,unread:undefined,message});
         d.turn++;
         draw();
     }
     /** The disk has this text of the editor. What was typed since stays. */
     function stored(d: Document, revision: string, text: string) {
-        Object.assign(d,{revision,saved:text,sent:undefined,outside:undefined,refused:undefined,unread:undefined,
+        Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,refused:undefined,unread:undefined,
             message:d.editor.text() === text ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
+        d.turn++;
         draw();
     }
     /** The reason of a refusal stays only as long as the disk has what the user decided about. */
@@ -136,7 +137,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             before?.root.remove();
             const element = h("div",{class:"document"});
             buffer.append(element);
-            const made: Document = {target,root:element,revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,turn:0,
+            const made: Document = {target,root:element,revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,
+                sent:new Set(),turn:0,
                 message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8 · ⌘/Ctrl + S로 저장",
                 editor:module.edit(element,target.path,next.text,() => {
                     made.message = dirty(made) ? "저장하지 않은 변경" : "";
@@ -157,10 +159,15 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!d || busy || (!decided && !dirty(d))) return;
         busy = true;
         setButton(save,{busy});
-        const snapshot = d.editor.text(), wantedText = encode(d,snapshot);
-        d.sent = snapshot;
         d.turn++;
         try {
+            // An earlier save may be on the disk after all. Then this one goes on from there.
+            if (d.sent.size && !decided) {
+                await check(d);
+                if (d.outside !== undefined || !dirty(d)) return;
+            }
+            const snapshot = d.editor.text(), wantedText = encode(d,snapshot);
+            d.sent.add(snapshot);
             const {revision} = await app.request<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
             // Believe the disk, not the answer.
             const after = await read(d.target);
@@ -187,6 +194,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         try {
             const content = await read(d.target,d.revision);
             if (d.turn !== turn) return again();
+            const found = [...d.sent].find(text => encode(d,text) === content.text);
             if (content.text === undefined) {
                 // The answer to a save was lost, and nothing was saved.
                 if (d.refused?.kind === "unsure") d.refused = undefined;
@@ -195,7 +203,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             // Saved after all, or by somebody else.
             else if (content.text === encode(d,d.editor.text())) adopt(d,content,"디스크에 같은 내용이 저장되어 있습니다.");
             // The answer to the save was lost, and the user typed on.
-            else if (d.sent !== undefined && content.text === encode(d,d.sent)) stored(d,content.revision,d.sent);
+            else if (found !== undefined) stored(d,content.revision,found);
             else if (decided || dirty(d)) differs(d,content.revision);
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
         } catch (error) {
