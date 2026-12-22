@@ -91,7 +91,7 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
             return made;
         }}} as unknown as FeatureContext;
     const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
-        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2})].map(make => make(context));
+        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2,answerMs:600000})].map(make => make(context));
     const actions = Object.assign({},...features.map(f => f.actions)) as NonNullable<Feature["actions"]>;
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
     for (const f of features) await f.start?.();

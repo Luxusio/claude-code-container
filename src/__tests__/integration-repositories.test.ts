@@ -44,8 +44,8 @@ function repository(name: string, branches: string[]) {
     git(name,"switch","-q","main");
     return join(home,name);
 }
-/** The real repository service with real Git. Trackers and sessions are stand-ins. */
-async function world(folders: string[], issues: {key: string; cycle?: string}[]) {
+/** The real repository service with real Git. Trackers and sessions are stand-ins. A start answers with its end, however slow Git is. */
+async function world(folders: string[], issues: {key: string; cycle?: string}[], answerMs = 600000) {
     const projects = nativeProjects(), project = projects.open(folders[0]).project.id;
     for (const folder of folders.slice(1)) projects.connect(project,folder);
     const list: {id: string; requestId: string; state: string; refs: {checkouts: string[]}}[] = [], starts: StartSession[] = [];
@@ -59,7 +59,7 @@ async function world(folders: string[], issues: {key: string; cycle?: string}[])
             list.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const feature = createIntegrationFeature(context,{tickMs:50,watchUnitMs:2});
+    const feature = createIntegrationFeature(context,{tickMs:50,watchUnitMs:2,answerMs});
     cleanup.push(() => feature.stop!());
     const actions = {...createRepositoryFeature(context).actions,...feature.actions};
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
@@ -286,6 +286,13 @@ it("continues a connected folder that already has the branch, and offers only a 
     expect(await w.start("AB-1",{copy:"keep"})).toMatchObject({state:"started",checkouts:[{checkout,branch:"feature/AB-1",base:"develop"}]});
     expect(await w.start("AB-2")).toMatchObject({state:"waiting",reason:"copy",onlyNew:true,text:expect.stringContaining(foreign)});
     expect(await w.start("AB-2",{copy:"new"})).toMatchObject({state:"started",checkouts:[{branch:"feature/AB-2-2"}]});
+});
+it("answers that a start goes on when it takes longer than a request may, and tells its end in the state", async () => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"}],0);
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    expect(await w.start("AB-1")).toEqual({state:"starting"});
+    await vi.waitFor(async () => expect((await w.call("integrationState")).records).toMatchObject([{state:"started"}]),{timeout:25000,interval:50});
+    expect(w.starts).toHaveLength(1);
 });
 it("waits when the repository service needs the user first", async () => {
     const app = repository("app",["develop"]);
