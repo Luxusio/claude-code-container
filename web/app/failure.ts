@@ -1,5 +1,6 @@
 import type { App, Scope } from "./contract";
 import { explain } from "./errors";
+import { leaveDialog } from "../ui/molecules/dialog";
 import { notice } from "../ui/molecules/notice";
 
 /** A failure where it happened, inside a panel or a dialog. Nothing for what the user cancelled.
@@ -8,10 +9,8 @@ export function failure(app: Pick<App,"open">, error: unknown, {scope,...actions
     const shown = explain(error);
     if (!shown) return undefined;
     const {next} = shown;
-    const made: HTMLElement = notice(shown,{...actions,next:next && {label:next.label,run() {
+    return notice(shown,{...actions,next:next && {label:next.label,run(pressed) {
         // The place where the user can do something is behind the dialog.
-        made.closest("dialog")?.close();
-        app.open(next.panel,next.scope ?? scope);
+        if (leaveDialog(pressed)) app.open(next.panel,next.scope ?? scope);
     }}});
-    return made;
 }

@@ -2,7 +2,7 @@ import { RequestError, type App } from "../app/contract";
 import { failure } from "../app/failure";
 import { phases, problems } from "../environments/words";
 import { checking, containerOf, unusable, type Container, type Ready } from "./place";
-import { button, h } from "../ui";
+import { button, h, leaveDialog } from "../ui";
 import { undecided } from "./start";
 
 interface Preparation { action: string; state: string; phase: string; code?: string }
@@ -21,9 +21,9 @@ export function createContainer(app: App, target: () => {project: string; checko
     /** A start that waits for the next state that lasts. */
     let waiting: {done(): void; failed(error: Error): void} | undefined;
 
-    const offer = (label: string, action: string, run: () => void) => button(label,run,{data:{action}});
+    const offer = (label: string, action: string, run: (event: MouseEvent) => void) => button(label,run,{data:{action}});
     const instead = () => offer("이 컴퓨터에서 실행","local",tell.local);
-    const settings = () => { root.closest("dialog")?.close(); app.open("environments",target()); };
+    const settings = ({currentTarget}: MouseEvent) => { if (leaveDialog(currentTarget as Element)) app.open("environments",target()); };
     function show(next: Container, ...offers: HTMLElement[]) {
         state = next;
         if (text.textContent !== next.text) text.textContent = next.text;
@@ -80,11 +80,12 @@ export function createContainer(app: App, target: () => {project: string; checko
             show(next);
         });
     }
-    function prepare() {
+    /** `accepted`: from now on the work goes on without this dialog. */
+    function prepare(accepted: () => void) {
         show({state:"working",label:"준비 중",text:working.prepare},instead());
         // Pressing again after a lost answer repeats the same request.
         request ??= crypto.randomUUID();
-        void ask("environmentPrepare",{...target(),requestId:request},() => { request = undefined; follow(); });
+        void ask("environmentPrepare",{...target(),requestId:request},() => { request = undefined; accepted(); follow(); });
     }
     /** Reads the saved progress. The work itself goes on without this dialog. */
     function follow() {
@@ -116,15 +117,18 @@ export function createContainer(app: App, target: () => {project: string; checko
             leave();
             if (docker) look(); else tell.changed({...checking,label:""});
         },
-        /** Prepares the container once if that is needed. Fails without a message if the state on the screen says why. */
-        async ensure() {
+        /** Prepares the container once if that is needed. Fails without a message if the state on the screen says why.
+         *  This can take minutes. `leave` lets the user close the dialog, except while the request is on its way: a refusal has to be seen. */
+        async ensure(leave: (allowed: boolean) => void) {
+            leave(true);
             for (let prepared = false; ; prepared = true) {
                 await settled();
                 if (state.state === "ready") return;
                 if (state.state === "blocked") throw said;
                 if (prepared) throw new RequestError("environment-not-ready","The container was prepared but cannot be used.",undefined,
                     {original:"컨테이너를 준비했지만 사용할 수 없습니다. 실행 환경에서 상태를 확인하세요."});
-                prepare();
+                leave(false);
+                prepare(() => leave(true));
             }
         },
         end:leave,

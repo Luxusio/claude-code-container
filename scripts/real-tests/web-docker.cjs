@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { sandbox, center } = require("./web-support.cjs");
+const { sandbox, center, staysOpen } = require("./web-support.cjs");
 
 sandbox(async t => {
     const one = t.folder("one"), two = t.folder("two");
@@ -177,6 +177,42 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await page.unroute("**/api");
     await page.keyboard.press("Escape");
     console.log("PASS the dialog prepares the container or leads to the execution environments of its project and profile");
+
+    // A refusal is seen, whichever request is refused: until it is answered, nothing in the dialog closes it.
+    let held, answer, ready = false;
+    const refuse = code => { answer({status:409,json:{code,message:"refused"}}); };
+    await page.route("**/api",async route => {
+        const {action} = route.request().postDataJSON() ?? {};
+        if (action === held) return route.fulfill(await new Promise(done => { answer = done; }));
+        if (action === "environmentOperation") return route.fulfill({json:{operation:null}});
+        if (action === "environmentReady") return route.fulfill({json:{environment:"docker",profile:"default",...(ready ? {ready} : {ready,reason:"none"})}});
+        return route.continue();
+    });
+    held = "environmentPrepare";
+    await dialog();
+    await prepare();
+    await staysOpen(page);
+    refuse("engine-unavailable");
+    await box.getByText("Docker가 꺼져 있거나 응답하지 않습니다.").waitFor();
+    await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
+
+    held = "sessionStart";
+    ready = true;
+    await dialog();
+    await l("dialog button[type=submit]:not([aria-disabled=true])").click();
+    await staysOpen(page);
+    await l("dialog .further summary").click();
+    await l('dialog .further [data-action="environments"]').click();
+    await l(".ui-tip:popover-open").getByText("처리가 끝날 때까지 닫을 수 없습니다.",{exact:true}).waitFor();
+    assert.equal(await l("dialog").evaluate(d => d.open),true);
+    refuse("account-limit");
+    await l("dialog .ui-notice").waitFor();
+    // Now that the answer is there the same button leads on.
+    await l('dialog .further [data-action="environments"]').click();
+    await l("dialog").waitFor({state:"detached"});
+    await page.unroute("**/api");
+    console.log("PASS a refused preparation and a refused start are shown in the dialog that asked");
 
     const {captureBindMountSourceIdentity,bindMountSourceIdentityDigest} = await import(join(process.cwd(),"dist/container/adapters/container-mount-observations.js"));
     const names = t.content("docker.log").match(/ccc-two-[a-z0-9]+/);
