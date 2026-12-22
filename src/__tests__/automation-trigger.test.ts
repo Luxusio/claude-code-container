@@ -169,7 +169,7 @@ it("asks a trigger again that could not begin, and tells about a missing one onl
     expect([s.trouble(rule),texts()]).toEqual([undefined,[]]);
 
     withdraw();
-    expect([s.trouble(rule),texts()]).toEqual([expect.stringContaining("Extension을 찾을 수 없습니다"),[]]);
+    expect([s.trouble(rule),texts()]).toEqual([expect.stringContaining("확장을 찾을 수 없습니다"),[]]);
     clock += 60000;
     s.round();
     expect(texts()).toHaveLength(1);
@@ -276,8 +276,8 @@ it("names a wrong field as the form does", () => {
     const step = {type:"object",required:["question"],properties:{question:{type:"string",title:"질문"},list:{type:"array",title:"저장소",items:item}}};
     expect(mismatches({list:[{mode:"a"},{x:1,y:2}]},step,() => undefined)).toEqual([
         "질문: 값이 필요합니다.",
-        "저장소 › 2 › 방식: 값이 필요합니다.",
-        "저장소 › 2 › x: string 형식이 필요합니다. 연결한 값은 integer입니다.",
-        "저장소 › 2 › y: 이 단계가 받지 않는 값입니다.",
+        "저장소 2 > 방식: 값이 필요합니다.",
+        "저장소 2 > x: 필요한 형식은 글, 지금 값은 정수입니다.",
+        "저장소 2 > y: 이 단계가 받지 않는 값입니다.",
     ]);
 });

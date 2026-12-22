@@ -4,11 +4,11 @@ import type { Sessions } from "../../server/composition/sessions.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { nativeRepositories } from "../../repository/presentation/feature.js";
 
-/** The real feature with real Git and files. Only the list of sessions is a stand-in. */
-export function client(open: {checkouts: string[]; state: string}[] = [], outside = {count:0}) {
+/** The real feature with real Git and files. Only the list of sessions is a stand-in, unless `real` brings its own. */
+export function client(open: {checkouts: string[]; state: string}[] = [], outside = {count:0}, real?: Sessions) {
     const projects = nativeProjects(), events = createEvents(Date.now,error => { throw error; });
-    const sessions = {list:async () => ({sessions:open.map(s => ({state:s.state,refs:{checkouts:s.checkouts}}))})} as unknown as Sessions;
-    return {projects,events,repositories:nativeRepositories({projects,sessions,events,operations:nativeOperations()},async () => outside.count)};
+    const sessions = real ?? {list:async () => ({sessions:open.map(s => ({state:s.state,refs:{checkouts:s.checkouts}}))})} as unknown as Sessions;
+    return {projects,events,repositories:nativeRepositories({projects,sessions,holdFolder:real?.holdFolder,events,operations:nativeOperations()},async () => outside.count)};
 }
 // As a program: one request in its own process, as another CCC process would do it.
 if (process.argv[2]) {

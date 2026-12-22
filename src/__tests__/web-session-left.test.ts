@@ -47,19 +47,28 @@ it.each([["conversation-open","claude","docker",/다른 세션에서 이미 열�
         const stayed = resumeSession(elsewhere,ended(runtime,environment));
         answer.failed(refused(code));
         await stayed;
-        expect(said).toEqual([expect.stringMatching(words)]);
+        expect(toasts).toEqual([expect.stringMatching(words)]);
         const left = resumeSession(elsewhere,ended(runtime,environment));
         away = true;
         answer.failed(refused(code));
         await left;
-        expect(toasts).toEqual(["‘작업’ 세션의 대화 이어가기 (프로젝트 shop): " + said[0]]);
-        expect(said).toHaveLength(1);
+        // Once, although the session bar gets the failure too.
+        expect(toasts).toEqual([toasts[0],"‘작업’ 세션의 대화 이어가기 (프로젝트 shop): " + toasts[0]]);
     });
 it("explains a failure that is not about the conversation the usual way", async () => {
     const left = resumeSession({...app,change:change => app.change({...change,shown:() => false})},ended("claude","docker"));
     answer.failed(refused("some-code"));
     await left;
     expect(toasts).toEqual([expect.stringContaining("(some-code)")]);
+});
+
+it("leads from a refused container to the environments of the session", async () => {
+    const failed = vi.fn(), error = refused("replace-needed"), {refs,...session} = ended("claude","docker");
+    const stayed = resumeSession({...app,failed},{...session,refs:{...refs,cwdRef:"a",profile:"work"}} as Session);
+    answer.failed(error);
+    await stayed;
+    expect(failed.mock.calls).toEqual([[error,{scope:{project:"p1",checkout:"a",profile:"work"},why:undefined}]]);
+    expect(said).toEqual([]);
 });
 
 async function overview() {

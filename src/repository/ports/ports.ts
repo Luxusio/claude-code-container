@@ -56,6 +56,10 @@ export interface Git {
     followers(common: string, name: string): Promise<(Base & {path?: string})[]>;
     ancestor(common: string, older: string, newer: string): Promise<boolean>;
     worktrees(common: string): Promise<{path: string; branch?: string}[]>;
+    /** The commit of a local branch. Undefined only if there is none: a damaged one is refused. */
+    branch(common: string, name: string): Promise<string | undefined>;
+    /** Whether another branch, a remote branch or a tag holds this commit of the branch too. Refused if any of them cannot be read. */
+    heldElsewhere(common: string, name: string, commit: string): Promise<boolean>;
     createBranch(common: string, name: string, start: string): Promise<void>;
     follow(common: string, name: string, upstream: string): Promise<void>;
     /** Only if the branch still points at `at`. */
@@ -89,6 +93,12 @@ export interface Registry {
     relink(project: string, checkout: string, path: string): ProjectView;
     disconnect(project: string, checkout: string): ProjectView;
 }
+/** Removals of folders that run right now, whichever panel began them. */
+export interface Removals {
+    during<T>(path: string, work: () => Promise<T>): Promise<T>;
+    /** Also true while a Git process goes on that outlived its server. */
+    isRunning(path: string): boolean;
+}
 export interface Ports {
     git: Git;
     places: Places;
@@ -105,10 +115,11 @@ export interface Ports {
     sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
     /** Sessions of the ccc command and running containers that use this folder. */
     outsideUsers(path: string): Promise<number>;
-    /** Throws while something else of CCC still needs this connected folder. */
-    beforeDisconnect?(project: string, checkout: string): Promise<void>;
+    /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
+    beforeRemove?(path: string): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */
     holdFolder?(path: string): () => void;
+    removals: Removals;
     changed(project: string): void;
     clock: {id(): string; now(): number};
 }

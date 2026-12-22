@@ -1,5 +1,5 @@
 import { refusal } from "../../automation/domain/index.js";
-import { IntegrationError, accountText, decide, isExtension, issueBranch, issueId, issueUrl, obstacle, repairOf, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
+import { IntegrationError, accountObstacle, decide, isExtension, issueBranch, issueId, issueUrl, obstacle, repairOf, startPrompt, takesPlace, targetBranch, type Connection, type CopyChoice, type IntegrationCode, type Issue, type IssueRecord,
     type MainSession, type Obstacle, type PlannedRepository } from "../domain/index.js";
 import type { IssuePage, RecordChange, StartPorts } from "../ports/index.js";
 
@@ -66,7 +66,11 @@ export function createStarter(ports: StartPorts) {
         write(waiting.filter(made).map(r => { const {watch:_watch,...rest} = settled(r); return {...rest,state:"left"}; }),waiting.filter(r => !made(r)).map(r => r.id));
     }
     /** Without what only a waiting issue needs. */
-    const settled = ({reason:_reason,text:_text,until:_until,repair:_repair,choice:_choice,bases:_bases,onlyNew:_onlyNew,withdrawn:_withdrawn,...rest}: IssueRecord) => rest;
+    const settled = ({reason:_reason,text:_text,until:_until,repair:_repair,account:_account,choice:_choice,
+        bases:_bases,onlyNew:_onlyNew,withdrawn:_withdrawn,...rest}: IssueRecord) => rest;
+    /** Goes on waiting for something else: nothing of the earlier reason stays, but what the user decided does. */
+    const waitsFor = (r: IssueRecord, reason: Pick<IssueRecord,"reason" | "text" | "until" | "repair">): IssueRecord =>
+        ({...settled(r),choice:r.choice,withdrawn:r.withdrawn,...reason});
     /** Also by a key that the issue had before it was moved. */
     function find(connection: string, key: string) {
         const at = trackers.connection(connection), id = issueId(at,key);
@@ -161,8 +165,9 @@ export function createStarter(ports: StartPorts) {
             const base: IssueRecord = {id,connection,key:issue.key,...(issue.title ? {title:issue.title} : {}),...(issue.url && isExtension(trackers.connection(connection).kind) ? {url:issue.url} : {}),origin,at,state:"waiting",
                 ...(watched ? {watch:watched} : {}),...(old?.earlier ? {earlier:old.earlier} : {}),...(old?.plan ? {plan:old.plan} : {}),...(old?.checkouts ? {checkouts:old.checkouts} : {}),...(old?.copy ? {copy:old.copy} : {})};
             // The answer of the user stays until it was used.
-            const wait = (reason: IssueRecord["reason"], text: string, until?: number, bases?: IssueRecord["bases"]): IssueRecord => ({...base,reason,text,
-                ...(until === undefined ? {} : {until}),...(choice ? {choice} : {}),...(bases ? {bases} : {})});
+            const wait = (reason: IssueRecord["reason"], text: string, until?: number,
+                bases?: IssueRecord["bases"], account?: IssueRecord["account"]): IssueRecord => ({...base,reason,text,
+                ...(account ? {account} : {}),...(until === undefined ? {} : {until}),...(choice ? {choice} : {}),...(bases ? {bases} : {})});
 
             const decision = decide(mapping,issue,connection);
             // An active watch looks at it again by itself.
@@ -176,7 +181,7 @@ export function createStarter(ports: StartPorts) {
             const stuck = asked === "manual" || force ? undefined : blocked.get(meaning(plan));
             // The plan says whom the notice concerns and which rule the user may correct. With folders it describes how they were made.
             const planned = (record: IssueRecord): IssueRecord => old?.checkouts ? record : {...record,plan};
-            if (stuck && stuck.until > now) return planned(wait(stuck.reason,stuck.text,stuck.until,stuck.bases));
+            if (stuck && stuck.until > now) return planned(wait(stuck.reason,stuck.text,stuck.until,stuck.bases,stuck.account));
             const others = [...all.values()].filter(r => r.id !== id);
             const taken = others.filter(r => takesPlace(r,sessions.of(r))).length;
             const ahead = others.filter(r => r.state === "waiting" && r.reason === "limit" && r.at < base.at).length;
@@ -184,7 +189,10 @@ export function createStarter(ports: StartPorts) {
             const kind = meaning([plan.runtime,plan.profile,plan.environment]);
             if (!rooms.has(kind)) rooms.set(kind,ports.capacity(plan));
             const room = await rooms.get(kind)!;
-            if (!room.available) return planned(wait("account",accountText(room.reason,room.retryAt),room.retryAt ?? now + soon));
+            if (!room.available) {
+                const {reason,text,account} = accountObstacle(room);
+                return planned(wait(reason,text,room.retryAt ?? now + soon,undefined,account));
+            }
 
             const fresh = choice === "new";
             const copy = (old?.copy ?? 1) + (fresh && (!other.length || other.some(r => r.was!.mode === "fork")) ? 1 : 0);
@@ -215,7 +223,8 @@ export function createStarter(ports: StartPorts) {
         flights.set(record.id,flight);
         return flight;
     }
-    async function carryOut({reason:_reason,text:_text,until:_until,withdrawn:_withdrawn,...record}: IssueRecord, asked: boolean): Promise<IssueRecord> {
+    async function carryOut({reason:_reason,text:_text,account:_account,until:_until,withdrawn:_withdrawn,...record}: IssueRecord,
+        asked: boolean): Promise<IssueRecord> {
         const plan = record.plan!, branch = issueBranch(record.key,record.copy);
         let current: IssueRecord = record;
         const recalled = () => !!one(record.id)?.withdrawn;
@@ -266,7 +275,7 @@ export function createStarter(ports: StartPorts) {
                 // A filter needs the user, and each attempt fills a whole folder.
                 : now + (known.reason === "mapping" || refused?.slow ? later : soon);
             // Each separate copy needs a container of its own, so this says nothing about the other issues.
-            if (until !== undefined && !(code === "environment-not-ready" && plan.repositories.some(r => r.mode === "fork"))) blocked.set(meaning(plan),{...known,until});
+            if (until !== undefined && !((code === "environment-not-ready" || code === "replace-needed") && plan.repositories.some(r => r.mode === "fork"))) blocked.set(meaning(plan),{...known,until});
             return keep({...queued,...known,state:"waiting",...(until === undefined ? {} : {until})});
         }
     }
@@ -289,7 +298,7 @@ export function createStarter(ports: StartPorts) {
             // What it waited for may not concern it any more after the change. Now it only needs a place.
             if (force && record.state === "waiting" && !needsUser && free <= 0 && record.reason !== "limit") await serial(async () => {
                 const now = one(record.id);
-                if (now?.state === "waiting" && now.reason === record.reason) save({...now,reason:"limit",text:full(limit),until:undefined,repair:undefined});
+                if (now?.state === "waiting" && now.reason === record.reason) save(waitsFor(now,{reason:"limit",text:full(limit)}));
             });
             if (record.state !== "waiting" || !due || (!needsUser && free <= 0)) continue;
             let issue: Issue | undefined, failure = silent.get(record.connection);
@@ -308,7 +317,8 @@ export function createStarter(ports: StartPorts) {
                 if (known?.code === "not-found") return save({...settled(waiting),state:"failed",text:known.message || "이슈를 찾을 수 없습니다."});
                 if (known && silence.has(known.code)) silent.set(record.connection,known);
                 if (held(waiting)) return undefined;
-                return save({...waiting,reason:"service",repair:repairOf(known?.code),bases:undefined,onlyNew:undefined,text:ports.describe(failure).message,until:Math.max(known?.retryAt ?? 0,ports.now() + soon)});
+                return save(waitsFor(waiting,{reason:"service",repair:repairOf(known?.code),text:ports.describe(failure).message,
+                    until:Math.max(known?.retryAt ?? 0,ports.now() + soon)}));
             });
             if (next?.state === "starting") { free--; background(launch(next)); }
         }

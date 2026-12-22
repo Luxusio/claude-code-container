@@ -1,3 +1,4 @@
+import type { Blocked } from "../../account/domain/index.js";
 import type { Connection, Issue, IssueRecord, MainSession, PreparedCheckout, StartPlan, Watch } from "../domain/issue.js";
 import type { Mapping } from "../domain/mapping.js";
 import type { MergeRequest, NewMergeRequest } from "../domain/remote.js";
@@ -24,7 +25,7 @@ export interface StartPorts {
     prepare(id: string, plan: StartPlan, branch: string, existing: string[]): Promise<PreparedCheckout[]>;
     /** The session starts in the first folder and may use the others. `title` tells the user which issue it is about. */
     open(id: string, plan: StartPlan, checkouts: string[], prompt: string | undefined, title: string): Promise<string>;
-    capacity(plan: StartPlan): Promise<{available: true} | {available: false; reason: "limit" | "login"; retryAt?: number}>;
+    capacity(plan: StartPlan): Promise<{available: true} | ({available: false} & Blocked)>;
     /** Code and details of an expected refusal and a message for the user. */
     describe(error: unknown): {code?: string; message: string; details?: unknown};
     changed(changes: RecordChange[]): void;
