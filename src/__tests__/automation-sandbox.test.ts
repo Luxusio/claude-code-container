@@ -42,5 +42,5 @@ it.skipIf(!codeSupported())("ends loops, floods and large memory use, and leaves
     const task = sandbox().run({source:main("for (;;);"),input:{},event:{},now:1,signal:abort.signal,call:async () => 1});
     setTimeout(() => abort.abort(),200);
     await expect(task).rejects.toMatchObject({code:"cancelled"});
-    await vi.waitFor(() => expect(execFileSync("/bin/ps",["-A","-o","ppid=,command="],{encoding:"utf8"}).split("\n").filter(l => l.trim().startsWith(process.pid + " ") && l.includes("--permission"))).toEqual([]),5000);
+    await vi.waitFor(() => expect(execFileSync("/bin/ps",["-A","-o","ppid=,command="],{encoding:"utf8",maxBuffer:64 * 1024 * 1024}).split("\n").filter(l => l.trim().startsWith(process.pid + " ") && l.includes("--permission"))).toEqual([]),5000);
 },60000);

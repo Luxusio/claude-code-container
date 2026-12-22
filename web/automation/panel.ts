@@ -1,6 +1,6 @@
 import "./panel.css";
 import { questions } from "../accounts/parts/question";
-import type { App, PanelModule } from "../app/contract";
+import type { App, PanelModule, Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading, notice, toast } from "../ui";
 import { ruleActions } from "./actions";
@@ -50,7 +50,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         return {work,view,run,importing,projects,trouble:rules.find(r => r.id === work?.rule?.id)?.trouble};
     }
     const dirty = () => !!work && edited(work);
-    function onScreen(w: Work | undefined) { return work === w && !opening; }
+    function onScreen(w: Work | undefined) { return work === w && !opening && !disposed; }
     function failed(error: unknown, actions?: Parameters<App["failed"]>[1]) { if (!disposed) app.failed(error,actions); }
     function showProblems(w: Work, problems: Problem[], free: boolean) {
         w.problems = problems;
@@ -68,7 +68,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
     function renewed(w: Work) {
         if (onScreen(w)) hook?.show();
-        else if (work !== w) ended(w);
+        else if (work !== w || disposed) ended(w);
     }
     /** The Work is left. A secret that nobody saw is lost with it. */
     function ended(w: Work | undefined) {
@@ -77,17 +77,19 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             + "이전 비밀 값은 더 이상 쓸 수 없습니다. 보내는 쪽에 넣을 값이 필요하면 이 자동화를 열고 다시 만드세요."}),{stay:true});
     }
     let listing = 0;
-    async function list() {
-        const mine = ++listing, answer = await app.request<{rules: RuleSummary[]}>("automationList");
+    async function list(send: Send = app.request) {
+        const mine = ++listing, answer = await send<{rules: RuleSummary[]}>("automationList");
         // A later question knows more, also if its answer came first.
         if (mine !== listing) return;
         ({rules} = answer);
         listed = true;
         if (!disposed) drawList();
     }
+    /** Why the last reading failed, above what was known. It goes with the next one that works. */
+    let unread: HTMLElement | undefined;
     function drawList() {
         head.drawTrouble();
-        side.replaceChildren(...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
+        side.replaceChildren(...(unread ? [unread] : []),...ruleList({rules,listed,projects,opened:work ? {rule:work.rule?.id} : importing ? {} : undefined},{
             create:() => leave(() => openWork({name:"새 자동화",project,draft:blank()})),
             importing:() => leave(openImport),
             everyRun:() => leave(() => { close(); show("main"); void draw(); }),
@@ -171,14 +173,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         // Until now this was the list of all rules.
         if (first && view === "runs" && !run) void draw();
     }
-    async function removed(w: Work, rule: string) {
+    async function removed(w: Work, rule: string, send: Send) {
+        // Nobody needs the secret of a deleted rule.
+        w.secret = undefined;
         // Choosing the same rule again meanwhile leads nowhere any more.
         const left = work !== w || !!opening && opening.id !== rule;
         if (!left) {
             close();
             show("list");
         }
-        await list();
+        await list(send);
         if (!left && !work) void draw();
     }
 
@@ -255,15 +259,21 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             projects = given.projects;
             catalog = known;
             await loadChoices();
+            unread = undefined;
             drawList();
             // Never replace a form that somebody is typing in. Only one that waited for its contents is drawn.
             if (first) head.draw();
             if (!work || view === "runs" || first && view === "edit") await draw();
         } catch (error) {
             stale = true;
-            const shown = !disposed && !listed && explain(error);
-            if (!shown) return failed(error,{again:refresh});
-            side.replaceChildren(notice(shown,{again:refresh,check:refresh}));
+            const shown = !disposed && explain(error);
+            if (!shown) return;
+            const told = notice(shown,{again:refresh,check:refresh});
+            if (listed) {
+                unread = told;
+                return drawList();
+            }
+            side.replaceChildren(told);
             body.replaceChildren();
         }
     }
@@ -295,6 +305,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         dirty,
         dispose() {
             disposed = true;
+            ended(work);
             question.dispose();
             clearTimeout(timer);
             stop();

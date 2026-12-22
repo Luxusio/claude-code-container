@@ -25,11 +25,11 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     /** Typed but not saved, by `<extension>/<key>`, with what it was typed for. Kept while the list is drawn again. */
     const drafts = new Map<string,{value: string | boolean; meant: string}>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
-    const cardList = h("div",{class:"ext-list"},loading());
+    const cardList = h("div",{class:"ext-list"},loading()), unread = h("div",{hidden:true});
     const adding = button("확장 추가",() => { void openAdding(); },{icon:"plus"});
     root.replaceChildren(h("div",{class:"ext"},h("div",{class:"ext-bar"},
         h("p",{class:"ui-quiet"},"확장은 CCC에 기능을 더하는 프로그램입니다. 내 계정으로 할 수 있는 일을 모두 할 수 있으니, 만든 사람을 믿을 때만 추가하세요."),
-        adding),cardList));
+        adding),unread,cardList));
     // A new card would end the syllable that is being composed in the old one.
     cardList.addEventListener("compositionstart",() => { composing = true; });
     cardList.addEventListener("compositionend",() => {
@@ -44,27 +44,31 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
     }
     function accept(next: List) {
         list = next;
+        unread.hidden = true;
         const known = meanings(next);
         for (const [name,{meant}] of drafts) if (meant !== known.get(name)) drafts.delete(name);
     }
     /** Every write answers with the new list. */
-    async function change(action: string, params: object) {
-        const mine = ++sequence, next = await app.request<List>(action,params);
+    async function change(about: string, action: string, params: object, done: (next: List) => string | undefined) {
+        const mine = ++sequence, {value:next,told} = await app.change({about,done,run:send => send<List>(action,params)});
         if (!disposed && mine === sequence) accept(next);
-        return next;
+        return {next,told};
     }
     async function act(key: string, action: string, params: object, done?: string | ((next: List) => string)) {
         if (busy.has(key)) return false;
         busy.add(key);
         draw();
+        const id = key.split("/")[0], name = list?.extensions.find(e => e.id === id)?.name ?? id;
         try {
-            const next = await change(action,params);
-            if (done && !disposed) app.say(typeof done === "string" ? done : done(next));
+            const end = (next: List) => typeof done === "function" ? done(next) : done;
+            const {next,told} = await change("확장 ‘" + name + "’",action,params,next => end(next) ?? "처리했습니다.");
+            const words = end(next);
+            if (words && !told) app.say(words);
             return true;
         } catch (error) {
             // Turning off, returning or removing ends a check for updates. The user did that.
             const ended = error instanceof RequestError && error.code === "cancelled";
-            if (!disposed && !ended) app.failed(error,{check:refresh});
+            if (!ended) app.failed(error,{check:refresh});
             return false;
         } finally {
             busy.delete(key);
@@ -84,14 +88,17 @@ export const mount: PanelModule["mount"] = (root,app: App): Panel => {
             draw();
         } catch (error) {
             if (disposed || mine !== sequence) return;
-            const shown = !list && explain(error);
-            if (shown) cardList.replaceChildren(notice(shown,{again:refresh,check:refresh}));
-            else app.failed(error,{again:refresh,check:refresh});
+            const shown = explain(error);
+            if (!shown) return;
+            // It stays in the panel and goes with the next reading that works.
+            const place = list ? unread : cardList;
+            place.replaceChildren(notice(shown,{again:refresh,check:refresh}));
+            place.hidden = false;
         }
     }
     async function openAdding() {
         const before = new Set(list?.extensions.map(e => e.id + e.waiting?.revision));
-        const added = await addExtension(app,{kit:list?.kit,add:change,check:refresh});
+        const added = await addExtension(app,{kit:list?.kit,add:(action,params) => change("확장 추가",action,params,() => undefined),check:refresh});
         if (!added || disposed) return;
         draw();
         const fresh = list?.extensions.find(e => !before.has(e.id + e.waiting?.revision));

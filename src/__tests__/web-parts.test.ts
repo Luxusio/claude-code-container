@@ -7,8 +7,8 @@ import { kindOf } from "../failure/domain/index.js";
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
-const notMigrated = ["git","integrations","sessions"];
-const mostAreas = 3;
+const notMigrated = ["git","sessions"];
+const mostAreas = 2;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,

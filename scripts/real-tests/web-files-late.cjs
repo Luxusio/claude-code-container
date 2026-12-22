@@ -164,7 +164,9 @@ sandbox(async t => {
             await select("two");
             writeFileSync(at("a.txt"),"theirs\n");
             release();
-            await t.delay(500);
+            const told = toasts.filter({hasText:"a.txt (프로젝트 one)"});
+            await told.getByText("에디터에 그대로 있습니다",{exact:false}).waitFor();
+            await shot("other-project");
             await back();
             await opened("a.txt");
             await t.until(async () => /다른 프로그램|theirs/.test(await editor.textContent()),"what became of the file");

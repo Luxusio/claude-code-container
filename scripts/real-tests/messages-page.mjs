@@ -116,7 +116,7 @@ await sandbox(async ({serve,root,runs}) => {
         await shot("messages-page-narrow");
         // The panel offers a child also below an ended session.
         await claude.stop();
-        await shows("끝난 세션입니다.");
+        await shows("종료됨. 메시지를 받을 수 없습니다.");
         await panel.getByLabel("자식 세션이 할 일").fill("마무리하세요");
         await panel.getByRole("button",{name:"자식 만들기"}).click();
         assert.equal((await until(() => runs().find(r => r.last.endsWith("마무리하세요")),"child of an ended session")).cwd,root);

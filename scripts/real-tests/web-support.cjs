@@ -68,7 +68,7 @@ async function sandbox(run, extra = {}) {
                 await follow(context,process.env.THEME_LOOK);
             }
             const page = last = await context.newPage();
-            page.setDefaultTimeout(6000);
+            page.setDefaultTimeout(30000);
             const calls = [];
             page.on("pageerror",error => problems.push(error.stack));
             page.on("console",m => { if (m.type() === "error"

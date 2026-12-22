@@ -32,6 +32,12 @@ Every failure has exactly one kind. The server decides it; the page never guesse
 
 - `web/app/errors.ts` is the only place that turns a failure into words: `explain(error) -> {kind, title, text, action?, incident?}`. Panels contain no table from codes to text and no `(error as Error).message`. Features register their own texts and next steps there, by code, for the requests whose names start with their prefix. That text comes first. A Korean message of the server is shown only where the feature has no text for the code, because an English message can hold a Korean name.
 - Every text says what happened and what to do next, in the words of DESIGN__work-first section 7. A code without text shows a general sentence for its kind plus the code; a test lists such codes.
+- An answer that arrives after its place is gone:
+  - `app.request` is for reading. It is cancelled when the panel closes, and nobody hears about it.
+  - `app.change` is for everything that changes something. It goes on when the panel closes, and its end is told exactly once. If the panel shows the object, the panel tells it (`told: false`). Otherwise the page does: a success in the footer (`about`, the project and the text of `done`), a failure or a longer explanation in a message that stays. `why` gives the reason in the words of the panel, if it knows more about the object than the page. `explain` then has nothing to say about that failure any more, so the panel can go on as usual.
+  - `about` names the object, `of` the project it belongs to. The page compares `of` with what it shows. `shown` is for a choice inside the panel, such as the chosen automation. `run` holds everything that belongs to the change, also what it reads.
+  - Whether a request reads is declared on the server (`reading` or `action`). `web-change.test.ts` compares every use of `app.request` with it. A new change that is sent the wrong way fails there.
+  - An answer that fills a form or a list belongs to the opening of the form that asked (`asker` in `web/repositories/panel.ts`).
 - States that are not errors (a stopped container, a paused rule) are not in this table.
 
 ## 4. Parts
@@ -69,6 +75,7 @@ Atomic design, but with domains as the third level (decided by the user on 2026-
 | own fields, selects, tabs, menus, switches | `field`, `input`, `textarea`, `select`, `tabs`, `menu`, `toggle` |
 | "불러오는 중", empty lists | `loading`, `empty` with the action that fills it |
 | `app.say((error as Error).message, "error")`, own `explain` | `app.failed(error, {again, check})`. `again` only for reading or for a request that carries its request ID |
+| `app.request` for something that changes, own bookkeeping of a closed panel | `app.change({about, of, shown, done, run})`, see section 3 |
 | a failure that belongs to one place | `notice(explain(error))` there, or `field.error(text)` for `input` |
 | table from codes to text | `register("<start of the request names>", {code: text})` in the panel (example with details: `web/repositories/panel.ts`). Drop entries that equal the general text. Take the codes off `withoutText` in `web-errors.test.ts` |
 | colors in CSS and code | tokens. A color that exists once (graph, diff) becomes a token of its own |
@@ -77,7 +84,7 @@ A failure inside a panel or dialog: `failure(app, error, {again, check, scope})`
 
 The first view of the page stays small (`web-panels.cjs` has the limit). `web/app/screen.ts` holds what only a project or session needs, `messages.ts` the texts for refusals. Both are loaded on demand. `confirm` and `form` follow right after the first view, so that a click opens its question at once and also while the server is away. A part of `web/ui` brings its styles only where it is used.
 
-On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `automationList`, `-Catalog`, `-Choices`, `-Read`, `-Runs`, `-Run`, `-Check`, `-Preview`, `dashboardList`, `-Check`, `-Catalog`, `-Query`, `settingsRead`, `extensionList`, `-Contributed`, `-Page`, `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationState`, `-Repositories`, `-Preview`, `-Issues`, `-MergeRequests`, `repositoryList`, `-Inspect`, `-Providers`, `-Search`, `systemState`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
+On the server, for the requests of the same area: `reading(...)` instead of `action(...)` for what changes nothing, so that a defect there does not say that something may have changed; `typed(schema, rule)` for each field the user fills in. Still `action` although they only read: `gitStatus`, `-Diff`, `-Repositories`, `-Graph`, `-Search`, `-CommitDetail`, `-Compare`, `-CommitDiff`, `-References`, `-Reflog`, `-Lost`, `-Conflict`, `-Preview`, `-PointList`, `integrationRepositories`, `-Preview`, `-MergeRequests`. Check each one before: some store what they found. `accountUsage` (can renew a login) and `environmentLeft` (forgets containers) stay `action` for that reason.
 
 Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exact):
 
@@ -87,7 +94,6 @@ Places to touch, counted by pattern on 2026-12-22 (a guide to the size, not exac
 | extensions | 13 | 4 | 8 | 13 | 15 | 14 | no |
 | files | 13 | 1 | 0 | 7 | 6 | 4 | no |
 | git | 55 | 4 | 19 | 5 | 103 | 14 | no; most colors belong to graph and diff |
-| integrations | 37 | 4 | 31 | 9 | 22 | 7 | no |
 | sessions | 34 | 8 | 13 | 14 | 3 | 10 | no; words for resuming are states |
 | terminal | 4 | 0 | 1 | 3 | 10 | 0 | no; colors of the terminal itself |
 
@@ -95,7 +101,8 @@ Parts of domains worth having. Each exists several times today.
 
 | Part | Owner | Drawn today in | Differences |
 | --- | --- | --- | --- |
-| session state and row | sessions | `app/labels.ts` (sidebar, title, session view), `graph/draw.ts` (graph, dashboard), `messages/panel.ts`, `terminal/surface.ts` | the same phase is "실행 중", "열려 있음" or "상태 미확인", "결과 미확인"; four sets of tones |
+| session state | agent: `sessionWords` in `src/agent/domain/shown.ts` | everywhere, checked by `src/__tests__/session-words.test.ts` | none: one function gives words, tone and sentence |
+| session row | sessions | `app/labels.ts` (sidebar, title, session view), `graph/draw.ts` (graph, dashboard), `messages/panel.ts`, `terminal/surface.ts` | each draws its own row |
 | tool name and mark | sessions | `runtimes` in `app/labels.ts`, `graph/draw.ts`, `messages`, `automation`, `integrations/mapping.ts`, `accounts`, `tools` in `environments` | Shell or 셸; `agy` known only in two places; the mark only in the sidebar |
 | remaining usage | accounts: `web/accounts/parts/usage.ts` | `app/usage.ts`, `dashboard/widgets.ts` | the limit for the warning is a setting, fixed at 20, or missing; three sets of words for "조회 실패" |
 | notice | inbox | `inbox/panel.ts` (uses `web/inbox/parts/notice.ts`), `dashboard/widgets.ts` | the widget prints only a dot by the raw name of the kind |
@@ -146,7 +153,7 @@ What a panel has to know:
 - **Events** are gathered for 200 ms. An event during a reading leads to another reading. Hidden panels do nothing, and read when they are shown. After a lost connection every panel is told that it may have missed something (`gap`), also when the same server is back, so a notice about it goes by itself.
 - **`refresh()`** for "새로고침" and 상태 확인. It drops an answer that is on its way and tells whether the present state is drawn.
 - **Own writes** go through `list.during(() => app.request("exampleSave", ...))`. What is known about the thing it was started for is not read again meanwhile, and it ends when the effect was read too. If the user turns to another project, that one is read as always. So nothing jumps back to the state before the write. What only has to wait for the write (a lock, a busy button) ends inside: `during(() => run().finally(free))`.
-- **A failed reading** is said in `place`, above what was known, and goes with the next one that works. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
+- **A failed reading** is said in `place`, above what was known, and goes with the next one that works. `scripts/real-tests/panel-connection.cjs` proves that for every panel: it breaks the connection while the panel is open, and before it was opened. Readers with the same `place` say one cause once. While nothing is known, `place` says 불러오는 중; `waiting: ""` if the panel says it itself. Failed writes still go to `app.failed(error, {check: list.refresh})`. A panel that says them itself asks `list.says(error)` first: true if the notice of the failed reading already says the same.
 - **`reading.panel(...)`** makes the panel. Without it nothing is read, and a reader cannot be added afterwards. `setVisible`, `setScope` and `dispose` of the panel only hold what is not about reading.
 
 Do not use it for something that is asked once by a press: a preview, a search, a dialog. Those take a signal or compare what is open, as `question` in `web/accounts/parts/question.ts` does.
@@ -162,3 +169,18 @@ Moved: inbox, dashboard with its widgets, graph, accounts, environments, reposit
 | files | `abort`, `watch` in `panel.ts`; the timer in `editor-panel.ts` | the open folders (`every: watchMs`). In the editor only the check whether the file changed: `draw` must never replace what the user typed |
 | messages | `abort`, own `onEvents` | the conversation (`of` with project and session). A draft stays, it is not part of the answer |
 | sessions | `turn`, `timer`, `follow` in `container.ts`; the timer of `app/usage.ts` is no panel and stays | the container of the chosen place; its operation while it runs (`every: 1000`), as in `web/environments/panel.ts` |
+
+### What the user chose, and what is shown
+
+A value that CCC worked out is never stored where a choice of the user is stored. It is derived again each time it is shown. Otherwise a check, a notice or a save beside it turns it into a choice, and the panel no longer follows when the settings change. A choice ends when its thing is gone; what is shown instead is no new choice. A way to another panel (`app.open(panel, scope)`) names only what the user chose, or what a notice is about.
+
+| Place | The user's choice | Only shown |
+| --- | --- | --- |
+| environments: profile | `profile` | `shownProfile()`, the usual one of new sessions |
+| environments: 새 세션의 실행 위치 | the place; a profile only after it was picked there, kept while 이 컴퓨터 is chosen | the profile of all projects, or `default`. For one project it is an entry of its own, "모든 프로젝트와 같게 (work)", so that `work` can still be picked |
+| environments: 상태 확인 after a lost answer | the project of an own setting; the container that a preparation or question was about | everything else on screen: the check turns nothing |
+| new session: place, profile | `wanted` | this computer when Docker cannot be used (`replaced`); `usual`, whose profile is the one for Docker, also when the usual place is this computer. If the usual place cannot be read, the dialog says so and does not take a default |
+| new session: way to the environments | a profile other than the usual one | `usual.profile` is left out. The panel then shows the usual one, also if the user had looked at another there |
+| general settings in `config.json` | what differs from what the page showed | defaults: they are not written with the change |
+| accounts, repositories, extensions, automation, messages, integrations | drafts of the form, sent only if touched or as one form | placeholders and "기본값", which are empty values |
+| dashboard, arrangement, filters | the selected ID; what the user moved or ticked | the first dashboard if the selected one is gone; sizes that follow the window |
