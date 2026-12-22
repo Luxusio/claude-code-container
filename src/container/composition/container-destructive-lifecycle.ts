@@ -1,6 +1,7 @@
 import { createContainerDestructiveLifecycle } from "../application/container-destructive-lifecycle.js";
 import { runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "../../container-runtime.js";
 import { formatContainerLifecycleCommandHint } from "../../container-restart-guidance.js";
+import { rescueWork } from "../../credentials/adapters/kept-work.js";
 import type {
     ContainerDestructiveCommandObservation,
     ContainerDestructiveLifecycleOutcome,
@@ -25,7 +26,7 @@ function commandObservation(result: unknown): ContainerDestructiveCommandObserva
 export function createNativeContainerDestructiveLifecycle(
     ports: Omit<ContainerDestructiveLifecyclePorts, NativeDestructivePorts>,
 ) {
-    function createLifecycle(operation: "stop" | "rm", profile?: string) {
+    function createLifecycle(operation: "stop" | "rm", profile?: string, force = false) {
         let invocation: NativeRuntimeInvocation | undefined;
         function inRuntime<T>(operation: () => T): T {
             invocation ??= getRuntimeInvocation();
@@ -41,6 +42,7 @@ export function createNativeContainerDestructiveLifecycle(
                 return commandObservation(stopped);
             }),
             remove: (id) => inRuntime(() => {
+                rescueWork(runtimeSpawnSync, id, invocation!.runtime, force);
                 const removed = runtimeSpawnSync(["rm", id], { stdio: "inherit", timeout: 30_000, killSignal: "SIGKILL" });
                 return commandObservation(removed);
             }),
@@ -73,6 +75,7 @@ export function createNativeContainerDestructiveLifecycle(
 
     return {
         stop: (...args: Parameters<ReturnType<typeof createLifecycle>["stop"]>): undefined => renderOutcome(createLifecycle("stop", args[1]).stop(...args)),
-        remove: (...args: Parameters<ReturnType<typeof createLifecycle>["remove"]>): undefined => renderOutcome(createLifecycle("rm", args[1]).remove(...args)),
+        remove: (...args: Parameters<ReturnType<typeof createLifecycle>["remove"]>): undefined =>
+            renderOutcome(createLifecycle("rm", args[1], args[2]?.force).remove(...args)),
     };
 }

@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { agentCommand } from "../server/composition/sessions.js";
+import { agentCommand } from "../server/composition/agent-start.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const home = temporaryHome();

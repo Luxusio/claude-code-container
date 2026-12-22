@@ -4,16 +4,20 @@ import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
+import type { OwnerReplies } from "../../terminal/adapters/owner-client.js";
+import type { Hold } from "../../terminal/application/hold.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
-import { saveCoordinator } from "../adapters/state.js";
 import type { SessionNames } from "../adapters/names.js";
+import { saveCoordinator } from "../adapters/state.js";
 import type { Events } from "../application/events.js";
 import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
-import { labels, named, placeOf, refuseArchived, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
+import { placeOf, refuseArchived, resolveFolders } from "./session-place.js";
+import { labels, named } from "./session-title.js";
+import type { HostedProject, SessionPorts, Sessions } from "./sessions.js";
 
-export interface DelegationPorts {
+interface DelegationPorts {
     projects: Projects;
     events: Events;
     entry: string;
@@ -23,22 +27,32 @@ export interface DelegationPorts {
     accounts(): AccountService | undefined;
     /** The Docker profile that the user chose for new sessions of a project. */
     usualProfile?(project: string): string | undefined;
-    /** Watches a session that was started here and reports its end. */
-    observe(project: string, session: string, runtime: string): void;
+    /** The process of a job exists. Reports its end later. */
+    started(session: OwnerReplies["start"]): void;
     report(error: unknown): void;
     names?: SessionNames;
     container?: SessionPorts["container"];
 }
-interface Beginning { task: Promise<void>; done(): void; fail(error: Error): void }
+interface Beginning { task: Promise<void>; done(): void; fail(reason: unknown): void }
+/** A promise that is settled from outside of it. */
+function outside(): Beginning {
+    let done!: () => void, fail!: (reason: unknown) => void;
+    const task = new Promise<void>((resolve,reject) => {
+        done = resolve;
+        fail = reject;
+    });
+    return {task,done,fail};
+}
+type Jobs = ReturnType<typeof delegatedJobs>;
+type Launch = Parameters<typeof coordinator>[0];
 
 /** Starts and follows the work that sessions, the user and other parts of CCC delegate. */
 export function delegation(ports: DelegationPorts) {
-    const {projects,events,client,observe,report} = ports;
+    const {projects,events,client,report,names} = ports;
     /** Work of `start` below whose process does not exist yet. */
     const beginnings = new Map<string,Beginning>();
-
     /** By project. */
-    const coordinators = new Map<string,{agents: Coordinator; jobs: ReturnType<typeof delegatedJobs>}>();
+    const coordinators = new Map<string,{agents: Coordinator; jobs: Jobs}>();
 
     async function parentPlace(project: string, parent: string) {
         const kept = coordinators.get(project)?.agents.registry.place(parent);
@@ -53,76 +67,115 @@ export function delegation(ports: DelegationPorts) {
         const from = parent ? await parentPlace(project,parent) : undefined, at: WorkPlace | undefined = work ?? from;
         const environment = wanted ?? from?.environment ?? "docker";
         if (environment !== "local" && environment !== "docker") throw new ServerError("unsupported","Agents run on this computer or in Docker.");
-        // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
-        const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default"
-            : (from?.environment === environment && from.profile) || (ports.usualProfile ? ports.usualProfile(project) : process.env.CCC_PROFILE) || "default";
-        const folder = at?.folder, {project:known,checkout,cwd,startFolder} = projects.resolve(project,at?.checkout,folder);
+        function profileOf() {
+            if (work) return agentProfile(work.profile,environment);
+            // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
+            if (environment === "local") return "default";
+            const usual = ports.usualProfile ? ports.usualProfile(project) : process.env.CCC_PROFILE;
+            return (from?.environment === environment && from.profile) || usual || "default";
+        }
+        const profile = profileOf(), {project:known,...folders} = resolveFolders(projects,project,at ?? {});
         refuseArchived(known);
-        if (environment === "docker") checkAgentFolder(checkout.path,cwd);
-        const others = [...new Set(at?.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
-        return {environment,profile,checkout,cwd,startFolder,folder,others,inherited:from?.checkout !== undefined} as const;
+        if (environment === "docker") checkAgentFolder(folders.checkout.path,folders.cwd);
+        return {...folders,environment,profile,inherited:from?.checkout !== undefined} as const;
     }
 
-    /** The coordinator of one project. `port` is asked when work starts. */
-    function coordinate(project: string, jobs: ReturnType<typeof delegatedJobs>, saved: SavedCoordinator | undefined, port: () => number) {
-        const agents = coordinator((key,provider,task,finish,session,parent,wanted,request) => {
-            const work = request?.work;
-            const beginning = work && begin(session);
-            return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async hold => {
-                hold.take({opened({refs:{checkouts}}) {
-                    // The same facts as for a session of the page. Rules recognise by them what they caused themselves.
-                    events.publish({type:"session.started",project,session,data:{runtime:provider,checkouts,...(request?.id ? {requestId:request.id} : {}),...(parent ? {parent} : {})}});
-                    observe(project,session,provider);
-                    beginning?.done();
-                },never(reason) {
-                    if (!beginning) return;
-                    // Nothing was started, so nothing is recorded and the same request may try again.
-                    agents.close(session,"never");
-                    beginning.fail(reason as Error);
-                },gone:() => agents.registry.over(session)});
+    /** Runs a task as a job without a terminal. */
+    function launcher(project: string, jobs: Jobs, port: () => number, coordinated: () => Coordinator): Launch {
+        return (key,provider,task,finish,session,parent,wanted,request) => {
+            const work = request?.work, beginning = work && begin(session);
+            function follow(hold: Hold) {
+                hold.take({
+                    opened(opened) {
+                        ports.started(opened);
+                        beginning?.done();
+                    },
+                    never(reason) {
+                        if (!beginning) return;
+                        // Nothing was started, so nothing is recorded and the same request may try again.
+                        coordinated().close(session,"never");
+                        beginning.fail(reason);
+                    },
+                    gone:() => coordinated().registry.over(session),
+                });
+            }
+            return jobs.launch(session,provider,(ok,result) => {
+                finish(ok,result);
+                beginning?.done();
+            },async hold => {
+                follow(hold);
                 const {inherited,...at} = await place(project,parent,wanted,work);
-                ports.sessions().reserve(hold,project,[at.checkout.id,...at.others.map(o => o.checkout.id)],at.folder);
+                ports.sessions().reserve(hold,project,at);
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work ? {text:task,mode:"job" as const} : undefined;
                 const prepared = await prepareAgent(ports,{provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
                 const {refs} = prepared;
-                if (!work?.title) ports.names?.given(project,session,task);
-                agents.registry.placed(session,placeOf(refs));
+                if (!work?.title) names?.given(project,session,task);
+                coordinated().registry.placed(session,placeOf(refs));
                 // This start can make the owner forget an ended job. The list notes its end before that.
                 await ports.sessions().list(project).catch(report);
                 const command = await prepared.begin({session,key,port:port(),...(work ? {} : {task})},hold);
-                return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),
-                    refs,command};
-            },left => ports.names?.began(project,session,left));
-        },undefined,{saved,save:value => saveCoordinator(project,value),report,
-            resume:(session,provider,finish) => jobs.resume(session,provider,finish),texts:queueFile(project,report)},{
-            async terminal({parent,provider,environment:wanted,task,requestId,origin}: TerminalRequest) {
-                const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);
-                return (await ports.sessions().start({project,checkout:checkout.id,...(others.length ? {checkouts:others.map(o => o.checkout.id)} : {}),...(folder ? {folder} : {}),
-                    environment,runtime:provider,profile,...(parent ? {parent} : {}),origin,client,cols:100,rows:30,requestId,prompt:{text:delegatedLine + "\n" + task,mode:"terminal"}})).id;
-            },
+                return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),refs,command};
+            },left => names?.began(project,session,left));
+        };
+    }
+    /** Opens a session for a child that stays open for the user. */
+    async function openTerminal(project: string, {parent,provider,environment:wanted,task,requestId,origin}: TerminalRequest) {
+        const {environment,profile,checkout,folder,others} = await place(project,parent,wanted);
+        const {id} = await ports.sessions().start({
+            project,
+            checkout:checkout.id,
+            ...(others.length ? {checkouts:others.map(o => o.checkout.id)} : {}),
+            ...(folder ? {folder} : {}),
+            environment,
+            runtime:provider,
+            profile,
+            ...(parent ? {parent} : {}),
+            origin,
+            client,
+            cols:100,
+            rows:30,
+            requestId,
+            prompt:{text:delegatedLine + "\n" + task,mode:"terminal"},
+        });
+        return id;
+    }
+    /** A CLI reported which conversation it shows. Only sessions of CCC count. */
+    async function noteConversation(project: string, session: string, id: string) {
+        const refs = (await ports.sessions().list(project)).sessions.find(s => s.id === session && s.source === "ccc")?.refs;
+        if (!refs || !("environment" in refs)) return;
+        ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
+    }
+    function publish(project: string, fact: AgentFact) {
+        if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
+        else if (fact.kind === "activity") events.publish({type:"agent.activity",project,session:fact.id,data:{state:fact.state}});
+        else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
+    }
+    /** The coordinator of one project. `port` is asked when work starts. */
+    function coordinate(project: string, jobs: Jobs, saved: SavedCoordinator | undefined, port: () => number) {
+        const state = {
+            saved,
+            save:(value: SavedCoordinator) => saveCoordinator(project,value),
+            report,
+            resume:jobs.resume,
+            texts:queueFile(project,report),
+        };
+        const agents: Coordinator = coordinator(launcher(project,jobs,port,() => agents),undefined,state,{
+            terminal:request => openTerminal(project,request),
             checkProject:() => refuseArchived(projects.list(true).find(p => p.id === project)),
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
-            naming:ports.names?.of(project,session => events.publish({type:"session.renamed",project,session})),
-            conversation:(session,id) => void ports.sessions().list(project).then(({sessions}) => {
-                const refs = sessions.find(s => s.id === session && s.source === "ccc")?.refs;
-                if (refs && "environment" in refs) ports.accounts()?.conversation?.(session,id,{runtime:refs.runtime,...(refs.environment === "docker" ? {profile:refs.profile} : {})});
-            }).catch(report),
-            fact(fact: AgentFact) {
-                if (fact.kind === "session") events.publish({type:"delegate.changed",project,session:fact.id});
-                else if (fact.kind === "activity") events.publish({type:"agent.activity",project,session:fact.id,data:{state:fact.state}});
-                else events.publish({type:"message.changed",project,session:fact.to,data:{id:fact.id,from:fact.from,state:fact.state}});
-            }});
+            naming:names?.of(project,session => events.publish({type:"session.renamed",project,session})),
+            conversation:(session,id) => void noteConversation(project,session,id).catch(report),
+            fact:fact => publish(project,fact),
+        });
         coordinators.set(project,{agents,jobs});
         return agents;
     }
     function begin(session: string): Beginning {
-        let done!: () => void, fail!: (error: Error) => void;
-        const task = new Promise<void>((resolve,reject) => { done = resolve; fail = reject; });
+        const beginning = outside();
         // Nobody may be waiting any more.
-        task.catch(() => undefined).finally(() => beginnings.delete(session));
-        const beginning = {task,done,fail};
+        beginning.task.catch(() => undefined).finally(() => beginnings.delete(session));
         beginnings.set(session,beginning);
         return beginning;
     }
@@ -134,12 +187,32 @@ export function delegation(ports: DelegationPorts) {
             catch (error) { throw error instanceof AgentError ? new ServerError(error.code === "unknown-session" ? "not-found" : error.code,error.message) : error; }
         };
         const registry = async (project: string) => (await host(project)).coordinator.registry;
-        const outcome = async (project: string, session: string): Promise<WorkOutcome> => { const agents = await registry(project); return plain(() => agents.outcome(session)); };
+        async function outcome(project: string, session: string): Promise<WorkOutcome> {
+            const agents = await registry(project);
+            return plain(() => agents.outcome(session));
+        }
+        /** The state after the next change, or at once if it does not run. */
+        async function settledOrChanged(project: string, session: string, signal?: AbortSignal) {
+            const {task:next,done:changed,fail:stop} = outside();
+            next.catch(() => undefined);
+            // Listening first, so that no change is missed between the look and the wait.
+            const unsubscribe = events.subscribe(e => { if (e.type === "delegate.changed" && e.session === session) changed(); });
+            const abort = () => stop(signal!.reason);
+            signal?.addEventListener("abort",abort,{once:true});
+            try {
+                const now = await outcome(project,session);
+                if (now.state !== "running") return now;
+                await next;
+            } finally {
+                unsubscribe();
+                signal?.removeEventListener("abort",abort);
+            }
+        }
         return {
             registry:project => hosted(project)?.coordinator.registry,
             async start({requestId,project,environment,runtime,prompt,checkout,checkouts,folder,profile,account,title}) {
-                const agents = await registry(project);
-                const session = plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work:{checkout,checkouts,folder,profile,account,title}}));
+                const agents = await registry(project), work = {checkout,checkouts,folder,profile,account,title};
+                const session = plain(() => agents.begin({provider:runtime,task:prompt,environment,request:requestId,work}));
                 await beginnings.get(session)?.task;
                 return {session};
             },
@@ -148,26 +221,21 @@ export function delegation(ports: DelegationPorts) {
             async wait(project,session,signal) {
                 for (;;) {
                     signal?.throwIfAborted();
-                    let changed!: () => void, stop!: (reason: unknown) => void;
-                    const next = new Promise<void>((resolve,reject) => { changed = resolve; stop = reject; });
-                    next.catch(() => undefined);
-                    // Listening first, so that no change is missed between the look and the wait.
-                    const unsubscribe = events.subscribe(e => { if (e.type === "delegate.changed" && e.session === session) changed(); });
-                    const abort = () => stop(signal!.reason);
-                    signal?.addEventListener("abort",abort,{once:true});
-                    try {
-                        const now = await outcome(project,session);
-                        if (now.state !== "running") return now;
-                        await next;
-                    } finally { unsubscribe(); signal?.removeEventListener("abort",abort); }
+                    const end = await settledOrChanged(project,session,signal);
+                    if (end) return end;
                 }
             },
             async cancel(project,session) {
                 const {state} = await outcome(project,session);
-                if (state === "running") { const agents = await registry(project); plain(() => agents.cancel(undefined,session)); }
+                if (state === "running") {
+                    const agents = await registry(project);
+                    plain(() => agents.cancel(undefined,session));
+                }
+                if (state !== "unknown") return;
                 // Nobody saw its end, so its process may still run. An ended one keeps its output.
-                else if (state === "unknown" && (await ports.sessions().list(project)).sessions.some(s => s.id === session && s.source === "ccc" && (s.state === "running" || s.state === "unknown")))
-                    await coordinators.get(project)!.jobs.stop(session);
+                const {sessions} = await ports.sessions().list(project);
+                const mayRun = sessions.some(s => s.id === session && s.source === "ccc" && (s.state === "running" || s.state === "unknown"));
+                if (mayRun) await coordinators.get(project)!.jobs.stop(session);
             },
         };
     }
