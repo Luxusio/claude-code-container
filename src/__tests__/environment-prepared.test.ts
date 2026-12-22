@@ -14,7 +14,8 @@ import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { preparedContainer, runningContainer } from "../server/adapters/environments.js";
 import { ServerError } from "../server/adapters/errors.js";
-import { agentCommand, createSessions } from "../server/composition/sessions.js";
+import { agentCommand } from "../server/composition/agent-start.js";
+import { createSessions } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 

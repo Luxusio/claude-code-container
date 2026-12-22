@@ -9,7 +9,7 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
 | `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `agent?`, `activity?`, `resumable?` |
-| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was removed, the answer is `exited`, and nothing is started. |
+| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was removed, the answer is `exited`, and nothing is started. That holds for good: the terminal owner keeps the used IDs in `~/.ccc/server/pty/used-requests`. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |
 | `sessionClaim` | `project, id, client, open?` | `lease`. With `open`, the open tabs of the asking browser, it answers `not-owner` unless the holder is none of them and was silent for 20 seconds. |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
@@ -22,7 +22,7 @@ Post JSON to `<private address>/api` from the page's own origin. See the [featur
 | `folderBrowse` | `path?` | `path, parent?, entries: [{name, repository, project?}], cut?`. Folders only, from the home folder. Hidden ones and links are left out. At most 500, then `cut`. |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
 
-`resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. Sessions from before this record are tried as before.
+`resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. If either container is not known, for example because the record is missing or was pushed out by 256 later ones, the answer is `conversation-unverified`: the CLI names no conversation, so CCC cannot ask the container for it. The page asks the user and repeats the request with `evenIfGone`, because the CLI begins an empty conversation if the old one is gone.
 
 `activity` is `{state, since}` with `working`, `waiting`, `ready` or `idle`. It comes from the hooks of the CLI, see [delegation](../agent/REQ__session-delegation.md). It is missing if the CLI said nothing. The events are `agent.activity` with `state`, `session.renamed` and `session.pinned`.
 
