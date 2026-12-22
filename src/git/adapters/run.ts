@@ -41,9 +41,9 @@ export async function read(...[place,args,{codes = [0],env,config = [],...option
     return {code,out,truncated};
 }
 export const text = async (...asking: Asking) => (await read(...asking)).out.toString("utf8");
-/** Undefined if Git answers with exit code 1 or 128, for example because a name does not exist. */
+/** Undefined only if Git says with exit code 1 that there is no such thing. With 128 it could not look, which proves nothing. */
 export async function maybe(...[place,args,options]: Asking) {
-    const {code,out} = await read(...[place,args,{...options,codes:[0,1,128]}] as Asking);
+    const {code,out} = await read(...[place,args,{...options,codes:[0,1]}] as Asking);
     return code === 0 ? out.toString("utf8").trimEnd() : undefined;
 }
 function begin(...asked: Parameters<typeof change>) {
