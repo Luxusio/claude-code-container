@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { nativeProjects } from "../../project/composition/native.js";
 import { readOperations } from "../../server/composition/operations.js";
+import { readCoordinator } from "../../server/adapters/state.js";
 import { serveUser } from "../../server/composition/user-server.js";
 import { ownerStatus, ownerWorks } from "../../terminal/adapters/owner-client.js";
 import { ownerDirectory } from "../../terminal/adapters/state.js";
@@ -19,11 +20,13 @@ async function owner(): Promise<Readiness["owner"]> {
     } catch { return "incompatible"; } // an address this version cannot read
 }
 /** Data without which this version refuses to start or to carry out any request that writes.
- *  The list of terminal sessions is not among it: a living owner keeps it itself, and the next one sets a damaged file aside. */
+ *  The list of terminal sessions is not among it: a living owner keeps it itself, and the next one sets a damaged file aside.
+ *  So does the server with damaged agent links. Newer ones count, because the agents of that project could not work with this version. */
 function state(): Readiness["state"] {
     try {
-        nativeProjects().list(true);
+        const projects = nativeProjects().list(true);
         readOperations();
+        for (const {id} of projects) try { readCoordinator(id); } catch (error) { if ((error as {code?: string}).code === "state-newer") throw error; }
         return "readable";
     } catch (error) { return (error as {code?: string}).code === "state-newer" ? "newer" : "unreadable"; }
 }

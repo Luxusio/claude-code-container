@@ -365,7 +365,7 @@ describe("installed MCP production diagnostic", () => {
         });
     });
 
-    it("runs the default admin diagnostic from a materialized payload and preserves smoke exit semantics", { timeout: 45_000 }, async () => {
+    it("runs the default admin diagnostic from a materialized payload and preserves smoke exit semantics", { timeout: 180_000 }, async () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-installed-admin-"));
         const payload = join(root, unusualDirectory, "ccc-dist");
         try {

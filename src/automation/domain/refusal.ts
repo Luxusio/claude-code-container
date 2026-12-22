@@ -10,7 +10,8 @@ export interface Refusal {
     about: "room" | "account" | "container" | "environment" | "input";
     /** What is missing and what to do. Whoever waits adds what happens afterwards. */
     text: string;
-    /** The session may have been opened all the same. The same request finds it. */
+    /** The session may have been opened all the same, by this attempt or, if the owner did not even take this one, by an earlier
+     *  attempt under the same ID. The same request finds it. */
     unclear?: true;
     /** Each attempt is expensive, so it is tried less often. */
     slow?: true;

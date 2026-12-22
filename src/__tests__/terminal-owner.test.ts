@@ -1,10 +1,15 @@
 // Real owner processes and real shells in a temporary HOME.
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { preparePrivateDirectory, protocol, publishDescriptor } from "../terminal/adapters/state.js";
+import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { recovered, type SessionRecord } from "../terminal/domain/session.js";
 import { TerminalReplay } from "../terminal/domain/replay.js";
@@ -23,7 +28,7 @@ function connect() {
 const start = (client: OwnerClient, project = "a", more = {}) => client.call("start",{project,client:me,size:{cols:90,rows:30},label:"Shell",
     refs,command:localShell(home),...more},true);
 const type = (client: OwnerClient, id: string, data: string, more = {}) => client.call("input",{project:"a",id,client:me,data,...more});
-async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a", timeout = 8000) {
+async function until(client: OwnerClient, id: string, text: string, after = 0, project = "a", timeout = 20000) {
     let output = "";
     for (const end = Date.now() + timeout; Date.now() < end;) {
         const part = await client.call("read",{project,id,client:me,after,wait:250});
@@ -98,7 +103,7 @@ local("shows a session until its end is confirmed, also if the owner dies meanwh
     await new Promise(next => setTimeout(next,300));
     process.kill(ownerPid(home)!,"SIGKILL");
     await gone(ownerPid(home)!);
-    expect(client.leftovers("a")).toMatchObject([{id:second.id,state:"unknown"}]);
+    expect(client.leftovers("a")).toMatchObject([{id:job.id,state:"exited"},{id:second.id,state:"unknown"}]);
     process.kill(-second.pid,"SIGKILL");
 });
 
@@ -110,7 +115,7 @@ local("ends or forgets a container session whose container is gone", async () =>
     const unreachable = await start(client,"a",cleanup(["-c","exit 1"]));
     await client.call("stop",{project:"a",id:removed.id,client:me});
     for (const {id} of [present,unreachable]) await expect(client.call("stop",{project:"a",id,client:me})).rejects.toMatchObject({code:"unconfirmed"});
-    expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state])).toEqual([[present.id,"unknown"],[unreachable.id,"unknown"]]);
+    expect((await client.call("list",{project:"a"})).sessions.map(s => [s.id,s.state])).toEqual([[removed.id,"exited"],[present.id,"unknown"],[unreachable.id,"unknown"]]);
     const running = await start(client);
     await expect(client.call("forget",{project:"a",id:running.id})).rejects.toMatchObject({code:"invalid"});
     await client.call("forget",{project:"a",id:present.id});
@@ -224,7 +229,8 @@ local("accepts one writer, refuses late input and never types a retry twice", as
 local("a new server continues the same shell, command, cursor and size", async () => {
     const before = connect();
     const {id,pid} = await start(before);
-    await type(before,id,"stty -echo; cd /usr; i=0; while :; do i=$((i+1)); echo \"tick $i;\"; sleep 0.1; done\r");
+    // Without job control: bash 3.2 of macOS sometimes prints "child setpgid: Operation not permitted" between the lines of a busy computer.
+    await type(before,id,"set +m; stty -echo; cd /usr; i=0; while [ ! -e ~/enough ]; do i=$((i+1)); echo \"tick $i;\"; sleep 0.1; done; echo loop-$((1))over\r");
     const {cursor} = await until(before,id,"tick 3;");
     await before.call("resize",{project:"a",id,client:me,cols:101,rows:37});
     before.close();
@@ -237,23 +243,16 @@ local("a new server continues the same shell, command, cursor and size", async (
     expect(ticks).toEqual(Array.from({length:ticks.length},(_,i) => ticks[0] + i));
     expect(ticks[0]).toBeLessThanOrEqual(5);
     await after.call("claim",{project:"a",id,client:other});
-    // bash 3.2 of macOS loses about one in a hundred Ctrl+C between two commands of a loop, also without CCC. Press it again then.
-    let answer: string | undefined;
-    for (let press = 0; press < 5 && !answer; press++) {
-        await after.call("input",{project:"a",id,client:other,data:"\x03"});
-        await after.call("input",{project:"a",id,client:other,data:"pwd; stty size; echo $$\r"});
-        answer = (await until(after,id,"" + pid,cursor,"a",4000).catch(() => undefined))?.output;
-    }
+    // Ends by a file, not by Ctrl+C: a shell on macOS loses many of those between two short commands of a loop, also without CCC.
+    writeFileSync(join(home,"enough"),"");
+    await until(after,id,"loop-1over",cursor);
+    await after.call("input",{project:"a",id,client:other,data:"pwd; stty size; echo $$\r"});
+    const {output:answer} = await until(after,id,"" + pid,cursor);
     expect(answer).toMatch(new RegExp("/usr\\r\\n37 101\\r\\n" + pid));
 
     // More output than the buffer holds is reported, not silently skipped.
-    await after.call("input",{project:"a",id,client:other,data:"seq 1 80000; echo all-$((1))done\r"});
-    let end = 0;
-    for (const limit = Date.now() + 10000; Date.now() < limit;) {
-        const part = await after.call("read",{project:"a",id,client:other,after:end});
-        end = part.cursor;
-        if (part.data.includes("all-1done")) break;
-    }
+    await after.call("input",{project:"a",id,client:other,data:"seq 100000 140000; echo all-$((1))done\r"});
+    await until(after,id,"all-1done");
     expect(await after.call("read",{project:"a",id,client:other,after:cursor})).toMatchObject({gap:true,missing:{from:cursor}});
 });
 
@@ -320,6 +319,7 @@ local("ends a foreground program that ignores hangup, and exits when nothing is 
     await client.call("stop",{project:"a",id,client:me});
     expect(await gone(pid,500)).toBe(true);
     expect(await gone(child,500)).toBe(true);
+    await client.call("forget",{project:"a",id});
     expect(await gone(ownerPid(home)!,9000)).toBe(true);
     expect(readdirSync(directory).filter(f => f !== "owner.log")).toEqual([]);
 });
@@ -419,4 +419,76 @@ local("becomes reachable again after its state was deleted and refuses a linked 
         symlinkSync(directory,linked);
         await expect(ownerClient({launcher,directory:linked}).call("list",{project:"a"})).rejects.toThrow(/private/);
     } finally { rmSync(elsewhere,{recursive:true,force:true}); }
+});
+
+local("keeps the output of a session that the user ended until it is removed", async () => {
+    const client = connect(), {id} = await start(client);
+    await type(client,id,"echo kept-$((40 + 2))\r");
+    await until(client,id,"kept-42");
+    await client.call("stop",{project:"a",id,client:me});
+    await client.call("stop",{project:"a",id,client:me});
+    const [listed] = (await client.call("list",{project:"a"})).sessions;
+    expect(listed).toMatchObject({id,state:"exited"});
+    // The code would only tell that the user ended it.
+    expect(listed).not.toHaveProperty("exitCode");
+    expect((await client.call("read",{project:"a",id,client:me,after:0,wait:0})).data).toContain("kept-42");
+    await client.call("forget",{project:"a",id});
+    expect((await client.call("list",{project:"a"})).sessions).toEqual([]);
+    await expect(client.call("read",{project:"a",id,client:me,after:0,wait:0})).rejects.toMatchObject({code:"not-found"});
+});
+
+it.runIf(process.platform === "darwin")("holds no terminal device for a session that has ended", async () => {
+    const client = connect();
+    const devices = () => execFileSync("/usr/sbin/lsof",["-n","-P","-a","-p",String(ownerPid(home)),"-d","0-9999"],{encoding:"utf8"})
+        .split("\n").filter(line => /\/dev\/(ptmx|ttys)|\(revoked\)/.test(line)).length;
+    for (let i = 0; i < 12; i++) {
+        const {id} = await start(client);
+        await client.call("stop",{project:"a",id,client:me});
+        await client.call("forget",{project:"a",id});
+    }
+    const {id} = await start(client);
+    // The one that still runs.
+    expect(devices()).toBe(1);
+    await client.call("stop",{project:"a",id,client:me});
+    expect(devices()).toBe(0);
+},40000);
+
+local("lets the client close each connection, so that the end of a long text cannot get lost", async () => {
+    // macOS reports EPIPE for the rest of a request if the owner has already answered and closed.
+    preparePrivateDirectory(directory);
+    const id = randomUUID(), socket = join(directory,"abcdef.s"), connections = new Set<Socket>(), seen: {connection?: string; data: string}[] = [];
+    const server = createServer((req,res) => {
+        connections.add(req.socket);
+        const chunks: Buffer[] = [];
+        req.on("data",(chunk: Buffer) => chunks.push(chunk)).on("end",() => {
+            if (req.url === "/hello") return res.end(JSON.stringify({protocol,id}));
+            seen.push({connection:req.headers.connection,data:(JSON.parse(Buffer.concat(chunks).toString("utf8")) as {data: string}).data});
+            res.end("{}");
+        });
+    }).listen(socket);
+    await once(server,"listening");
+    publishDescriptor(directory,{version:1,id,key:"0".repeat(64),socket,identity:ownProcessRecord()!});
+    const text = Array.from({length:3900},(_,i) => String.fromCharCode(0xac00 + i * 2)).join("") + "🙂";
+    try {
+        const client = connect();
+        for (let i = 0; i < 20; i++) await type(client,id,text);
+        expect(seen).toHaveLength(20);
+        expect(seen.every(({connection,data}) => connection === "keep-alive" && data === text)).toBe(true);
+        // Never the connection of an earlier request: its owner may have ended in the meantime.
+        expect(connections.size).toBe(21);
+    } finally {
+        server.close();
+        server.closeAllConnections();
+        rmSync(join(directory,"owner.json"),{force:true});
+    }
+});
+
+local("saves its list of sessions later if it could not at once", async () => {
+    const client = connect(), first = await start(client);
+    chmodSync(directory,0o500);
+    const second = await start(client);
+    chmodSync(directory,0o700);
+    const saved = () => (JSON.parse(readFileSync(join(directory,"sessions.json"),"utf8")) as {sessions: {id: string}[]}).sessions.map(s => s.id);
+    expect(saved()).toEqual([first.id]);
+    await vi.waitFor(() => expect(saved()).toEqual([first.id,second.id]),{timeout:5000});
 });

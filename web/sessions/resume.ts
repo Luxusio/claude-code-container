@@ -1,9 +1,10 @@
 import type { App } from "../app/contract";
 import type { Session } from "../app/store";
-import { startSession } from "./start";
+import { startSession, type StartChoice } from "./start";
 
 const reasons: Record<string,string> = {
     "conversation-unknown":"이 세션의 CLI가 대화 ID를 알려 주지 않아 이어갈 대화를 알 수 없습니다. 새 세션을 열고 CLI의 목록에서 직접 고르세요.",
+    "conversation-gone":"컨테이너가 교체되어 이 대화가 함께 삭제되었습니다. 이어갈 수 없습니다. 새 세션을 여세요.",
     "conversation-open":"이 대화는 다른 세션에서 이미 열려 있습니다. 그 세션을 사용하거나 먼저 종료하세요.",
     "unknown-account":"이 대화를 시작한 계정이 프로필에 연결되어 있지 않습니다. 설정의 프로필과 계정에서 다시 연결하세요. 다른 계정으로 이어갈 수 있는지는 확인되지 않아 열지 않았습니다.",
     "conversation-account":"이 대화를 어느 계정으로 시작했는지 확인하지 못해 열지 않았습니다. 새 세션을 열고 CLI의 목록에서 직접 고르세요.",
@@ -28,17 +29,26 @@ export function resumeTitle({refs:{runtime,environment}}: Session) {
     return "새 세션에서 같은 폴더와 이 컴퓨터에 지금 로그인된 계정으로 이어갑니다. 대화를 시작한 계정과 다른 것이 확인되면 열지 않습니다.";
 }
 
+/** What has to be equal so that the CLI finds the conversation: tool, folders, environment and profile. */
+export function samePlace({project,refs}: Session): StartChoice {
+    const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = refs, others = checkouts.filter(c => c !== cwdRef);
+    return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
+}
+/** Why the conversation of a session could not be opened. */
+export function whyNot({refs:{runtime,environment = "local"}}: Session, error: unknown) {
+    const {code = "",message} = error as {code?: string; message: string};
+    return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code] ?? message;
+}
+
 let busy = false;
 /** Opens the conversation of an ended session in a new one: same CLI, folder, environment, profile and account. */
 export async function resumeSession(app: App, session: Session) {
     if (busy) return;
     busy = true;
-    const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = session.refs, others = checkouts.filter(c => c !== cwdRef);
     try {
-        const {project,id} = await startSession({project:session.project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile,resumeOf:session.id})();
+        const {project,id} = await startSession({...samePlace(session),resumeOf:session.id})();
         app.select({project,session:id});
     } catch (error) {
-        const {code = "",message} = error as {code?: string; message: string};
-        app.say((runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code] ?? message,"error");
+        app.say(whyNot(session,error),"error");
     } finally { busy = false; }
 }

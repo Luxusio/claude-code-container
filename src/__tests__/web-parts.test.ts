@@ -8,9 +8,8 @@ import { panels } from "../../web/app/panels.js";
 const web = join(import.meta.dirname,"../../web");
 /** Areas that still build their own parts. doc/ui/DESIGN__errors-and-parts.md says what replaces what.
  *  Take an area off when it is migrated. Never add one. */
-const notMigrated = ["accounts","app","automation","dashboard","environments","extensions","files","git","graph","integrations","messages",
-    "repositories","sessions","system","terminal"];
-const mostAreas = 15;
+const notMigrated = ["git","integrations","sessions"];
+const mostAreas = 3;
 
 type Files = Map<string,string>;
 const all: Files = new Map(readdirSync(web,
@@ -22,6 +21,12 @@ const partNames = new Set(("button iconButton icon input select toggle switchBut
     + "row effects empty loading spinner section details table h el element").split(" "));
 const color = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|lab)a?\(/i;
 
+/** Texts that go to `register` of web/app/errors.ts are where they belong. */
+function registers(node: ts.Node): boolean {
+    for (let at: ts.Node | undefined = node; at; at = at.parent)
+        if (ts.isCallExpression(at) && ts.isIdentifier(at.expression) && at.expression.text === "register") return true;
+    return false;
+}
 /** What a panel must not bring itself. */
 function own(file: string, text: string): string[] {
     const found: string[] = [];
@@ -36,7 +41,7 @@ function own(file: string, text: string): string[] {
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && partNames.has(node.name.text)
             && isFunction(node.initializer)) found.push("part " + node.name.text);
         // At least three entries, and at least half of them, are codes of failures with sentences.
-        if (ts.isObjectLiteralExpression(node)) {
+        if (ts.isObjectLiteralExpression(node) && !registers(node)) {
             const entries = node.properties.filter(ts.isPropertyAssignment).map(p => [ts.isStringLiteralLike(p.name) || ts.isIdentifier(p.name)
                 ? p.name.text : "",p.initializer] as const);
             const codes = entries.filter(([name,value]) => kindOf(name) && ts.isStringLiteralLike(value));
@@ -89,10 +94,13 @@ function circles(files: Files): string[] {
 
 it("panels bring no parts, colors or texts for failures of their own", () => {
     const areas = new Map<string,string[]>();
+    const tokens = ["app/tokens.css","app/work-tokens.css"];
     // The editor library, the parts themselves and the page that shows them for development.
-    for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && file !== "app/tokens.css") {
+    for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && !tokens.includes(file)) {
         // The one place that interprets failures, and its texts.
-        const allowed = ["app/errors.ts","app/messages.ts"].includes(file) ? ["texts for codes","error.message"] : [];
+        const allowed = ["app/errors.ts","app/messages.ts"].includes(file) ? ["texts for codes","error.message"]
+            // The bridge for the areas on the list. It goes with the last of them that uses it.
+            : file === "app/dialogs.ts" ? ["part form","part field"] : [];
         const list = own(file,text).filter(f => !allowed.includes(f));
         areas.set(areaOf(file),[...areas.get(areaOf(file)) ?? [],...new Set(list.map(f => file + ": " + f))]);
     }
@@ -122,6 +130,8 @@ it("notices each thing that a panel must not bring", () => {
     expect(code("const css = `.x{color:#fff}` + `${a} rgb(1,2,3) ${b}`")).toEqual(["color","color"]);
     expect(code("const link = '#p/1', label = '이슈 #12'")).toEqual([]);
     expect(code("const t = {busy:'x',changed:'y',conflict:'z',other:'w'}")).toEqual(["texts for codes"]);
+    expect(code("register('x',{...wrap({busy:'x',changed:'y',conflict:'z'}),limit:'l'})")).toEqual([]);
+    expect(code("register('x',{busy:'x',changed:'y',conflict:'z'})")).toEqual([]);
     expect(code("const t = {question:'a',approval:'b',conflict:'c',limit:'d',completed:'e',failed:'f',unknown:'g'}")).toEqual([]);
     expect(code("say((error as Error).message); say(error.message); say(commit.message)")).toEqual(["error.message","error.message"]);
     expect(own("x/a.css","/* #fff */ .x{color:var(--text)}")).toEqual([]);

@@ -19,11 +19,13 @@ sandbox(async t => {
     const sessions = [{key:"3",title:"Antigravity",tool:"antigravity",from:"page",conversation:"lost"},
         {key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"},{key:"2",tool:"claude",from:"terminal",conversation:"kept"}];
     const files = {total:7,groups:[{path:"/home/ccc/.ccc-mac-" + "d".repeat(64),count:4},{path:"/home/ccc/.cache",count:2},{path:"/tmp",count:1}]};
-    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready;
+    let state = {container:{state:"none"},sessions:[],operation:null,mise:"mise.toml",newSocket:false}, left = [], ready, review, broken = false;
     await page.route(server.url + "/api",async route => {
         const {action} = route.request().postDataJSON(), answer = body => route.fulfill({json:body});
         if (action === "environmentState") return answer(state);
         if (action === "environmentOperation") return answer({operation:state.operation});
+        if (action === "environmentReview") await review;
+        if (action === "environmentReview" && broken) return route.fulfill({status:502,json:{code:"engine-unavailable",kind:"outside",message:""}});
         if (action === "environmentReview") return answer({container:state.container,sessions:state.sessions,files});
         if (action === "environmentLeft") return answer({containers:left});
         if (action === "environmentReady" && ready) return answer(ready);
@@ -32,9 +34,10 @@ sandbox(async t => {
     const section = name => page.locator(`.sections [data-section="${name}"]`), panel = page.locator(".section-panel:not([hidden])");
     const button = name => panel.getByRole("button",{name,exact:true});
     const refresh = async (next, more = []) => { state = {...state,sessions:[],operation:null,...next}; left = more; await button("새로 고침").click(); await page.waitForTimeout(150); };
-    async function look(name) {
+    const question = page.locator("dialog"), answer = name => question.getByRole("button",{name,exact:true});
+    async function look(name, at = ".section-panel:not([hidden])") {
         if (pictures) await page.screenshot({path:join(pictures,name + ".png")});
-        assert.deepEqual(await contrast(page,".section-panel:not([hidden])"),[],name + " is hard to read");
+        assert.deepEqual(await contrast(page,at),[],name + " is hard to read");
     }
 
     // The saved environment and profile reach the dialog. Everything but the state of the container is real.
@@ -46,16 +49,32 @@ sandbox(async t => {
     const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await saved(key).selectOption(value); await done; await t.delay(100); };
     mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
-    assert.deepEqual(await chosen(),["docker","default"]);
-    await dialog.getByText("Docker가 설치되어 있지 않습니다.").waitFor();
+    // Without a saved choice and without Docker the dialog chooses what works.
+    await dialog.getByText("Docker가 설치되어 있지 않아 이 컴퓨터를 골랐습니다.").waitFor();
+    assert.deepEqual(await chosen(),["local","default"]);
     await page.keyboard.press("Escape");
     await settings();
     await save("own-environment","docker");
     await save("own-profile","work");
+    // The settings page names no project, so the first one is chosen there. Its container is the one that a new session would use.
+    const second = await t.page(context,server.url), sent = [];
+    await second.route(server.url + "/api",route => {
+        const {action,project,profile} = route.request().postDataJSON();
+        if (["environmentState","environmentPrepare"].includes(action)) sent.push([action,project,profile]);
+        if (action === "environmentState") return route.fulfill({json:state});
+        return action === "environmentPrepare" ? route.fulfill({json:{operation:"x"}}) : route.continue();
+    });
+    await second.locator("#settings").click();
+    await second.locator('.sections [data-section="environments"]').click();
+    await second.locator(".environments").getByRole("button",{name:"준비",exact:true}).click();
+    await t.until(() => sent.some(([action]) => action === "environmentPrepare"),"the preparation");
+    assert.deepEqual([...new Set(sent.map(s => s.join(" ")))],[`environmentState ${project} work`,`environmentPrepare ${project} work`]);
+    assert.equal(await second.locator('.environments [data-key="profile"]').inputValue(),"work");
+    await second.close();
     ready = {ready:false,reason:"none"};
     await create();
     assert.deepEqual(await chosen(),["docker","work"]);
-    await dialog.getByText("컨테이너를 먼저 준비해야 합니다.").waitFor();
+    await dialog.getByText("처음 한 번 컨테이너를 준비합니다.").waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"dialog.png")});
     assert.deepEqual(await contrast(page,"dialog"),[]);
     await pick("environment").selectOption("local");
@@ -64,16 +83,17 @@ sandbox(async t => {
     await pick("environment").selectOption("docker");
     assert.deepEqual(await chosen(),["docker","work"],"looking at Local loses the saved profile");
     await pick("runtime").selectOption("shell");
-    await dialog.getByRole("button",{name:"시작"}).click();
-    await dialog.locator(".problem:not([hidden])").waitFor();
+    await dialog.getByRole("button",{name:"컨테이너 준비하고 시작"}).click();
+    await dialog.locator(".ui-notice").getByText(/사용할 수 없습니다/).waitFor();
     assert.deepEqual((await server.api("sessionList",{project})).sessions,[],"nothing starts on this computer instead");
-    await dialog.getByRole("button",{name:"실행 환경 열기"}).click();
+    await dialog.locator(".ui-notice").getByRole("button",{name:"실행 환경 열기"}).click();
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
     rmSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
     assert.deepEqual(await chosen(),["docker","work"],"a deleted profile is not replaced by another login");
     assert.equal(await pick("profile").locator("option:checked").textContent(),"work (사용할 수 없음)");
+    assert.equal(await pick("profile").isVisible(),true,"an unusual profile is in view");
     await page.keyboard.press("Escape");
     await save("own-environment","local");
     await create();
@@ -85,7 +105,8 @@ sandbox(async t => {
     await page.locator("#settings").click();
     const names = await page.locator(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section));
     for (const name of names) if (name !== "environments") { await section(name).click(); await page.waitForTimeout(120); }
-    for (const title of ["대시보드","알림","자동화","세션 관계"]) { await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
+    for (const title of ["대시보드","알림","자동화","세션 관계"]) {
+        await page.locator("aside button").filter({hasText:title}).first().click(); await page.waitForTimeout(200); }
     await page.locator("#settings").click();
     await section("environments").click();
     await panel.getByText("컨테이너 없음").waitFor();
@@ -105,18 +126,92 @@ sandbox(async t => {
     assert.equal(asked(),settled,"a stopped container is not asked about again");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true});
     await button("교체").click();
-    await panel.getByText("컨테이너를 교체할까요?").waitFor();
-    await panel.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
-    await panel.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
-    assert.equal(await panel.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
-    await look("replace");
-    const confirm = button("세션을 끝내고 교체");
+    await question.getByText("컨테이너를 교체할까요?").waitFor();
+    await question.getByText("Antigravity · 웹 · 다시 이어서 열 수 없습니다").waitFor();
+    await question.getByText("Antigravity 대화 기록과 작업 파일 · 4개").waitFor();
+    assert.equal(await question.getByText("ccc-mac-").count(),0,"no hash of a login is shown");
+    await look("replace","dialog");
+    await question.getByText("app · 프로필 work",{exact:true}).waitFor();
+    const confirm = answer("세션을 끝내고 교체");
     await confirm.hover();
-    await look("replace-hover");
-    await button("취소").click();
+    await look("replace-hover","dialog");
+    await answer("취소").click();
+    // The answer of Docker comes after the user opened another settings page.
+    const late = Promise.withResolvers();
+    review = late.promise;
+    const arrived = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentReview");
+    await button("중지").click();
+    await section("accounts").click();
+    late.resolve();
+    await arrived;
+    await t.delay(200);
+    assert.equal(await question.count(),0,"a question opens over another page");
+    await section("environments").click();
+    // The user looks at another browser tab while Docker is slow.
+    const reviewed = () => page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentReview");
+    const hold = () => { const held = Promise.withResolvers(); review = held.promise; return held.resolve; };
+    let release = hold(), done = reviewed();
+    await button("중지").click();
+    await t.hidden(page,true);
+    release();
+    await done;
+    await t.delay(200);
+    await t.hidden(page,false);
+    await question.getByText("컨테이너를 중지할까요?").waitFor();
+    // The way back in the browser leaves the page and its question.
+    await page.goBack();
+    await question.waitFor({state:"detached"});
+    assert.equal(await section("accounts").getAttribute("aria-pressed"),"true");
+    await section("environments").click();
+    // The user decides anew before the first answer.
+    release = hold();
+    await button("중지").click();
+    done = reviewed();
+    await button("교체").click();
+    release();
+    await done;
+    await question.getByText("컨테이너를 교체할까요?").waitFor();
+    await t.delay(300);
+    assert.equal(await question.count(),1,"two questions lie on top of each other");
+    await answer("취소").click();
+    // The message stays while the user goes elsewhere. Trying again leads back.
+    broken = true;
+    await button("중지").click();
+    const again = page.locator(".ui-toasts").getByRole("button",{name:"다시 시도"});
+    await again.waitFor();
+    await section("accounts").click();
+    broken = false;
+    await again.click();
+    await question.getByText("컨테이너를 중지할까요?").waitFor();
+    assert.equal(await section("environments").getAttribute("aria-pressed"),"true");
+    await answer("취소").click();
+    console.log("PASS a question survives a hidden tab, goes with its page, is the only one, and can be asked again from elsewhere");
+    // A container that is left over has no project. Neither a hidden tab nor the end of the last project ends its question.
+    const remaining = {name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null};
+    await refresh({container:{state:"none"}},[remaining]);
+    const noProject = route => route.request().postDataJSON().action === "projectList" ? route.fulfill({json:{projects:[]}}) : route.fallback();
+    const comesBack = async () => { await t.hidden(page,true); await t.hidden(page,false); await t.delay(400); };
+    await panel.locator('[data-key="left-ccc-old"]').click();
+    await question.getByText("/work/old",{exact:false}).waitFor();
+    await page.route(server.url + "/api",noProject);
+    await comesBack();
+    assert.equal(await question.count(),1,"the project that ended is another one");
+    await comesBack();
+    assert.equal(await question.count(),1,"without a project the question stays too");
+    await answer("취소").click();
+    await page.unroute(server.url + "/api",noProject);
+    await refresh({container:kept,sessions:[]});
+    // The question about the container of a project ends with this project.
+    await button("중지").click();
+    await question.waitFor();
+    await page.route(server.url + "/api",noProject);
+    await comesBack();
+    await question.waitFor({state:"detached"});
+    await page.unroute(server.url + "/api",noProject);
+    console.log("PASS a question ends with the project it is about, and with no other one");
     await refresh({container:{state:"stopped",id,outdated:false},operation:{id:"x",action:"stop",state:"failed",phase:"stopping",at:1,code:"unconfirmed",message:"details"}});
     await look("stopped");
-    assert.deepEqual(await foreign(page,".environments","env"),[],"another panel styles the class names of this one");
+    assert.deepEqual(await foreign(page,".environments",["env","container-"]),[],"another panel styles the class names of this one");
     await page.setViewportSize({width:400,height:900});
     await look("narrow");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= 400),"fits a narrow page");

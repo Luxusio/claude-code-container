@@ -2,11 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rename
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { failed } from "../failure/adapters/incidents.js";
 import { listFolder, readText, writeText } from "../files/adapters/checkout-files.js";
 
 // Another program that shares the folder acts exactly between two steps of CCC.
-const steps = ["create","list","opened","access","rename"] as const;
-const between = vi.hoisted(() => ({} as Partial<Record<"create" | "list" | "opened" | "access" | "rename",() => void>>));
+const steps = ["create","list","opened","access","rename","write"] as const;
+const between = vi.hoisted(() => ({} as Partial<Record<"create" | "list" | "opened" | "access" | "rename" | "write",() => void>>));
 vi.mock("node:fs",async original => {
     const fs = await original<typeof import("node:fs")>();
     const once = (name: (typeof steps)[number]) => { const act = between[name]; between[name] = undefined; act?.(); };
@@ -19,6 +20,7 @@ vi.mock("node:fs",async original => {
         },
         accessSync:(...args: Parameters<typeof fs.accessSync>) => { once("access"); fs.accessSync(...args); },
         renameSync:(...args: Parameters<typeof fs.renameSync>) => { once("rename"); fs.renameSync(...args); },
+        writeFileSync:(...args: Parameters<typeof fs.writeFileSync>) => { if (typeof args[0] === "number") once("write"); return fs.writeFileSync(...args); },
         readdirSync:(...args: Parameters<typeof fs.readdirSync>) => { once("list"); return fs.readdirSync(...args); }};
 });
 
@@ -91,5 +93,23 @@ it("hides no unexpected error while the folder is there", () => {
 });
 it("calls a volume that can only be read write-protected, also for a new file", () => {
     between.create = () => { throw Object.assign(new Error("EROFS"),{code:"EROFS"}); };
-    expect(() => writeText(root,"conf/new","mine",null)).toThrow(expect.objectContaining({code:"file-readonly"}));
+    expect(() => writeText(root,"conf/new","mine",null)).toThrow(expect.objectContaining({code:"folder-readonly"}));
+});
+it.each(["create","rename"] as const)("calls a volume that can only be read write-protected, also for a save: %s", step => {
+    const {revision} = readText(root,"conf/deep/rc");
+    between[step] = () => { throw Object.assign(new Error("EROFS"),{code:"EROFS"}); };
+    expect(() => writeText(root,"conf/deep/rc","mine",revision)).toThrow(expect.objectContaining({code:"folder-readonly"}));
+});
+
+it("blames the disk when it is full, and leaves nothing behind", () => {
+    const {revision} = readText(root,"conf/deep/rc");
+    for (const [path,expected] of [["conf/deep/rc",revision],["conf/deep/new",null]] as const) {
+        between.write = () => { throw Object.assign(new Error("full"),{code:"ENOSPC"}); };
+        let error: unknown;
+        try { writeText(root,path,"mine",expected); } catch (thrown) { error = thrown; }
+        const {body} = failed(error,{action:"fileWrite",changes:true},{now:() => new Date(0),number:() => "0",log:() => { /* not read */ }});
+        expect(body).toMatchObject({code:"disk",kind:"outside"});
+        expect(readdirSync(join(root,"conf/deep"))).toEqual(["rc"]);
+    }
+    expect(readFileSync(join(root,"conf/deep/rc"),"utf8")).toBe("same");
 });

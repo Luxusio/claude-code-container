@@ -1,6 +1,6 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { isatty } from "node:tty";
@@ -14,36 +14,30 @@ const graceMs = 1000;
 const load = createRequire(import.meta.url);
 const windows = process.platform === "win32";
 
-interface Native { fork(...args: unknown[]): {fd: number; pid: number; pty: string} }
-/** The open terminal devices of this process. */
-const terminals = () => new Set(readdirSync("/dev/fd").map(Number).filter(fd => isatty(fd)));
-/** On macOS the fork of node-pty 1.1 leaves devices open: one more terminal in every call, its own side of the new one, and
- *  after a failure all of them. The owner lives for weeks and the computer has only 511 terminals, so they are closed here.
- *  The call does not return before it is done and nothing else in the owner opens terminals, so every new one is its own. */
-function withoutLeftovers(fork: Native["fork"]): Native["fork"] {
+type Fork = (...args: unknown[]) => { fd: number };
+/** Every terminal device that this process has open. */
+const openTerminals = () => readdirSync("/dev/fd").map(Number).filter(fd => isatty(fd));
+
+/** node-pty 1.1.0 for macOS keeps a further terminal device and the program's side of every terminal it opens, and all of
+ *  them if the start fails. macOS has 511 for the whole computer. Nothing else in the owner opens such devices, and a start
+ *  is one step, so what is new and not the terminal itself is left over. A version that closes them leaves nothing to find. */
+function closeLeftOver(fork: Fork): Fork {
     return (...args) => {
-        const before = terminals(), exited = args.pop() as (...ending: unknown[]) => void;
-        const added = () => [...terminals()].filter(fd => !before.has(fd));
-        let near: number | undefined;
+        const before = new Set(openTerminals());
+        let kept: number | undefined;
         try {
-            const opened = fork(...args,(...ending: unknown[]) => {
-                if (near !== undefined) closeSync(near);
-                exited(...ending);
-            });
-            const device = statSync(opened.pty).rdev;
-            for (const fd of added()) {
-                if (fd === opened.fd) continue;
-                // The library keeps this side until the program ends. Closing it earlier could change how the output ends.
-                if (fstatSync(fd).rdev === device) near = fd;
-                else closeSync(fd);
+            const started = fork(...args);
+            kept = started.fd;
+            return started;
+        } finally {
+            for (const fd of openTerminals()) {
+                if (before.has(fd) || fd === kept) continue;
+                try { closeSync(fd); } catch { /* The system took it back when the program ended. */ }
             }
-            return opened;
-        } catch (error) {
-            added().forEach(fd => closeSync(fd));
-            throw error;
         }
     };
 }
+
 /** How many terminals one start of the library opens at the same time. */
 const terminalsPerStart = process.platform === "darwin" ? 2 : 1;
 /** Whether the computer has the terminals that a start needs. The library reports every failure with the same words. */
@@ -63,9 +57,8 @@ function terminalsLeft() {
 function keepDarwinHelper(directory: string) {
     if (process.platform !== "darwin") return;
     const utils = load.resolve("node-pty/lib/utils.js");
-    const {dir,module} = (load(utils) as {loadNativeModule(name: string): {dir: string; module: Native}}).loadNativeModule("pty");
-    const original = resolve(dirname(utils),dir,"spawn-helper"), program = readFileSync(original), copy = helperFile(directory);
-    const fork = withoutLeftovers(module.fork);
+    const {dir,module} = (load(utils) as {loadNativeModule(name: string): {dir: string; module: {fork: Fork}}}).loadNativeModule("pty");
+    const original = resolve(dirname(utils),dir,"spawn-helper"), program = readFileSync(original), copy = helperFile(directory), fork = closeLeftOver(module.fork);
     const runnable = () => {
         try {
             const stat = lstatSync(copy);
@@ -104,7 +97,6 @@ async function foreground(pid: number) {
 async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
     const job = windows ? undefined : await foreground(pid);
     hangup();
-    if (windows) return true;
     const jobAlive = () => job !== undefined && signal(-job,0 as unknown as NodeJS.Signals);
     for (let waited = 0; waited < graceMs && (!exited() || jobAlive()); waited += 50) await new Promise(next => setTimeout(next,50));
     if (!exited()) signal(pid,"SIGKILL");
@@ -182,7 +174,9 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                 resize:(width,height) => pty.resize(width,height),
                 async kill() {
                     const cleaning = clean(command);
-                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },() => ended);
+                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },
+                        // Closing the console there does not always report the end of its process.
+                        () => ended || windows && probeDeviceRuntimeProcessLiveness(pty.pid) === "exited");
                     return await cleaning && done;
                 },
             };

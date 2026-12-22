@@ -23,7 +23,7 @@ await sandbox(async ({serve,home}) => {
         page.on("pageerror",e => errors.push(e.message));
         await page.exposeFunction("call",async (action,params) => { calls.push(action); return server.post(action,params); });
         // A loopback address is a secure context, like the real page.
-        await page.route("http://127.0.0.1:9/",route => route.fulfill({contentType:"text/html",body:"<!doctype html><html lang=ko><body style='margin:0;background:#181819;color:#e7e7e8;font:13px/1.5 system-ui;color-scheme:dark'><div id=panel></div></body></html>"}));
+        await page.route("http://127.0.0.1:9/",route => route.fulfill({contentType:"text/html",body:"<!doctype html><html lang=ko><style>[hidden]{display:none!important}</style><body style='margin:0;background:#181819;color:#e7e7e8;font:13px/1.5 system-ui;color-scheme:dark'><div id=panel></div></body></html>"}));
         await page.goto("http://127.0.0.1:9/");
         await page.addStyleTag({content:file(".css")});
         await page.addScriptTag({content:file(".js")});
@@ -33,7 +33,7 @@ await sandbox(async ({serve,home}) => {
             const app = {
                 async request(action,params,signal) { const {status,value} = await window.call(action,params ?? {}); signal?.throwIfAborted(); if (status !== 200) throw Object.assign(new Error(value.message),value); return value; },
                 onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
-                select: s => window.selected.push(s), open() {}, say: text => window.said.push(text), async confirm(q) { window.asked.push(q.title); return true; },
+                select: s => window.selected.push(s), open() {}, say: text => window.said.push(text), failed: error => window.said.push(error.message), async confirm(q) { window.asked.push(q.title); return true; },
             };
             window.panel = window.messages.mount(document.getElementById("panel"),app,scope);
             window.panel.setVisible(true);
@@ -68,6 +68,7 @@ await sandbox(async ({serve,home}) => {
         await shows("도구가 받음");
 
         // Link, permission, child.
+        await page.evaluate(() => { for (const part of document.querySelectorAll(".msgs details")) part.open = true; });
         await page.getByLabel("연결할 세션").selectOption(codex.id);
         await page.getByRole("button",{name:"연결",exact:true}).click();
         await until(async () => await page.getByRole("button",{name:"해제"}).count() === 1,"link");

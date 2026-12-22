@@ -160,6 +160,7 @@ const crashes = () => sandbox("kill -9 of the server before, during and after a 
         assert.equal(steps[1].activity.output.id,mine[0].id);
         await server.api("sessionClaim",{project,id:mine[0].id,client});
         await server.api("sessionStop",{project,id:mine[0].id,client});
+        await server.api("sessionForget",{project,id:mine[0].id});
     }
     console.log("  last stored fact at each kill: " + seen.join(" "));
     assert(seen.some(f => f === "created" || f === "admitted") && seen.includes("started") && seen.includes("ended"),"kills before, during and after the step");

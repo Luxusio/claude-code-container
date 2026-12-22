@@ -198,13 +198,18 @@ try {
         return took;
     }
     const begin = () => ask("sessionStart",{project:folder,environment:"local",runtime:"shell",client,cols:80,rows:24,requestId:randomUUID()});
+    /** Ends a session and removes it. The owner stays as long as it keeps the output of an ended one. */
+    async function remove(id) {
+        await need("sessionStop",{project:folder,id,client});
+        await need("sessionForget",{project:folder,id});
+    }
     /** Opens one more terminal in the owner that runs already. */
     async function another() {
         const before = owner(), {status,value} = await begin();
         assert.equal(status,200,JSON.stringify(value));
         await delay(300);
         assert(alive(value.pid) && owner() === before);
-        await need("sessionStop",{project:folder,id:value.id,client});
+        await remove(value.id);
     }
     const announced = async version => until(async () => (await need("systemState")).update?.version === version,"update to " + version);
 
@@ -290,7 +295,7 @@ try {
 
     const finished = await shell("echo IMPORTANT-$((40+2)); exit\r");
     await until(async () => (await need("systemState")).ended === 1,"end of the second shell");
-    await need("sessionStop",{project:folder,id:one.id,client});
+    await remove(one.id);
     await restart("9.0.2");
     const kept = await need("sessionRead",{project:folder,id:finished.id,client,after:0,wait:0});
     assert(kept.data.includes("IMPORTANT-42"));
@@ -325,7 +330,7 @@ try {
         await until(async () => await card.getByText("처리 중…").count() === 0 && await card.getByRole("button",{name:"켜기"}).isEnabled(),"another try");
     }
     step("programs of an incompatible update ask for the restart, code steps go on");
-    await need("sessionStop",{project:folder,id:one.id,client});
+    await remove(one.id);
     await until(() => !alive(one.pid),"shell end");
     await restart("9.0.3");
     assert(!alive(holder),"the earlier owner ended with nothing left to hold");
@@ -355,14 +360,14 @@ try {
     await need("projectRename",{project:folder,name:"renamed"});
     const projects = join(home,".ccc/server/projects.json"), saved = json(projects);
     assert.equal(saved.version,2);
-    await need("sessionStop",{project:folder,id:one.id,client});
+    await remove(one.id);
     one = await shell();
     await install(versions["9.0.1"]);
     await announced("9.0.1");
     await refused("state-newer","newer project list");
     await read(one,3);
     step("going back is refused if the earlier version cannot read the saved data");
-    await need("sessionStop",{project:folder,id:one.id,client});
+    await remove(one.id);
     writeFileSync(projects,JSON.stringify({...saved,version:1}));
     await restart("9.0.1");
     one = await shell();
@@ -377,7 +382,7 @@ try {
     const second = await serve();
     await open();
     await read(one,5);
-    await need("sessionStop",{project:folder,id:one.id,client});
+    await remove(one.id);
     const asked = await run(join(app,"node_modules/.bin/ccc"),["agent","serve"],{cwd:home,env});
     assert(asked.stdout.includes(server().url) && !asked.stdout.includes("was added"));
     assert.equal((await need("projectList")).projects.length,1);
@@ -435,7 +440,7 @@ try {
     assert.deepEqual([third.exitCode,server()],[0,undefined]);
     step("a stop right after a restart request wins");
     const fourth = await serve();
-    await need("sessionStop",{project:folder,id:one.id,client});
+    await remove(one.id);
     fourth.kill("SIGTERM");
     await once(fourth,"exit");
     assert(!existsSync(join(home,"Library")),"nothing starts at login unless the user asks for it");

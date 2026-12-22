@@ -43,11 +43,17 @@ function described(error: unknown): string {
     }
     return parts.join("\n  caused by ");
 }
+/** A file or folder that the user may not change. Programs and connections that are refused have no path of a file. */
+const closed = (error: unknown) => {
+    const {code,path,syscall} = (error ?? {}) as NodeJS.ErrnoException;
+    return (code === "EACCES" || code === "EPERM") && typeof path === "string" && !syscall?.startsWith("spawn");
+};
 /** Known causes that reach this place as exceptions of Node.js or of the shared lock. */
-function foreseen(error: unknown): CccError | undefined {
+export function foreseen(error: unknown): CccError | undefined {
     if (error instanceof CccError) return error;
     const {code} = (error ?? {}) as {code?: unknown};
-    if (disk.has(String(code))) return new CccError("disk","CCC could not write to the disk. Check the free space and the permissions.",{cause:error});
+    if (disk.has(String(code)) || closed(error))
+        return new CccError("disk","CCC could not write to the disk. Check the free space and the permissions.",{cause:error});
     if (code === "shared-mutation-lock-timeout") return new CccError("busy","Another CCC process still changes this. Try again in a moment.",{cause:error});
 }
 export interface Attempt {

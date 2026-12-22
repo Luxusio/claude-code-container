@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { origins } from "../domain/origin.js";
 
 const text = z.string().min(1).max(4096);
 export const size = {cols:z.int().min(2).max(500),rows:z.int().min(2).max(250)};
@@ -15,10 +16,13 @@ export const requests = {
     start:z.strictObject({
         project:text, client:z.uuid(), size:z.strictObject(size), label:z.string().regex(/^[^\u0000-\u001f\u007f]{1,120}$/),
         id:z.uuid().optional(), requestId:z.uuid().optional(),
-        refs:z.strictObject({checkouts:z.array(text).max(64), cwdRef:text, folder:text.optional(), environment:text, profile:text, runtime:text, parent:z.uuid().optional()}),
+        refs:z.strictObject({checkouts:z.array(text).max(64), cwdRef:text, folder:text.optional(), environment:text, profile:text, runtime:text, parent:z.uuid().optional(),
+            origin:z.enum(origins).optional(), forkOf:z.uuid().optional()}),
         command:z.strictObject({file:text, args:z.array(z.string()).max(4096), cwd:text, env:z.record(z.string(),z.string()), mode:z.enum(["pty","pipe"]),
             cleanup:z.strictObject({file:text,args:z.array(z.string()).max(64),remains:z.array(z.string()).max(64).optional()}).optional()}),
     }),
+    /** What became of a start. If this owner opened nothing under the ID, it refuses the ID from then on, so its answer stays true. */
+    opened:z.strictObject(target),
     read:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(20000).optional()}),
     settled:z.strictObject({...target,wait:z.int().min(0).max(20000)}),
     /** An owner of an earlier version refuses `open`, so nothing is taken from anyone there. */

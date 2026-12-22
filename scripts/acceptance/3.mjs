@@ -226,12 +226,13 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
             logins.codex("personal","private",Date.now() + 240_000 + 130_000);
             await settings("accounts");
             async function connect(profile, source, alias) {
-                await card(profile).getByLabel(profile + "에 연결할 로그인").selectOption("codex:" + source);
-                await card(profile).getByLabel("계정 별칭").fill(alias);
                 await card(profile).getByRole("button",{name:"계정 연결"}).click();
-                const preview = accounts().locator(".acct-preview");
-                await preview.getByRole("heading",{name:alias + " 계정을 " + profile + "에 연결"}).waitFor();
-                await preview.getByRole("button",{name:"적용"}).click();
+                await dialog.getByLabel("연결할 로그인").selectOption("codex:" + source);
+                await dialog.getByLabel("계정 별칭").fill(alias);
+                await dialog.getByRole("button",{name:"계속"}).click();
+                await dialog.getByRole("heading",{name:alias + " 계정을 " + profile + "에 연결"}).waitFor();
+                await dialog.locator(".acct-preview").waitFor();
+                await dialog.getByRole("button",{name:"적용"}).click();
                 await card(profile).locator(".acct-item b",{hasText:alias}).waitFor();
             }
             await connect("work","work","회사"); await connect("work","personal","개인"); await connect("personal","personal","개인");
@@ -352,7 +353,7 @@ if(hostname==="api.anthropic.com")return new Response("",{status:503});throw new
         const replaced = await clause("The container of one profile is replaced after the page showed what that ends, and the other profile goes on","real",async () => {
             const old = containers.work, other = [containers.personal,box.docker("inspect",containers.personal,"--format","{{.State.StartedAt}}")];
             await settings("environments"); await environments().locator('[data-key="profile"]').selectOption("work"); await status("실행 중");
-            const question = environments().locator(".env-review");
+            const question = page.locator("dialog",{has:page.locator(".env-review")});
             await environments().getByRole("button",{name:"교체",exact:true}).click(); await question.getByText("끝나는 세션 2개").waitFor();
             await question.getByText(/사라지는 임시 파일 \d+개/).waitFor(); await question.getByText(/^\/home\/ccc/).first().waitFor();
             const shown = (await question.locator("li").allTextContents()).join("; ");

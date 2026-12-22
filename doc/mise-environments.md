@@ -30,14 +30,14 @@ node = "22"
 ```toml
 # mise.ollama.toml
 [env]
-ANTHROPIC_BASE_URL = "http://host.docker.internal:11434/v1"
+ANTHROPIC_BASE_URL = "http://localhost:11434"
 ANTHROPIC_API_KEY = "dummy"
 ```
 
 ```toml
 # mise.llamacpp.toml — llama.cpp local server (see https://unsloth.ai/docs/basics/claude-code)
 [env]
-ANTHROPIC_BASE_URL = "http://host.docker.internal:8001"
+ANTHROPIC_BASE_URL = "http://localhost:8001"
 ANTHROPIC_API_KEY = "sk-no-key-required"
 ```
 
@@ -57,6 +57,8 @@ CLAUDE_CODE_USE_VERTEX = "1"
 CLOUD_ML_REGION = "us-east5"
 ANTHROPIC_VERTEX_PROJECT_ID = "my-project"
 ```
+
+`localhost` reaches a server on the host: CCC forwards it from the container.
 
 ### 3. Run with environment
 

@@ -175,7 +175,7 @@ await sandbox(async t => {
         }
 
         // 2. The rule, looked at before it is used -------------------------------------------------------------------
-        const card = id => l(".auto-main .auto-card").filter({has:page.locator(".auto-head .auto-muted",{hasText:new RegExp("^" + id + "$")})});
+        const card = id => l(`.auto-main .auto-card[data-step="${id}"]`);
         const addStep = async type => { await auto.getByLabel("단계 추가").selectOption(type); await card(type.replace(".","-")).waitFor(); };
         let before;
         await clause("preview","previews of mapping and rule start nothing (sessions, programs, copies, runs, outside writes)",["setup"],async () => {
@@ -214,7 +214,7 @@ await sandbox(async t => {
             const sample = auto.getByLabel("예시 이벤트 내용");
             await sample.fill(JSON.stringify({issue:{key:"AB-1",title:"이슈 1",url:"",status:"Open",fields:{}},connection:""}));
             const read = tracker.requests.length;
-            await l(".auto-main .auto-primary",{hasText:"미리보기"}).last().click();
+            await auto.getByRole("button",{name:"미리보기",exact:true}).click();
             await l(".auto-main .auto-card").filter({hasText:"issue-start"}).getByText("실행 예정").waitFor();
             await shot("4-rule-preview");
             await t.delay(700);

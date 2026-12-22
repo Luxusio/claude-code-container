@@ -37,4 +37,5 @@ it("takes no title from the page", async () => {
     expect(start).not.toHaveBeenCalled();
     await api({action:"sessionStart",...request});
     expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({origin:"user"}));
 });

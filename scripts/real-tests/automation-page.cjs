@@ -5,7 +5,7 @@ const { createServer } = require("node:net");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { once } = require("node:events");
-const { accept, sandbox } = require("./web-support.cjs");
+const { sandbox } = require("./web-support.cjs");
 
 const step = (id, type, input = {}, more = {}) => ({id,type,input,...more});
 sandbox(async t => {
@@ -43,13 +43,28 @@ sandbox(async t => {
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"page-" + name + ".png")}) : undefined;
     const main = page.locator(".auto-main"), rule = name => page.locator(".auto-rule",{hasText:name}).click();
     const tab = name => page.getByRole("tab",{name,exact:true}).click();
-    /** Nothing sticks out of the panel, and no text is squeezed out of its button. */
+    /** The answer that agrees stands last in every dialog. */
+    const accept = () => page.locator("dialog .ui-actions button").last().click();
+    /** Nothing sticks out of the panel or is squeezed out of its button, everything is large enough to read and to hit, and at most
+     *  one button is the main one. */
     const fits = async what => assert.deepEqual(await page.evaluate(() => {
-        return [...document.querySelectorAll(".auto :is(button,input,select,.auto-head,strong,small)")].filter(e => e.offsetParent).filter(e => {
+        const all = [...document.querySelectorAll(".auto *")].filter(e => e.checkVisibility()), name = e => e.outerHTML.slice(0,120);
+        const isSmall = e => { const {width,height} = (e.closest("label") ?? e).getBoundingClientRect(); return width < 28 || height < 28; };
+        const hasText = e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
+        const isOut = e => {
+            if (e.closest(".ui-tabs,.cm-editor,.ui-toggle,[popover]")) return false;
             const r = e.getBoundingClientRect(), box = (e.closest(".auto-card") ?? e.closest(".auto")).getBoundingClientRect();
-            return r.right > box.right + 1 || r.left < box.left - 1 || e.tagName === "BUTTON" && !e.closest(".auto-runs") && e.scrollWidth > e.clientWidth + 1;
-        }).map(e => e.outerHTML.slice(0,120));
-    }),[],what);
+            return r.right > box.right + 1 || r.left < box.left - 1 || e.tagName === "BUTTON" && !e.closest(".ui-row") && e.scrollWidth > e.clientWidth + 1;
+        };
+        const controls = all.filter(e => e.matches("button,input,select,textarea,summary") && !e.closest(".cm-editor"));
+        const mains = all.filter(e => e.matches(".ui-button.main"));
+        return {
+            out:controls.concat(all.filter(e => e.matches("h2,h3,small,p"))).filter(isOut).map(name),
+            small:controls.filter(isSmall).map(name),
+            tiny:all.filter(e => !e.closest(".cm-editor") && hasText(e) && parseFloat(getComputedStyle(e).fontSize) < 12).map(name),
+            mains:mains.length > 1 ? mains.map(name) : [],
+        };
+    }),{out:[],small:[],tiny:[],mains:[]},what);
 
     // Stand-in for connected accounts, which need a login. Everything else comes from the server.
     const account = crypto.randomUUID();
@@ -82,7 +97,7 @@ sandbox(async t => {
     await rule("외부 알림");
     await main.getByText("이전 주소: " + next).waitFor();
     await page.getByRole("button",{name:"비밀 값 다시 만들기"}).click();
-    await page.locator(accept).click();
+    await accept();
     await main.getByText("Authorization: Bearer").waitFor();
     await main.getByText("이전 주소:",{exact:false}).waitFor({state:"detached"});
     assert.deepEqual([await moved.count(),await main.getByText("주소가 바뀌었습니다",{exact:false}).count()],[0,0]);
@@ -92,12 +107,8 @@ sandbox(async t => {
 
     await rule("배포 확인");
     await page.getByLabel("동시 실행").waitFor();
-    // Colours and borders of the page's own headers, buttons and titles do not reach into the panel.
-    const look = selector => page.waitForFunction(q => { const e = document.querySelector(q), s = e && getComputedStyle(e); return s && [s.color,s.backgroundColor,s.borderBottomWidth,s.paddingLeft]; },selector).then(v => v.jsonValue());
-    assert.deepEqual(await look(".auto-head"),["rgb(217, 217, 221)","rgba(0, 0, 0, 0)","0px","0px"]);
-    assert.deepEqual((await look(".auto .auto-primary")).slice(0,2),["rgb(217, 217, 221)","rgb(44, 74, 124)"]);
     await shot("editor"); await fits("editor");
-    await tab("미리보기"); await page.locator(".auto-main .auto-primary",{hasText:"미리보기"}).last().click();
+    await tab("미리보기"); await page.getByRole("button",{name:"미리보기",exact:true}).click();
     await page.getByText("답변이나 시간을 기다림").waitFor();
     await shot("preview"); await fits("preview");
     await tab("실행 기록");
@@ -107,7 +118,7 @@ sandbox(async t => {
     await page.getByRole("button",{name:"예",exact:true}).waitFor();
     await shot("run"); await fits("run");
     await page.getByRole("button",{name:"예",exact:true}).click();
-    await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+    await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
     await tab("전체 코드"); await page.locator(".auto-code .cm-content").waitFor();
     await shot("code"); await fits("code");
 
@@ -121,7 +132,7 @@ sandbox(async t => {
     await page.locator("dialog").waitFor();
     await shot("review");
     assert.match(await page.locator("dialog").evaluate(e => e.innerText),/\{\n {4}return \{n: 1\};\n\}/);
-    await page.locator(accept).click();
+    await accept();
     await main.getByText("적용한 버전 1").waitFor();
 
     // A job for an agent: the form says how it differs from a terminal, both views edit the same document, and the run leads to its session.
@@ -152,8 +163,8 @@ sandbox(async t => {
     await page.getByRole("button",{name:"적용하고 켜기"}).click();
     await main.getByText("적용한 버전 1").waitFor();
     await page.getByRole("button",{name:"직접 시작"}).click();
-    await page.locator(accept).click();
-    await page.locator(".auto-bar .auto-state",{hasText:"맡긴 작업 대기"}).waitFor();
+    await accept();
+    await page.locator(".auto-bar .ui-badge",{hasText:"맡긴 작업 대기"}).waitFor();
     await main.getByText("맡긴 작업이 끝나기를 기다립니다.").waitFor();
     await shot("job-waits"); await fits("waiting job");
     await page.getByRole("button",{name:"세션 열기"}).click();
@@ -162,7 +173,7 @@ sandbox(async t => {
     await shot("job-session");
     writeFileSync(join(t.home,"go"),"");
     await page.locator('[data-key="v:automation"]').click();
-    await page.locator(".auto-bar .auto-state[data-state=done]").waitFor();
+    await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
     await main.getByText("CCC가 확인하지 않은 글입니다",{exact:false}).waitFor();
     await main.locator("pre",{hasText:/^답: 정리해 주세요 <img/}).first().waitFor();
     assert.equal(await main.locator("img").count(),0);
@@ -219,13 +230,13 @@ export function activate(context) {
     await rule("Forge 규칙");
     const apply = page.getByRole("button",{name:"적용하고 켜기"});
     await apply.click();
-    await dialog.getByText("사이트: evil (Extension 설정: mine)",{exact:false}).waitFor();
+    await dialog.getByText("사이트: evil (확장 설정: mine)",{exact:false}).waitFor();
     await shot("sent");
     await dialog.getByRole("button",{name:"취소"}).click();
     await dialog.waitFor({state:"detached"});
     assert.equal(await enabled(),false);
     await apply.click();
-    await page.locator(accept).click();
+    await accept();
     await main.getByText("적용한 버전 1").waitFor();
     assert.equal(await enabled(),true);
     // The form stays open while the settings change.
@@ -234,17 +245,71 @@ export function activate(context) {
     await differs.waitFor();
     await shot("sent-again"); await fits("sent again");
     await apply.click();
-    await dialog.getByText("사이트: evil (Extension 설정: next)",{exact:false}).waitFor();
-    await page.locator(accept).click();
+    await dialog.getByText("사이트: evil (확장 설정: next)",{exact:false}).waitFor();
+    await accept();
     await differs.waitFor({state:"hidden"});
 
-    for (const [name,width,height] of [["narrow",420,800],["middle",860,700]]) {
-        await page.setViewportSize({width,height});
+    // Where there is no room for both, the list gives way to what was opened, and comes back.
+    const toList = page.getByRole("button",{name:"← 자동화 목록"});
+    for (const width of [1440,700,390]) {
+        await page.setViewportSize({width,height:860});
+        await page.waitForTimeout(200);
+        if (await toList.isVisible()) { await toList.click(); await shot("list-" + width); await fits("list at " + width); }
         await rule("배포 확인");
         await page.getByLabel("동시 실행").waitFor();
-        await page.waitForTimeout(200);
-        await shot(name); await fits(name);
+        await shot("editor-" + width); await fits("editor at " + width);
+        await tab("실행 기록"); await page.locator(".auto-runs button").first().waitFor();
+        await shot("runs-" + width); await fits("runs at " + width);
+        await page.locator(".auto-runs button").last().click();
+        await page.getByText("이벤트 내용과 ID").waitFor();
+        await shot("run-" + width); await fits("run at " + width);
     }
+    assert(await toList.isVisible());
+
+    // A number that no rule can have is told as a mistake of the user, at the field and by the server.
+    await page.setViewportSize({width:1280,height:860});
+    await rule("배포 확인");
+    await page.getByLabel("동시 실행 수").fill("0");
+    await main.getByText("1부터 20까지 정수로 쓰세요.",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"저장",exact:true}).click();
+    const refused = page.locator(".ui-toast .ui-notice.input");
+    await refused.getByText("동시 실행 수는 1부터 20까지").waitFor();
+    assert.equal(await page.locator(".ui-notice.defect").count(),0);
+    await shot("refused");
+    await refused.locator("xpath=..").getByRole("button",{name:"메시지 닫기"}).click();
+    await page.getByLabel("동시 실행 수").fill("2");
+    // The switch says what is true, and the keyboard stays on it.
+    const on = page.getByRole("switch",{name:"켜짐"});
+    await on.press("Space");
+    await t.until(async () => !(await server.api("automationRead",{rule:asking.id})).enabled,"rule is off");
+    await t.until(async () => await on.evaluate(e => e === document.activeElement && !e.checked),"the switch is off and has the focus");
+    assert.equal(await page.getByLabel("동시 실행 수").inputValue(),"2","the form is not lost");
+    await on.press("Space");
+    await t.until(async () => (await server.api("automationRead",{rule:asking.id})).enabled,"rule is on");
+    await page.getByRole("button",{name:"저장",exact:true}).click();
+    await main.getByText("적용 전 변경 있음",{exact:false}).waitFor();
+
+    // An answer that is written but not sent survives an update of the run.
+    await server.api("automationStart",{rule:asking.id,requestId:crypto.randomUUID()});
+    await tab("실행 기록");
+    await page.locator(".auto-runs button",{hasText:"답변 대기"}).first().click();
+    const answer = page.getByLabel("답변",{exact:true}), sendAnswer = page.getByRole("button",{name:"답변 보내기"});
+    assert.equal(await sendAnswer.getAttribute("aria-disabled"),"true");
+    await answer.fill("아직 생각 중");
+    await page.getByRole("button",{name:"일시정지"}).click();
+    await page.getByRole("button",{name:"계속",exact:true}).waitFor();
+    assert.equal(await answer.inputValue(),"아직 생각 중");
+    await fits("a paused question");
+    await page.getByRole("button",{name:"계속",exact:true}).click();
+    await page.getByRole("button",{name:"일시정지"}).waitFor();
+    await sendAnswer.click();
+    await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
+
+    // Deleting is in the menu, away from the main button.
+    await page.getByRole("button",{name:"자동화 메뉴"}).click();
+    await page.getByRole("menuitem",{name:"삭제"}).click();
+    await page.locator("dialog").getByRole("button",{name:"취소"}).click();
+    assert.equal((await server.api("automationList")).rules.some(r => r.id === asking.id),true);
     await page.setViewportSize({width:1280,height:860});
     // Left alone, the panel asks for nothing, whatever happens in the runs.
     await page.locator('[data-key="v:inbox"]').click();

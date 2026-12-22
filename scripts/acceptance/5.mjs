@@ -121,11 +121,11 @@ await sandbox(async t => {
 
     const connected = await clause("Connect a local folder on the page and approve it; nothing of it runs before",async () => {
         await openCard();
-        await page.getByText("Extension 추가",{exact:true}).click();
-        await l(".ext [name=path]").fill(folder);
-        await l(".ext form").filter({has:l("[name=path]")}).getByRole("button",{name:"추가"}).click();
-        await card.getByText("버전 1.0.0을 실행하기 전에 확인하세요").waitFor();
-        for (const text of ["세션 시작과 종료 알림 받기","새 세션에서 실행할 명령 정하기"]) await card.getByText(text).waitFor();
+        await page.getByRole("button",{name:"확장 추가"}).click();
+        await l("dialog [name=path]").fill(folder);
+        await l("dialog").getByRole("button",{name:"추가",exact:true}).click();
+        await card.getByText("실행하기 전에 확인하세요").waitFor();
+        for (const text of ["세션이 시작되고 끝날 때 알림 받기","새 세션에서 실행할 명령 정하기"]) await card.getByText(text).waitFor();
         await picture("review");
         assert.deepEqual([processes(),await contributed(),data()],[[],[],[]]);
         await press("확인하고 실행");
@@ -147,10 +147,9 @@ await sandbox(async t => {
     let tool;
     const used = await clause("Its panel, its command in the Git panel and its tool for a new session work next to a running shell",async () => {
         await show(shell);
-        await page.getByRole("button",{name:"Extension 화면"}).click();
-        await l(`#extra [data-extension="${board}"]`).click();
+        await t.tool(page,board);
         await boardFrame.getByText("메모 1.0.0").waitFor();
-        await l('[data-tool="git"]').click();
+        await t.tool(page,"git");
         await l('[data-panel="git"]').getByRole("tab",{name:"브랜치"}).click();
         await (await gitMenu()).click();
         await page.getByRole("button",{name:"실행",exact:true}).click();
@@ -377,12 +376,12 @@ await sandbox(async t => {
         assert.deepEqual((await beating()).map(b => b.version),["1.1.0"]);
         source(folder,"1.2.0",{permissions:["session.events","session.provide","project.read"]});
         await openCard();
-        await card.getByText("버전 1.2.0을 실행하기 전에 확인하세요").waitFor();
-        await card.locator("li",{hasText:"프로젝트 이름과 연결된 폴더 목록 보기"}).getByText("새로 추가").waitFor();
+        await card.getByText("버전 1.1.0 → 1.2.0").waitFor();
+        await card.getByText("새로 추가: 프로젝트 이름과 연결된 폴더 목록 보기").waitFor();
         await picture("new-permission");
         await shows("1.1.0");
         await openCard();
-        await press("확인하고 실행");
+        await press("업데이트 적용");
         await card.locator("header").getByText("1.2.0").waitFor();
         await shows("1.2.0");
         assert.deepEqual([await contributed(),processes().length],[all,1]);
@@ -415,7 +414,7 @@ await sandbox(async t => {
         await openCard();
         await card.getByText(/^버전 \d+개$/).click();
         await picture("versions");
-        await card.locator(".ext-versions li",{hasText:"1.1.0"}).getByRole("button",{name:"되돌리기"}).click();
+        await card.locator(".ui-row",{hasText:"1.1.0"}).getByRole("button",{name:"되돌리기"}).click();
         await card.getByText("되돌린 버전을 사용 중입니다").waitFor();
         await shows("1.1.0");
         source(folder,"1.4.0");
@@ -501,7 +500,7 @@ await sandbox(async t => {
         assert.deepEqual([processes(),await contributed()],[[],[]]);
         await show(shell);
         await tab(board).waitFor({state:"detached"});
-        assert.equal(await page.getByRole("button",{name:"Extension 화면"}).isVisible(),false);
+        assert.equal(await l(`.tools [data-extension="${board}"]`).count(),0);
         await l('[data-panel="git"]').getByRole("tab",{name:"브랜치"}).click();
         // The Git panel was hidden. It reads the commands again when it is shown, which takes a moment.
         let offered = 1;
@@ -562,9 +561,9 @@ await sandbox(async t => {
     },off);
     await clause("Connected once more: the kept widget works again with its former settings",async () => {
         await openCard();
-        await page.getByText("Extension 추가",{exact:true}).click();
-        await l(".ext [name=path]").fill(folder);
-        await l(".ext form").filter({has:l("[name=path]")}).getByRole("button",{name:"추가"}).click();
+        await page.getByRole("button",{name:"확장 추가"}).click();
+        await l("dialog [name=path]").fill(folder);
+        await l("dialog").getByRole("button",{name:"추가",exact:true}).click();
         await press("확인하고 실행");
         await card.getByText("사용 중",{exact:true}).first().waitFor();
         await openDashboard();

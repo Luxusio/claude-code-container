@@ -40,9 +40,17 @@ export function createAccounts(ports: AccountPorts) {
         if (!measured) return undefined;
         return exhausted(measured.state === "ready" ? measured.windows : measured.windows.map(w => w.reset === undefined ? {...w,remaining:100} : w),ports.now());
     }
+    /** Profiles that this account takes its login from, but whose folder is missing now. It can come back, so nobody knows about the login there. */
+    function missingSources(account: Account) {
+        const names = profiles.list(), saved = connections.read().accounts.find(a => a.id === account.id);
+        return (saved?.sources ?? []).filter(source => source !== "mac" && !names.includes(source));
+    }
     async function places(account: Account) {
+        const missing = missingSources(account);
         const found = await Promise.all(account.sources.map(async source => ({source,login:await logins.find(account.runtime,source)})));
-        return {matching:found.flatMap(({source,login}) => login?.identity === account.identity ? [{source,login}] : []),other:found.some(f => f.login && f.login.identity !== account.identity)};
+        const read = found.flatMap(({source,login}) => login && login !== "unread" ? [{source,login}] : []);
+        return {matching:read.filter(f => f.login.identity === account.identity),other:read.some(f => f.login.identity !== account.identity),
+            missing,unread:missing.length > 0 || found.some(f => f.login === "unread")};
     }
     async function usageOf(account: Account, within?: number): Promise<Usage | undefined> {
         const {matching} = await places(account);
@@ -50,7 +58,7 @@ export function createAccounts(ports: AccountPorts) {
     }
     async function candidate(account: Account, profile: string, within?: number, early?: (found: Candidate) => void): Promise<Candidate> {
         const found: Candidate = {account,...await logins.usable(account,profile)};
-        if (!found.usable) return found;
+        if (!found.usable) return missingSources(account).length ? {...found,notRenewed:true} : found;
         early?.({...found,exhausted:limitOf(usage.known(account.runtime,account.identity))});
         return {...found,exhausted:limitOf(await usageOf(account,within))};
     }
@@ -72,12 +80,15 @@ export function createAccounts(ports: AccountPorts) {
         const state = connected(), listed = profiles.list();
         const active = new Map(runtimes.map(runtime => [runtime,sessions.active(runtime)]));
         const accounts = await Promise.all(state.accounts.map(async account => {
-            const {matching,other} = await places(account);
+            const {matching,other,missing,unread} = await places(account);
             const renewal: Renewal | undefined = matching.some(m => m.login.renewal === "host") ? "host" : matching.length ? "cli" : undefined;
             const measured = usage.known(account.runtime,account.identity);
             const failedAt = Math.max(...matching.map(m => m.login.failedAt ?? 0));
             return {id:account.id,runtime:account.runtime,alias:account.alias,sources:account.sources,renewal,
                 state:matching.length ? "ready" as const : other ? "changed" as const : "login" as const,
+                // With this, `state` is only what the other places say.
+                ...(!matching.length && unread ? {unread:true} : {}),
+                ...(missing.length ? {missingSources:missing} : {}),
                 // The next start renews it, or says why it cannot.
                 ...(matching.length && matching.every(m => expired(m.login)) ? {expired:true} : {}),
                 ...(failedAt > 0 ? {renewalFailedAt:failedAt} : {}),
@@ -85,10 +96,13 @@ export function createAccounts(ports: AccountPorts) {
                 usage:measured,limit:limitOf(measured)};
         }));
         const found = (await Promise.all(runtimes.flatMap(runtime => logins.sources(runtime).map(async source => {
-            const place = await logins.find(runtime,source), login = place?.mounted ?? place;
-            if (!login) return [];
+            const place = await logins.find(runtime,source);
+            if (!place || place === "unread") return [];
+            const login = place.mounted ?? place;
             const account = state.accounts.find(a => a.runtime === runtime && a.identity === login.identity);
-            return [{runtime,source,stable:login.stable,renewal:login.renewal,...(expired(login) ? {expired:true} : {}),...(login.failedAt ? {renewalFailedAt:login.failedAt} : {}),account:account?.id,connected:!place!.mounted && (account?.sources.includes(source) ?? false),
+            return [{runtime,source,stable:login.stable,renewal:login.renewal,...(expired(login) ? {expired:true} : {}),
+                ...(login.failedAt ? {renewalFailedAt:login.failedAt} : {}),account:account?.id,
+                connected:!place.mounted && (account?.sources.includes(source) ?? false),
                 usage:usage.known(runtime,login.identity)}];
         })))).flat();
         return {accounts,logins:found,resume:resumeRanges,
@@ -101,8 +115,12 @@ export function createAccounts(ports: AccountPorts) {
         await Promise.all(runtimes.map(async runtime => {
             // One question per real login, with every copy of it. A dead copy alone would answer for the working ones.
             const copies = new Map<string,string[]>();
-            for (const {source,place} of await Promise.all(logins.sources(runtime).map(async source => ({source,place:await logins.find(runtime,source)}))))
-                for (const identity of new Set([place?.identity,place?.mounted?.identity])) if (identity) copies.set(identity,[...copies.get(identity) ?? [],source]);
+            const places = await Promise.all(logins.sources(runtime).map(async source => ({source,place:await logins.find(runtime,source)})));
+            for (const {source,place} of places) {
+                if (!place || place === "unread") continue;
+                for (const identity of new Set([place.identity,place.mounted?.identity]))
+                    if (identity) copies.set(identity,[...copies.get(identity) ?? [],source]);
+            }
             await Promise.all(Array.from(copies,([identity,sources]) => usage.read(runtime,sources,identity)));
         }));
         return list();
@@ -110,8 +128,16 @@ export function createAccounts(ports: AccountPorts) {
     /** One row per connected account and per login that is not connected. Reads the same answers as the page. */
     async function usageRows() {
         const {accounts,logins:places} = await refresh();
-        const row = (runtime: Runtime, measured: Usage | undefined) => ({runtime,state:measured?.state ?? "login" as const,windows:measured?.windows ?? []});
-        return [...accounts.map(a => ({...row(a.runtime,a.usage),profile:a.alias,account:a.id})),...places.filter(l => !l.account).map(l => ({...row(l.runtime,l.usage),profile:l.source}))];
+        const rows = accounts.map(({runtime,usage: measured,unread,state,alias,id}) => {
+            // What the places say now comes before the last answer of the provider: a login can be gone since then.
+            // Only a place that answered can say that nobody is signed in there. What was measured before stays valid until its reset.
+            const missing = state === "ready" ? undefined : "login" as const;
+            return {runtime,state:unread ? "failed" as const : missing ?? measured?.state ?? "failed" as const,
+                windows:measured?.windows ?? [],profile:alias,account:id};
+        });
+        const others = places.filter(l => !l.account).map(({runtime,usage: measured,source}) =>
+            ({runtime,state:measured?.state ?? "failed" as const,windows:measured?.windows ?? [],profile:source}));
+        return [...rows,...others];
     }
     async function usageById(id: string) {
         const account = connected().accounts.find(a => a.id === id);
@@ -124,13 +150,19 @@ export function createAccounts(ports: AccountPorts) {
         let login;
         if (change.kind === "connect") {
             const place = logins.sources(change.runtime).includes(change.source) ? await logins.find(change.runtime,change.source) : undefined;
+            if (place === "unread") throw refuse("not-readable",
+                "이 컴퓨터의 키체인이 응답하지 않아 로그인이 있는지 확인하지 못했습니다. 키체인 잠금을 푼 뒤 다시 시도하세요.");
             login = place?.mounted ?? place;
             if (!login) throw refuse("account-login","There is no login at this place. Sign in there first.");
             if (!login.stable) throw refuse("account-unidentified","CCC cannot tell which account this is. Start its CLI once in that profile, then try again.");
             if (login.renewal === "cli" && change.source !== change.profile)
                 throw refuse("unsupported","Only its own container can renew this login. It can be used in its own profile only.");
-            const same = state.accounts.find(a => a.runtime === change.runtime && a.identity === login!.identity);
-            const replaced = state.accounts.find(a => a !== same && a.runtime === change.runtime && a.sources.includes(change.source));
+            if (place!.mounted?.identity === place!.identity && place!.held === "stays")
+                throw refuse("account-login","CCC cannot tell which of two logins of this account is later. Sign in there again, then try once more.");
+            // Also accounts of profiles whose folder is missing now. The change finds and keeps them too.
+            const {accounts} = connections.read();
+            const same = accounts.find(a => a.runtime === change.runtime && a.identity === login!.identity);
+            const replaced = accounts.find(a => a !== same && a.runtime === change.runtime && a.sources.includes(change.source));
             if (same) effects.push({fact:"same-login",values:[same.alias]});
             if (replaced) effects.push({fact:"replaces-login",values:[replaced.alias]});
             // Left there by an earlier disconnect, and another sign-in takes its place. Next to an API key the held login itself is connected.
@@ -144,7 +176,10 @@ export function createAccounts(ports: AccountPorts) {
             if (accountsOf(state,change.profile,account.runtime).length === 1) effects.push({fact:"own-login-again",values:[names[account.runtime]]});
             const after = structuredClone(state);
             applyChange(after,change);
-            const places = await Promise.all(unusedSources(state,after).map(async source => ({source,held:(await logins.find(account.runtime,source))?.held})));
+            const places = await Promise.all(unusedSources(state,after).map(async source => {
+                const found = await logins.find(account.runtime,source);
+                return {source,held:found && found !== "unread" ? found.held : undefined};
+            }));
             const moved = (["returns","newer","stays"] as const).flatMap(held => {
                 const values = places.filter(p => p.held === held).map(p => p.source);
                 return values.length ? [{fact:({returns:"login-returns",newer:"login-newer",stays:"login-waits"} as const)[held],values}] : [];
@@ -165,7 +200,7 @@ export function createAccounts(ports: AccountPorts) {
             effects.push({fact:"own-folders"},{fact:"antigravity-separate"},{fact:"container-replaced"},{fact:"running-stay"});
         } else {
             if (!profiles.valid(change.profile)) throw refuse("invalid","Use up to 64 lowercase letters, digits, dots, hyphens or underscores.");
-            if (change.profile === "mac" || profiles.list().includes(change.profile)) throw refuse("conflict","This profile name is already in use.");
+            if (change.profile === "mac" || profiles.list().includes(change.profile)) throw refuse("name-taken","This profile name is already in use.");
             effects.push({fact:"folder-created"},{fact:"antigravity-separate"});
         }
         return {effects,login,stamp:ports.digest(JSON.stringify([change,state,login?.identity,effects]))};
@@ -183,14 +218,15 @@ export function createAccounts(ports: AccountPorts) {
         // Before the state is locked, because this also drops what is left of an earlier profile of that name.
         if (change.kind === "create") profiles.create(change.profile);
         connections.update(saved => {
-            const earlier = structuredClone(saved), names = profiles.list();
-            const state = Object.assign(saved,existing(saved,names));
-            if (JSON.stringify(state) !== before) throw stale();
+            const names = profiles.list(), earlier = structuredClone(existing(saved,names));
+            if (JSON.stringify(earlier) !== before) throw stale();
             if (change.kind === "connect") logins.hold(change.runtime,change.source,now.login!.identity);
             if (change.kind === "separate" && change.separate) profiles.dropHomeServers(change.profile);
-            applyChange(state,change,now.login && {id,identity:now.login.identity});
+            // A profile without a folder keeps its connections here. The folder can be on a disk that is not connected, and only
+            // removing the profile says that it is gone.
+            applyChange(saved,change,now.login && {id,identity:now.login.identity});
             // Without a connection the profile uses its own login again, so its CLI has to find and renew it.
-            for (const source of unusedSources(earlier,state)) if (names.includes(source)) logins.giveBack("codex",source);
+            for (const source of unusedSources(earlier,existing(saved,names))) if (names.includes(source)) logins.giveBack("codex",source);
         });
         ports.changed();
     }
@@ -285,18 +321,16 @@ export function createAccounts(ports: AccountPorts) {
         });
     }
     const conversationsOf = (sessions: string[]) => new Map(conversations.read().filter(c => sessions.includes(c.session)).map(c => [c.session,c.conversation]));
-    /** Puts back logins that CCC still holds although no account uses them, for example after a crash, and drops those of removed profiles.
+    /** Puts back logins that CCC still holds although no account uses them, for example after a crash. One of a profile whose folder is
+     *  missing stays, because the folder can come back and this can be the only complete login.
      *  One that is busy does not hold up the others. Returns the profiles that are left, so the caller can try again. */
     function settle(): string[] {
         const {accounts} = connected(), names = profiles.list(), left: string[] = [];
         for (const source of logins.held()) {
-            const removed = !names.includes(source);
             const used = accounts.some(a => a.runtime === "codex" && a.sources.includes(source));
-            if (used && !removed) continue;
-            try {
-                if (removed) logins.drop("codex",source);
-                else logins.giveBack("codex",source);
-            } catch { left.push(source); }
+            if (used || !names.includes(source)) continue;
+            try { logins.giveBack("codex",source); }
+            catch { left.push(source); }
         }
         return left;
     }
@@ -318,6 +352,7 @@ export function createAccounts(ports: AccountPorts) {
             if (logins.routedElsewhere(runtime,profile) || !logins.sources(runtime).includes(profile)) return {available:true};
             const own = await logins.find(runtime,profile);
             if (!own) return {available:false,reason:"login"};
+            if (own === "unread") return {available:false,reason:"login",retryAt:ports.now() + renewalPause};
             // A login that CCC holds is not used while the profile has a newer one of its own.
             const login = own.mounted ?? own;
             // CCC tried to renew exactly this login and failed. Only a session where the user signs in helps.

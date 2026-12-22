@@ -3,6 +3,7 @@ import type { Definition, Problem, Review, Rule, StepDefinition } from "../../sr
 import type { Activity, RunEvent, Status, Wait } from "../../src/automation/domain/run.js";
 import type { Sent } from "../../src/automation/domain/trigger.js";
 import { fits, inferred, schemaAt, type Schema } from "../../src/automation/domain/schema.js";
+import type { Option } from "../ui";
 
 export type { Activity, Definition, Json, JsonObject, Problem, Schema, Sent, Status, StepDefinition, Wait };
 export interface OperationInfo { id: string; title: string; effect: "read" | "write"; input: Schema; output: Schema }
@@ -21,13 +22,24 @@ export interface RuleDetail extends Rule { definition?: Definition; problems: Pr
 export interface RunSummary { id: string; rule: string; name: string; version: number; project?: string; createdAt: number; event: {id: string; type: string}; subject?: {key: string; title?: string}; status: Status; step?: string; wait?: Wait; endedAt?: number; message?: string }
 export interface RunDetail extends Omit<RunSummary,"event"> { event: RunEvent; retried: boolean; steps: {id: string; type: string; title?: string; activity?: Activity}[] }
 
-export const states: Record<Status,string> = {queued:"동시 실행 한도로 대기",running:"실행 중",resumed:"실패 후 다시 실행 중",paused:"일시정지",failed:"실패",done:"완료",stopped:"조건에 따라 종료",cancelled:"취소됨",
-    answer:"답변 대기",approval:"승인 대기",limit:"한도 대기",time:"시간 대기",event:"이벤트 대기",unconfirmed:"실행 여부 확인 필요"};
-export const comparisons: Choice[] = [["equals","같음"],["not-equals","다름"],["contains","포함"],["one-of","다음 중 하나"],["exists","값이 있음"],["missing","값이 없음"],["above","초과"],["below","미만"]].map(([id,label]) => ({id,label}));
+const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
+const isTests = (v: unknown) => v === undefined || Array.isArray(v) && v.every(isObject);
+function isStep(s: unknown) {
+    if (!isObject(s) || typeof s.id !== "string" || typeof s.type !== "string" || !isObject(s.input)) return false;
+    const {code,grants,output,when} = s;
+    return isTests(when) && (code === undefined || typeof code === "string") && (output === undefined || isObject(output))
+        && (grants === undefined || Array.isArray(grants));
+}
+/** Has the shape that the form can draw. The server checks everything else. Nothing for any other document. */
+export function parsed(source: string): Definition | undefined {
+    let value: unknown;
+    try { value = JSON.parse(source); } catch { return undefined; }
+    if (!isObject(value) || !isObject(value.trigger) || !isObject(value.trigger.settings) || typeof value.trigger.type !== "string") return undefined;
+    const fits = Array.isArray(value.steps) && value.steps.every(isStep) && isTests(value.when);
+    return fits ? value as unknown as Definition : undefined;
+}
 
-const causes: Record<NonNullable<Wait["cause"]>,string> = {account:"계정 한도 대기",login:"로그인 대기",places:"동시 개발 한도 대기",setup:"설정 대기",container:"실행 환경 대기",job:"맡긴 작업 대기"};
-/** A wait may say more exactly what is missing. */
-export const stateText = (status: Status, wait?: Wait) => wait?.cause && status === wait.reason ? causes[wait.cause] : states[status];
+export const comparisons: Option[] = [["equals","같음"],["not-equals","다름"],["contains","포함"],["one-of","다음 중 하나"],["exists","값이 있음"],["missing","값이 없음"],["above","초과"],["below","미만"]].map(([value,label]) => ({value,label}));
 
 export interface Source { path: string; label: string; schema: Schema }
 /** Values a step may connect to: the event and the steps before it. */
@@ -36,7 +48,7 @@ export function sources(d: Definition, before: number, catalog: Catalog): Source
     const found: Source[] = [], outputs = new Map<string,Schema>();
     const leaves = (schema: Schema, path: string, label: string, depth = 0) => {
         found.push({path,label,schema});
-        if (depth < 3) for (const [key,child] of Object.entries(schema.properties ?? {})) leaves(child,path ? path + "." + key : key,label + " › " + (child.title ?? key),depth + 1);
+        if (depth < 3) for (const [key,child] of Object.entries(schema.properties ?? {})) if (child) leaves(child,path ? path + "." + key : key,label + " › " + (child.title ?? key),depth + 1);
         if (depth < 3 && schema.items) leaves(schema.items,path + ".0",label + " › 첫 항목",depth + 1);
     };
     for (const [key,child] of Object.entries(event?.properties ?? {})) leaves(child,key,"이벤트 › " + (child.title ?? key));

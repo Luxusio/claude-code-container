@@ -1,6 +1,6 @@
 # Session API for the page
 
-Post JSON to `<private address>/api` from the page's own origin. Errors are 409 with `{code, message, details?}`. See the [feature contract](../architecture/GUIDE__feature-contract.md) and [ownership](REQ__session-server.md). The older terminal, Git, usage and settings requests and coordinator notices on the private address itself are gone. Notices come from `inboxList`.
+Post JSON to `<private address>/api` from the page's own origin. See the [feature contract](../architecture/GUIDE__feature-contract.md#requests-and-errors) for errors and [ownership](REQ__session-server.md). The older terminal, Git, usage and settings requests and coordinator notices on the private address itself are gone. Notices come from `inboxList`.
 
 | Action | Input | Answer |
 | --- | --- | --- |
@@ -8,18 +8,20 @@ Post JSON to `<private address>/api` from the page's own origin. Errors are 409 
 | `projectOpen` | `path` | The project of this folder, created if needed |
 | `projectRename`, `projectArchive` | `project`, `name` or `archived` | The project |
 | `checkoutConnect`, `checkoutRelink`, `checkoutDisconnect` | `project`, `checkout?`, `path?` | The project |
-| `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `agent?`, `activity?` |
-| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was stopped or removed, the answer is `exited`, and nothing is started. |
+| `sessionList` | `project` | Sessions with `title`, `label` (tool and number, `Claude 2`), `parent`, `refs`, `state`, `pid`, `agent?`, `activity?`, `resumable?` |
+| `sessionStart` | `project, checkout?, checkouts?, folder?, environment, runtime, profile?, parent?, client, cols, rows, requestId` | The session. The same `requestId` returns the same session. Once that session was removed, the answer is `exited`, and nothing is started. |
 | `sessionRead` | `project, id, client, after, wait?` | `data, cursor, gap, missing?, owner, lease?, sequence?, state, cols, rows` |
 | `sessionClaim` | `project, id, client, open?` | `lease`. With `open`, the open tabs of the asking browser, it answers `not-owner` unless the holder is none of them and was silent for 20 seconds. |
 | `sessionInput` | plus `data, lease?, sequence?` | `duplicate?`. Start at sequence 1 after each claim. |
-| `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | - |
-| `sessionForget` | `project, id` | Drops an `unknown` session that cannot be reached. Ends nothing. |
+| `sessionResize`, `sessionStop` | plus `cols, rows` or nothing, `lease?` | -. A stopped session stays listed as `exited` with its output. |
+| `sessionForget` | `project, id` | Removes a session without a running program for good, with its output. Ends nothing: a running one is refused with `invalid`. Its agent leaves `sessionList` too, but can still be named as a parent and asked for its result. Also removes an `external` entry whose agent is not active; without such an entry the answer is `not-found` or `owner-absent`. |
 | `sessionComplete` | `project, id, completed` | Marks the work, not the process |
 | `sessionSeen` | `project, session` | The user looks at it: `ready` becomes `idle` |
 | `sessionRename` | `project, session, title` | The user's name. Empty returns to the automatic one. |
 | `folderBrowse` | `path?` | `path, parent?, entries: [{name, repository, project?}], cut?`. Folders only, from the home folder. Hidden ones and links are left out. At most 500, then `cut`. |
 | `eventList` | `after, wait?` | `events, sequence, gap` |
+
+`resumeOf` in `sessionStart` answers `conversation-gone` if the conversation was kept in a container that has been replaced (Antigravity). CCC compares the container of the earlier session with the current one, in `~/.ccc/server/sessions/containers.json`. The list learns of a replacement from the next session or attempt there, so the first click may still be refused. Sessions from before this record are tried as before.
 
 `activity` is `{state, since}` with `working`, `waiting`, `ready` or `idle`. It comes from the hooks of the CLI, see [delegation](../agent/REQ__session-delegation.md). It is missing if the CLI said nothing. The events are `agent.activity` with `state`, and `session.renamed`.
 
@@ -32,6 +34,6 @@ An owner of an earlier version refuses `open`. The page then keeps the button.
 ## In the server
 
 - `listSessions(owner, project)` is the one list. It includes what an owner that is gone left behind.
-- `mayHaveHappened(error)` says whether a failed request may have taken effect: its answer was lost (`unconfirmed`), or this server closed meanwhile (`closing`). Then release nothing and repeat nothing. The next server settles it from the list.
+- `mayHaveHappened(error)` says whether a failed request may have taken effect: its answer was lost (`unconfirmed`), or this server closed meanwhile (`closing`). Then release nothing and repeat nothing. `openTerminal` settles it with the terminal owner (`opened`), and the next server does if this one ends before that.
 - `prepareAgent` in `src/server/composition/agent-start.ts` is the one way to start an agent, for terminals and jobs. It checks, finds the container, takes the account, builds the command and undoes all of it.
 - `readPrivateJson` in `src/private-json.ts` is the one checked read of a private JSON file: missing, unsafe, damaged or a value.

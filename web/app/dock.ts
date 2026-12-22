@@ -6,7 +6,8 @@ import { connectArrangement } from "../dashboard/arrangement";
 import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon, keepPut } from "./dom";
 import { createHost, type Host } from "./host";
-import { sessionPanel } from "./workspace";
+
+const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"세션",load:() => import("../sessions/view")};
 
 /** Groups, tabs and rough proportions. Resizing the window is not a change of the user. */
 const shape = (node?: LayoutNode): string => !node ? "" : "tabs" in node ? node.tabs + "*" + node.active
@@ -91,6 +92,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 run();
                 settlePlaces();
             } finally { aside.hidden = true; }
+        });
+        // Dockview leaves a new panel without a place while an earlier one with its ID still waits for a frame to be placed.
+        requestAnimationFrame(() => {
+            if (active) dock.layout(root.clientWidth,root.clientHeight,true);
         });
     }
     /** Moving a panel in the document takes the focus from it and drops a syllable that is being composed.

@@ -16,6 +16,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { extensionLauncher, until, writeExtension } from "./helpers/extensions.js";
+import { waitLimit } from "./helpers/limits.js";
 import { standinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -90,8 +91,8 @@ async function serve(sessions: Session[], starts: StartSession[] = []) {
             sessions.push(made);
             return made;
         }}} as unknown as FeatureContext;
-    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
-        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2})].map(make => make(context));
+    const features: Feature[] = [extensionFeature({launcher:extensionLauncher,limits:{grace:1500,activate:waitLimit,event:waitLimit}}),createInboxFeature,accountFeature(changed => nativeAccountPorts(changed,logins.host,async (provider,profile) => ({provider,profile,windows:[],state:"failed"}))),
+        createRepositoryFeature,createAutomationFeature,(c: FeatureContext) => createIntegrationFeature(c,{tickMs:50,watchUnitMs:2,answerMs:2 * waitLimit})].map(make => make(context));
     const actions = Object.assign({},...features.map(f => f.actions)) as NonNullable<Feature["actions"]>;
     const call = async (name: string, input: object = {}) => { const {input:schema,run} = actions[name]; return (await run(schema.parse(input) as never)) as any; };
     for (const f of features) await f.start?.();
@@ -134,7 +135,7 @@ async function busy() {
 }
 /** The engine looks at the clock every five seconds. */
 async function passing(check: () => Promise<boolean>, what: string) {
-    for (const end = performance.now() + 90000; performance.now() < end && !await check();) { ahead += 10000; await new Promise(next => setTimeout(next,100)); }
+    for (const end = performance.now() + waitLimit; performance.now() < end && !await check();) { ahead += 10000; await new Promise(next => setTimeout(next,100)); }
     expect(await check(),what).toBe(true);
 }
 async function connect(w: World, token = secret, name = "Forge") {
@@ -267,6 +268,27 @@ it("deletes the own secret of a connection when a marked site, a host name or a 
     await save({site:"third"});
     expect(await kept()).toEqual([0,"none"]);
     expect(w.report.mock.calls).toEqual([]);
+});
+it("finds the token of an extension again after an earlier CCC wrote the settings without its place", {timeout:60000}, async () => {
+    let w = await serve([]);
+    const folder = writeExtension(join(home,"sites"),sites(""),{id:"test.sites",name:"Sites",capabilities:["issueTrackers"]});
+    const {extensions:[{waiting}]} = await w.call("extensionConnect",{path:folder});
+    await w.call("extensionApprove",{extension:"test.sites",revision:waiting.revision,permissions:waiting.permissions});
+    const save = (name: string, settings: object) => w.call("integrationConnectionSave",{kind:"test.sites/work",name,settings:{site:"mine",tenant:1,...settings}});
+    for (const name of ["Same","Moved"]) {
+        const c = await save(name,{hostname:"one"});
+        expect(c.place).toBeDefined();
+        await w.call("integrationTokenSet",{id:c.id,secrets:{token:"OWN"},baseUrl:c.baseUrl,place:c.place});
+    }
+    await w.stop();
+    const file = join(home,".ccc/server/integration/settings.json"), stored = JSON.parse(readFileSync(file,"utf8"));
+    for (const c of stored.content.connections) delete c.place;
+    stored.content.connections[1].settings.hostname = "two";
+    writeFileSync(file,JSON.stringify(stored),{mode:0o600});
+    w = await serve([]);
+    const saved = async () => (await w.call("integrationState")).connections.map((c: any) => c.saved.length);
+    // The token of the other one was entered for another host.
+    await until(async () => JSON.stringify(await saved()) === "[1,0]","token of the same place");
 });
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
     let w = await serve([]);
@@ -704,8 +726,11 @@ it("looks again under the same request ID after a lost answer, and repeats a ref
     expect(await create(first)).toMatchObject({id:"1"});
     expect([sent(),stored().merges.length]).toEqual([2,1]);
 });
+/** Answers the only run that `runs` gives. With several, the newest one could be another than the one that asked. */
 const answering = (w: World, runs: () => Promise<any[]>) => async (choice: string) => {
-    const {id} = (await runs())[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity;
+    const all = await runs();
+    expect(all).toHaveLength(1);
+    const {id} = all[0], {wait} = (await w.call("automationRun",{run:id})).steps[1].activity;
     await w.call("automationAnswer",{run:id,wait:wait.id,choice});
     await until(async () => (await w.call("automationRun",{run:id})).steps[1].activity.wait?.id !== wait.id && !["running","queued","resumed"].includes((await runs())[0].status),"outcome of " + choice);
     return (await runs())[0].status as string;
@@ -829,17 +854,19 @@ it("ends the question about a merge request after the address of its connection 
     const connection = await connect(w);
     await map(w);
     faults({lost:true});
-    const runs = await activated(w), answer = answering(w,runs);
+    const runs = await activated(w);
     await until(async () => (await runs())[0]?.status === "unconfirmed","question of the run");
-    const moved = "https://forge.example/new?x=" + service;
+    const [{id:first}] = await runs(), moved = "https://forge.example/new?x=" + service;
     await w.call("integrationConnectionSave",{id:connection,kind,name:"Forge",settings:{address:moved}});
     await w.call("integrationTokenSet",{id:connection,secrets:{token:secret},baseUrl:moved});
     faults({});
     // The same uncertain creation, also for others: nothing is sent to the new address without asking.
     const two = await activated(w);
     await until(async () => (await two())[0]?.status === "unconfirmed","question of the second run");
+    // The issues of another address are new ones for the watch, so the first rule begins a second run too.
+    await until(async () => (await runs()).map(r => r.status).join() === "unconfirmed,unconfirmed","question of the new run of the first rule");
     appears();
-    expect([await answer("recheck"),sent()]).toEqual(["done",1]);
+    expect([await answering(w,async () => (await runs()).filter(r => r.id === first))("recheck"),sent()]).toEqual(["done",1]);
 });
 it.each(["merged","closed"] as const)("takes a merge request that is %s by now as the end of the question, and creates another one for later work", async now => {
     change(s => { s.issues.splice(1); s.merges.push({id:"5",url:"https://forge.example/m/5",state:"merged",repository:"team/app",source:"feature/team/app-1",target:"develop"}); });

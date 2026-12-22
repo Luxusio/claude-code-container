@@ -6,6 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
+const { contrast, foreign } = require("./environment-look.cjs");
 
 const shots = process.argv[2], outside = mkdtempSync("/tmp/ccc-f-");
 // The server asks the providers for usage. In every process of this check they are answered here.
@@ -82,23 +83,42 @@ sandbox(async t => {
     await l("#settings").click();
     await l("[data-section=accounts]").click();
     const work = page.locator(".acct section",{has:page.getByRole("heading",{name:"work",exact:true})}), preview = l(".acct-preview");
-    await work.getByLabel("work에 연결할 로그인").selectOption("codex:work");
-    const field = work.getByLabel("계정 별칭"), answer = Promise.withResolvers();
+    const dialog = l("dialog"), field = dialog.getByLabel("계정 별칭"), answer = Promise.withResolvers();
+    const press = name => dialog.getByRole("button",{name,exact:true}).click();
+    const release = async () => { await work.getByRole("button",{name:/^(?!work ).* 메뉴$/}).first().click(); await page.getByRole("menuitem",{name:"연결 해제"}).click(); };
+    const usageArrives = () => page.waitForResponse(r => r.request().postDataJSON()?.action === "accountUsage");
     // The usage arrives while the user types. The field keeps the focus, the text and the cursor.
     await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountUsage") await answer.promise; await route.continue(); });
     await page.getByRole("button",{name:"사용량 확인"}).click();
+    await work.getByRole("button",{name:"계정 연결"}).click();
+    await dialog.getByLabel("연결할 로그인").selectOption("codex:work");
     await field.click();
     await page.keyboard.type("사");
     await page.keyboard.press("Home");
-    const typed = await field.elementHandle(), arrived = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountUsage");
+    const typed = await field.elementHandle(), arrived = usageArrives();
     answer.resolve();
     await arrived;
-    await t.until(async () => !await typed.evaluate(node => node.isConnected),"the list is drawn again");
+    await page.getByText("72% 남음").first().waitFor();
     await page.keyboard.type("회");
     assert.equal(await field.inputValue(),"회사");
+    assert(await typed.evaluate(node => node.isConnected));
+    await page.unroute("**/api");
+    await press("취소");
+    // The list is drawn again below the button that has the focus.
+    const opener = work.getByRole("button",{name:"계정 연결"}), node = await opener.elementHandle();
+    await opener.focus();
+    await page.route("**/api",async route => {
+        const {action} = route.request().postDataJSON() ?? {};
+        if (action !== "accountList") return route.continue();
+        const response = await route.fetch(), body = await response.json();
+        body.profiles.find(p => p.name === "work").separate = true;
+        await route.fulfill({response,json:body});
+    });
+    await page.evaluate(() => [...document.querySelectorAll(".acct button")].find(b => b.textContent === "사용량 확인").click());
+    await t.until(async () => !await node.evaluate(n => n.isConnected),"the card is drawn again");
+    assert.equal(await opener.evaluate(b => b === document.activeElement),true,"the focus stays");
     await page.unroute("**/api");
     // A session event reads the list again while the usage is still on its way. The usage arrives all the same.
-    await work.getByLabel("계정 별칭").fill("");
     await l("[data-section=accounts]").locator("xpath=preceding-sibling::*[1]").click();
     const slow = Promise.withResolvers(), listed = [], usages = [];
     await page.route("**/api",async route => {
@@ -125,46 +145,95 @@ sandbox(async t => {
     assert.equal(usages.length,1);
     await page.unroute("**/api");
     console.log("ok a session event during the usage lookup does not cancel it");
-    // An answer that arrives inside a Korean syllable waits until it is finished.
-    await field.fill("");
+    // An answer that arrives inside a Korean syllable does not disturb it.
     const later = Promise.withResolvers();
     await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountUsage") await later.promise; await route.continue(); });
     await page.getByRole("button",{name:"사용량 확인"}).click();
+    await work.getByRole("button",{name:"계정 연결"}).click();
+    await dialog.getByLabel("연결할 로그인").selectOption("codex:work");
     await field.click();
     const compose = text => page.cdp.send("Input.imeSetComposition",{text,selectionStart:text.length,selectionEnd:text.length});
     await compose("ㅎ"); await compose("호");
-    const composed = await field.elementHandle(), came = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountUsage");
+    const came = usageArrives();
     later.resolve();
     await came; await t.delay(300);
-    assert(await composed.evaluate(node => node.isConnected),"the field stays during a composition");
     await compose("회"); await page.cdp.send("Input.insertText",{text:"회"});
-    await t.until(async () => !await composed.evaluate(node => node.isConnected),"the waiting answer is drawn");
     await page.keyboard.type("사");
     assert.equal(await field.inputValue(),"회사");
     await page.unroute("**/api");
-    await work.getByRole("button",{name:"계정 연결"}).click();
+    await press("계속");
     await preview.getByText("이전 버전의 CCC로 돌아가려면 먼저 연결을 해제하세요").waitFor();
     await shot("move");
-    await preview.getByRole("button",{name:"적용"}).click();
+    await press("적용");
     await work.getByText("72% 남음").waitFor();
     const now = () => JSON.parse(readFileSync(file,"utf8"));
     assert.equal(now().tokens.refresh_token,"");
     assert.equal(now().tokens.access_token,token);
     await shot("connected");
-    // Other panels style .window, .row, .preview and more for the whole page. None of them may reach this panel.
-    const foreign = await page.evaluate(async () => {
-        const mine = new Set([...document.querySelectorAll(".acct,.acct *")].flatMap(e => [...e.classList]));
-        const used = new Set();
-        const walk = rules => { for (const rule of rules) { if (rule.cssRules?.length) walk(rule.cssRules); for (const [,name] of (rule.selectorText ?? "").matchAll(/\.([\w-]+)/g)) if (mine.has(name) && !rule.selectorText.includes("acct")) used.add(name); } };
-        for (const sheet of document.styleSheets) walk(sheet.cssRules);
-        return {mine:[...mine],used:[...used]};
+    // The usage arrives while a menu is open, as in the first seconds after opening the panel.
+    const usage = Promise.withResolvers(), entry = page.getByRole("menuitem",{name:"연결 해제"});
+    await page.route("**/api",async route => {
+        const {action} = route.request().postDataJSON() ?? {};
+        if (action === "accountUsage") await usage.promise;
+        if (action !== "accountList") return route.continue();
+        const response = await route.fetch(), body = await response.json();
+        for (const account of body.accounts) account.sessions = 2;
+        await route.fulfill({response,json:body});
     });
-    assert.deepEqual(foreign.used,[]);
-    assert(foreign.mine.every(name => name.startsWith("acct")),foreign.mine.join());
+    await page.getByRole("button",{name:"사용량 확인"}).click();
+    await work.getByRole("button",{name:"회사 메뉴"}).click();
+    await entry.waitFor();
+    const known = usageArrives();
+    usage.resolve();
+    await known; await t.delay(300);
+    assert.equal(await entry.isVisible(),true,"an open menu stays");
+    await page.keyboard.press("Escape");
+    await work.getByText("세션 2개 실행 중").waitFor();
+    await page.unroute("**/api");
+    // The preview arrives after the user opened another settings page.
+    const seen = Promise.withResolvers();
+    await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountPreview") await seen.promise; await route.continue(); });
+    const previewed = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountPreview");
+    await release();
+    await l("[data-section=environments]").click();
+    seen.resolve();
+    await previewed; await t.delay(200);
+    assert.equal(await dialog.count(),0,"a question opens over another page");
+    await page.unroute("**/api");
+    await l("[data-section=accounts]").click();
+    // Back in the browser closes the question, also the first step of a new profile.
+    const left = async () => {
+        await page.goBack();
+        await dialog.waitFor({state:"detached"});
+        assert.equal(await l("[data-section=environments]").getAttribute("aria-pressed"),"true");
+        await l("[data-section=accounts]").click();
+    };
+    const inTab = Promise.withResolvers();
+    await page.route("**/api",async route => { if (route.request().postDataJSON()?.action === "accountPreview") await inTab.promise; await route.continue(); });
+    const shownLater = page.waitForResponse(r => r.request().postDataJSON()?.action === "accountPreview");
+    await release();
+    await t.hidden(page,true);
+    inTab.resolve();
+    await shownLater; await t.delay(200);
+    await t.hidden(page,false);
+    await preview.waitFor();
+    await page.unroute("**/api");
+    await left();
+    await page.getByRole("button",{name:"프로필 만들기"}).click();
+    await dialog.waitFor();
+    await left();
+    console.log("ok an open menu survives the usage, a late preview opens after a hidden tab but not over another page, and Back closes it");
+    // Styles of other panels stay in the page after they were opened once. None of them may reach this panel.
+    for (const name of await l(".sections [data-section]").evaluateAll(all => all.map(b => b.dataset.section))) { await l(`[data-section=${name}]`).click(); await t.delay(120); }
+    await l("[data-section=accounts]").click();
+    await work.getByText("72% 남음").waitFor();
+    assert.deepEqual(await foreign(page,".acct",["acct","usage-"]),[]);
+    assert.deepEqual(await contrast(page,".acct"),[]);
     for (const width of [1280,700,380]) {
         await page.setViewportSize({width,height:900});
         assert(await page.evaluate(() => { const e = document.querySelector(".acct"); return e.scrollWidth <= e.clientWidth; }),"no sideways scrolling at " + width);
-        assert(await page.evaluate(() => [...document.querySelectorAll(".acct button")].every(b => b.getBoundingClientRect().height < 40 && getComputedStyle(b).borderTopWidth === "1px")),"buttons at " + width);
+        const small = await page.evaluate(() => [...document.querySelectorAll(".acct button")].filter(b => b.checkVisibility()).map(b => b.getBoundingClientRect()).filter(r => r.height < 28 || r.width < 28 || r.height > 40).length);
+        assert.equal(small,0,"buttons at " + width);
     }
     await shot("narrow");
     await page.setViewportSize({width:1280,height:900});
@@ -174,38 +243,40 @@ sandbox(async t => {
     // Meanwhile the user signed in to another account there. The preview must not promise that the login comes back.
     const other = "x." + Buffer.from(JSON.stringify({exp,iat:exp - 7200,"https://api.openai.com/auth":{chatgpt_account_id:"other",chatgpt_user_id:"other"}})).toString("base64url") + ".x";
     writeFileSync(file,JSON.stringify({auth_mode:"chatgpt",tokens:{account_id:"other",access_token:other,id_token:other,refresh_token:"other-refresh"}}),{mode:0o600});
-    await work.getByRole("button",{name:"연결 해제"}).click();
+    await release();
     await preview.getByText("옮겨 보관하던 로그인은 이 컴퓨터에 남겨 둡니다").waitFor();
     assert.equal(await preview.getByText("돌려놓습니다").count(),0);
     await shot("disconnect-with-another-login");
-    await preview.getByRole("button",{name:"취소"}).click();
+    await press("취소");
     rmSync(file);
 
-    await work.getByRole("button",{name:"연결 해제"}).click();
-    await preview.getByText("Profile work에 돌려놓습니다").waitFor();
-    await preview.getByRole("button",{name:"적용"}).click();
+    await release();
+    await preview.getByText("프로필 work에 돌려놓습니다").waitFor();
+    await press("연결 해제");
     await page.getByRole("heading",{name:"연결하지 않은 로그인"}).waitFor();
     assert.deepEqual(now(),login);
+    assert.equal(await opener.evaluate(b => b === document.activeElement),true,"the focus stays in the card of the profile");
     await shot("returned");
     console.log("ok the login moves after a preview and comes back complete; no style of another panel reaches this one");
 
     // Next to an API key the held login stays, and connecting it again is not announced as its loss.
     const connect = async (name, alias) => {
-        await work.getByLabel("work에 연결할 로그인").selectOption("codex:work");
-        await work.getByLabel("계정 별칭").fill(alias);
         await work.getByRole("button",{name:"계정 연결"}).click();
-        await preview.getByRole("heading",{name:alias + " 계정을 work에 연결"}).waitFor();
+        await dialog.getByLabel("연결할 로그인").selectOption("codex:work");
+        await field.fill(alias);
+        await press("계속");
+        await dialog.getByRole("heading",{name:alias + " 계정을 work에 연결"}).waitFor();
         await shot(name);
     };
-    const applied = async alias => { await preview.getByRole("button",{name:"적용"}).click(); await work.locator(".acct-item b",{hasText:alias}).waitFor(); };
+    const applied = async alias => { await press("적용"); await work.locator(".acct-item b",{hasText:alias}).waitFor(); };
     const heldFile = join(t.home,".ccc/server/account/logins/work/auth.json"), held = () => JSON.parse(readFileSync(heldFile,"utf8")).tokens;
     await connect("connect-again","회사");
     await applied("회사");
     const key = JSON.stringify({auth_mode:"apikey",OPENAI_API_KEY:"stand-in",tokens:null});
     writeFileSync(file,key,{mode:0o600});
-    await work.getByRole("button",{name:"연결 해제"}).click();
+    await release();
     await preview.getByText("옮겨 보관하던 로그인은 이 컴퓨터에 남겨 둡니다").waitFor();
-    await preview.getByRole("button",{name:"적용"}).click();
+    await press("연결 해제");
     await page.getByRole("heading",{name:"연결하지 않은 로그인"}).waitFor();
     await connect("api-key","회사");
     assert.equal(await preview.getByText("남겨 둔 다른 계정의 로그인을 지웁니다").count(),0);
@@ -232,10 +303,11 @@ sandbox(async t => {
     await l("[data-section=accounts]").locator("xpath=preceding-sibling::*[1]").click();
     await l("[data-section=accounts]").click();
     await connect("fourth","넷째");
-    await preview.getByRole("button",{name:"적용"}).click();
-    await page.getByRole("alert").getByText("CCC가 보관한 로그인을 지금 갱신하고 있습니다. 잠시 뒤 다시 시도하세요.").waitFor();
+    await press("적용");
+    await dialog.getByText("CCC가 보관한 로그인을 지금 갱신하고 있습니다. 잠시 뒤 다시 시도하세요.").waitFor();
     assert.equal(held().account_id,"third");
     await shot("renewing");
+    await press("취소");
     writeFileSync(go,"");
     await t.until(() => { const folder = join(t.home,".ccc/run/logins"); return readdirSync(folder).filter(n => n.endsWith(".renewal")).every(n => readFileSync(join(folder,n),"utf8").trim().split("\n").length > 2); },"end of the renewal");
     await connect("fourth-again","넷째");

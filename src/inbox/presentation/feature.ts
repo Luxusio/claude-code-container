@@ -27,7 +27,12 @@ export const createInboxFeature: FeatureFactory = context => {
         },
         refuse:(code,message,details) => new ServerError(code,message,details),
     });
-    const agents = agentNotices(inbox,() => context.agents?.() ?? []);
+    const agents = agentNotices(inbox,() => context.agents?.() ?? [],async (project,session) => {
+        try {
+            const found = (await context.sessions.list(project)).sessions.find(s => s.id === session);
+            return found ? found.state === "running" || (found.state === "exited" ? false : undefined) : false;
+        } catch { return undefined; }
+    });
     const sessions = sessionNotices(inbox,context,() => !stopped), conflicts = conflictNotices(inbox,context,() => !stopped);
     context.services.inbox = {raise:inbox.raise,close:inbox.close,onAnswer:inbox.onAnswer};
 
@@ -42,7 +47,8 @@ export const createInboxFeature: FeatureFactory = context => {
         catch (error) { if ((error as Error).message !== failure) { failure = (error as Error).message; report(error); } }
     }
     const look = () => { if (!stopped) void conflicts().catch(report); };
-    const again = () => { sessions.retry(); look(); };
+    const settle = () => { if (!stopped) void agents.settle().catch(report); };
+    const again = () => { sessions.retry(); settle(); look(); };
     let poll: NodeJS.Timeout | undefined, slow: NodeJS.Timeout | undefined, unwatch = () => {};
     return {
         actions:{
@@ -81,6 +87,7 @@ export const createInboxFeature: FeatureFactory = context => {
             poll.unref();
             slow.unref();
             look();
+            settle();
             await sessions.start();
         },
         stop() {

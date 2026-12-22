@@ -14,14 +14,16 @@ export type Held = "broken" | "state-newer" | "state-unreadable" | "sessions" | 
 export type Decision = {go: true; replaceOwner: "no" | "try" | "must"} | {go: false; reason: Held};
 
 /** May the installed version take over now? The owner goes only when it holds nothing.
- *  An owner that the installed version can use also keeps the output of ended sessions. */
-export function decide(ready: Readiness | undefined, {live,ended}: {live: number; ended: number}, ownerRelease?: string): Decision {
+ *  An owner that the installed version can use also keeps the output of ended sessions.
+ *  `holds` is undefined if nobody knows it. Then only the owner itself can answer, and it refuses to end while a session runs. */
+export function decide(ready: Readiness | undefined, holds: {live: number; ended: number} | undefined, ownerRelease?: string): Decision {
     if (!ready) return {go:false,reason:"broken"};
     if (ready.state !== "readable") return {go:false,reason:ready.state === "newer" ? "state-newer" : "state-unreadable"};
     if (ready.owner === "silent") return {go:false,reason:"owner-silent"};
     if (ready.owner === "absent") return {go:true,replaceOwner:"no"};
-    if (ready.owner === "incompatible") return live ? {go:false,reason:"sessions"} : {go:true,replaceOwner:"must"};
-    return {go:true,replaceOwner:!live && !ended && ownerRelease !== ready.release ? "try" : "no"};
+    if (ready.owner === "incompatible") return holds?.live ? {go:false,reason:"sessions"} : {go:true,replaceOwner:"must"};
+    const empty = holds !== undefined && !holds.live && !holds.ended;
+    return {go:true,replaceOwner:empty && ownerRelease !== ready.release ? "try" : "no"};
 }
 /** Files that are still being written are absent or change between two looks. */
 export function settledUpdate(running: Installation, before: Installation | undefined, now: Installation | undefined) {

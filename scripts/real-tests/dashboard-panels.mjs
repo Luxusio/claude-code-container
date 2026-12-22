@@ -13,7 +13,7 @@ import { jira } from "./integration-standins.mjs";
 let tracker, failure;
 try {
     await serve();
-    const {page,problems,open,shot,by,calls} = await browse();
+    const {page,problems,open,shot,by,more,calls} = await browse();
     const saved = async id => (await api("dashboardList",{kind:"dashboard"})).items.find(i => i.id === id);
     const [{id:project}] = (await api("projectList")).projects;
 
@@ -67,7 +67,12 @@ try {
     await by("화면").click();
     await page.locator('.dash-widget[data-id="later"]').focus(); await page.keyboard.press("ArrowRight");
     await page.locator('.dash-widget[data-id="recent"]').getByRole("button",{name:"설정"}).click();
-    await page.getByLabel("이름").last().fill("내 세션"); await by("적용").click();
+    await page.getByLabel("이름").last().fill("내 세션");
+    // A number that does not fit is corrected in the open form, not refused after the review.
+    const rows = page.getByLabel("표시할 개수"), before_ = await rows.inputValue();
+    await rows.fill("500"); await by("적용").click();
+    await page.getByRole("dialog").getByText("1에서 100 사이의 숫자를 입력하세요.").waitFor();
+    await rows.fill(before_); await by("적용").click(); await page.getByRole("dialog").waitFor({state:"detached"});
     await by("코드").click();
     const expected = structuredClone(document_); expected.widgets.at(-1).rect = [1,60,3,2]; expected.widgets.find(w => w.id === "recent").title = "내 세션";
     assert.equal(JSON.stringify(JSON.parse(await code.inputValue())),JSON.stringify(expected));
@@ -95,14 +100,16 @@ try {
     pass("a second editor is not overwritten without a decision");
 
     // --- export, import preview without effects
-    const download = page.waitForEvent("download"); await by("내보내기").click();
+    const download = page.waitForEvent("download"); await more("내보내기");
     const file = JSON.parse(readFileSync(await (await download).path(),"utf8"));
     assert.deepEqual(file.dashboards[0].theme,{kept:[1,{deep:null}]});
     file.dashboards[0].widgets.push({id:"go",type:"ccc.action",rect:[0,100,2,1],automationId:"rm-all"},{id:"evil",type:"evil.page",rect:[4,100,2,1]});
     file.dashboards.push({schemaVersion:1,id:"team",title:"팀 화면",columns:6,widgets:[{id:"a",type:"ccc.attention",rect:[0,0,6,3]}]});
     const state = () => readFileSync(join(home,".ccc/server/dashboard/documents.json"),"utf8"), stored = state();
+    // The event of the last save leads to one more reading a moment later.
+    await delay(1000);
     await page.evaluate(() => { window.calls.length = 0; });
-    const chooser = page.waitForEvent("filechooser"); await by("가져오기").click();
+    const chooser = page.waitForEvent("filechooser"); await more("가져오기");
     await (await chooser).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(file))});
     await page.getByText("가져올 내용 확인").waitFor();
     for (const d of await page.locator("dialog details").all()) await d.locator("summary").click();
@@ -119,7 +126,7 @@ try {
 
     // --- narrow screen
     await page.setViewportSize({width:420,height:800});
-    await page.waitForFunction(() => document.querySelector(".dash-narrow"));
+    await page.waitForFunction(() => document.querySelector(".dash-narrow .dash-widget"));
     const lefts = await page.evaluate(() => [...document.querySelectorAll(".dash-widget")].map(w => Math.round(w.getBoundingClientRect().left)));
     assert.equal(new Set(lefts).size,1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -207,7 +214,7 @@ try {
     assert.equal(await page.locator(".node.session").count(),200);
     await by("작업 사본").click();
     const cost = await page.evaluate(async () => {
-        const times = [], input = document.querySelector("input[type=search]"), box = document.querySelector(".dash-canvas");
+        const times = [], input = document.querySelector("input[type=search]"), box = document.querySelector(".graph-canvas");
         for (const value of ["로","로그","로그인",""]) { const t = performance.now(); input.value = value; input.dispatchEvent(new Event("input")); box.getBoundingClientRect(); await new Promise(requestAnimationFrame); times.push(performance.now() - t); }
         const t = performance.now(); document.querySelector('.node[data-id="s-5"]').dispatchEvent(new MouseEvent("click",{bubbles:true})); box.getBoundingClientRect();
         return {search:Math.max(...times),select:performance.now() - t,width:box.scrollWidth,height:box.scrollHeight};
@@ -253,7 +260,7 @@ try {
     await page.getByText("<b>QA</b>").waitFor();
     await page.frameLocator(".dash-widget iframe").getByText("<b>FRAME</b>").waitFor();
     const link = page.getByRole("link",{name:/AB-1/}); await link.waitFor();
-    assert.equal(await link.getAttribute("href"),tracker.url + "/browse/AB-1"); assert.equal(await page.locator(".dash-widget i:not(.dash-dot)").count(),0);
+    assert.equal(await link.getAttribute("href"),tracker.url + "/browse/AB-1"); assert.equal(await page.locator(".dash-widget i:not(.ui-dot)").count(),0);
     await shot("dashboard-extensions");
     pass("extension query and page widgets, and issues of a connected tracker");
 
@@ -276,10 +283,10 @@ try {
         window.intercept = (a,p) => a === "dashboardList" ? Promise.resolve({items:[{id:"act",revision:1,builtin:false,doc}],selected:"act",standard:doc})
             : a === "dashboardCatalog" ? Promise.resolve({widgets:[{id:"ccc.action",title:"실행 버튼",minimum:[2,1],settings:[],source:{automation:true},available:true},{id:"acme/list",title:"목록",minimum:[1,1],settings:[],source:{query:"items"},extension:"acme",available:true}],automations:[{id:"r1",title:"검토 시작",enabled:true}],projects:[]})
             : a === "extensionQuery" ? Promise.resolve({value:[{name:"<b>first</b>",state:p.parameters.settings.team}]})
-            : a === "dashboardStart" ? (starts.push(p.requestId), starts.length === 1 ? Promise.reject(Object.assign(new Error("서버의 응답을 받지 못했습니다."),{code:"unconfirmed"})) : Promise.resolve({run:"x"})) : undefined;
+            : a === "dashboardStart" ? (starts.push(p.requestId), starts.length === 1 ? Promise.reject(new RequestError("unconfirmed","lost",undefined,{kind:"unsure"})) : Promise.resolve({run:"x"})) : undefined;
         return window.show("dashboard");
     },button_);
-    await by("검토 시작").click(); await page.getByText("서버의 응답을 받지 못했습니다.").waitFor();
+    await by("검토 시작").click(); await page.getByText("시작됐는지 확인하지 못했습니다.").waitFor();
     await by("검토 시작").click(); await page.getByText("시작했습니다.").waitFor(); await by("검토 시작").click();
     await page.waitForFunction(() => window.starts.length === 3);
     const starts = await page.evaluate(() => window.starts);
@@ -287,7 +294,7 @@ try {
     await page.getByText("<b>first</b>").waitFor();
     await shot("action");
     await by("편집").click();
-    const spot = await page.locator(".dash-widget .dash-button.main").boundingBox(); await page.mouse.click(spot.x + 5,spot.y + 5); await delay(100);
+    const spot = await page.locator(".dash-widget .dash-action button").boundingBox(); await page.mouse.click(spot.x + 5,spot.y + 5); await delay(100);
     assert.equal(await page.evaluate(() => window.starts.length),3);
     pass("an action button starts one run per press and nothing while editing");
 

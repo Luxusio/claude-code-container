@@ -14,30 +14,37 @@ import { nativeProjects } from "../project/composition/native.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
+import { sessionNames } from "../server/adapters/names.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
-import { TerminalError } from "../terminal/domain/session.js";
+import type { Hold } from "../terminal/application/hold.js";
+import { UnansweredRequest } from "../terminal/domain/session.js";
 import { standinLogins, type StandinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real session, account and project code. The terminal owner and the logins are stand-ins.
 let home: string, logins: StandinLogins, project: string, context: FeatureContext, feature: Feature, agents: ReturnType<typeof coordinator>, sessions: Sessions;
-let invocation: PreparedDocker["invocation"];
-let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never";
+let invocation: PreparedDocker["invocation"], container: string;
+let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; env: Record<string,string>}[], confirm: "yes" | "late" | "never", suspended: boolean;
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open.map(s => ({mode:"pty",...s}))};
+    if (method === "opened") {
+        if (suspended) throw new UnansweredRequest("owner");
+        const session = open.find(s => s.id === params.id);
+        return {owner:"owner",opened:session !== undefined,...(session ? {session} : {})};
+    }
     if (method !== "start") throw new Error("Unexpected " + method);
-    const session = {id:params.id,project:params.project,pid:process.ppid,state:"running",requestId:params.requestId,refs:params.refs,args:params.command.args,env:params.command.env};
+    const session = {id:params.id,project:params.project,pid:process.ppid,state:"running",requestId:params.requestId,refs:params.refs,title:params.label + " " + (open.length + 1),args:params.command.args,env:params.command.env};
     if (confirm !== "never") open.push(session);
-    if (confirm !== "yes") throw new TerminalError("unconfirmed","The terminal did not confirm this request.");
+    if (confirm !== "yes") throw new UnansweredRequest("owner");
     return session;
 }} as unknown as OwnerClient;
 const hour = 3600_000;
 
 beforeEach(async () => {
-    home = temporaryHome(); open = []; confirm = "yes"; invocation = {} as never;
+    home = temporaryHome(); open = []; confirm = "yes"; suspended = false; invocation = {} as never; container = "a".repeat(64);
     for (const name of ["CCC_PROFILE","CCC_CODEX_ACCOUNTS","CCC_CLAUDE_ACCOUNTS"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     logins = await standinLogins(home,0);
@@ -50,8 +57,9 @@ beforeEach(async () => {
     agents = coordinator(() => () => {},20000);
     const hosted = {coordinator:agents,port:1,watch:vi.fn()};
     sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => context.services.accounts,claim:async () => undefined,
+        names:sessionNames({enabled:() => true,report:error => { throw error; }}),
         // Docker agents join a container that the user prepared before.
-        container:(_root,cwd) => ({invocation,containerId:"a".repeat(64),cwd})});
+        container:(_root,cwd) => ({invocation,containerId:container,cwd})});
 });
 afterEach(() => { void feature.stop?.(); agents.shutdown(); logins.close(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
@@ -68,9 +76,10 @@ function start(extra: Partial<StartSession> = {}) {
 
 it("settles the count of a start that nobody confirmed", {timeout:20000}, async () => {
     await connect();
-    confirm = "never";
+    confirm = "never"; suspended = true;
     await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
     expect(accountsInUse("codex")).toHaveLength(1);
+    suspended = false;
     await vi.waitFor(() => expect(accountsInUse("codex")).toEqual([]),{timeout:12000});
     confirm = "late";
     await expect(start()).rejects.toMatchObject({code:"unconfirmed"});
@@ -81,16 +90,21 @@ it("settles the count of a start that nobody confirmed", {timeout:20000}, async 
 });
 
 it("settles delegated work in the same way", {timeout:20000}, async () => {
-    const opened = vi.fn(), finish = vi.fn(), prepare = async () => ({command:{args:[],env:{}}}) as never;
+    const opened = vi.fn(), never = vi.fn(), finish = vi.fn();
+    const prepare = async (hold: Hold) => {
+        hold.take({opened:({pid}) => opened(pid),never});
+        return {command:{args:[],env:{}}, refs:{checkouts:[],cwdRef:randomUUID(),environment:"docker",profile:"work",runtime:"codex",origin:"agent"}} as never;
+    };
     confirm = "late";
-    delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
+    delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare);
     await vi.waitFor(() => expect(opened).toHaveBeenCalledExactlyOnceWith(process.ppid));
     // It runs after all, so it is followed.
     expect(finish).not.toHaveBeenCalled();
     confirm = "never";
-    delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare,opened);
-    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(undefined,expect.any(String)),{timeout:12000});
-    expect(opened).toHaveBeenLastCalledWith();
+    delegatedJobs(owner,project,randomUUID()).launch(randomUUID(),"codex",finish,prepare);
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(false,expect.stringContaining("nothing was started")),{timeout:12000});
+    expect(never).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({code:"undelivered"}));
+    expect(opened).toHaveBeenCalledOnce();
 });
 
 it("counts sessions of an earlier server again and forgets them at their end", async () => {
@@ -104,6 +118,29 @@ it("counts sessions of an earlier server again and forgets them at their end", a
     expect(accountsInUse("codex")).toHaveLength(1);
     context.events.publish({type:"session.ended",project,session:id,data:{runtime:"codex",known:true}});
     expect(accountsInUse("codex")).toEqual([]);
+});
+
+it("keeps the name that an issue or the user gave when the conversation goes on", async () => {
+    await connect();
+    const names = sessionNames({enabled:() => true,report:error => { throw error; }}), naming = names.of(project,() => undefined);
+    const title = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id)!.title;
+    let last = await start({title:"PAY-12 결제 · 환불 오류"});
+    for (const n of [2,3]) {
+        says(last.id,randomUUID()); end(last.id);
+        last = await start({resumeOf:last.id});
+        expect(await title(last.id)).toBe("PAY-12 결제 · 환불 오류 · Codex " + n);
+        // Its next prompt gives no name.
+        expect(naming.wanted(last.id)).toBe(false);
+    }
+    names.rename(project,last.id,"내 이름");
+    says(last.id,randomUUID()); end(last.id);
+    last = await start({resumeOf:last.id});
+    expect(await title(last.id)).toBe("내 이름");
+    // Without any name the next prompt still gives it.
+    const plain = await start();
+    says(plain.id,randomUUID()); end(plain.id);
+    last = await start({resumeOf:plain.id});
+    expect([await title(last.id),naming.wanted(last.id)]).toEqual(["Codex 6",true]);
 });
 
 /** What the prompt hook of a CLI reports, and the end of its process. */
@@ -133,6 +170,58 @@ it("continues exactly the reported conversation, with the account it had, and re
     }
     signOut();
     await expect(start({resumeOf:first.id})).rejects.toMatchObject({code:"account-login"});
+});
+
+it("does not offer or open an Antigravity conversation whose container was replaced", async () => {
+    const offered = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id && "resumable" in s) !== undefined;
+    const first = await start({runtime:"antigravity"});
+    end(first.id);
+    expect(await offered(first.id)).toBe(true);
+    const again = await start({runtime:"antigravity",resumeOf:first.id});
+    expect(open.at(-1)!.args).toContain("--continue");
+    end(again.id);
+    container = "b".repeat(64);
+    const count = open.length;
+    await expect(start({runtime:"antigravity",resumeOf:first.id})).rejects.toMatchObject({code:"conversation-gone"});
+    expect(open).toHaveLength(count);
+    expect([await offered(first.id),await offered(again.id)]).toEqual([false,false]);
+    const fresh = await start({runtime:"antigravity"});
+    end(fresh.id);
+    expect(await offered(fresh.id)).toBe(true);
+});
+
+it("takes nothing for a conversation whose container was replaced, and asks the terminal owner nothing", async () => {
+    const first = await start({runtime:"antigravity"});
+    end(first.id);
+    container = "b".repeat(64);
+    const known = agents.registry.list().map(a => a.id), requestId = randomUUID(), sent = open.length;
+    // The same request fails for its own reason again, not because of something the first one left.
+    for (let i = 0; i < 2; i++)
+        await expect(start({runtime:"antigravity",resumeOf:first.id,requestId})).rejects.toMatchObject({code:"conversation-gone"});
+    expect(agents.registry.list().map(a => a.id)).toEqual(known);
+    expect(sessions.isStarting(project,context.projects.list()[0].checkouts[0].id)).toBe(false);
+    expect(accountsInUse("antigravity")).toEqual([]);
+    expect(open).toHaveLength(sent);
+});
+
+it("lists an agent as unknown until its start is confirmed, and as ended or not at all afterwards", async () => {
+    const {registry} = agents, place = {checkout:context.projects.list()[0].checkouts[0].id};
+    const state = async (id: string) => (await sessions.list(project)).sessions.find(s => s.id === id)?.state;
+    const terminal = registry.open("claude",undefined,"local",undefined,place), own = registry.open("claude");
+    expect([await state(terminal),await state(own)]).toEqual(["running","running"]);
+    registry.doubt(terminal);
+    expect(await state(terminal)).toBe("unknown");
+    registry.confirm(terminal);
+    expect(await state(terminal)).toBe("running");
+    // CCC lost sight of both. The owner showed the end of the one that it had.
+    registry.close(terminal,"unknown");
+    registry.close(own,"unknown");
+    expect([await state(terminal),await state(own)]).toEqual(["unknown","unknown"]);
+    registry.over(terminal);
+    registry.over(own);
+    expect([await state(terminal),await state(own)]).toEqual([undefined,"exited"]);
+    registry.remove(own);
+    expect(await state(own)).toBeUndefined();
 });
 
 it("does not open the conversation of an unknown account with an account that the request names", async () => {

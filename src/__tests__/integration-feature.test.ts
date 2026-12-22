@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AutomationStep, AutomationTrigger } from "@ccc/extension-sdk";
 import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
-import { createIntegrationFeature } from "../integration/presentation/feature.js";
+import { createIntegrationFeature, type IntegrationFeatureOptions } from "../integration/presentation/feature.js";
 import { localRegistry } from "../integration/presentation/contributions.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
@@ -14,6 +14,7 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
+import { waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 const token = "tok-SECRET-1";
@@ -51,8 +52,8 @@ function world(services: Services = {}) {
     });
     const context = {projects:nativeProjects(),owner:{},sessions:{list:async () => ({sessions:list}),start},events,operations:nativeOperations(),report,origin:() => "",
         services:{extensions:registry,...services}} as unknown as FeatureContext;
-    const create = () => {
-        const feature: Feature = createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:500,tickMs:50});
+    const create = (more: IntegrationFeatureOptions = {}) => {
+        const feature: Feature = createIntegrationFeature(context,{watchUnitMs:2,timeoutMs:500,tickMs:50,answerMs:2 * waitLimit,...more});
         cleanup.push(() => feature.stop!());
         const call = async (name: string, input: object = {}) => { const {input:schema,run} = feature.actions!["integration" + name]; return (await run(schema.parse(input) as never)) as any; };
         return {feature,call};
@@ -233,6 +234,17 @@ it("continues an interrupted start with the same IDs", async () => {
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(prepare.mock.calls[0][0].repositories).toEqual([{repository:checkout,mode:"fork",base:"develop",branch:"feature/AB-1"}]);
 });
+it("answers with the state alone when a start takes long, and goes on with it", async () => {
+    const w = world(), s = await tracker([tmf(1)]), connection = await connected(w,s.url), begin = w.start.getMockImplementation()!;
+    let go = () => {};
+    const held = new Promise<void>(done => { go = done; });
+    w.start.mockImplementationOnce(async request => { await held; return begin(request); });
+    const early = w.create({answerMs:1});
+    expect(await early.call("IssueStart",{connection,key:"AB-1"})).toEqual({state:"starting"});
+    go();
+    await until(async () => (await early.call("State")).records.some((r: any) => r.state === "started"));
+    expect(w.list).toHaveLength(1);
+});
 it("waits for the account and for a container without repeating the start at once", async () => {
     let room: any = {available:false,reason:"limit"};
     const w = world({accounts:{profiles:() => [],accountOf:() => undefined,capacity:async () => room}}), s = await tracker([tmf(1),tmf(2)]);
@@ -244,6 +256,7 @@ it("waits for the account and for a container without repeating the start at onc
     await new Promise(next => setTimeout(next,150));
     expect(w.start).toHaveBeenCalledTimes(1);
     expect(await w.call("IssueStart",{connection,key:"AB-1"})).toMatchObject({state:"started"});
+    expect(w.start).toHaveBeenLastCalledWith(expect.objectContaining({origin:"automation"}));
 });
 it("links and creates a merge request for the branch of the connected folder", async () => {
     const w = world(), s = await tracker([tmf(1)]), hub = await github(token);

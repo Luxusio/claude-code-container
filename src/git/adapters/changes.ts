@@ -8,7 +8,7 @@ import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
 import { compare } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
-import { commitOf, identify, indexHash, mark, published, series, snapshot, upcoming, staged as stagedFiles, type Item, type Repository } from "./repository.js";
+import { commitOf, identify, indexHash, mark, published, series, snapshot, type Snapshot, upcoming, staged as stagedFiles, type Item, type Repository } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { absent, brought, displaced, hidden, protect, written as files } from "./unsaved.js";
 
@@ -108,7 +108,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
             // The name finds this very commit again, whatever other programs do to the branch at the same time.
             const action = (amend ? "commit (amend)" : !now.head ? "commit (initial)" : active?.kind === "merge" ? "commit (merge)" : "commit") + mark(randomUUID().slice(0,8),queue && !active?.waiting ? active?.current?.sha : undefined);
-            const written = await write(repo.cwd,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env:{...env,GIT_REFLOG_ACTION:action}});
+            const written = await write(repo,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env:{...env,GIT_REFLOG_ACTION:action}});
             // Commands of a hook, such as a stash or reset, carry the name too, but leave HEAD where it was.
             const moves = await positions(repo), own = moves.map((move,i) => move.action.startsWith(action) && move.sha !== (moves[i + 1]?.sha ?? now.head)), at = own.lastIndexOf(true);
             // A hook may have changed the commit once more. That still belongs to this one.
@@ -119,7 +119,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             if (replaced === undefined ? parents[0] !== before[0] : replaced !== now.head) {
                 // Someone else committed in between. This commit would undo that work, so the branch goes back to theirs.
                 const theirs = replaced ?? (amend ? undefined : parents[0]);
-                if (!theirs || at >= 0 && moves[0].sha !== head || (await write(repo.cwd,["update-ref","-m","ccc: commit taken back","HEAD",theirs,head])).code !== 0)
+                if (!theirs || at >= 0 && moves[0].sha !== head || (await write(repo,["update-ref","--deref","-m","ccc: commit taken back","HEAD",theirs,head])).code !== 0)
                     throw new ServerError("raced","다른 프로그램이 동시에 커밋했습니다. 기록 화면에서 마지막 커밋들을 확인하세요.");
                 throw new ServerError("changed","방금 브랜치가 이동했습니다. 커밋하지 않았습니다.");
             }
@@ -157,7 +157,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     const ids = {...(picked ? tokens(chosen!,picked) : {head:now.head,index:now.index}),...tokens(rows.map(r => r.id),rows)};
     return plan(ids,listed(rows),async () => {
         const before = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
-        const written = await write(repo.cwd,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
+        const written = await write(repo,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
             ...(picked ? ["--pathspec-from-file=-","--pathspec-file-nul"] : [])],picked ? {input:literal([...paths])} : {});
         const head = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
         if (!head || head === before) throw refused("stash-failed","변경을 stash에 넣지 못했습니다. " + await aftermath(repo,now),written);
@@ -190,9 +190,9 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
     return plan(ids,{targetSha:found?.sha},async () => {
         const before = await snapshot(repo), staging = (await files(repo,base,index)).length > 0 || (await files(repo,index,base)).length > 0;
         const note = "스테이징한 상태는 되살리지 못했습니다. 모두 작업 중인 변경으로 적용했습니다.";
-        let written = await write(repo.cwd,["stash","apply","--quiet",...(staging ? ["--index"] : []),found!.sha]), plain = false;
+        let written = await write(repo,["stash","apply","--quiet",...(staging ? ["--index"] : []),found!.sha]), plain = false;
         // Git tries the staged part first and stops before it touches a file if that does not fit.
-        if (staging && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo.cwd,["stash","apply","--quiet",found!.sha]); plain = true; }
+        if (staging && written.code !== 0 && (await snapshot(repo)).stamp === before.stamp) { written = await write(repo,["stash","apply","--quiet",found!.sha]); plain = true; }
         if (written.code === 0) return {state:"done",...(plain ? {note} : {})};
         if (await unmerged(repo)) return {state:"conflict",...(staging ? {note} : {})};
         throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다."),written);
@@ -235,7 +235,7 @@ function decode(data: Buffer | undefined, label: string, exists: boolean): Confl
     return value.includes("\0") || !Buffer.from(value,"utf8").equals(data) ? {label,exists,binary:true} : {label,exists,text:value};
 }
 const kinds: Record<string,string> = {DD:"양쪽에서 삭제",AU:"현재 쪽에서 추가",UD:"가져온 쪽에서 삭제",UA:"가져온 쪽에서 추가",DU:"현재 쪽에서 삭제",AA:"양쪽에서 추가",UU:"양쪽에서 수정"};
-export async function conflict({repo,now}: Context, id: string): Promise<Conflict> {
+export async function conflict({repo,now}: {repo: Repository; now: Snapshot}, id: string): Promise<Conflict> {
     const [row] = rowsOf(now,[id],["conflict"]);
     if (!row) throw new ServerError("changed","이 파일의 충돌은 이미 해결되었습니다.");
     const {hashes,code,modes} = row.entry, active = now.operation?.waiting ? undefined : now.operation;

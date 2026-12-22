@@ -27,7 +27,7 @@ it("eight processes that ask first make one clone and one shared copy", async ()
     expect(getWorktreeGitMounts(branches[0]!.path,true,"/project/x").length).toBeGreaterThan(0);
     for (const project of [p,q]) expect((await repositories.overview(project)).folders.map(f => f.links)).toEqual([undefined,undefined]);
     expect(readdirSync(at(".ccc/repositories",readdirSync(at(".ccc/repositories"))[0])).filter(n => n.startsWith("."))).toEqual([]);
-},60000);
+});
 
 it("mixes a dirty user folder with a managed repository and forks only the listed one", async () => {
     const {url} = served("two"), folder = repository("work");
@@ -146,7 +146,7 @@ it("continues after the process was killed during the clone and during the check
     expect([git(copy.path,"rev-parse","HEAD"),git(copy.path,"status","--porcelain")]).toEqual([base,""]);
     expect((await repositories.overview(project)).others).toEqual([]);
     expect(projects.list()[0].checkouts).toHaveLength(3);
-},60000);
+});
 
 it("removes only its own clean copies whose work exists elsewhere and that nobody uses", async () => {
     const folder = repository("work"), open: {checkouts: string[]; state: string}[] = [], outside = {count:0};
@@ -261,7 +261,7 @@ it("finds a disconnected copy again and finishes a removal that was cut off", as
     rmSync(join(copy.path,"later.txt"));
     await clean();
     expect([existsSync(copy.path),git(folder,"branch","--format=%(refname:short)"),projects.list()[0].checkouts.length]).toEqual([false,"main",1]);
-},60000);
+});
 
 it("offers repositories of a service, passes on its settings and drops addresses it would not clone", async () => {
     const {projects,events} = client(), search = vi.fn(async () => [{id:"1",name:"good",cloneUrl:"https://git.example/a/good.git",defaultBranch:"main"},{id:"2",name:"bad",cloneUrl:"ext::sh"},{id:"3"}]);
@@ -274,7 +274,10 @@ it("offers repositories of a service, passes on its settings and drops addresses
     expect(search).toHaveBeenCalledWith({host:"git.example",token:"s3cret"},"go",expect.any(AbortSignal));
     expect(JSON.stringify(run("repositoryProviders",{}))).not.toContain("s3cret");
     search.mockRejectedValueOnce(new Error("token s3cret refused"));
-    await expect(run("repositorySearch",{provider:"gitlab",query:""})).rejects.toMatchObject({name:"ServerError",code:"provider-failed",message:expect.not.stringContaining("s3cret")});
+    await expect(run("repositorySearch",{provider:"gitlab",query:""})).rejects.toMatchObject({name:"ServerError",code:"provider-failed",message:expect.not.stringContaining("s3cret"),
+        details:{service:expect.any(String)}});
+    // A defect in these leaves nothing the user has to look for.
+    expect(Object.keys(actions!).filter(name => actions![name].reads)).toEqual(["repositoryList","repositoryInspect","repositoryProviders","repositorySearch"]);
     const project = projects.open(repository("w")).project.id;
     await expect(run("repositoryAdd",{project,requestId:id(),url:"ext::sh"})).rejects.toMatchObject({name:"ServerError",code:"url-invalid"});
     expect(services).toHaveProperty("repositories");

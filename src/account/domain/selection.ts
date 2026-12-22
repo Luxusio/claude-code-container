@@ -4,7 +4,7 @@ export interface Candidate {
     account: Account;
     /** How a session gets this login. Undefined: the user has to sign in again. */
     usable?: "host" | "cli";
-    /** The login is there, but CCC could not renew it now. That can pass without a new sign-in. */
+    /** The login is there, but CCC could not renew it now, or its place gave no answer. That can pass without a new sign-in. */
     notRenewed?: boolean;
     /** Set if a known limit is used up. Unknown usage leaves this empty. */
     exhausted?: {until?: number};

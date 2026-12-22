@@ -1,12 +1,18 @@
 /** Names without anything private, so loading a part of the page tells nobody the address. */
 export const assetPath = "/assets/";
 
+/** Before the first paint, so the page never shows the other theme for a moment. web/app/theme.ts takes over from here. */
+export const themeScript = `document.documentElement.dataset.theme=(t=>t==="dark"||t==="light"?t`
+    + `:matchMedia("(prefers-color-scheme:light)").matches?"light":"dark")`
+    + `((()=>{try{return localStorage.getItem("ccc-theme")}catch{}})())`;
+
 /** The page itself. Everything visible is built by web/app, so no data is ever written into HTML.
  *  `key` lets this page find the next server. The page removes it from the document when it starts. */
 export function pageHtml(key: string, nonce: string, build: string, integrity: ReadonlyMap<string,string>) {
     const parts = Object.fromEntries([...integrity].filter(([name]) => name.endsWith(".js")).map(([name,hash]) => [assetPath + name,hash]));
     return `<!doctype html><html lang="ko" data-build="${build}" data-key="${key}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>CCC</title>
+<script nonce="${nonce}">${themeScript}</script>
 <link rel="stylesheet" href="${assetPath}app.css" integrity="${integrity.get("app.css")}"><body><noscript>CCC를 사용하려면 JavaScript를 켜 주세요.</noscript>
 <script type="importmap" nonce="${nonce}">${JSON.stringify({integrity:parts})}</script>
 <script type="module" nonce="${nonce}" src="${assetPath}app.js" integrity="${integrity.get("app.js")}"></script></body></html>`;

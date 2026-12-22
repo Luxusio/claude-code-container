@@ -28,8 +28,7 @@ sandbox(async t => {
     const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:860}});
     const page = await t.page(context,server.url), l = s => page.locator(s), tab = name => l(`.dv-default-tab[data-tab="${name}"]`);
     await t.start(page,"one");
-    await page.getByRole("button",{name:"Extension 화면"}).click();
-    await l('#extra [data-extension="test.kit/board"]').click();
+    await t.tool(page,"test.kit/board");
     const panel = l('[data-panel="test.kit/board"]'), frame = page.frameLocator('[data-panel="test.kit/board"] iframe');
     await frame.getByText("project ").waitFor();
     const mark = await frame.locator("#name").textContent();
@@ -42,6 +41,30 @@ sandbox(async t => {
         assert.equal(await frame.locator("#note").inputValue(),"typed",what);
         assert((await panel.locator("iframe").boundingBox()).width > 100,what);
     };
+    // The frame follows the theme of the page. Its text stays, so the page in it did not load anew.
+    const colors = () => frame.locator("body").evaluate(body => {
+        const s = getComputedStyle(body);
+        return {text:s.color,scheme:s.colorScheme,background:s.getPropertyValue("--ccc-bg").trim()};
+    });
+    const own = () => panel.evaluate(element => {
+        const s = getComputedStyle(element);
+        return {scheme:s.colorScheme,background:s.getPropertyValue("--bg").trim()};
+    });
+    await page.emulateMedia({colorScheme:"dark"});
+    await t.until(async () => (await own()).scheme === "dark","the page is dark");
+    await t.until(async () => (await colors()).background === (await own()).background,"the frame is dark");
+    const dark = await colors();
+    assert.equal(dark.background,(await own()).background);
+    await page.emulateMedia({colorScheme:"light"});
+    await t.until(async () => (await colors()).background === "#fdfdfe","the frame takes the light colors");
+    assert.deepEqual(await colors(),{text:"rgb(38, 38, 43)",scheme:"light",background:"#fdfdfe"});
+    assert.equal(await panel.locator("iframe").evaluate(f => getComputedStyle(f).colorScheme),"light");
+    await kept("another theme");
+    await page.emulateMedia({colorScheme:"dark"});
+    await t.until(async () => (await colors()).background === dark.background,"the frame takes the dark colors again");
+    assert.deepEqual(await colors(),dark);
+    console.log("PASS the frame of an extension follows the theme and keeps what was typed");
+
     const drag = async (from, to) => {
         await page.mouse.move(from.x + 12,from.y + 12);
         await page.mouse.down();
@@ -125,8 +148,8 @@ sandbox(async t => {
     await l("#status").getByText("입력하던 내용은 남지 않습니다").waitFor();
     // An address of its own is still refused.
     await frame.locator("#away").click();
-    await panel.getByText("다른 주소로 이동해").waitFor();
-    await panel.getByRole("button",{name:"다시 시도"}).click();
+    await panel.getByText("화면이 다른 주소로 이동하려고 했습니다.").waitFor();
+    await panel.getByRole("button",{name:"다시 열기"}).click();
     await frame.getByText("a.html v1").waitFor();
 
     // A new version names another file and title for the same panel.
@@ -154,6 +177,20 @@ sandbox(async t => {
     await frame.getByText("b.html v4").waitFor();
     await page.unroute("**/api");
     console.log("PASS a panel follows new versions, also one that names another file or arrives while it loads");
+
+    // The panel of an extension that is off says so and leads to the settings.
+    await page.route("**/api",route => route.request().postDataJSON().action !== "extensionPage" ? route.continue()
+        : route.fulfill({status:409,contentType:"application/json",body:JSON.stringify({code:"extension-stopped",kind:"state",message:"stopped"})}));
+    await server.api("extensionReload",{extension:"test.kit"});
+    version(5,"b.html");
+    await server.api("extensionReload",{extension:"test.kit"});
+    await panel.getByText("이 확장은 꺼져 있습니다. 설정에서 켜세요.").waitFor();
+    await panel.getByRole("button",{name:"확장 설정 열기"}).waitFor();
+    await page.unroute("**/api");
+    version(6,"b.html");
+    await server.api("extensionReload",{extension:"test.kit"});
+    await frame.getByText("b.html v6").waitFor();
+    console.log("PASS a page of an extension that is off names the way to its settings");
 
     // Widgets that change their order.
     const board = (first, second) => ({schemaVersion:1,id:"moves",title:"Moves",columns:12,widgets:[{id:"kit",type:"test.kit/card",rect:[0,first,6,3]},{id:"list",type:"test.kit/card",rect:[0,second,6,3]}]});

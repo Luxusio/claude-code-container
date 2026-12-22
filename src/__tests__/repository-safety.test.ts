@@ -214,7 +214,8 @@ describe("a request for several repositories that fails", () => {
     }
     it("shows no folder before all are complete, and takes back the rest of a broken checkout", async () => {
         const {a,b,p,projects,repositories,error} = await failing((_,projects,p) => expect(projects.list().find(x => x.id === p)!.checkouts).toHaveLength(2));
-        expect(error).toMatchObject({code:"git-failed",details:undefined});
+        expect(error).toMatchObject({code:"git-failed",details:{reason:expect.any(String)}});
+        expect(error).not.toHaveProperty("details.left");
         expect([existsSync(a + "--job"),existsSync(b + "--job"),git(a,"branch","--format=%(refname:short)"),git(b,"branch","--format=%(refname:short)")]).toEqual([false,false,"main","main"]);
         expect(projects.list().find(x => x.id === p)!.checkouts).toHaveLength(2);
         expect((await repositories.overview(p)).others).toEqual([]);
@@ -266,23 +267,23 @@ it("removes an interrupted copy that can never be completed, once it holds nothi
     await remove(repositories,p,copy);
     expect([existsSync(folder),git(work,"branch","--format=%(refname:short)"),git(work,"worktree","list").split("\n").length]).toEqual([false,"main",1]);
     expect((await repositories.overview(p)).others).toEqual([]);
-},90000);
+});
 
 it("sets the upstream also when the first attempt ended right after creating the branch", async () => {
     const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p");
     const added = await add(repositories,p,url), request = {requestId:id(),project:p,repositories:[{repository:added.repository,mode:"fork" as const,branch:"develop"}]};
-    const slow = "--set-upstream-to=origin";
-    mkdirSync(at("slow-" + slow));writeFileSync(at("slow-" + slow,"develop"),"");
+    const slow = at("slow---set-upstream-to");
+    writeFileSync(slow,"");
     const {child,answer} = other(["prepare",request]);
     await until(() => existsSync(at("reached")));
     child.kill("SIGKILL");await answer;
-    rmSync(at("slow-" + slow),{recursive:true});
+    rmSync(slow);
     const original = dirname(readdirSync(at(".ccc/repositories")).map(n => at(".ccc/repositories",n,"one/.git/HEAD"))[0]);
     await until(() => !execFileSync("/bin/ps",["-axo","command"],{encoding:"utf8"}).includes(at("bin/git")));
     git(home,"--git-dir=" + original,"config","--unset","branch.develop.merge");
     const {checkouts:[copy]} = await repositories.prepare(request);
     expect(git(copy.path,"rev-parse","--abbrev-ref","develop@{upstream}")).toBe("origin/develop");
-},60000);
+});
 
 describe("what Git passes on to a new worktree", () => {
     const trees = ["big","small"];
@@ -633,7 +634,11 @@ describe("work below a copy", () => {
         const module = join(work,".git/worktrees/work--job/modules/l2");
         git(home,"--git-dir=" + module,"push","-q",two,lost + ":refs/heads/kept");git(home,"--git-dir=" + module,"fetch","-q");
         git(home,"--git-dir=" + module,"tag","keep",git(home,"--git-dir=" + module,"commit-tree","-p",lost,"-m","tagged",lost + "^{tree}"));
-        expect(await repositories.inspect(p,copy)).toMatchObject({objections:[{code:"submodule-work"}],submoduleWork:["l2 (tag: keep)"]});
+        const tagged = await repositories.inspect(p,copy);
+        expect(tagged).toMatchObject({objections:[],submoduleWork:[],tags:[expect.stringMatching(/^l2: keep \([0-9a-f]{8}\)$/)]});
+        const clean = (contents?: string) => repositories.clean({requestId:id(),project:p,copy,head:tagged.head,contents});
+        expect((await refusal(clean())).code).toBe("changed");
+        expect(existsSync(job.path)).toBe(true);
         git(home,"--git-dir=" + module,"tag","-d","keep");
         writeFileSync(join(job.path,"l1/.env"),"secret");
         expect(await repositories.inspect(p,copy)).toMatchObject({objections:[],ignored:["l1/.env"]});

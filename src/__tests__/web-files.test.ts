@@ -87,16 +87,39 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("does not re
     expect(readFileSync(file,"utf8")).toBe("\uFEFFconst a = 1;\r\n");
 });
 
-it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("names a write-protected folder as the reason, for a save and for a new file", async () => {
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("tells a file or folder it may not read from one that is gone", async () => {
+    const {call,at} = setup();
+    const folder = join(home,"a/src"), file = join(folder,"한글.ts"), path = "src/한글.ts", {revision} = await call("fileRead",{...at,path});
+    const refused = {code:"file-unreadable",kind:"state"};
+    chmodSync(file,0);
+    await expect(call("fileRead",{...at,path})).rejects.toMatchObject(refused);
+    await expect(call("fileWrite",{...at,path,text:"mine",revision})).rejects.toMatchObject(refused);
+    // Asked to create it again: there still is one.
+    await expect(call("fileWrite",{...at,path,text:"mine",revision:null})).rejects.toMatchObject(refused);
+    chmodSync(file,0o644);
+    chmodSync(folder,0);
+    try {
+        await expect(call("fileList",{...at,folder:"src"})).rejects.toMatchObject(refused);
+        await expect(call("fileRead",{...at,path})).rejects.toMatchObject(refused);
+    } finally { chmodSync(folder,0o755); }
+    expect(readFileSync(file,"utf8")).toBe("\uFEFFconst a = 1;\r\n");
+    // A file where a folder was is no matter of permission.
+    await expect(call("fileRead",{...at,path:path + "/x"})).rejects.toMatchObject({code:"file-missing"});
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("names the write-protected folder when it cannot save or create in it", async () => {
     const {call,at} = setup();
     const folder = join(home,"a/src"), path = "src/한글.ts", {revision} = await call("fileRead",{...at,path});
+    const refused = {code:"folder-readonly",kind:"state"};
     chmodSync(folder,0o555);
     try {
-        for (const input of [{path,revision},{path:"src/new.ts",revision:null},{path:"src/deep/new.ts",revision:null}])
-            await expect(call("fileWrite",{...at,text:"mine",...input}),input.path).rejects.toMatchObject({code:"file-readonly"});
+        await expect(call("fileWrite",{...at,path,text:"mine",revision})).rejects.toMatchObject(refused);
+        await expect(call("fileWrite",{...at,path:"src/new.ts",text:"mine",revision:null})).rejects.toMatchObject(refused);
+        await expect(call("fileWrite",{...at,path:"src/deep/new.ts",text:"mine",revision:null})).rejects.toMatchObject(refused);
+        expect(readdirSync(folder)).toEqual(["한글.ts"]);
     } finally { chmodSync(folder,0o755); }
-    expect(readdirSync(folder)).toEqual(["한글.ts"]);
-    expect(readFileSync(join(home,"a",path),"utf8")).toBe("\uFEFFconst a = 1;\r\n");
+    await call("fileWrite",{...at,path,text:"mine",revision});
+    expect(readFileSync(join(home,"a",path),"utf8")).toBe("mine");
 });
 
 it("creates a deleted file again with its folders, but never over one that came back", async () => {

@@ -6,10 +6,13 @@ import { setTimeout as pause } from "node:timers/promises";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { coordinatorFile } from "../../server/adapters/state.js";
-import { isProvider, type Provider } from "../domain/session.js";
+import { AgentError, isProvider, type Provider } from "../domain/session.js";
 import { containerAgent } from "../adapters/launch.js";
 import { envelope } from "../adapters/rpc.js";
 import { endpoint } from "../adapters/endpoint.js";
+
+/** Every refusal here is meant for the user, so it is shown without a stack. */
+const refused = (message: string) => new AgentError("unavailable",message);
 
 function start(entry: string, port: number, key: string, provider: Provider) {
     const {file,args,env} = containerAgent(entry, provider, port, key);
@@ -30,14 +33,19 @@ export async function agentCli(args: string[], entry: string) {
         catch { /* Without a readable project list only this folder can match. */ }
     }
     let data: ReturnType<typeof endpoint>;
-    try { data = endpoint(file); } catch { throw new Error("Run ccc agent serve first in the same project."); }
+    try { data = endpoint(file); } catch { throw refused("Run ccc agent serve first in the same project."); }
     try { process.kill(data.pid, 0); }
-    catch { throw new Error("Coordinator is no longer available. Start ccc agent serve again."); }
+    catch { throw refused("Coordinator is no longer available. Start ccc agent serve again."); }
     async function post(path: string, params: object, key = data.admin, stream = false) {
         const response = await fetch("http://127.0.0.1:" + data.port + "/" + path, {method: "POST", redirect: "error",
             headers: {Authorization: "Bearer " + key, "Content-Type": "application/json"}, body: JSON.stringify(params),
-            signal: stream ? undefined : AbortSignal.timeout(5000)});
-        if (!response.ok) throw new Error("Agent request refused. Check the session, capacity and command.");
+            signal: stream ? undefined : AbortSignal.timeout(5000)}).catch(error => {
+                const {cause} = error as {cause?: {code?: string}};
+                if (cause?.code === "ECONNREFUSED") throw refused("Coordinator is no longer available. Start ccc agent serve again.");
+                throw refused("The coordinator did not confirm this request. It may have been carried out all the same. "
+                    + "Check ccc agent list before you repeat it.");
+            });
+        if (!response.ok) throw refused(await response.text() || "Agent request refused. Check the session, capacity and command.");
         return response;
     }
     if (action === "open" && (target === "claude" || target === "codex")) {
@@ -119,6 +127,6 @@ export async function agentCli(args: string[], entry: string) {
         : ["link","unlink"].includes(action) ? await post(action, {id: target, peer: rest[0]})
         : ["list","preview","result","cancel"].includes(action) ? await post(action, {id: target})
         : undefined;
-    if (!response) throw new Error("Usage: ccc agent serve|open|spawn|list|graph|link|unlink|send|preview|result|cancel");
+    if (!response) throw refused("Usage: ccc agent serve|open|spawn|list|graph|link|unlink|send|preview|result|cancel");
     console.log(JSON.stringify(await response.json(), null, 2));
 }

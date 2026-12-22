@@ -1,11 +1,13 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
+import { createInterface } from "node:readline";
 import type { BoundNativeRuntimeRunner } from "../../container-runtime.js";
 import { profileClaudeJsonFile } from "../../home-layout.js";
 import { sessionClaudeState } from "../domain/session-account.js";
 import { nativeLoginHost, readLogin, type LoginHost, type LoginResult, type Tool } from "./login.js";
 import { readProfileJson } from "./private-file.js";
-import { endFolder, loginFiles, prepareFolder, secret } from "./session-folder.js";
+import { asksToRemove, endFolder, loginFiles, prepareFolder, retryEarlier, secret, stillUnsaved, unsaved } from "./session-folder.js";
 
 export interface StagedLogin {
     tool: Tool;
@@ -33,8 +35,9 @@ function execute(runner: BoundNativeRuntimeRunner, target: string, script: strin
         catch { return resolve(null); }
         child.once("error", () => resolve(null));
         child.once("close", resolve);
-        child.stdin!.on("error", () => { /* The exit code tells the result. */ });
-        child.stdin!.end(input ?? "");
+        // Without a free file descriptor there are no streams, only the "error" event.
+        child.stdin?.on("error", () => { /* The exit code tells the result. */ });
+        child.stdin?.end(input ?? "");
     });
 }
 
@@ -61,12 +64,49 @@ function hold(runner: BoundNativeRuntimeRunner, target: string, prepare: string,
     });
 }
 
+/** Tries again to keep the work of earlier sessions. Neither the start nor the end of this session waits for it. Work that is
+ *  not moved stays in the container, so without an answer from here, or without this process, the next start does it. */
+function retry(runner: BoundNativeRuntimeRunner, target: string) {
+    let child: ChildProcess;
+    try {
+        child = runner.spawn(["exec", "-i", target, "/bin/sh", "-c", retryEarlier, "ccc-login"], { stdio: ["pipe", "pipe", "ignore"], detached: true });
+    } catch { return; }
+    child.once("error", () => { /* Nothing was removed. */ });
+    // Without a free file descriptor there are no streams.
+    const input = child.stdin as Socket | undefined;
+    const output = child.stdout as Socket | undefined;
+    if (!input || !output) return;
+    child.unref();
+    input.unref();
+    output.unref();
+    input.on("error", () => { /* Closed by the container. */ });
+    let names: string[] = [];
+    let warned = false;
+    createInterface({ input: output }).on("line", line => {
+        if (line === asksToRemove) {
+            reportLeft(names, "an earlier session");
+            input.write("shown\n");
+        } else if (line === stillUnsaved) {
+            if (!warned) reportUnsaved("an earlier session");
+            warned = true;
+        } else {
+            names.push(line);
+            return;
+        }
+        names = [];
+    });
+}
+
+function reportUnsaved(whose: string) {
+    console.error(`[ccc] Files of ${whose} could not be copied into the profile. Check the free disk space and the permissions of the profile folder. `
+        + "They are still in the container, and the next session with an account of its own tries again. Do not remove the container before that.");
+}
 /** Names come from the container. They are only shown. */
-function reportLeft(output: string) {
-    const names = output.split("\n").filter(Boolean).map(name => name.replace(/[^\w.@+ -]/g, "?").slice(0, 80));
+function reportLeft(left: string[], whose: string) {
+    const names = left.filter(Boolean).map(name => name.replace(/[^\w.@+ -]/g, "?").slice(0, 80));
     if (!names.length) return;
     const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
-    console.error(`[ccc] The profile already has its own ${shown}. What this session wrote there instead of changing it was not kept.`);
+    console.error(`[ccc] The profile already has its own ${shown}. What ${whose} wrote there instead of changing it was not kept.`);
 }
 
 /**
@@ -80,7 +120,7 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     // Antigravity keeps conversations per account. How it would treat those of another account was never checked.
     const store = shared && layout.home ? layout.home : "/home/ccc/.ccc-mac-" + identity;
     const environment: [string, string][] = [[layout.variable, directory]];
-    const read = () => readLogin(tool, identity, sources, host).catch((): LoginResult => ({state:"unavailable"}));
+    const read = () => readLogin(tool, identity, sources, host).catch((): LoginResult => ({state:"unreadable"}));
     // Stage with exclusive creation and an atomic rename. Never forward token
     // values through Docker argv, environment, logs or host temporary files.
     const put = (folder: string, file: string, content: string, after = ":") => execute(runner, target,
@@ -90,13 +130,15 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
     // A CLI may replace the link when it saves its login. Then it would never see a renewed one.
     const putLogin = (payload: string) => put(memory, secret, payload, 'if [ ! -L "$4" ]; then /bin/ln -sfn "$1/$2" "$4"; fi');
     const opened = await read();
+    if (opened.state === "unreadable") throw new Error("Could not stage the login. The Keychain gave no answer. Unlock it, then try again.");
     if (opened.state !== "ready") throw new Error(opened.state === "changed" ? "The selected account is no longer signed in there. Choose the account again."
         : "Could not stage the login. Sign in to the selected account again and restart CCC.");
     const first = opened.login;
     // Contains MCP servers, never the account.
     const state = tool === "claude" ? sessionClaudeState(shared ? readProfileJson(profileClaudeJsonFile(profile), 2 ** 24) : undefined) : undefined;
-    const release = await hold(runner, target, prepareFolder(tool, shared), endFolder(tool, shared), [memory, directory, store])
+    const release = await hold(runner, target, prepareFolder(tool, shared), endFolder(tool, shared, false), [memory, directory, store])
         .catch(() => { throw new Error("Could not stage the login. Check the container and restart CCC."); });
+    retry(runner, target);
     const written = (state ? await put(directory, ".claude.json", JSON.stringify(state)) : 0) || await putLogin(first.payload);
     if (written !== 0) {
         release();
@@ -130,15 +172,16 @@ export async function stageLogin(request: StagedLogin, target: string, runner: B
         environment,
         dispose() {
             clearInterval(timer);
-            let removed = false;
+            let known = false;
             try {
                 const ended = runner.spawnSync(["exec", target, "/bin/sh", "-c", endFolder(tool, shared), "ccc-login", memory, directory, store],
                     { timeout: 30000, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
-                removed = ended.status === 0;
-                reportLeft(ended.stdout);
+                known = ended.status === 0 || ended.status === unsaved;
+                reportLeft(ended.stdout.split("\n"), "this session");
+                if (ended.status === unsaved) reportUnsaved("this session");
             } catch { /* Reported below. */ }
             release();
-            if (!removed) console.error("[ccc] Login cleanup could not be verified. Stop the container to clear its shared memory.");
+            if (!known) console.error("[ccc] Login cleanup could not be verified. Stop the container to clear its shared memory.");
         },
     };
 }

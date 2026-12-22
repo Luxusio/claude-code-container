@@ -1,10 +1,14 @@
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
-import { request as send } from "node:http";
+import { Agent, request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recovered, TerminalError, type SessionRecord, type TerminalErrorCode, type TerminalState } from "../domain/session.js";
+import { Hold, type Fate } from "../application/hold.js";
+import {
+    earlierReferences, mayHaveHappened, recovered, TerminalError, UnansweredRequest, type SessionRecord, type TerminalErrorCode, type TerminalState,
+} from "../domain/session.js";
 import type { TerminalSummary } from "../application/sessions.js";
 import type { OwnerRequests } from "./protocol.js";
 import { survivor } from "./node-pty.js";
@@ -16,6 +20,7 @@ export interface OwnerReplies {
     retire: object;
     list: {sessions:TerminalSummary[]};
     start: TerminalSummary;
+    opened: {owner:string; opened:boolean; session?:TerminalSummary};
     read: {data:string; cursor:number; gap:boolean; missing?:{from:number;to:number}; owner:boolean; exited:boolean; state:TerminalState;
         cols:number; rows:number; lease?:number; sequence?:number};
     settled: {state:TerminalState; exitCode?:number};
@@ -38,15 +43,18 @@ export const ownerWorks = ({command,args}: OwnerLauncher = defaultLauncher()) =>
 
 const restartNeeded = () => new TerminalError("restart-needed","Restart the CCC server to use the installed version.");
 
+/** One connection per request, closed from this side. With `agent: false` the owner closes it as soon as it has answered. On macOS
+ *  that can happen before the last part of a long request counts as written here, and the answer is lost with an EPIPE. */
+const connections = new Agent({keepAlive:true});
+// Never used again: the owner may have ended in the meantime. Node takes a limit of 0 free connections for no limit.
+connections.keepSocketAlive = () => false;
+
 function exchange(target: OwnerDescriptor, method: string, params: unknown, timeout: number, signal?: AbortSignal) {
     return new Promise<unknown>((done,fail) => {
         const body = JSON.stringify(params);
         let connected = false;
-        const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:false,signal,timeout,
-            headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json","Content-Length":Buffer.byteLength(body),
-                // This side closes, after the answer. When the owner closed first, a large request of a busy server ended with EPIPE on macOS
-                // and its answer was lost, although it was carried out.
-                Connection:"keep-alive"}},res => {
+        const req = send({socketPath:target.socket,path:"/" + method,method:"POST",agent:connections,signal,timeout,
+            headers:{Authorization:"Bearer " + target.key,"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)}},res => {
             const chunks: Buffer[] = [];
             res.on("data",(chunk:Buffer) => chunks.push(chunk));
             res.on("error",lost);
@@ -61,7 +69,7 @@ function exchange(target: OwnerDescriptor, method: string, params: unknown, time
             });
         });
         // Once connected the request may have taken effect. It is never repeated here.
-        const lost = () => fail(connected ? new TerminalError("unconfirmed","The terminal did not confirm this request.")
+        const lost = () => fail(connected ? new UnansweredRequest(target.id)
             : new TerminalError("undelivered","The terminal owner is not reachable."));
         req.on("socket",socket => { if (socket.connecting) socket.once("connect",() => { connected = true; }); else connected = true; });
         req.on("timeout",() => req.destroy());
@@ -91,7 +99,7 @@ export async function ownerStatus(directory: string): Promise<Status> {
 }
 
 export function ownerClient(options: {launcher?: OwnerLauncher; directory?: string} = {}) {
-    const directory = options.directory ?? ownerDirectory();
+    const directory = options.directory ?? ownerDirectory(), log = join(directory,"owner.log");
     const {command,args} = options.launcher ?? defaultLauncher();
     /** Tells the program of this server from one that an installer put in its place. */
     const program = () => { try { const {ino,size,mtimeMs} = statSync(args.at(-1)!); return [ino,size,mtimeMs].join("."); } catch { return undefined; } };
@@ -100,6 +108,8 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     let launching: Promise<OwnerDescriptor> | undefined;
     let known: OwnerDescriptor | undefined;
     let replaced: string | undefined;
+    /** Owners of earlier versions that do not know `opened`. They log every such question as a defect, so each is asked once. */
+    const without = new Set<string>();
 
     /** An update replaces the files of a running server. An owner started from them may speak another protocol. */
     const mismatch = (owner: OwnerDescriptor) => owner.id === replaced ? restartNeeded()
@@ -149,7 +159,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             // An update removes the files of this server, or the Node.js that runs it. The next server finds the new ones.
             if (missing && (isAbsolute(command) && !existsSync(command) || program() === undefined)) throw restartNeeded();
             if (Date.now() > deadline || (missing && started === 3)) throw program() !== own ? restartNeeded()
-                : new TerminalError("owner-not-started","The terminal owner did not start. See " + join(directory,"owner.log"));
+                : new TerminalError("owner-not-started","The terminal owner did not start. See " + log,undefined,{file:log});
             if (missing) { preparePrivateDirectory(directory); run(); started++; }
             await new Promise(next => setTimeout(next,40));
         }
@@ -161,6 +171,8 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             let owner = await current();
             if (!owner && start) owner = await (launching ??= launch().finally(() => { launching = undefined; }));
             if (!owner) throw new TerminalError("owner-absent","No terminal is open.");
+            const unknown = () => new TerminalError("bad-request","This terminal owner cannot tell what became of a start.");
+            if (method === "opened" && without.has(owner.id)) throw unknown();
             const wait = (params as {wait?:number}).wait ?? 0;
             try { return await exchange(owner,method,params,wait + 15000,closed.signal) as OwnerReplies[K]; }
             catch (error) {
@@ -173,6 +185,10 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
                     await new Promise(next => setTimeout(next,100));
                     continue;
                 }
+                if (refused === "bad-request" && method === "opened") {
+                    without.add(owner.id);
+                    throw unknown();
+                }
                 if (refused !== "undelivered") throw error;
                 if (lost++) throw error;
             }
@@ -183,7 +199,11 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
         .map(r => recovered(r,r.state === "running" || r.state === "unknown" ? survivor(r) : "gone"));
     return {call, leftovers, current, close: () => closed.abort()};
 }
-export type OwnerClient = ReturnType<typeof ownerClient>;
+type Connection = ReturnType<typeof ownerClient>;
+/** Without "start": only `openTerminal` below opens something. */
+export type OwnerClient = Omit<Connection,"call"> & {
+    call<K extends Exclude<keyof OwnerReplies & keyof OwnerRequests,"start">>(method: K, params: OwnerRequests[K], start?: boolean): Promise<OwnerReplies[K]>;
+};
 
 /** What the functions below need, so that they also work with a stand-in. */
 type Listed = Pick<OwnerClient,"call" | "leftovers">;
@@ -198,6 +218,18 @@ export async function listSessions(owner: Listed, project: string): Promise<Term
         return owner.leftovers(project).map(({cleanup:_cleanup,started:_started,...s}) => ({...s,exited:s.state !== "running"}));
     }
 }
+/** Sends the start, if necessary to a new owner. An owner of an earlier version that still runs refuses what it does not know
+ *  before it starts anything. It then keeps the session without that. `without` hears so before the session is started that way. */
+async function sendStart(owner: Pick<Connection,"call">, request: OwnerRequests["start"], without?: () => void): Promise<TerminalSummary> {
+    try { return await owner.call("start",request,true); }
+    catch (error) {
+        if (!(error instanceof TerminalError) || error.code !== "bad-request") throw error;
+        const {refs} = request;
+        if (refs.origin === undefined && refs.forkOf === undefined) throw error;
+        without?.();
+        return owner.call("start",{...request,refs:earlierReferences(refs)},true);
+    }
+}
 /** Without an owner, only a request about a session that was left behind may start a new one. */
 export async function callAboutListed<K extends "claim" | "stop" | "forget" | "complete">(
     owner: Listed, method: K, params: OwnerRequests[K]): Promise<OwnerReplies[K]> {
@@ -207,5 +239,64 @@ export async function callAboutListed<K extends "claim" | "stop" | "forget" | "c
         // Nobody received the request, so sending it to a new owner repeats nothing.
         if (!ownerIsAbsent(error) || !owner.leftovers(project).some(s => s.id === id)) throw error;
         return owner.call(method,params,true);
+    }
+}
+
+/** Asks once what became of a start. `asked`: the owner that may have received it. Undefined: the present owner is of an earlier version
+ *  and does not list the session, so it could still open it. Fails if nobody can be asked now. */
+export async function fateOfStart(owner: Listed, {project,id}: {project: string; id: string}, asked?: string): Promise<Fate | undefined> {
+    const listed = async () => {
+        const session = (await listSessions(owner,project)).find(s => s.id === id);
+        return session && {kind:"opened" as const,session};
+    };
+    try {
+        const {owner:answering,opened,session} = await owner.call("opened",{project,id});
+        if (session) return {kind:"opened",session};
+        // An owner that ended may have opened it and left no record, so its successor can only speak for itself.
+        return {kind:opened || answering !== asked ? "gone" : "never"};
+    } catch (error) {
+        const code = error instanceof TerminalError ? error.code : undefined;
+        if (code === "owner-absent") return await listed() ?? {kind:"gone"};
+        if (code === "bad-request") return listed();
+        throw error;
+    }
+}
+/** The same until it is certain. Stays open if this server ends before that. */
+async function settled(owner: Listed, target: {project: string; id: string}, failure: unknown, unknown: () => void): Promise<Fate> {
+    const asked = failure instanceof UnansweredRequest ? failure.owner : undefined;
+    for (let told = false;;) {
+        try {
+            const fate = await fateOfStart(owner,target,asked);
+            if (fate) return fate;
+            if (!told) unknown();
+            told = true;
+        } catch (error) {
+            if (error instanceof TerminalError && error.code === "closing") return new Promise(() => {});
+        }
+        // Rare enough for an owner without sessions to end by itself. That settles it as well.
+        await new Promise(next => setTimeout(next,told ? 8000 : 1000));
+    }
+}
+/** The only way to open a terminal. What the start has taken is settled here, whatever happens to the answer.
+ *  `without`: see `sendStart`. */
+export function openTerminal(owner: Listed, request: OwnerRequests["start"] & {id: string}, hold: Hold, without?: () => void): Promise<TerminalSummary> {
+    return Hold.hand(hold,{
+        id:request.id,
+        open:() => sendStart(owner as Pick<Connection,"call">,request,without),
+        unclear:mayHaveHappened,
+        settle:(error,unknown) => settled(owner,request,error,unknown),
+    });
+}
+/** Removes an ended session and its output for good. Never ends a program. */
+export async function removeSession(owner: Listed, {project,id}: OwnerRequests["forget"]) {
+    try { return await callAboutListed(owner,"forget",{project,id}); }
+    catch (error) {
+        if (!(error instanceof TerminalError) || error.code !== "invalid") throw error;
+        // An owner of an earlier version removes an ended session only when it is stopped. This one refuses only running sessions.
+        const found = (await listSessions(owner,project)).find(s => s.id === id);
+        if (found?.state !== "exited" && found?.state !== "lost") throw error;
+        const client = randomUUID();
+        await owner.call("claim",{project,id,client});
+        return owner.call("stop",{project,id,client});
     }
 }

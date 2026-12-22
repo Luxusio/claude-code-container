@@ -1,11 +1,14 @@
-/* Every color, size and radius of the page. The names say what a value is for, not how it looks. */
-:root{
+/* Colors, sizes and radii of the page. The names say what a value is for, not how it looks. The first view carries all of this,
+   so colors that only some panels draw with are in work-tokens.css.
+   Each color needs a value in both themes; src/__tests__/web-theme.test.ts checks that and the contrast.
+   `.theme-dark` keeps a panel dark that still has colors of its own, see web/app/theme.ts. */
+:root,.theme-dark{
 color-scheme:dark;
 --bg:#181819;--bg-side:#262627;--bg-bar:#202021;--bg-raised:#242426;--bg-field:#262627;--bg-filter:#303032;--bg-code:#111113;
 --hover:#ffffff0e;--active:#ffffff17;--chip:#ffffff14;
---border:#323234;--border-side:#343436;--border-faint:#ffffff12;--border-field:#ffffff24;--border-strong:#454548;--border-focus:#aaa;
---text:#e7e7e8;--text-strong:#fff;--text-side:#ceced1;--text-soft:#c6c6cc;--text-code:#bcbcc1;--muted:#a2a2a7;
---focus:#8db7fb;--green:#7acda2;--yellow:#e6be61;--red:#ff9185;--off:#77777c;
+--border:#323234;--border-side:#343436;--border-faint:#ffffff12;--border-field:#7e7e85;--border-strong:#454548;
+--text:#e7e7e8;--text-strong:#fff;--text-side:#ceced1;--text-soft:#c6c6cc;--text-code:#bcbcc1;--muted:#a8a8ad;
+--focus:#8db7fb;--green:#7acda2;--yellow:#e6be61;--red:#ff9185;--off:#88888e;
 --yellow-soft:#e6be6126;--yellow-line:#6a5c35;
 --main:#e4e4e6;--main-hover:#fff;--on-main:#151515;
 --danger:#ff9d92;--danger-hover:#ffb5ac;--on-danger:#1c0c0a;
@@ -18,4 +21,23 @@ color-scheme:dark;
 --size-small:12px;--size:13px;--size-title:15px;--size-head:20px;
 --radius-small:5px;--radius:6px;--radius-card:8px;--radius-dialog:12px;
 --target:28px;
+--blue:#7db3ff;--border-control:#86868e;--knob:#fff;
+}
+.theme-dark{background:var(--bg);color:var(--text)}
+:root[data-theme=light]{
+color-scheme:light;
+--bg:#fdfdfe;--bg-side:#f2f2f4;--bg-bar:#f6f6f8;--bg-raised:#fff;--bg-field:#fff;--bg-filter:#fff;--bg-code:#f3f3f6;
+--hover:#0000000a;--active:#00000014;--chip:#0000000f;
+--border:#e1e1e6;--border-side:#dcdce1;--border-faint:#0000001a;--border-field:#85858d;--border-strong:#c9c9d0;
+--text:#26262b;--text-strong:#0c0c0f;--text-side:#3a3a41;--text-soft:#48484f;--text-code:#4b4b54;--muted:#5d5d66;
+--focus:#1a5abd;--green:#17693c;--yellow:#7d5200;--red:#b3261e;--off:#77777f;
+--yellow-soft:#f0b40026;--yellow-line:#d6b25a;
+--main:#28282d;--main-hover:#000;--on-main:#fff;
+--danger:#b3261e;--danger-hover:#8f1c15;--on-danger:#fff;
+--alert:#fdeceb;--on-alert:#8a1f16;--alert-line:#efbab4;
+--meter:#dedee3;--meter-fill:#3b7d5c;
+--folder:#73560f;--claude:#9b4120;--codex:#35657f;--antigravity:#5256bd;--extension:#256e5d;--shell:#5a5a63;
+--tab:#f2f2f4;--tab-shown:#fff;--group:#fbfbfc;--divider:#d3d3d9;
+--backdrop:#0006;--shadow:0 20px 70px #0004;--shadow-small:0 10px 34px #0003;--shadow-side:20px 0 80px #0004;
+--blue:#1a5abd;--border-control:#7e7e86;--knob:#fff;
 }

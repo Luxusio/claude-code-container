@@ -35,9 +35,16 @@ The server passes the choice to the session process in `CCC_SESSION_ACCOUNT`. It
 the CLI, the login hash and the places to look. A session never moves to another account.
 
 A start is refused with `account-login` if nobody is signed in, and with `account-renewal`
-if the login is there but could not be renewed now, for example without a network.
+if the login is there but could not be renewed now, for example without a network. The
+folder of a profile that holds the login can also be missing for a while. Then nobody knows
+about that login, so CCC does not ask for a new sign-in.
 **로그인** in the panel opens the CLI of the profile without an account choice. If CCC
 still holds an earlier login of that profile, the new one is used after **새 로그인 사용**.
+
+In the panel each account has one visible action at most, the one that helps now. The others
+are in its menu. Every change opens a dialog with its effects before it is applied. If the
+state changed meanwhile, the dialog stays open and shows the new effects. After a lost
+answer nothing is sent again; the page offers to read the present state.
 
 ## Settings and login are apart
 
@@ -63,8 +70,22 @@ ends, unless the table leaves it out or the profile already has something of tha
 also happens after CCC was killed, and at the next start with an account after the container was
 stopped. It cannot happen if the container is removed first.
 
+A shared folder of the profile that is a link to a place the container does not have is left out
+of the session, and the session starts without it. Only a conversation folder like this refuses the start.
+
+If a file cannot be copied, for example because the disk is full or the profile folder is read-only, it
+stays in the session folder in the container. CCC says so, and the next start with an account in this
+container tries again. The session does not wait for that. If the profile has a file of that name by then,
+CCC names it before it removes the one of the earlier session. The login is removed from that folder in any case.
+
+While a file or folder moves, it is in the profile under the name `.ccc-keep-<session ID>`. If that is
+broken off, the next cleanup of the same session removes it and copies again. If the container was
+removed before that, the incomplete copy stays, because CCC cannot know from another container that this
+session is over. Delete `.ccc-keep-*` by hand when no session with an account of its own uses the profile.
+
 A file that a CLI replaces instead of editing (for example `settings.json`) stays in the session
-folder if the profile has one too, and is lost with it. CCC names such files when the session ends.
+folder if the profile has one too, and is lost with it. CCC names such files when the session ends,
+or at the next start with an account in this container if CCC was killed before.
 Changes to the user MCP list made inside such a session are lost, and MCP servers that need their
 own sign-in are not signed in there. Change settings in a session that uses the profile's own login.
 
@@ -76,6 +97,11 @@ names the servers that stay. A damaged `claude.json` stops the start and is not 
 because it is the only copy of that list.
 
 `ccc profile rm` also removes the connections and the login that CCC holds for the profile.
+
+`~/.ccc/server/account/connections.json` says which profiles are separate. If it is damaged or was
+written by a newer CCC, no container starts and `ccc profile add` and `rm` change nothing, because
+a guess could give one company the settings of another. The message names the file. Repair it, or
+move it away: then no profile is separate and the accounts have to be connected again.
 
 ## Who renews
 
@@ -101,14 +127,16 @@ is connected.
 The complete file goes back to the profile when no account uses it any more: after a
 disconnect, after the only profile that used it was removed, and at the next start of the
 server if CCC ended in between. A login that is being renewed at that start does not hold up the
-others, and the server tries it again every 30 seconds. If the folder of a profile was deleted by
-hand, that start deletes the login CCC holds for it. It does nothing while the folder of all
-profiles is missing. `ccc codex logout` also puts it back first, so Codex signs out
+others, and the server tries it again every 30 seconds. If the folder of a profile is missing, CCC
+keeps the login it holds for it, because the folder can come back. `ccc profile rm` deletes that
+login, also after the folder was deleted by hand. `ccc codex logout` also puts it back first, so Codex signs out
 the real login. If the profile has a sign-in to another account at that time, CCC keeps the
 held login where it is, and `logout` ends only the other one. The held login is used again once
 that sign-in is gone. Connecting the other sign-in deletes it. The previews say all of this.
 A newer sign-in to the same account replaces the held file, also at `logout`: CCC drops the
-older login first, so the account is signed out. An API key in the profile replaces nothing.
+older login first, so the account is signed out. An older login of the same account, for example
+from a restored backup, never replaces the held one: the copy of the held one takes its place. If
+both were issued in the same second, both stay, and connecting asks for a new sign-in. An API key in the profile replaces nothing.
 While CCC renews the held login, connecting, disconnecting and `logout` are refused for that
 moment. To return to an earlier CCC version, disconnect first.
 
