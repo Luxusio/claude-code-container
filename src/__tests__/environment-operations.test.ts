@@ -10,7 +10,7 @@ import { environmentFeature } from "../environment/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
-import type { Feature, FeatureContext } from "../server/presentation/feature.js";
+import { askBeforeDisconnect, type Feature, type FeatureContext } from "../server/presentation/feature.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 import { startsManyProcesses } from "./helpers/limits.js";
@@ -282,6 +282,61 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect(await ask("environmentLeft")).toEqual({containers:[]});
     expect(operationStore().read()).toEqual([]);
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+});
+
+it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {
+    const {ask} = server(), projects = nativeProjects(), path = join(home,"api");
+    mkdirSync(path);
+    const api = projects.connect(project,path).checkouts[1].id;
+    await ask("environmentPrepare",{project,checkout:api,requestId:randomUUID()});
+    await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
+    operationStore().update(all => { all[0].state = "done"; });
+    rmSync(join(home,"container.json"));
+    // Whoever deletes the folder needs the answer.
+    await expect(askBeforeDisconnect(features,project,api)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
+    expect(projects.list()[0].checkouts).toHaveLength(1);
+    container({state:"running",id,kept:true,claims:[]});
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path,container:{state:"running",id}}]);
+});
+
+/** Two folders whose containers the page prepared once. */
+async function twoPrepared({ask}: ReturnType<typeof server>) {
+    const projects = nativeProjects(), paths = ["a","b"].map(name => join(home,name));
+    for (const path of paths) mkdirSync(path);
+    const checkouts = paths.map(path => projects.connect(project,path).checkouts.find(c => c.path === path)!.id);
+    for (const checkout of checkouts) await ask("environmentPrepare",{project,checkout,requestId:randomUUID()});
+    operationStore().update(all => { for (const one of all) one.state = "done"; });
+    return {paths,checkouts};
+}
+
+it("lists the other left containers although one cannot be looked at", async () => {
+    const running = server(), {ask} = running, {paths:[a,b],checkouts} = await twoPrepared(running);
+    writeFileSync(join(home,"worker.mjs"),`
+const [mode,root]=process.argv.slice(2);
+if(mode==="observe"&&root===${JSON.stringify(a)})process.exit(1);
+console.log(JSON.stringify(root===${JSON.stringify(b)}?{state:"running",id:"${id}",kept:true,claims:[]}:{state:"none",claims:[]}));`);
+    nativeProjects().disconnect(project,checkouts[1]);
+    expect((await ask("checkoutDisconnect",{project,checkout:checkouts[0]})).refused).toBeUndefined();
+    const {containers} = await ask("environmentLeft");
+    expect(containers).toMatchObject([{path:a,container:{state:"unverified"},sessions:[]},{path:b,container:{state:"running",id}}]);
+    // What nobody could look at is asked about again.
+    expect(operationStore().read()).toHaveLength(2);
+});
+
+it.each([
+    ["unverified",{state:"unverified",kept:true}],
+    ["unavailable",{state:"unavailable",reason:"engine-unavailable",kept:true}],
+])("deletes no folder while CCC still holds its container and Docker is %s, but disconnects it",async (state,answer) => {
+    const running = server(), {ask} = running, {paths:[a],checkouts:[checkout]} = await twoPrepared(running);
+    container({...answer,claims:[]});
+    await expect(askBeforeDisconnect(features,project,checkout)).rejects.toMatchObject({code:"environment-unknown"});
+    expect((await ask("checkoutDisconnect",{project,checkout})).refused).toBeUndefined();
+    expect((await ask("environmentLeft")).containers).toMatchObject([{path:a,container:{state}}]);
+    // No process of CCC holds it, so nothing keeps it running: for example after a restart of the computer, with Docker off.
+    container({...answer,kept:false,claims:[]});
+    expect((await ask("environmentLeft")).containers).toEqual([]);
+    await askBeforeDisconnect(features,project,nativeProjects().list()[0].checkouts[1].id);
 });
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {

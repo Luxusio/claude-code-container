@@ -1,13 +1,14 @@
 import { assign, chooseBase, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type FolderIdentity, type GitLink, type Repository } from "../domain/index.js";
 import type { Git, Ports, ProjectView } from "../ports/index.js";
-import type { Agreed, BranchEnd, WorkingCopies } from "./working-copies.js";
+import type { Agreed, BranchCheck, BranchEnd, LookOptions, Seen, WorkingCopies } from "./working-copies.js";
 
 export interface Wanted { repository: string; mode: "shared" | "fork"; base?: string; branch?: string }
 export interface Prepared { repository: string; checkout: string; path: string; branch: string; base: string }
 interface Member { checkout: ProjectView["checkouts"][number]; link: GitLink; repository?: Repository; copy?: Copy }
 
 /** What makes or deletes a folder or branch is left out: `folders` does that, and deletes only after a look. */
-type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder"> & {git: Omit<Git,"removeWorktree" | "deleteBranch" | "addWorktree" | "createBranch">};
+type OtherPorts = Omit<Ports,"git" | "sessionsIn" | "holdFolder" | "removals">
+    & {git: Omit<Git,"removeWorktree" | "deleteBranch" | "addWorktree" | "createBranch">};
 export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     const {git,places,store,projects,exclusive,operations,clock} = ports;
     const copyOf = (id: string) => store.read().copies.find(c => c.id === id);
@@ -185,6 +186,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     }
     /** Copies that this server is working on right now. Between two steps nothing in Git shows that. */
     const making = new Set<string>();
+    const stillMaking = () => new RepositoryError("unfinished","This working copy is still being prepared. Wait until that has ended.");
     async function marked<T>(ids: string[], work: () => Promise<T>) {
         for (const id of ids) making.add(id);
         try { return await work(); } finally { for (const id of ids) making.delete(id); }
@@ -340,6 +342,17 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         return member;
     }
 
+    /** What Git still has of a folder that is gone. Undefined if that is nothing. A damaged repository cannot say it, and that
+     *  must not keep the copy in the list: nothing is deleted there then. */
+    async function registered(common: string, path: string, options: LookOptions): Promise<Seen | "unknown" | undefined> {
+        try {
+            const isRegistered = (await git.worktrees(common)).some(w => w.path === path);
+            return isRegistered ? await folders.look(path,{...options,gone:common}) : undefined;
+        } catch (error) {
+            if (!(error instanceof RepositoryError)) throw error;
+            return "unknown";
+        }
+    }
     async function examine(copy: Copy) {
         const {common} = store.read().repositories.find(r => r.id === copy.repository)!;
         const planned = copy.state === "planned";
@@ -356,11 +369,11 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             : !same));
         const readable = link.kind === "worktree" && !replaced;
         // Only a branch that goes with the copy can take commits along.
+        const options = {...(copy.newBranch ? {branch:copy.branch} : {}),...(copy.checkout ? {checkout:{project:copy.project,id:copy.checkout}} : {})};
         // The folder went away after a removal had begun, so its registration still has to go.
-        const isRegistered = missing && copy.state === "removing" && places.exists(common)
-            && (await git.worktrees(common)).some(w => w.path === copy.path);
-        const seen = await folders.look(copy.path,{links:readable ? link : undefined,gone:isRegistered ? common : undefined,...(copy.newBranch ? {branch:copy.branch} : {}),
-            ...(copy.checkout ? {checkout:{project:copy.project,id:copy.checkout}} : {})});
+        const left = missing && copy.state === "removing" && places.exists(common) ? await registered(common,copy.path,options) : undefined;
+        const isUnknown = left === "unknown";
+        const seen = left && !isUnknown ? left : await folders.look(copy.path,{links:readable ? link : undefined,...options});
         const {status} = seen;
         // Git calls everything in an unfinished checkout a change, so its files are compared one by one.
         const foreign = planned && readable ? await git.foreign(copy.path,status?.head ?? copy.start) : undefined;
@@ -374,7 +387,8 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         const branch = status?.branch ?? copy.branch;
         // Without the folder only the commit counts that was checked when the removal began.
         const checked = seen.newBranch ? status?.head ?? copy.last : undefined;
-        const {end,deletion} = await folders.checkBranch(common,branch,copy.path,checked);
+        // A branch does not go without the registration that uses it.
+        const {end,deletion}: BranchCheck = isUnknown ? {end:"unknown"} : await folders.checkBranch(common,branch,copy.path,checked);
         return {...seen,facts,files,branch,branchEnd:end,deletion};
     }
     /** What the user should see before a copy is removed. */
@@ -392,9 +406,11 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         if (!copy || copy.project !== project) throw new RepositoryError("not-ours","CCC removes only working copies it made.");
         return copy;
     }
-    async function clean(copy: Copy, agreed: Agreed) {
+    /** From the first moment on, also while it waits for the lock, so that nobody takes the copy off the list meanwhile. */
+    const clean = (copy: Copy, agreed: Agreed) => folders.removals.during(copy.path,() => cleanNow(copy,agreed));
+    async function cleanNow(copy: Copy, agreed: Agreed) {
         // Waiting for the lock would remove the copy as soon as it is complete.
-        if (making.has(copy.id)) throw new RepositoryError("unfinished","This working copy is still being prepared. Wait until that has ended.");
+        if (making.has(copy.id)) throw stillMaking();
         const repository = store.read().repositories.find(r => r.id === copy.repository)!;
         const branch = await guarded(repository,async (): Promise<BranchEnd | undefined> => {
             // Waiting for the lock takes a while, and the user may have moved the folder meanwhile.
@@ -476,6 +492,21 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 async () => clean(ownCopy(project,copy),{head,contents,deletesBranch}),
                 // The copy is recorded until its removal is complete.
                 async () => copyOf(copy) ? "not-done" : {result:{removed:"",branch:"unknown" as const}});
+        },
+        /** Only takes the copy off the list. The folder, its registration and its branch stay as they are, so nothing outside is asked
+         *  and nothing outside can prevent it. Only a removal that still runs needs the record: without it nobody could finish one
+         *  that breaks off. Repeatable. Answers what is left of the folder, or nothing if the copy was not in the list any more. */
+        forget(project: string, id: string): {left?: "folder" | "rest" | "nothing"} {
+            const copy = copyOf(id);
+            if (!copy) return {};
+            if (copy.project !== project) throw new RepositoryError("not-ours","This working copy belongs to another project.");
+            if (making.has(id)) throw stillMaking();
+            if (folders.removals.isRunning(copy.path))
+                throw new RepositoryError("busy","This working copy is being removed right now. Wait until that has ended.");
+            store.update(records => { records.copies = records.copies.filter(c => c.id !== id); });
+            ports.changed(project);
+            if (!places.exists(copy.path)) return {left:"nothing"};
+            return {left:copy.state === "removing" ? "rest" : "folder"};
         },
         /** Checks that the new folder really is the same repository. Never changes Git links. */
         async relink(project: string, checkout: string, path: string) {

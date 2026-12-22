@@ -1,17 +1,23 @@
 // A removal of a working copy against a session that starts, and a removal that ends half way. Real Git and files.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { expect, it, vi } from "vitest";
 import { foldersBeingRemoved } from "../git/adapters/lock.js";
 import type { Outcome, Preview, References } from "../git/domain/model.js";
 import { gitFeature } from "../git/presentation/feature.js";
+import { guard } from "../repository/adapters/store.js";
+import { nativeWorkingCopies } from "../repository/composition/working-copies.js";
+import { featureDirectory } from "../server/adapters/json-store.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { createSessions, type SessionPorts, type StartSession } from "../server/composition/sessions.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { Hold } from "../terminal/application/hold.js";
 import { client } from "./helpers/repository-client.js";
-import { at, git, id, real as realGit, refusal, repository, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { at, calls, git, id, photograph, real as realGit, refusal, repository, until, useRepositoryHome } from "./helpers/repository-home.js";
 
 useRepositoryHome();
 
@@ -293,26 +299,154 @@ it("starts no session in a subfolder that is being removed, also after a change 
     expect([existsSync(path),foldersBeingRemoved()]).toEqual([false,[]]);
 });
 
-const damages: [name: string, damage: (work: string) => void, end: string][] = [
+type Damage = [name: string, damage: (work: string) => void, end: string];
+const damages: Damage[] = [
     ["an empty ref",work => writeFileSync(join(work,".git/refs/heads/bad"),""),"kept"],
     ["a ref to a missing commit",work => writeFileSync(join(work,".git/refs/heads/bad"),"1".repeat(40) + "\n"),"kept"],
     ["a damaged ref of the branch itself",work => writeFileSync(join(work,".git/refs/heads/task"),""),"unknown"],
+];
+const unreadable: Damage[] = [
     ["an emptied repository",work => {
         rmSync(join(work,".git"),{recursive:true});
         mkdirSync(join(work,".git"));
     },"unknown"],
+    ["no HEAD",work => rmSync(join(work,".git/HEAD")),"unknown"],
+    ["no objects",work => rmSync(join(work,".git/objects"),{recursive:true}),"unknown"],
+    ["broken settings",work => writeFileSync(join(work,".git/config"),"[broken"),"unknown"],
+    ["a folder in place of the settings",work => {
+        rmSync(join(work,".git/config"));
+        mkdirSync(join(work,".git/config"));
+    },"unknown"],
+    ["a file in place of the repository",work => {
+        rmSync(join(work,".git"),{recursive:true});
+        writeFileSync(join(work,".git"),"");
+    },"unknown"],
     ["a repository that is gone",work => rmSync(work,{recursive:true}),"unknown"],
 ];
-it.each(damages)("drops a copy whose folder was deleted by hand in a repository with %s",async (_name,damage,end) => {
-    const feature = client(), {work,project,job,copy} = await made(feature);
-    rmSync(job.path,{recursive:true});
-    damage(work);
-    const seen = await feature.repositories.inspect(project,copy);
+async function drops({repositories}: ReturnType<typeof client>, {project,job,copy}: Awaited<ReturnType<typeof made>>, end: string) {
+    const seen = await repositories.inspect(project,copy);
     expect(seen).toMatchObject({missing:true,branchEnd:end,objections:[]});
     const request = {requestId:id(),project,copy,contents:seen.contents,deletesBranch:false};
-    expect(await feature.repositories.clean(request)).toEqual({removed:job.path,branch:end});
-    const {folders,others} = await feature.repositories.overview(project);
+    expect(await repositories.clean(request)).toEqual({removed:job.path,branch:end});
+    const {folders,others} = await repositories.overview(project);
     expect([folders.length,others]).toEqual([1,[]]);
+}
+it.each([...damages,...unreadable])("drops a copy whose folder was deleted by hand in a repository with %s",async (_name,damage,end) => {
+    const feature = client(), copy = await made(feature);
+    rmSync(copy.job.path,{recursive:true});
+    damage(copy.work);
+    await drops(feature,copy,end);
+});
+it.each(unreadable)("drops it also if its removal had begun, with %s",async (_name,damage,end) => {
+    const feature = client(), copy = await made(feature);
+    breaking(`rm "$last/.git" "$last/a.txt"; exit 1`);
+    expect((await refusal(copy.clean())).code).toBe("git-failed");
+    breaking("true");
+    rmSync(copy.job.path,{recursive:true});
+    damage(copy.work);
+    await drops(feature,copy,end);
+});
+
+/** What keeps a copy from being cleaned up while its folder is there. */
+const obstacles: [name: string, spoil: (place: {work: string; path: string}) => void][] = [
+    ["a damaged repository",({work}) => rmSync(join(work,".git/HEAD"))],
+    ["a repository that is gone",({work}) => rmSync(join(work,".git"),{recursive:true})],
+    ["another folder in its place",({path}) => {
+        rmSync(path,{recursive:true});
+        mkdirSync(path);
+    }],
+    ["changes",({path}) => writeFileSync(join(path,"new.txt"),"work")],
+];
+it.each(obstacles)("takes a copy off the list and touches nothing, with %s",async (_name,spoil) => {
+    const feature = client(), {work,project,job,copy} = await made(feature), {repositories,projects} = feature;
+    projects.disconnect(project,job.checkout);
+    spoil({work,path:job.path});
+    const before = [photograph(job.path),photograph(work,/^$/)];
+    expect((await repositories.overview(project)).others.map(o => o.copy)).toEqual([copy]);
+    writeFileSync(at("calls"),"");
+    repositories.forget(project,copy);
+    // An answer that was lost is asked for again.
+    repositories.forget(project,copy);
+    expect(calls().join("")).toBe("");
+    expect([photograph(job.path),photograph(work,/^$/)]).toEqual(before);
+    expect((await repositories.overview(project)).others).toEqual([]);
+});
+
+it("takes only a copy of this project off the list, and none that is still being prepared", async () => {
+    const {repositories,projects} = client(), {project,copy} = await made(client());
+    const foreign = projects.open(repository("foreign")).project.id;
+    expect(() => repositories.forget(foreign,copy)).toThrow(expect.objectContaining({code:"not-ours"}));
+    const wanted = {repository:repositories.list(project)[0].id,mode:"fork" as const,branch:"slow"};
+    writeFileSync(at("slow-worktree"),"");
+    rmSync(at("reached"),{force:true});
+    const making = repositories.prepare({requestId:id(),project,repositories:[wanted]});
+    await until(() => existsSync(at("reached")));
+    const {others} = await repositories.overview(project), [{copy:planned}] = others;
+    expect(() => repositories.forget(project,planned)).toThrow(expect.objectContaining({code:"unfinished"}));
+    await making;
+});
+
+it.each(["repositories","Git"])("keeps a copy in the list while the %s panel removes it", async panel => {
+    const feature = client(), {project,job,copy,clean} = await made(feature), {repositories,projects} = feature;
+    projects.disconnect(project,job.checkout);
+    breaking(`: > "${at("reached")}"; while [ ! -f "${at("go")}" ]; do sleep 0.1; done; rm "$last/.git" "$last/a.txt"; exit 1`);
+    const removal = panel === "Git" ? gitPanel(feature).remove(job.path) : clean();
+    const ended = refusal(removal);
+    await until(() => existsSync(at("reached")));
+    // Also a second window, which has a service of its own.
+    for (const {repositories} of [feature,client()])
+        expect(() => repositories.forget(project,copy)).toThrow(expect.objectContaining({code:"busy"}));
+    writeFileSync(at("go"),"");
+    await ended;
+    // It broke off half way, so the record is needed to finish it.
+    expect((await repositories.overview(project)).others).toMatchObject([{copy,state:"removing",missing:false}]);
+    expect(repositories.forget(project,copy)).toEqual({left:"rest"});
+    expect(repositories.forget(project,copy)).toEqual({});
+});
+it("keeps a copy in the list while its removal waits for its turn", async () => {
+    const feature = client(), {work,project,job,copy,clean} = await made(feature), {removals} = nativeWorkingCopies(feature as never);
+    let release: (() => void) | undefined;
+    const held = guard(realpathSync(join(work,".git")),() => new Promise<void>(resolve => { release = resolve; }));
+    await until(() => release !== undefined);
+    const removal = clean();
+    await until(() => removals.isRunning(job.path));
+    expect(() => feature.repositories.forget(project,copy)).toThrow(expect.objectContaining({code:"busy"}));
+    release!();
+    await Promise.all([held,removal]);
+    expect([existsSync(job.path),removals.isRunning(job.path)]).toEqual([false,false]);
+});
+it("keeps a copy in the list while Git goes on with its removal after the server ended", async () => {
+    const feature = client(), {work,project,job,copy} = await made(feature), {repositories} = feature;
+    const running = spawn("sleep",["60"],{stdio:"ignore"});
+    try {
+        // What a server that ended leaves behind. Only this record tells of the process.
+        const name = "git-" + createHash("sha256").update(realpathSync(join(work,".git"))).digest("hex") + ".run.json";
+        const record = {cwd:work,pid:running.pid,started:readStableProcessStart(running.pid!),removes:job.path};
+        writeFileSync(join(featureDirectory("repositories"),name),JSON.stringify(record));
+        expect(foldersBeingRemoved()).toEqual([job.path]);
+        expect(() => repositories.forget(project,copy)).toThrow(expect.objectContaining({code:"busy"}));
+    } finally { running.kill("SIGKILL"); }
+    await until(() => !foldersBeingRemoved().length);
+    expect(repositories.forget(project,copy)).toEqual({left:"folder"});
+});
+
+const locked: [name: string, path: string][] = [["repository",".git"],["settings",".git/config"]];
+it.each(locked)("ends a begun removal although nobody may read the %s",async (_name,path) => {
+    const feature = client(), copy = await made(feature), place = join(copy.work,path), {mode} = statSync(place);
+    breaking(`rm "$last/.git" "$last/a.txt"; exit 1`);
+    expect((await refusal(copy.clean())).code).toBe("git-failed");
+    breaking("true");
+    rmSync(copy.job.path,{recursive:true});
+    chmodSync(place,0);
+    try { await drops(feature,copy,"unknown"); }
+    finally { chmodSync(place,mode); }
+});
+it.each(locked)("says that Git failed, and not CCC, if nobody may read the %s of a copy",async (_name,path) => {
+    const {repositories} = client(), {work,project,copy} = await made(client()), place = join(work,path), {mode} = statSync(place);
+    chmodSync(place,0);
+    // An answer or a refusal of its own, never a raw error of the system.
+    try { expect(await repositories.inspect(project,copy).then(seen => seen.branchEnd,error => error.code)).toMatch(/^(unknown|git-failed|not-readable)$/); }
+    finally { chmodSync(place,mode); }
 });
 
 it("keeps the branch and says that its end is unknown if a ref breaks while a removal is broken off", async () => {

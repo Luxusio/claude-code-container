@@ -16,11 +16,24 @@ const quiet = {GIT_ASKPASS:"",GCM_INTERACTIVE:"never"};
 const limit = 64 * 1024 * 1024;
 
 export interface Result { code: number | null; out: string; err: string }
-const absent = (error: unknown) => {
-    throw missing(error) ? new RepositoryError("git-missing","Git is not installed on this computer, or the folder is gone.") : error;
+/** Every way in which Git cannot be started here, for example in a folder that nobody may enter. */
+const notStarted = (error: unknown) => {
+    const {code,syscall} = error as NodeJS.ErrnoException;
+    // A file in place of the folder in which Git should start.
+    const isBlocked = code === "ENOTDIR";
+    if (missing(error) || isBlocked) throw new RepositoryError("git-missing","Git is not installed on this computer, or the folder is gone.");
+    if (syscall?.startsWith("spawn")) throw new RepositoryError("git-failed","Git could not do this. It cannot be started in this folder (" + code + ").");
+    throw error;
 };
+function settingsIn(file: string) {
+    try { return text(file,1024 * 1024); }
+    catch (error) {
+        if (error instanceof RepositoryError) throw error;
+        throw new RepositoryError("git-failed","Git could not do this. These settings cannot be read: " + file);
+    }
+}
 async function start(args: Args, cwd: string, timeout = 60000, env: NodeJS.ProcessEnv = {}, input?: string): Promise<Result> {
-    const {code,out,err,stopped} = await ask(args,{cwd,timeout,limit,config,input,env:{...quiet,...env}}).catch(absent);
+    const {code,out,err,stopped} = await ask(args,{cwd,timeout,limit,config,input,env:{...quiet,...env}}).catch(notStarted);
     if (stopped) throw new RepositoryError("git-failed",stopped === "size" ? "Git answered with too much data." : "Git did not finish in time.");
     return {code,out:out.toString("utf8"),err};
 }
@@ -31,7 +44,7 @@ export const clone = (options: string[], cwd: string, timeout: number, env: Node
 /** A change that goes on when this server ends. A later one finds it through the lock of the repository. */
 async function lasting(args: Args, cwd: string, timeout: number, env: NodeJS.ProcessEnv, removes?: string): Promise<Result> {
     const all = {LC_ALL:"C",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...quiet,...env};
-    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all,removes}).catch(absent);
+    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all,removes}).catch(notStarted);
     if (timedOut) throw new RepositoryError("unconfirmed","Git did not finish in time. A part of this may have been done. Check the current state.");
     return {code,out:"",err:output};
 }
@@ -70,7 +83,7 @@ export async function withPrivateSettings<T>({directory,common}: {directory: str
         let own = false;
         for (const file of [join(common,"config"),join(directory,"config.worktree")]) {
             if (!existsSync(file) || (file.endsWith(".worktree") && !own)) continue;
-            writeFileSync(join(place,"raw"),text(file,1024 * 1024));
+            writeFileSync(join(place,"raw"),settingsIn(file));
             const listed = await run(["config","--list","--file",join(place,"raw"),"--no-includes","--null"],place);
             rmSync(join(place,"raw"));
             for (const entry of output(listed).split("\0").filter(Boolean)) {

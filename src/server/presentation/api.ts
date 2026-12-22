@@ -122,7 +122,7 @@ export function sessionApi(ports: {
             const release = sessions.hold?.(project,checkout);
             try {
                 await checkUnused(project,checkout);
-                await askBeforeDisconnect(features,project,checkout);
+                await askBeforeDisconnect(features,project,checkout,true);
                 return await published(projects.disconnect(project,checkout));
             } finally { release?.(); }
         },

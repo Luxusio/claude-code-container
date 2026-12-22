@@ -435,6 +435,23 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             return "작업 사본을 정리했습니다." + (branch ? " " + facts.branch + ends[branch] : "");
         });
     }
+    /** For a copy that cannot be cleaned up, or whose folder the user wants to keep. Asks nothing outside, so it always works. */
+    function forget({copy,path,branch,state,missing}: Other) {
+        const {project} = scope;
+        return change(path + " 작업 사본","",async send => {
+            const whole = path + " 폴더와 그 안의 파일은 그대로 남습니다.";
+            const rest = path + " 폴더에 남은 파일은 지우지 않습니다. 정리가 중단되어 일부 파일은 이미 지워졌을 수 있습니다.";
+            const present = state === "removing" ? rest : whole;
+            const effects = [missing ? "폴더는 이미 없습니다." : present,
+                "Git에 있는 " + branch + " 브랜치와 작업 폴더 등록은 지우지 않습니다. 필요 없으면 Git에서 직접 지우세요."];
+            if (!await app.confirm({title:"목록에서만 뺄까요?",text:effects.join(" "),action:"목록에서 빼기"})) return undefined;
+            if (!left(project)) show("목록에서 빼는 중입니다.");
+            const {left:remaining} = await send<{left?: "folder" | "rest" | "nothing"}>("repositoryForget",{project,copy});
+            if (!remaining) return "이미 목록에 없는 작업 사본입니다.";
+            const ends = {folder:"폴더는 그대로 있습니다.",rest:"남은 파일은 그대로 두었습니다.",nothing:"Git에 남은 것은 그대로 두었습니다."};
+            return "목록에서 뺐습니다. " + ends[remaining];
+        });
+    }
     function disconnect({checkout,path}: Folder) {
         const {project} = scope;
         return change(path + " 폴더","",async send => {
@@ -505,7 +522,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return h("div",{class:"repos-folder"},folderPlace({path,state:"ready"},{title:branch,marks:[stopped ? badge(stopped,"wait") : badge("연결 해제됨")]}),
             h("div",{class:"ui-actions"},state === "planned" && make("이어서 준비",() => resume(other)),
                 state === "ready" && !missing && make("다시 연결",() => connectFolder(path)),
-                h("div",{class:"repos-apart"},make("정리",() => clean(other.copy,path),"quiet"))));
+                h("div",{class:"repos-apart"},make("정리",() => clean(other.copy,path),"quiet"),
+                    make("목록에서 빼기",() => forget(other),"quiet"))));
     }
     function draw(overview: Overview) {
         const {folders,repositories,others} = overview, alone = folders.length === 1;

@@ -5,7 +5,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -123,6 +123,55 @@ await sandbox(async t => {
         assert.ok(!git("worktree","list").includes("work--" + branch));
         const kept = holder ? ", and keeps the only branch with its commit" : "";
         console.log("ok  the repositories panel finishes a removal that broke off in the panel: " + name + kept);
+    }
+
+    // Nothing that is damaged outside keeps a copy in the list. Taking it off deletes nothing.
+    {
+        const damaged = await fork("damaged"), head = join(work,".git/HEAD");
+        const row = panel.locator(".repos-folder").filter({has:page.getByText(damaged.path,{exact:true})});
+        const press = name => page.locator("dialog[open]").getByRole("button",{name,exact:true}).click();
+        renameSync(head,head + ".away");
+        await row.getByRole("button",{name:"연결 해제"}).click();
+        await press("연결 해제");
+        await panel.getByText("연결을 해제했습니다. 폴더는 그대로 있습니다.").waitFor();
+        await row.getByRole("button",{name:"정리"}).click();
+        await panel.getByText(/not a git repository|Git 연결/).first().waitFor();
+        if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,"damaged.png")});
+        await row.getByRole("button",{name:"목록에서 빼기"}).click();
+        await page.locator("dialog[open]").getByText(damaged.path + " 폴더와 그 안의 파일은 그대로 남습니다.").waitFor();
+        if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,"damaged-dialog.png")});
+        await press("목록에서 빼기");
+        await panel.getByText("목록에서 뺐습니다. 폴더는 그대로 있습니다.").waitFor();
+        await row.waitFor({state:"detached"});
+        renameSync(head + ".away",head);
+        assert.ok(existsSync(join(damaged.path,"a.txt")));
+        assert.equal(git("branch","--list","--format=%(refname:short)","damaged"),"damaged");
+        console.log("ok  a copy leaves the list although its repository is damaged, and its folder and branch stay");
+    }
+
+    // A removal broke off. Taking the copy off the list promises only what is still there.
+    {
+        const broken = await fork("broken"), cache = join(broken.path,"cache");
+        const row = panel.locator(".repos-folder").filter({has:page.getByText(broken.path,{exact:true})});
+        const press = name => page.locator("dialog[open]").getByRole("button",{name,exact:true}).click();
+        mkdirSync(cache);
+        writeFileSync(join(cache,"x"),"x");
+        chmodSync(cache,0o500);
+        await row.getByRole("button",{name:"연결 해제"}).click();
+        await press("연결 해제");
+        await panel.getByText("연결을 해제했습니다. 폴더는 그대로 있습니다.").waitFor();
+        await row.getByRole("button",{name:"정리"}).click();
+        await agree();
+        await row.getByText("정리가 중단됨").waitFor();
+        chmodSync(cache,0o700);
+        await row.getByRole("button",{name:"목록에서 빼기"}).click();
+        await page.locator("dialog[open]").getByText(/남은 파일은 지우지 않습니다.*일부 파일은 이미 지워졌을 수 있습니다/).waitFor();
+        if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,"broken-dialog.png")});
+        await press("목록에서 빼기");
+        await panel.getByText("목록에서 뺐습니다. 남은 파일은 그대로 두었습니다.").waitFor();
+        await row.waitFor({state:"detached"});
+        assert.ok(existsSync(join(cache,"x")));
+        console.log("ok  a copy whose removal broke off leaves the list with a promise only about what is left");
     }
 
     // Git goes on without the server. The next one starts nothing in that folder.
