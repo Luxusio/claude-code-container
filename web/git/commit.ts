@@ -15,6 +15,7 @@ export class CommitBox {
     /** A commit whose answer was lost. */
     private unanswered: {place: string; message: string; amend: boolean; head: string} | undefined;
     private readonly message = textarea({label:"커밋 메시지",placeholder:"커밋 메시지",oninput:text => {
+        this.git.choices.change("draft");
         this.drafts.set(this.place,text);
         this.draw();
     }});
@@ -40,6 +41,7 @@ export class CommitBox {
         // Written again, it would disturb somebody who is typing.
         if (this.message.value !== text) this.message.value = text;
         this.amend.checked = false;
+        this.git.choices.change("draft");
     }
     draw() {
         this.follow();
@@ -47,8 +49,6 @@ export class CommitBox {
         this.amendLabel.hidden = !status?.head || !!status.operation;
         setButton(this.stashButton,{blocked});
         setButton(this.commitButton,{blocked:blocked || this.missing()});
-        // The last message is not wanted any more after the user typed one or changed the box.
-        this.git.message.settle();
     }
     /** What a commit still needs. */
     private missing() {
@@ -57,15 +57,17 @@ export class CommitBox {
         if (!staged && !this.amend.checked && status.operation?.kind !== "merge") return "스테이징한 변경이 없습니다.";
         return this.message.value.trim() ? "" : "커밋 메시지를 입력하세요.";
     }
+    /** The box was changed. An empty message becomes the last one, unless the user goes on typing or changes the box again. */
     private async fillAmend() {
-        const {status} = this.git.folder, wanted = () => this.amend.checked && !this.message.value.trim();
-        if (wanted() && status?.head) {
-            await this.git.attempt("last message",async () => {
-                const last = await this.detail(status.head);
-                if (wanted()) this.message.value = messageOf(last);
-            },{again:() => this.fillAmend(),wanted});
-        }
+        const {folder} = this.git, choice = this.git.choices.change("draft");
         this.draw();
+        if (!this.amend.checked || this.message.value.trim() || !folder.status?.head) return;
+        await this.git.attempt("last message",async current => {
+            const last = await this.detail(folder.status!.head);
+            if (!current()) return;
+            this.message.value = messageOf(last);
+            this.draw();
+        },{choice});
     }
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
     private commit() {
@@ -90,6 +92,7 @@ export class CommitBox {
             if (this.place === place) this.message.value = "";
         }
         this.amend.checked = false;
+        this.git.choices.change("draft");
         this.draw();
     }
     /** Looks whether the commit exists whose answer was lost. Its message would otherwise wait for a second one. */

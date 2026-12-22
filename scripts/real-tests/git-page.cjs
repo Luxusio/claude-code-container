@@ -126,6 +126,8 @@ sandbox(async t => {
     // As a tab of the middle, over the whole width.
     const tab = await box(l('.dv-default-tab[data-tab="git"]')), middle = await box(l(center)); await drag([tab.x + 12,tab.y + 12],[middle.x + middle.width / 2,middle.y + middle.height / 2]);
     await t.until(async () => (await box(panel))?.width > 1000,"wide tab"); await panel.locator(".git-graph .subject",{hasText:"값 바꿈"}).waitFor(); await fits("wide"); await shot("wide"); await conflict("wide-conflict");
+    // Everything below its line moves when it goes, also away from under the mouse.
+    await panel.locator(".git-op").waitFor({state:"hidden"});
     await branch.hover(); await branch.getByRole("button",{name:"메뉴"}).click(); await page.getByRole("menuitem",{name:"main에 병합"}).click(); await sheet.getByText(/^공통 조상/).waitFor(); await shot("wide-merge"); await sheet.getByRole("button",{name:"병합",exact:true}).click(); await sheet.waitFor({state:"detached"});
     assert.match(git("log","-1","--format=%s"),/^Merge branch 'feature\/login' into main/);
     put("src/login.ts",readFileSync(join(root,"src/login.ts"),"utf8").replace("value20 = 20","value20 = 'wide'").replace("const value30 = 30;\n","")); await row("login.ts").first().click(); await panel.locator(".git-code .plus",{hasText:"wide"}).waitFor(); await shot("wide-diff");

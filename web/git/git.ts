@@ -4,6 +4,7 @@ import type { MenuItem } from "../ui";
 import type { BranchActions } from "./branch-actions";
 import type { Branches } from "./branches";
 import type { Changes } from "./changes";
+import type { Choice, Choices } from "./choices";
 import type { CommitBox } from "./commit";
 import type { Compare } from "./compare";
 import type { Detail } from "./detail";
@@ -22,6 +23,7 @@ export interface Git {
     readonly app: App;
     readonly folder: Folder;
     readonly message: Message;
+    readonly choices: Choices;
     readonly branches: Branches;
     readonly branchActions: BranchActions;
     readonly changes: Changes;
@@ -43,6 +45,7 @@ export interface Git {
     /** Of a change. For what only reads there is `attempt`. */
     failed(error: unknown): void;
     /** Reads something for the shown folder. A failure is shown with a way to read it again, by default the same `work`.
-     *  True if it went well. */
-    attempt(about: string, work: () => Promise<unknown>, options?: Omit<Reading,"about">): Promise<boolean>;
+     *  `current` tells the work whether its answer still counts: nobody asked for the same again, and the user did not turn to
+     *  something else than `choice`, by default the folder. False if it is still wanted and missing. */
+    attempt(about: string, work: (current: Choice) => Promise<unknown>, options?: Omit<Reading,"about">): Promise<boolean>;
 }

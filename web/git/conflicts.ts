@@ -1,6 +1,7 @@
 import type { Conflict, Row } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { h } from "../ui";
+import type { Choice } from "./choices";
 import { ConflictView, type Resolution } from "./conflict";
 import type { Git } from "./git";
 
@@ -27,7 +28,7 @@ export class Conflicts {
         for (const key of this.edits.keys()) if (key.startsWith(place) && !present.has(key)) this.edits.delete(key);
     }
     clear() { this.view.show(undefined); }
-    async load(row: Row, current: () => boolean) {
+    async load(row: Row, current: Choice) {
         const data = await this.git.folder.read<Conflict>("gitConflict",{id:row.id});
         if (!current()) return undefined;
         // The user can go on typing while the same file is read again.

@@ -1,8 +1,7 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
-import { button, h, input, setButton, tabs } from "../ui";
+import { button, h, input, loading, setButton, tabs } from "../ui";
 import type { Git } from "./git";
 import { GraphView } from "./graph";
-import type { Reading } from "./message";
 import { Points } from "./points";
 import { Recovery } from "./recovery";
 import { short } from "./words";
@@ -15,6 +14,9 @@ export class History {
     private mode: Mode = "graph";
     /** The graph could not be read, and nothing is on its way. */
     private missed = false;
+    /** The history is being read for the first time, or will be as soon as the state of the folder is known. */
+    private waits = true;
+    private readonly waiting = loading("커밋 기록을 읽는 중");
     readonly graph: GraphView;
     readonly points: Points;
     private readonly recovery: Recovery;
@@ -31,6 +33,7 @@ export class History {
         this.graph = new GraphView({
             load:wanted => git.folder.read<GraphPage>("gitGraph",wanted),
             attempt:git.attempt,
+            choices:git.choices,
             replaced:() => void this.reload(),
             absent:() => git.message.say("이 커밋은 어느 브랜치에도 없어 그래프에 표시되지 않습니다. 계속 쓰려면 새 브랜치를 만드세요."),
             select:(sha,other,keys) => git.detail.choose(sha,other,keys),
@@ -41,7 +44,7 @@ export class History {
         this.search.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) void this.find(); });
         this.modes.root.classList.add("git-modes");
         this.root = h("section",{class:"git-history",ariaLabel:"기록"},h("div",{class:"git-head git-line"},this.modes.root,this.scopeButton,this.search),
-            h("div",{class:"git-body"},this.graph.body,this.recovery.root,this.points.root));
+            h("div",{class:"git-body"},this.waiting,this.graph.body,this.recovery.root,this.points.root));
         this.show("graph");
     }
     private setScope(scope: "all" | "head") {
@@ -49,6 +52,7 @@ export class History {
         setButton(this.scopeButton,{pressed:scope === "head"});
     }
     show(mode: Mode) {
+        if (mode !== this.mode) this.git.detail.leave();
         this.mode = mode;
         this.modes.select(mode);
         this.graph.body.hidden = this.search.hidden = this.scopeButton.hidden = mode !== "graph";
@@ -57,51 +61,58 @@ export class History {
         if (mode === "recovery") void this.recovery.load();
         else if (mode === "points") void this.points.load();
         else this.graph.redraw();
-        this.git.message.settle();
+        this.wait();
     }
-    /** The user has not gone on to something else. */
-    private readonly inView = () => this.mode === "graph" && this.git.main.dataset.tab === "graph";
+    /** Says that the history is on its way as long as there is none to show. */
+    wait(waits = this.waits) {
+        this.waits = waits;
+        this.waiting.hidden = !waits || this.graph.known || this.mode !== "graph";
+    }
     /** `moved`: branches, tags or stashes are different. Otherwise only what is still missing is read.
      *  `resumed`: what is being read again already. */
     look(moved: boolean, resumed: ReadonlySet<string>) {
         const {mode,recovery,points} = this;
         return Promise.all([
-            !resumed.has("graph") && (moved || this.missed) && this.reload({repeat:!moved}),
+            !resumed.has("graph") && (moved || this.missed) && this.reload(!moved),
             !resumed.has("moves") && mode === "recovery" && (moved || recovery.missing) && recovery.load(!moved),
             !resumed.has("points") && mode === "points" && (moved || points.missing) && points.load(!moved),
         ]);
     }
-    private async reload({repeat,wanted}: Pick<Reading,"repeat" | "wanted"> = {}) {
-        const here = this.git.folder.here();
+    private async reload(repeat = false) {
         this.missed = false;
-        const read = await this.git.attempt("graph",async () => {
-            const page = await this.graph.reload();
-            this.search.title = page?.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
-        },{again:() => this.reload({wanted}),repeat,wanted});
-        if (here()) this.missed = !read;
+        this.wait(true);
+        const read = await this.git.attempt("graph",async current => {
+            const page = await this.graph.reload(current);
+            if (page) this.search.title = page.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "";
+            this.wait();
+        },{again:() => this.reload(),repeat});
+        if (read) return;
+        this.missed = true;
+        this.wait(false);
     }
+    /** A search is a choice as well: what the user turns to while it runs takes its place. */
     private find() {
-        const words = this.search.value.trim();
-        if (words.length < 2) return this.show("graph");
-        this.git.showTab("graph");
-        return this.git.attempt("search",async () => {
-            const {commits} = await this.git.folder.read<{commits: Found[]}>("gitSearch",{words});
-            if (!this.inView()) return;
+        const words = this.search.value.trim(), {git} = this;
+        this.show("graph");
+        if (words.length < 2) return undefined;
+        git.showTab("graph");
+        return git.attempt("search",async current => {
+            const {commits} = await git.folder.read<{commits: Found[]}>("gitSearch",{words});
+            if (!current()) return;
             if (commits.length === 1) return void this.locate(commits[0].sha);
-            if (!commits.length) return this.git.message.say(`"${words}"에 맞는 커밋이 없습니다.`);
-            this.git.menu(this.search,commits.slice(0,20).map(({sha,subject,author}) =>
+            if (!commits.length) return git.message.say(`"${words}"에 맞는 커밋이 없습니다.`);
+            git.menu(this.search,commits.slice(0,20).map(({sha,subject,author}) =>
                 ({label:`${short(sha)}  ${subject.slice(0,70)}  · ${author}`,run:() => void this.locate(sha)})));
-        },{wanted:this.inView});
+        },{choice:git.detail.leave()});
     }
-    async locate(sha: string) {
+    /** Shows a commit that was chosen elsewhere: its details, and its line as soon as the history was read. */
+    locate(sha: string) {
         this.show("graph");
         this.git.showTab("graph");
         if (this.graph.scope === "head") this.setScope("all");
-        this.graph.seek(sha);
-        // Whatever the user chooses from now on takes its place.
-        const chosen = this.git.detail.expect(sha);
-        await this.reload({wanted:() => this.inView() && chosen()});
-        if (chosen()) await this.git.detail.load(sha);
+        const details = this.git.detail.pick({sha});
+        this.graph.seek();
+        return Promise.all([details,this.reload()]);
     }
     /** From the commits to the present changes. */
     toChanges() {
@@ -126,6 +137,7 @@ export class History {
     reset() {
         this.graph.clear();
         this.missed = false;
+        this.wait(true);
         this.recovery.reset();
         this.resetPoints();
     }

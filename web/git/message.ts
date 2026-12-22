@@ -1,5 +1,6 @@
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
+import type { Choice } from "./choices";
 import { h, notice, type NoticeContent } from "../ui";
 import { RequestError } from "../app/contract";
 
@@ -16,12 +17,12 @@ interface More {
 }
 /** For a failure of something that only reads. */
 export interface Reading {
-    /** What was read. Only its next success removes the message. */
+    /** What was read. Its next success removes the message. */
     about?: string;
     /** Reads it again. */
     again?(): unknown;
-    /** Nobody hears of a failure that does not matter any more, and its message goes with the next `settle`. */
-    wanted?(): boolean;
+    /** What it was read for. The message goes together with it. */
+    choice?: Choice;
     /** The panel tries again by itself. The user hears of that only the first time. */
     repeat?: boolean;
 }
@@ -32,8 +33,8 @@ export class Message {
     private about = "";
     /** Reads that again. */
     private again: Reading["again"];
-    /** Whether anybody still waits for it. */
-    private wanted = () => true;
+    /** What it was read for. */
+    private choice: Choice = () => true;
     private text = "";
     private code = "";
     /** Readings whose failure the user has heard of. */
@@ -49,28 +50,23 @@ export class Message {
     say(text: string, {kind = "info",output,next}: More = {}) {
         this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined);
     }
-    fail(error: unknown, {about = "",again,wanted = () => true,repeat = false}: Reading = {}) {
+    fail(error: unknown, {about = "",again,choice = () => true,repeat = false}: Reading = {}) {
         const shown = explain(error);
         if (!shown || (repeat && this.told.has(about))) return;
-        // Drawn again, it would take the focus from its buttons.
-        if (about && about === this.about && shown.text === this.text) return;
-        const {next} = shown, repeated = again && (() => this.wanted() ? this.again?.() : this.done(about));
+        const same = about && about === this.about && shown.text === this.text;
         this.again = again;
-        this.wanted = wanted;
+        this.choice = choice;
+        // Drawn again, it would take the focus from its buttons.
+        if (same) return;
+        const {next} = shown, repeated = again && (() => this.again?.());
         this.show(shown,{check:repeated ?? this.check,...(repeated ? {again:repeated} : {}),
             ...(next ? {next:{label:next.label,run:() => this.app.open(next.panel,next.scope)}} : {})},outputOf(error));
         this.about = about;
         if (about) this.told.add(about);
         this.code = error instanceof RequestError ? error.code : "";
     }
-    /** The user reads something else of the same kind. The button of an earlier failure must not bring the former one back. */
-    reads(about: string, again: () => unknown, wanted = () => true) {
-        if (this.about !== about) return;
-        this.again = again;
-        this.wanted = wanted;
-    }
-    /** The user may have left what the shown failure is about. Then there is nothing to try again. */
-    settle() { if (this.about && !this.wanted()) this.done(this.about); }
+    /** The user turned to something else. */
+    settle() { if (this.about && !this.choice()) this.done(this.about); }
     /** This was read, so its earlier failure is over. */
     done(about: string) {
         this.told.delete(about);

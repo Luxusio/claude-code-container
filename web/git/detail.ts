@@ -1,19 +1,17 @@
 import type { CommitDetail, FileChange } from "../../src/git/domain/model";
 import { button, h, iconButton, select } from "../ui";
+import type { Choice } from "./choices";
 import type { Git } from "./git";
 import { VirtualList } from "./list";
 import { pathText, short, split, when } from "./words";
 
-interface Chosen { picked: string; commit?: CommitDetail; from?: string; to: string; files: FileChange[]; truncated: boolean }
+/** A commit, compared with one of its parents or with another commit. */
+interface Pick { sha: string; other?: string; parent?: string }
+interface Chosen extends Pick { commit?: CommitDetail; from?: string; to: string; files: FileChange[]; truncated: boolean }
 
 /** The chosen commit, or two commits that are compared: what is known about them and the files that differ. */
 export class Detail {
     private shown: Chosen | undefined;
-    /** A chosen commit is still being read. */
-    private awaited = false;
-    /** Number of the last choice. What was read for an earlier one is dropped. */
-    private choices = 0;
-    private timer = 0;
     private readonly head = h("div",{class:"git-head git-line"});
     private readonly box = h("div",{class:"git-detail"});
     private readonly fileBody = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"커밋에서 바뀐 파일"},onkeydown:event => this.key(event)});
@@ -21,63 +19,46 @@ export class Detail {
     readonly root = h("section",{class:"git-chosen",ariaLabel:"커밋 상세"},this.head,this.box,this.fileBody);
     constructor(private readonly git: Git) {}
 
+    /** The user turned to this in the history, or to nothing. Whatever was on its way before is not shown any more. */
+    private take(sha?: string, other?: string) {
+        this.git.history.graph.mark(sha,other);
+        return this.git.choices.change("commit");
+    }
     /** The list of commits calls this. Moving with the keys only loads the commit where the user stops. */
     choose(sha: string | undefined, other: string | undefined, keys: boolean) {
-        clearTimeout(this.timer);
-        this.choices++;
         // Now, because the user may be somewhere else when the answer comes.
         this.git.showTab("graph");
-        this.awaited = sha !== undefined;
+        const choice = this.take(sha,other);
         const go = () => {
-            if (sha) void this.load(sha,other);
+            if (sha) void this.read({sha,other},choice);
             // Moving over the first line, the working changes, does not leave the list.
             else if (keys) this.close();
             else this.git.history.toChanges();
         };
-        if (keys) this.timer = window.setTimeout(go,150); else go();
+        if (keys) window.setTimeout(() => { if (choice()) go(); },150); else go();
     }
-    /** A commit was chosen elsewhere. It is read as soon as the history was, if nothing else was chosen by then: the answer tells. */
-    expect(sha: string) {
-        clearTimeout(this.timer);
-        this.awaited = true;
-        return this.chosen(sha);
-    }
-    /** Tells later whether this is still the last choice, and was not left. */
-    private chosen(sha: string) {
-        const here = this.git.folder.here(), mine = ++this.choices;
-        return () => here() && mine === this.choices && this.git.history.graph.selected === sha;
-    }
-    /** The user works on the changes, so a commit that is still being read must not come between. */
-    leave() {
-        if (!this.awaited) return;
-        clearTimeout(this.timer);
-        this.awaited = false;
-        this.git.message.done("commit");
-        this.git.history.graph.mark(this.shown?.picked);
-    }
-    async load(sha: string, other?: string, parent?: string) {
-        // The same commit may have been chosen again since, with another one to compare or for another parent.
-        const here = this.git.folder.here(), current = this.chosen(sha), mine = this.choices;
-        this.awaited = true;
-        const read = await this.git.attempt("commit",async () => {
-            const next = other ? await this.between(sha,other) : await this.one(sha,parent);
+    pick(wanted: Pick) { return this.read(wanted,this.take(wanted.sha,wanted.other)); }
+    /** The user went on to something else. What is still being read or looked for must not come between, so the line of what
+     *  is shown is selected again. */
+    leave() { return this.take(this.shown?.sha,this.shown?.other); }
+    private read(wanted: Pick, choice: Choice) {
+        const {git} = this;
+        return git.attempt("commit",async current => {
+            const next = wanted.other ? await this.between(wanted.sha,wanted.other) : await this.one(wanted);
             if (!current()) return;
-            this.awaited = false;
             this.shown = next;
             this.files.at = 0;
             // Beside the changes the lines of a file stay in view.
-            if (this.git.main.dataset.tab === "graph" || this.git.compare.showsCommit()) this.git.compare.close();
+            if (git.main.dataset.tab === "graph" || git.compare.showsCommit()) git.compare.close();
             this.draw();
-        },{again:() => this.load(sha,other,parent),wanted:current});
-        // Cut off by hiding the panel, it is read again later.
-        if (!read && this.git.folder.visible && here() && mine === this.choices) this.awaited = false;
+        },{choice});
     }
     private async between(from: string, to: string): Promise<Chosen> {
-        return {picked:from,from,to,...await this.git.folder.read<{files: FileChange[]; truncated: boolean}>("gitCompare",{from,to})};
+        return {sha:from,other:to,from,to,...await this.git.folder.read<{files: FileChange[]; truncated: boolean}>("gitCompare",{from,to})};
     }
-    private async one(sha: string, parent?: string): Promise<Chosen> {
+    private async one({sha,parent}: Pick): Promise<Chosen> {
         const commit = await this.git.folder.read<CommitDetail>("gitCommitDetail",{commit:sha,...(parent ? {parent} : {})});
-        return {picked:sha,commit,from:parent ?? commit.parents[0],to:sha,files:commit.files,truncated:commit.truncated};
+        return {sha,commit,from:parent ?? commit.parents[0],to:sha,files:commit.files,truncated:commit.truncated};
     }
     /** "커밋 1234abcd", for the lines of one of its files. */
     get title() {
@@ -100,8 +81,12 @@ export class Detail {
     }
     private about(d: Chosen, c: CommitDetail): Node[] {
         const merge = c.parents.length > 1, stash = merge && /^(WIP on|On) /.test(c.subject);
-        const parents = select(c.parents.map((p,i) => ({value:p,label:`부모 ${i + 1} · ${short(p)}`})),{label:"비교할 부모",value:d.from,
-            onchange:parent => void this.load(d.to,undefined,parent)});
+        const parents: HTMLSelectElement = select(c.parents.map((p,i) => ({value:p,label:`부모 ${i + 1} · ${short(p)}`})),{label:"비교할 부모",value:d.from,
+            onchange:parent => {
+                // It says what the files are compared with, so it changes together with them.
+                parents.value = d.from!;
+                void this.pick({sha:d.to,parent});
+            }});
         return [
             h("strong",{},c.subject),
             ...(c.body ? [h("pre",{},c.body)] : []),
@@ -138,19 +123,10 @@ export class Detail {
     redraw() { if (this.shown) this.files.reset(this.shown.files.length); }
     close() {
         this.shown = undefined;
-        this.git.message.done("commit");
+        this.take();
         this.git.main.classList.remove("chosen");
         // Lines of a commit would look like changes of the present file.
         if (this.git.compare.showsCommit()) this.git.compare.close(); else this.git.changes.draw();
-        this.git.history.graph.mark(undefined);
     }
-    reset() {
-        clearTimeout(this.timer);
-        this.awaited = false;
-        this.close();
-    }
-    dispose() {
-        clearTimeout(this.timer);
-        this.files.dispose();
-    }
+    dispose() { this.files.dispose(); }
 }

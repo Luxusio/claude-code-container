@@ -6,6 +6,7 @@ import { button, h, select, setButton, setOptions, tabs } from "../ui";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
 import { Changes } from "./changes";
+import { Choices, type Choice } from "./choices";
 import { CommitBox } from "./commit";
 import { Compare } from "./compare";
 import { Detail } from "./detail";
@@ -29,6 +30,7 @@ class GitPanel implements Panel, Git {
     readonly main = h("div",{class:"git-main nofile",data:{tab:"work"}});
     readonly folder: Folder;
     readonly message: Message;
+    readonly choices = new Choices(() => this.message.settle());
     readonly stashes: Stashes = new Stashes(this);
     readonly branchActions: BranchActions = new BranchActions(this);
     readonly extensions: ExtensionActions = new ExtensionActions(this);
@@ -46,7 +48,7 @@ class GitPanel implements Panel, Git {
     /** How often each thing was read. */
     private readonly turns = new Map<string,number>();
     /** Readings that hiding the panel cut off. */
-    private cut: {about: string; current(): boolean; again(): unknown}[] = [];
+    private cut: {about: string; current: Choice; again(): unknown}[] = [];
 
     private readonly folders = select([],{label:"저장소",onchange:checkout => this.openFolder(checkout)});
     private readonly branch = button("",() => this.branchMenu(),{icon:"git"});
@@ -56,7 +58,7 @@ class GitPanel implements Panel, Git {
         {onselect:id => this.showTab(id as Tab)});
 
     constructor(private readonly root: HTMLElement, readonly app: App, scope: Scope) {
-        this.folder = new Folder(app,scope,{
+        this.folder = new Folder(app,scope,this.choices,{
             draw:() => {
                 this.drawBar();
                 this.commit.draw();
@@ -69,9 +71,15 @@ class GitPanel implements Panel, Git {
             },
             same:() => this.look(false),
             readable:() => this.message.done("state"),
-            failed:error => this.message.fail(error,{about:"state",again:() => this.folder.poll()}),
+            failed:error => {
+                this.message.fail(error,{about:"state",again:() => this.folder.poll()});
+                this.history.wait(false);
+            },
             attempt:(about,work,options) => this.attempt(about,work,options),
-            none:why => this.message.say(why),
+            none:why => {
+                if (why) this.message.say(why);
+                this.history.wait(false);
+            },
         });
         this.message = new Message(app,() => this.folder.poll());
         this.history = new History(this);
@@ -104,26 +112,24 @@ class GitPanel implements Panel, Git {
         const left = this.main.dataset.tab !== tab;
         this.main.dataset.tab = tab;
         this.tabs.select(tab);
-        if (left) this.message.settle();
+        if (left) this.detail.leave();
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     failed(error: unknown) { this.message.fail(error); }
-    attempt: Git["attempt"] = async (about,work,{again,wanted = () => true,repeat} = {}) => {
-        const here = this.folder.here(), {signal} = this.folder, turn = (this.turns.get(about) ?? 0) + 1;
+    attempt: Git["attempt"] = async (about,work,{again,choice = this.choices.now("folder"),repeat} = {}) => {
+        const {signal} = this.folder, turn = (this.turns.get(about) ?? 0) + 1;
         this.turns.set(about,turn);
-        // The same thing may have been asked for again. Then only the later answer counts.
-        const current = () => here() && wanted() && this.turns.get(about) === turn;
-        const repeated = again ?? (() => this.attempt(about,work,{wanted}));
-        if (!repeat) this.message.reads(about,repeated,wanted);
+        const current = () => choice() && this.turns.get(about) === turn;
+        const repeated = again ?? (() => this.attempt(about,work,{choice}));
         try {
-            await work();
+            await work(current);
             if (current()) this.message.done(about);
             return true;
         } catch (error) {
-            if (signal.aborted) {
-                // What the panel repeats by itself is still marked as missing.
-                if (!repeat) this.cut.push({about,current,again:repeated});
-            } else if (current()) this.message.fail(error,{about,again:repeated,wanted,repeat});
+            if (!current()) return true;
+            if (!signal.aborted) this.message.fail(error,{about,again:repeated,choice,repeat});
+            // What the panel repeats by itself is still marked as missing.
+            else if (!repeat) this.cut.push({about,current,again:repeated});
             return false;
         }
     };
@@ -195,7 +201,10 @@ class GitPanel implements Panel, Git {
         const same = scope.project === project && (!scope.checkout || scope.checkout === folder.checkout);
         folder.scope = scope;
         if (same) {
-            if (scope.session !== session) this.history.resetPoints();
+            if (scope.session !== session) {
+                this.choices.change("session");
+                this.history.resetPoints();
+            }
             this.commit.draw();
             return this.drawBar();
         }
@@ -212,7 +221,7 @@ class GitPanel implements Panel, Git {
         this.rowMenu.close();
         // Before the folder changes, because an unfinished edit is kept under its name.
         this.compare.close();
-        this.detail.reset();
+        this.detail.close();
         this.folder.leave(checkout);
         this.changes.reset();
         this.history.reset();

@@ -337,5 +337,5 @@ finally {
     await browser?.close(); front.close(); front.closeAllConnections();
     try { process.kill(JSON.parse(readFileSync(join(home,".ccc/run/pty/owner.json"),"utf8")).identity.pid,"SIGTERM"); } catch { /* no terminal was started */ }
     if (server && server.child.exitCode === null && server.child.signalCode === null) server.child.kill("SIGKILL");
-    rmSync(home,{recursive:true,force:true});
+    rmSync(home,{recursive:true,force:true,maxRetries:20,retryDelay:200});
 }

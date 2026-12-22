@@ -90,6 +90,8 @@
 .git-main.chosen[data-tab=graph]{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
 .git-main.chosen[data-tab=graph][data-shown=commit]:not(.nofile){grid-template-rows:minmax(0,3fr) minmax(0,3fr) minmax(0,4fr)}
 .git-graph :is(.author,.when,code){display:none}
+/* The search gets a line of its own before its words are cut, and the buttons of a commit do not end at its edge. */
+.git-history>.git-head>input{flex-basis:130px}.git-detail{max-height:60%}
 .git-sides{grid-template-columns:minmax(0,1fr);flex:none}.git-sides pre{max-height:130px}
 .git-bar>select{flex:1 1 130px}.git-bar>:is(.git-space,.ui-quiet:empty){display:none}
 }

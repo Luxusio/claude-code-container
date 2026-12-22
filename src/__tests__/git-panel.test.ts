@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Preview, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
+import { Choices } from "../../web/git/choices.js";
 import { newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
@@ -36,9 +37,9 @@ function open() {
     const request = (action: string) => action === "gitRepositories" ? Promise.resolve({repositories:[{checkout:"c",name:"app"}]})
         : new Promise(done => { answers.push(done); });
     const ignore = () => { /* not part of this test */ };
-    const folder = new Folder({request} as unknown as App,{project:"p"},{draw:ignore,references:ignore,readable:ignore,none:ignore,
+    const folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,
         failed(error) { throw error; },async status() { shown.push(folder.status!.stamp); },same:async () => undefined,
-        attempt:(_about,work) => work().then(() => true)});
+        attempt:(_about,work) => work(() => true).then(() => true)});
     return {folder,answers,shown};
 }
 const state = (stamp: string, more: Partial<Status> = {}) => ({stamp,changes:[],...more}) as unknown as Status;
@@ -87,9 +88,9 @@ it("reads the folders and the branches again after a failure", async () => {
     const ignore = () => { /* not part of this test */ };
     const attempt: Git["attempt"] = (about,work,options) => {
         again[about] = options?.again;
-        return work().then(() => true,() => false);
+        return work(() => true).then(() => true,() => false);
     };
-    const folder = new Folder({request} as unknown as App,{project:"p"},{draw:ignore,references:ignore,readable:ignore,none:ignore,failed:ignore,
+    const folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,failed:ignore,
         status:() => folder.loadReferences(),same:async () => undefined,attempt});
     folder.show(true);
     await vi.waitFor(() => expect(again.folders).toBeDefined());
@@ -125,36 +126,27 @@ it("keeps the notice of a failed reading until that was read, and offers to read
     expect(root.hidden).toBe(false);
 });
 
-it("removes the notice of a failed reading that nobody waits for any more", () => {
-    const message = new Message({} as App,vi.fn()), root = inPage(message.root), again = vi.fn(), wish = {open:true};
-    const press = () => root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
-    const wanted = () => wish.open;
-    message.fail(broken(),{about:"search",again,wanted});
-    message.settle();
+it("removes the notice of a failed reading together with the choice that it was made for", () => {
+    const message = new Message({} as App,vi.fn()), root = inPage(message.root), choices = new Choices(() => message.settle());
+    message.fail(broken(),{about:"search",again:vi.fn(),choice:choices.change("commit")});
+    choices.change("file");
     expect(root.hidden).toBe(false);
-    wish.open = false;
-    message.settle();
+    choices.change("commit");
     expect(root.hidden).toBe(true);
-    // The button never stays without effect.
-    message.fail(broken(),{about:"search",again,wanted});
-    press();
-    expect(root.hidden).toBe(true);
-    expect(again).not.toHaveBeenCalled();
     // Another message has nothing to do with it.
     message.say("done");
-    message.settle();
+    choices.change("commit");
     expect(root.hidden).toBe(false);
 });
 
-it("repeats the latest reading of a kind, not the one whose failure is shown", () => {
-    const message = new Message({} as App,vi.fn()), root = inPage(message.root), first = vi.fn(), second = vi.fn(), other = vi.fn();
-    const press = () => root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
-    message.fail(broken(),{about:"commit",again:first});
-    message.reads("search",other);
-    message.reads("commit",second);
-    press();
-    // It fails in the same way, and the notice stays as it is.
-    message.fail(broken(),{about:"commit",again:second});
-    press();
-    expect([first.mock.calls.length,second.mock.calls.length,other.mock.calls.length]).toEqual([0,2,0]);
+it("belongs to the latest failure, although the same notice stays", () => {
+    const message = new Message({} as App,vi.fn()), root = inPage(message.root), first = vi.fn(), second = vi.fn();
+    const choices = new Choices(() => message.settle()), choice = choices.now("commit");
+    message.fail(broken(),{about:"commit",again:first,choice:choices.now("file")});
+    const shown = root.children[0];
+    message.fail(broken(),{about:"commit",again:second,choice});
+    choices.change("file");
+    expect([root.hidden,root.children[0] === shown]).toEqual([false,true]);
+    root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
+    expect([first.mock.calls.length,second.mock.calls.length]).toEqual([0,1]);
 });

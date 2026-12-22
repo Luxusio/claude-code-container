@@ -64,7 +64,7 @@ export class Remotes {
     }
     /** Pull is what it does: first fetch, then a merge or rebase that is looked at before it runs. */
     private async pull() {
-        const {folder,branchActions,message} = this.git, upstream = folder.status!.upstream!, here = folder.here();
+        const {folder,branchActions,message} = this.git, upstream = folder.status!.upstream!, here = this.git.choices.now("folder");
         if (!await this.fetch() || !here()) return;
         if (folder.status?.behind === 0) message.say("이미 최신입니다.");
         else branchActions.merge("refs/remotes/" + upstream,upstream,true);

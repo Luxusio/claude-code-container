@@ -1,5 +1,6 @@
 import type { GraphPage, GraphRow } from "../../src/git/domain/model";
 import { h, iconButton } from "../ui";
+import type { Choice, Choices } from "./choices";
 import type { Git } from "./git";
 import { VirtualList, wantsMenu } from "./list";
 import { short, when } from "./words";
@@ -29,6 +30,7 @@ export interface GraphHost {
     load(input: {graph?: string; scope: "all" | "head"; from: number; count: number; locate?: string}): Promise<GraphPage>;
     /** Undefined: the uncommitted changes. */
     select(sha: string | undefined, compareWith: string | undefined, keys: boolean): void;
+    choices: Choices;
     menu(row: GraphRow, at: HTMLElement): void;
     attempt: Git["attempt"];
     /** The server was replaced and the history moved on. */
@@ -45,7 +47,6 @@ export class GraphView {
     private readonly loading = new Set<number>();
     private graph: string | undefined;
     private total = 0;
-    private generation = 0;
     private lanes = 1;
     private other: string | undefined;
     selected: string | undefined;
@@ -70,12 +71,16 @@ export class GraphView {
         } else return;
         event.preventDefault();
     }
+    /** There is a history to draw, even if it is an old one. */
+    get known() { return this.graph !== undefined; }
     /** Reads the history again. The selected commit and the place in the list stay. */
-    async reload() {
-        const mine = ++this.generation, top = this.body.scrollTop, held = this.graph, locate = this.selected;
+    async reload(current: Choice) {
+        const top = this.body.scrollTop, held = this.graph, locate = this.selected;
         const first = await this.host.load({scope:this.scope,from:0,count:1,...(locate ? {locate} : {})});
-        if (mine !== this.generation) return;
+        if (!current()) return;
         const {list} = this, offset = locate && held && first.at !== undefined ? (first.at + 1 - list.at) * list.height : 0;
+        // Rows of the former history do not fit into this one.
+        this.host.choices.change("graph");
         this.graph = first.graph;
         this.total = first.total;
         this.pages.clear();
@@ -93,10 +98,10 @@ export class GraphView {
         this.redraw();
         return first;
     }
+    /** What is selected stays. */
     clear() {
-        this.generation++;
-        this.graph = this.selected = this.other = undefined;
-        this.sought = false;
+        this.host.choices.change("graph");
+        this.graph = undefined;
         this.total = 0;
         this.lanes = 1;
         this.pages.clear();
@@ -109,18 +114,15 @@ export class GraphView {
         this.changes = count;
         this.redraw();
     }
-    /** Marks one commit, or none, without asking for it. */
-    mark(sha: string | undefined) {
+    /** Marks one commit, two that are compared, or none. Only `Detail` decides which. */
+    mark(sha?: string, other?: string) {
         this.selected = sha;
-        this.other = undefined;
+        this.other = other;
         this.sought = false;
         this.redraw();
     }
-    /** Selects a commit that was chosen elsewhere. The next reading brings it into view. */
-    seek(sha: string) {
-        this.mark(sha);
-        this.sought = true;
-    }
+    /** The selected commit was chosen elsewhere. The next reading brings it into view. */
+    seek() { this.sought = true; }
     /** Brings the current line into view. */
     reveal() { this.list.show(this.list.at); }
     redraw() { this.list.reset(this.graph === undefined ? 0 : this.total + 1); }
@@ -133,12 +135,11 @@ export class GraphView {
             if (!this.pages.has(p) && !this.loading.has(p)) void this.load(p);
     }
     private async load(p: number): Promise<void> {
-        const mine = this.generation;
+        const choice = this.host.choices.now("graph");
         this.loading.add(p);
-        const wanted = () => mine === this.generation;
-        const read = await this.host.attempt("commits " + p,async () => {
+        const read = await this.host.attempt("commits " + p,async current => {
             const {graph,rows} = await this.host.load({graph:this.graph,scope:this.scope,from:p * page,count:page});
-            if (!wanted()) return;
+            if (!current()) return;
             this.loading.delete(p);
             if (graph !== this.graph) return this.host.replaced();
             this.pages.set(p,rows);
@@ -148,22 +149,16 @@ export class GraphView {
                 if (Math.abs(key - p) > 2) this.pages.delete(key);
             }
             this.redraw();
-        },{again:() => this.load(p),wanted});
-        if (!read && wanted()) this.loading.delete(p);
+        },{again:() => this.load(p),choice});
+        if (!read) this.loading.delete(p);
     }
     private choose(i: number, compare = false, keys = false) {
         this.list.at = i;
         const sha = i ? this.get(i - 1)?.sha : undefined;
         // A line that is still being loaded is nothing to choose yet.
         if (i && !sha) return this.redraw();
-        this.sought = false;
-        if (compare && sha && this.selected && this.selected !== sha) this.other = sha;
-        else {
-            this.selected = sha;
-            this.other = undefined;
-        }
-        this.host.select(this.selected,this.other,keys);
-        this.redraw();
+        if (compare && sha && this.selected && this.selected !== sha) this.host.select(this.selected,sha,keys);
+        else this.host.select(sha,undefined,keys);
     }
     private draw(i: number) {
         const width = Math.min(Math.max(1,this.lanes) * wide + 10,Math.max(60,this.body.clientWidth * 0.3)), data = this.get(i - 1);
@@ -190,8 +185,5 @@ export class GraphView {
         h("span",{class:"subject",title:data.subject},data.subject || "(제목 없음)"),h("span",{class:"author"},data.author),
         h("span",{class:"when"},when(data.at)),h("code",{},short(data.sha)),more);
     }
-    dispose() {
-        this.generation++;
-        this.list.dispose();
-    }
+    dispose() { this.list.dispose(); }
 }

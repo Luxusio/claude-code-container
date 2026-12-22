@@ -34,11 +34,11 @@ export class Recovery {
         })];
     }
     async load(repeat = false) {
-        const here = this.git.folder.here(), waiting = loading();
+        const waiting = loading();
         if (this.missing) this.list.append(waiting);
-        await this.git.attempt("moves",async () => {
+        await this.git.attempt("moves",async current => {
             const {entries} = await this.git.folder.read<{entries: ReflogEntry[]}>("gitReflog");
-            if (!here()) return;
+            if (!current()) return;
             this.entries = entries;
             this.draw();
         },{again:() => this.load(),repeat});
@@ -55,15 +55,14 @@ export class Recovery {
     }
     /** Deleted branches and removed working copies leave no trace in the list of moves. */
     private async find() {
-        const here = this.git.folder.here();
         this.lost.replaceChildren(loading("저장소 전체를 찾는 중입니다. 큰 저장소에서는 시간이 걸립니다."));
-        const found = await this.git.attempt("lost",async () => {
+        const found = await this.git.attempt("lost",async current => {
             const {entries,truncated} = await this.git.folder.read<{entries: LostCommit[]; truncated: boolean}>("gitLost");
-            if (!here()) return;
+            if (!current()) return;
             const text = "아무 데서도 이어지지 않는 마지막 커밋입니다." + (truncated ? " 최근 200개만 표시합니다." : "");
             this.lost.replaceChildren(entries.length ? h("p",{class:"ui-quiet"},text) : empty("찾은 커밋이 없습니다."),
                 ...entries.map(e => this.card(e.sha,e.subject,[h("span",{class:"ui-quiet"},e.author + " · " + when(e.at))],e.stash)),this.search());
         },{again:() => this.find()});
-        if (!found && here()) this.lost.replaceChildren(this.search());
+        if (!found) this.lost.replaceChildren(this.search());
     }
 }

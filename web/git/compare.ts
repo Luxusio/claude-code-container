@@ -1,5 +1,6 @@
 import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/model";
 import { button, h, setButton } from "../ui";
+import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
 import { DiffView } from "./diff";
 import type { Git } from "./git";
@@ -29,6 +30,7 @@ export class Compare {
         const blank: HTMLButtonElement = button("공백 무시",() => {
             this.whitespace = !this.whitespace;
             setButton(blank,{pressed:!this.whitespace});
+            this.git.choices.change("file");
             return this.load();
         },{pressed:false});
         this.tools = h("span",{class:"git-line"},split,blank);
@@ -42,21 +44,24 @@ export class Compare {
     showsCommit() { return this.shown?.kind === "commit"; }
     showsFile(file: FileChange) { return this.shown?.kind === "commit" && this.shown.file === file; }
 
+    private show(next: Shown | undefined) {
+        this.shown = next;
+        this.git.choices.change("file");
+    }
     openRow(row: Row) {
         this.conflicts.put(row);
-        this.shown = {kind:"row",row};
+        this.show({kind:"row",row});
         this.git.changes.draw();
         void this.load();
     }
     openFile(file: CommitFile) {
         this.conflicts.put();
-        this.shown = file;
+        this.show(file);
         void this.load();
     }
     close() {
         this.conflicts.put();
-        this.shown = undefined;
-        this.git.message.done("lines");
+        this.show(undefined);
         this.git.main.classList.add("nofile");
         this.view.show();
         this.git.detail.redraw();
@@ -86,7 +91,6 @@ export class Compare {
     private async load(news = ""): Promise<void> {
         const {shown,git} = this;
         if (!shown) return;
-        const here = git.folder.here(), current = () => here() && this.shown === shown;
         const conflict = shown.kind === "row" && shown.row.layer === "conflict";
         git.main.classList.remove("nofile");
         git.main.dataset.shown = shown.kind;
@@ -95,7 +99,7 @@ export class Compare {
         this.conflicts.root.hidden = !conflict;
         this.tools.hidden = conflict;
         this.view.body.hidden = conflict;
-        const read = await git.attempt("lines",async () => {
+        const read = await git.attempt("lines",async current => {
             if (conflict) {
                 const data = await this.conflicts.load(shown.row,current);
                 if (!data) return;
@@ -104,12 +108,12 @@ export class Compare {
                 this.note.textContent = joined(data.kind,news);
             } else if (shown.kind === "row") await this.loadRow(shown,current,news);
             else await this.loadFile(shown,current);
-        },{again:() => this.load(news),wanted:current});
-        if (read || !current()) return;
+        },{again:() => this.load(news),choice:git.choices.now("file")});
+        if (read) return;
         this.note.textContent = "";
         this.view.show();
     }
-    private async loadRow(shown: {row: Row}, current: () => boolean, news: string) {
+    private async loadRow(shown: {row: Row}, current: Choice, news: string) {
         const {folder} = this.git, data = await folder.read<DiffResult>("gitDiff",{id:shown.row.id,whitespace:this.whitespace});
         if (!current()) return;
         const {row} = shown, staged = row.layer === "staged";
@@ -128,7 +132,7 @@ export class Compare {
         };
         this.view.show(data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
     }
-    private async loadFile({from,to,file}: CommitFile, current: () => boolean) {
+    private async loadFile({from,to,file}: CommitFile, current: Choice) {
         const data = await this.git.folder.read<DiffResult>("gitCommitDiff",{...(from ? {from} : {}),to,path:file.path,
             ...(file.from ? {earlier:file.from} : {}),whitespace:this.whitespace});
         if (!current()) return;
