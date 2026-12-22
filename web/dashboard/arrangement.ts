@@ -70,11 +70,9 @@ export function connectArrangement(app: App, dock: DockPort) {
     }
     /** The user did not ask for a save, so the text names what could not be saved. */
     function failed(error: unknown) {
-        if (!(error instanceof RequestError)) return app.failed(error,{check:load});
-        const {code,message,details,kind,incident,uncertain,action} = error;
-        const what = kind === "unsure" ? "화면 배치가 저장됐는지 확인하지 못했습니다." : "화면 배치를 저장하지 못했습니다.";
-        app.failed(new RequestError(code,message,details,{kind,incident,uncertain,action,original:what + " 다음에 배치를 바꿀 때 다시 저장합니다."}),
-            {again:save,check:load});
+        const open = error instanceof RequestError && (error.kind === "unsure" || error.uncertain);
+        const what = open ? "화면 배치가 저장됐는지 확인하지 못했습니다." : "화면 배치를 저장하지 못했습니다.";
+        app.failed(error,{again:save,check:load,about:what + " 다음에 배치를 바꿀 때 다시 저장합니다."});
     }
     function save() {
         clearTimeout(timer);

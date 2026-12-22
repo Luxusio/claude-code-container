@@ -34,7 +34,7 @@ const app = {
     },
     onEvents(types, handle) { const e = {types,handle}; handlers.add(e); return () => handlers.delete(e); },
     open: (...a) => opened.push(["open",...a]), select: s => opened.push(["select",s]), say: (t,k) => said.push([t,k]),
-        failed: e => { const f = explain(e); if (f) said.push([f.text,f.kind]); }, confirm: async () => window.answerConfirm,
+        failed: (e,{about} = {}) => { const f = explain(e,about); if (f) said.push([f.text,f.kind]); }, confirm: async () => window.answerConfirm,
 };
 const wanted = (types, type) => types.some(t => t === type || t.endsWith(".*") && type.startsWith(t.slice(0,-1)));
 let after = 0, first = true;

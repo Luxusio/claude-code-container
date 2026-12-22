@@ -51,8 +51,9 @@ export interface App {
     /** The name a session has in the sidebar, if it is listed there. */
     sessionName?(project: string, session: string): string | undefined;
     /** Shows any failure, also an exception, the way its kind is shown everywhere. Nothing for what was cancelled.
-     *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state. */
-    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown}): void;
+     *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state.
+     *  `about` says first what failed, for something the user did not ask for. */
+    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string}): void;
     say(text: string, kind?: "info" | "error"): void;
     confirm(question: {title: string; text: string; action: string; danger?: boolean}): Promise<boolean>;
 }
