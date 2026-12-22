@@ -57,7 +57,7 @@ await sandbox(async t => {
     const folder = ".claude/worktrees/x", inner = join(work,folder), place = {project,checkout:main,environment:"local",runtime:"shell",client,cols:80,rows:24};
     git("worktree","add","-q","-b","x",inner);
     const session = await api("sessionStart",{...place,folder,requestId:randomUUID()});
-    await assert.rejects(async () => (await removals.git({path:inner}))(),{code:"in-use"});
+    await assert.rejects(async () => (await removals.git({path:inner}))(),{code:"sessions"});
     assert.ok(existsSync(join(inner,"a.txt")));
     await api("sessionStop",{project,id:session.id,client});
     await (await removals.git({path:inner}))();
@@ -73,14 +73,14 @@ await sandbox(async t => {
     const begins = {
         async repositories(name) {
             await page.locator(`.tree [data-key="p:${project}"]`).click();
-            await page.locator('[data-tool="repositories"]').click();
+            await t.tool(page,"repositories");
             await cleanOf(name).click();
             await agree();
             await panel.getByText(/Permission denied/).waitFor();
         },
         async git(name) {
             await page.locator(`.tree [data-key="p:${project}"]`).click();
-            await page.locator('[data-tool="git"]').click();
+            await t.tool(page,"git");
             await page.getByRole("tab",{name:"브랜치"}).click();
             const row = page.locator(".git-refs .git-row",{hasText:"work--" + name}), sheet = page.locator(".git-sheet");
             await row.hover();
@@ -90,7 +90,7 @@ await sandbox(async t => {
             await sheet.getByRole("button",{name:"제거",exact:true}).click();
             await sheet.getByText(/Permission denied/).waitFor();
             await sheet.getByRole("button",{name:"닫기"}).click();
-            await page.locator('[data-tool="repositories"]').click();
+            await t.tool(page,"repositories");
         },
     };
     // `holder`: another branch that has the commit of the copy when the removal begins, and is gone when it is finished.

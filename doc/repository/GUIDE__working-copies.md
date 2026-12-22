@@ -105,4 +105,5 @@ On Windows without the right to make file links, a branch that Git has packed st
 ```sh
 npx vitest run src/__tests__/repository-working-copies.test.ts src/__tests__/repository-safety.test.ts src/__tests__/repository-removal.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/repository-panel.mjs
+PW=<playwright-core> BIN=<chromium> node scripts/real-tests/repository-removal.mjs
 ```
