@@ -9,3 +9,11 @@ export const waitLimit = 60000;
  *  looks at every new process, each start takes up to a second, and a test of such a file starts up to 300. The limit fits their sum. A single one
  *  that hangs still ends after its own limit: the ones above, or those of the product. */
 export function startsManyProcesses() { vi.setConfig({testTimeout:300000,hookTimeout:120000}); }
+
+/** After this time CCC answers the start of an issue with a state alone, and goes on (`answerMs` of the integration feature). */
+const earlyAnswer = 10000;
+/** For tests that check how a start ends: CCC answers when it has ended, however long the Git commands of it take. */
+export function answersWhenStarted() {
+    const {setTimeout:real} = globalThis;
+    vi.stubGlobal("setTimeout",Object.assign((act: () => void, ms?: number, ...more: []) => real(act,ms === earlyAnswer ? 2 * waitLimit : ms,...more),real));
+}

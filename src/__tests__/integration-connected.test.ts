@@ -16,9 +16,11 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { Feature, FeatureContext } from "../server/presentation/feature.js";
 import { extensionLauncher, until, writeExtension } from "./helpers/extensions.js";
-import { waitLimit } from "./helpers/limits.js";
+import { answersWhenStarted, waitLimit } from "./helpers/limits.js";
 import { standinLogins } from "./helpers/login-standin.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+answersWhenStarted();
 
 /* The real extension, inbox, account, repository and automation features with the integration. Stand-ins: the outside
  * service behind the extension (a file), logins and quota, and the sessions. */

@@ -15,10 +15,11 @@ import { nativeOperations } from "../server/composition/operations.js";
 import type { StartSession } from "../server/composition/sessions.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { Services } from "../server/presentation/services.js";
-import { commandLimit, startsManyProcesses, waitLimit } from "./helpers/limits.js";
+import { answersWhenStarted, commandLimit, startsManyProcesses, waitLimit } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 startsManyProcesses();
+answersWhenStarted();
 
 const token = "tok-SECRET-1";
 let home: string;
