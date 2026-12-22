@@ -4,7 +4,7 @@ import { appendFile, lstat, readFile, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
-import { conflicted, parseRaw, parseStatus2, type Entry } from "../domain/porcelain.js";
+import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
 import { digest, fileState } from "./files.js";
 import { maybe, read, text, type Place, type Trusted } from "./run.js";
@@ -75,9 +75,8 @@ const line = async (path: string) => { try { return (await readFile(path,"utf8")
  */
 export async function series(repo: Repository) {
     const [todo,head,safe] = await Promise.all(["todo","head","abort-safety"].map(name => line(join(repo.gitDir,"sequencer",name))));
-    const steps = todo?.split("\n").flatMap(text => { const found = /^(pick|revert) ([0-9a-f]+)/.exec(text); return found ? [found] : []; });
-    if (!steps?.length) return undefined;
-    return {kind:steps[0][1] === "pick" ? "cherry-pick" as const : "revert" as const,todo:steps.map(step => step[2]),
+    const left = todo === undefined ? undefined : parseTodo(todo);
+    return left && {...left,
         began:head && await commitOf(repo,head),safe,moved:safe !== await maybe(repo,["rev-parse","--verify","--quiet","HEAD"])};
 }
 export type Series = NonNullable<Awaited<ReturnType<typeof series>>>;
@@ -124,17 +123,26 @@ async function handled(repo: Repository, {kind,began,safe,moved}: Series, sha: s
     const marked = new Map(settled?.split("\n").map(entry => entry.split(" ") as [string,string]));
     const named = kind === "revert" ? "This reverts commit " + sha : "(cherry picked from commit " + sha + ")";
     if (made.some(commit => marked.get(commit.id) === sha || commit.body.includes(named))) return "yes";
-    // A cherry-pick keeps the author and the time, also if its conflict was committed by hand.
-    const [wanted,...earlier] = kind === "revert" ? [] : (await text(repo,["log","-z","--no-show-signature","--max-count=100","--format=%an%n%ae%n%at%n%s",sha,"--"])).split("\0");
-    const [author,subject] = wanted ? [wanted.slice(0,wanted.lastIndexOf("\n")),wanted.slice(wanted.lastIndexOf("\n") + 1)] : [];
-    const like = made.filter(commit => commit.author === author && !marked.has(commit.id));
-    const same = like.filter(commit => commit.subject === subject).map(commit => commit.id);
-    // Commits of a script share their second, so a copy may also be that of one before it in the source.
-    const twins = earlier.filter(entry => entry.startsWith(author + "\n")), alone = !twins.includes(author + "\n" + subject);
-    if (moved) return alone && (twins.length ? same : like).length ? "yes" : "unknown";
-    if (!same.length) return like.some(commit => !earlier.includes(commit.author + "\n" + commit.subject)) ? "unknown" : "no";
-    const ids = await patchIds(repo,[sha,...same]), change = ids.get(sha);
-    return change !== undefined && same.some(id => ids.get(id) === change) ? "yes" : "unknown";
+    // Somebody committed since the stop, and may have done it in another way.
+    const otherwise = moved ? "unknown" : "no";
+    if (kind === "revert") return otherwise;
+    const source = (await text(repo,["log","-z","--no-show-signature","--max-count=100","--format=%H%n%an%n%ae%n%at%n%s",sha,"--"])).split("\0");
+    const [wanted,...earlier] = source.map(entry => {
+        const [id,name,email,at,subject] = entry.split("\n");
+        return {id,author:[name,email,at].join("\n"),subject};
+    });
+    // A cherry-pick keeps the author and the time. Commits of a script share their second, so only the same change proves
+    // that it is this one, and only if it cannot be the copy of one before it in the source that made that change too.
+    const like = made.filter(commit => commit.author === wanted.author && !marked.has(commit.id));
+    if (!like.length) return otherwise;
+    const twins = earlier.filter(commit => commit.author === wanted.author);
+    const ids = await patchIds(repo,[sha,...like.map(commit => commit.id),...twins.map(commit => commit.id)]), change = ids.get(sha);
+    const has = (commit: {id: string}) => change !== undefined && ids.get(commit.id) === change;
+    const proves = (commit: {id: string; subject: string}) => has(commit)
+        && !twins.some(twin => has(twin) && (twin.subject === commit.subject || commit.subject !== wanted.subject));
+    if (like.some(proves)) return "yes";
+    const copyOfEarlier = ({subject}: {subject: string}) => subject !== wanted.subject && twins.some(twin => twin.subject === subject);
+    return like.every(copyOfEarlier) ? otherwise : "unknown";
 }
 /** The next commit of a series between two of them. */
 export async function upcoming(repo: Repository, queue: Series) {

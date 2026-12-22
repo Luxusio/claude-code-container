@@ -243,7 +243,7 @@ it("names the tag of a clone in an ignored folder, and keeps the clone for a fur
     expect([look.blocked,look.confirm?.field,look.facts.tags]).toEqual([undefined,"ignored",[expect.stringMatching(/^vendor\/own: keep \(/)]]);
     inOwn("tag","-d","keep");
     inOwn("worktree","add","-q","--detach",away);
-    expect(await blocked()).toMatchObject({code:"nested",message:expect.stringMatching(`: vendor/own \\(worktree: ${away}\\)$`)});
+    expect(await blocked()).toMatchObject({code:"used-elsewhere",message:expect.stringMatching(`: ${away}$`)});
     // Its folder is gone, its commit is not.
     at(away)("commit","-q","--allow-empty","-m","only here");
     rmSync(away,{recursive:true});
@@ -442,11 +442,11 @@ it("does not remove a copy whose objects a repository that stays reads", async (
     writeFileSync(join(between,"info/alternates"),join(modules,"objects") + "\n");
     for (const target of [join(modules,"objects"),between]) {
         writeFileSync(list,target + "\n");
-        expect((await f.preview(remove)).blocked,target).toMatchObject({code:"submodule-work",message:expect.stringContaining(store)});
-        expect(await code(f.go(remove))).toBe("submodule-work");
+        expect((await f.preview(remove)).blocked,target).toMatchObject({code:"used-elsewhere",message:expect.stringContaining(store)});
+        expect(await code(f.go(remove))).toBe("used-elsewhere");
     }
     renameSync(path,path + "-moved");
-    expect((await f.preview({...remove,missing:true})).blocked).toMatchObject({code:"submodule-work",message:expect.stringContaining(store)});
+    expect((await f.preview({...remove,missing:true})).blocked).toMatchObject({code:"used-elsewhere",message:expect.stringContaining(store)});
     renameSync(path + "-moved",path);
     // A store that has nothing to do with the copy is no reason.
     writeFileSync(join(between,"info/alternates"),"");

@@ -359,13 +359,15 @@ it("starts none of its programs for the repositories, which leave them out witho
     expect((await go("repositoryResume",{project,copy})).code).toBe("done");
     expect((await go("repositoryRelink",{project,checkout,path})).code).toBe("done");
     expect((await go("repositoryTarget",{project,checkout,requestId:requestId()})).code).toBe("target-folder");
-    const target = await go("repositoryTarget",{project,checkout,requestId:requestId(),create:true});
-    expect(target.code).toBe("done");
+    expect((await go("repositoryTarget",{project,checkout,requestId:requestId(),create:true})).code).toBe("done");
     writeFileSync(join(path,"-rf"),"side\n");
     const {head,contents} = (await go("repositoryInspect",{project,copy})).value;
+    // Another copy of the same repository only leaves the list.
+    const second = await go("repositoryFork",{project,requestId:requestId(),repository:added.value.repository,base:"side",branch:"second"});
+    const listed = (await go("repositoryList",{project})).value.folders.find((x: {checkout: string}) => x.checkout === second.value.checkout);
+    expect((await go("repositoryForget",{project,copy:listed.copy})).code).toBe("done");
+    expect(existsSync(second.value.path)).toBe(true);
     expect((await go("repositoryClean",{project,copy,requestId:requestId(),head,contents})).code).toBe("done");
-    const rest = (await go("repositoryList",{project})).value.folders.find((x: {checkout: string}) => x.checkout === target.value.checkout);
-    expect((await go("repositoryForget",{project,copy:rest.copy})).value).toEqual({left:"folder"});
     expect((await go("repositoryProviders",{})).code).toBe("done");
     expect((await go("repositorySearch",{provider:"none",query:""})).code).toBe("unknown-provider");
     expect([...passed].sort()).toEqual([...names].sort());
@@ -410,10 +412,10 @@ it("starts none of its programs for any single use of Git by repositories, integ
             candidates:() => nativeGit.candidates(common,"side"),
             ancestor:() => nativeGit.ancestor(common,main,"main"),
             worktrees:() => nativeGit.worktrees(common),
+            branch:() => nativeGit.branch(common,"main"),
+            heldElsewhere:() => nativeGit.heldElsewhere(common,"main",main),
             followers:() => nativeGit.followers(common,"main"),
             createBranch:() => nativeGit.createBranch(common,"made",main),
-            branch:async () => expect(await nativeGit.branch(common,"made")).toBe(main),
-            heldElsewhere:async () => expect(await nativeGit.heldElsewhere(common,"made",main)).toBe(true),
             follow:() => nativeGit.follow(common,"made","origin/main"),
             addWorktree:() => nativeGit.addWorktree(common,place,"made"),
             fill:async () => expect(await code(nativeGit.fill(place,"made"))).toBe("filter-local"),

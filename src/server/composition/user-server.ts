@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
+import { noted } from "../../failure/adapters/incidents.js";
 import { namesFromPrompt } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../extension/composition/session-command.js";
 import { ProjectError } from "../../project/domain/registry.js";
@@ -39,7 +40,7 @@ async function become(entry: string, folder?: string) {
     const owner = ownerClient();
     const first = folder === undefined ? undefined : projects.open(folder);
     let closing = false;
-    const report = (error: unknown) => console.error("Background work: " + ((error as Error)?.message ?? String(error)).split("\n")[0]);
+    const report = (error: unknown) => noted("Background work",error);
     const events = createEvents(Date.now,report);
     const watched = new Set<string>();
     function observe(project: string, session: string, runtime: string) {

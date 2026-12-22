@@ -93,7 +93,7 @@ export function createWorkingCopies({git,places,store,projects,sessionsIn,outsid
             release:releaseFirst(below),onlyOf:here.find(c => c.alone)?.name,
             facts:{missing,unfinished:false,replaced:false,remains:false,broken:false,
                 locked:!!links && git.locked(links.directory),operation:links && git.operation(links.directory),changes:(status?.changes ?? 0) + (rest?.hidden.length ?? 0),
-                unpushed:rest?.unpushed ?? 0,submoduleWork,unreadable:rest?.unreadable ?? registered?.unreadable ?? [],
+                unpushed:rest?.unpushed ?? 0,submoduleWork,users:rest?.users ?? registered?.users ?? [],unreadable:rest?.unreadable ?? registered?.unreadable ?? [],
                 nested:[...folders,...(rest?.nested ?? []).filter(name => !known.has(name))],
                 sessions:sessions.length + outside,lastFolder:here.some(c => c.alone)}};
     }

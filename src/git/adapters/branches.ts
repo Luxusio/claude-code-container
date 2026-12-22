@@ -4,7 +4,8 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
 import { aftermath, blocked, branchName, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
-import { commitOf, digest, fileState, identify, isAncestor, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
+import { aliases } from "./reading.js";
+import { commitOf, digest, fileState, identify, isAncestor, operation, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, text, write } from "./run.js";
 import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
 
@@ -68,13 +69,8 @@ export async function renameBranch({repo}: Context, request: Of<"branch-rename">
         return {state:"done",branch:name,head:sha};
     },{...(!sha || !request.branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.") : {}),warnings:["원격에 있는 브랜치 이름은 바뀌지 않습니다."]});
 }
-/** Branches that are only another name, made with `git symbolic-ref`, and the branch that each one stands for. */
-async function aliases(repo: Repository) {
-    const rows = (await text(repo,["for-each-ref","--format=%(refname) %(symref)","refs/heads"],{limit:32 * 1024 * 1024})).split("\n");
-    return new Map(rows.map(row => row.split(" ") as [string,string]).filter(([,target]) => target));
-}
 export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-delete">): Promise<Plan> {
-    const [sha,list,links] = await Promise.all([commitOf(repo,branch),around.worktrees(repo),aliases(repo)]);
+    const [sha,list,links] = await Promise.all([commitOf(repo,branch),around.worktrees(repo),aliases(args => text(repo,args,{limit:32 * 1024 * 1024}))]);
     const real = links.get(branch);
     // In this format no file tells which name a folder uses, so the real branch decides.
     const unknown = real !== undefined && existsSync(join(repo.commonDir,"reftable"));
@@ -177,7 +173,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         let written = await (retry ? goOn(...options!,coming!.first!) : goOn("--" + (kind === "skip" && committed ? "continue" : kind)));
         if (retry && written.code === 0 && await series(repo)) written = await goOn("--continue");
         if (kind !== "abort") return settle(repo,written,kind === "continue" && single ? now.head : undefined);
-        const gone = !["rebase-merge","rebase-apply","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD",...(single ? ["sequencer"] : [])].some(name => existsSync(join(repo.gitDir,name)));
+        // A list that an older series left behind does not belong to this operation.
+        const rest = await operation(repo,""), gone = !rest || (rest.waiting && !single);
         if (!gone) throw refused("abort-failed","중단하지 못했습니다. 다른 작업은 하지 않았습니다.",written);
         return {state:"done",head:await headOf(repo)};
     },!active ? blocked("no-operation","진행 중인 Git 작업이 없습니다.") : kind === "continue" && now.conflicts ? blocked("conflicts","모든 충돌을 먼저 해결하세요.")

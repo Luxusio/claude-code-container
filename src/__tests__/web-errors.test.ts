@@ -77,6 +77,10 @@ it("names in a failure of the repositories what a request left behind and what G
     expect(text("git-failed",{reason:"cannot lock ref"})).toMatch(/Git의 답: cannot lock ref$/);
     expect(text("provider-failed",{service:"GitHub"},"repositorySearch")).toMatch(/^GitHub에서 답을 받지 못했습니다/);
     expect(text("base-missing")).toBe("기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.");
+    // Unsaved work, a folder that needs this one, and a place that nobody could read are three reasons.
+    expect(text("submodule-work",undefined,"repositoryClean")).toBe("서브모듈에 다른 곳에 없는 작업이 있습니다.");
+    expect(text("used-elsewhere",undefined,"repositoryClean")).toMatch(/^다른 폴더가 이 사본 안의 저장소를 사용합니다/);
+    expect(text("not-readable",undefined,"repositoryClean")).toMatch(/무엇이 사라지는지 알 수 없습니다\. 정리하지 않습니다\.$/);
 });
 
 it("explains a failure of the repositories in Korean also if the English message holds a Korean name", () => {
@@ -120,9 +124,9 @@ const withoutText = `
     abort-failed activation-failed activation-timeout branch-failed cancel-ignored cancelled changing code commit-failed confirm conflicts
     container contribution-refused crashed delivery-missing disabled diverged
     duplicate ended events-dropped exists extension-error extension-missing failed fetch-failed fetch-first flood git-refused git-slow gone hang
-    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited login login-renewing lost-commits main
-    manifest-invalid merge-commit missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
-    not-allowed not-configured not-connected not-linked not-permitted not-readable not-saved nothing nothing-staged options
+    held here hidden id-changed inbox-full incompatible input integrity invalid-name job-failed limited links-not-saved login login-renewing lost-commits main
+    manifest-invalid merge-commit messages-unreadable missing no-amend no-author no-branch no-channel no-commit no-match no-operation no-remote not-a-repository
+    not-allowed not-configured not-connected not-linked not-permitted not-saved nothing nothing-staged options
     others-staged output outside overlap overwrites package-invalid package-too-large package-unsafe permission-denied permission-review
     place-unknown project-needed protocol push-refused raced redirected refused replay repository-invalid resolve-failed review-needed running
     same sessions setting-invalid several-addresses stage-failed staged stash-failed stash-partial step-missing stopped switch-refused
