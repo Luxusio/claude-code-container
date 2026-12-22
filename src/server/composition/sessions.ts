@@ -83,6 +83,11 @@ export function named(title: string | undefined, runtime: string, otherwise = ru
     return about ? about + " · " + runtime : otherwise;
 }
 
+/** The same refusal for every kind of session. */
+export function refuseArchived(project: {archived: boolean} | undefined) {
+    if (project?.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+}
+
 const sessionProfile = ({profile,environment,runtime}: StartSession) => isProvider(runtime) ? agentProfile(profile,environment) : profileId(profile);
 
 const reports = (runtime: string) => isProvider(runtime) && runtimeFacts[runtime].reportsConversation;
@@ -220,7 +225,7 @@ export function createSessions(ports: SessionPorts) {
     type Resolved = ReturnType<Projects["resolve"]>;
     async function openIn(request: StartSession, place: Resolved & {others: Resolved[]}, hold: Hold) {
         const {project,checkout,cwd,others} = place;
-        if (project.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+        refuseArchived(project);
         const profile = sessionProfile(request);
         const {environment,runtime,parent,origin,requestId,resumeOf,forkOf,signIn} = request;
         const special = [resumeOf,forkOf,signIn].filter(Boolean).length;

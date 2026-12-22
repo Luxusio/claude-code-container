@@ -65,6 +65,7 @@ export interface Naming {
 export interface Surroundings {
     terminal?(request: TerminalRequest): Promise<string>;
     place?(parent?: string, wanted?: string): Promise<string>;
+    checkProject?(): void;
     fact?(fact: AgentFact): void;
     conversation?(session: string, id: string): void;
     naming?: Naming;

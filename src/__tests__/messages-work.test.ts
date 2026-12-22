@@ -156,8 +156,17 @@ it.skipIf(process.platform === "win32")("records nothing when nothing was starte
     // Neither does a session that still runs there start anything.
     const parent = s.coordinator.registry.open("claude",undefined,"local"), before = runs().length;
     s.coordinator.registry.placed(parent,{checkout});
-    const id = await s.coordinator.registry.adopt(parent,{provider:"codex",task:"/do more",mode:"job",environment:"local",request:randomUUID()});
-    await vi.waitFor(() => expect(s.coordinator.registry.outcome(id)).toMatchObject({state:"failed",reason:expect.stringContaining("Restore the project")}));
+    // A terminal and a job are refused alike, for the user and for the agent itself, and nothing stays in the lists.
+    const known = s.coordinator.registry.list().length, notices = s.coordinator.registry.notifications().length;
+    for (const mode of ["job","terminal"] as const) {
+        const child = () => ({provider:"codex",task:"/do more",mode,environment:"local",request:randomUUID()});
+        await expect(s.coordinator.registry.adopt(parent,child()),mode).rejects.toMatchObject({code:"archived"});
+        await expect(s.coordinator.registry.delegate(parent,child()),mode).rejects.toMatchObject({code:"archived"});
+    }
+    expect(s.coordinator.registry.list()).toHaveLength(known);
+    expect(s.coordinator.registry.notifications()).toHaveLength(notices);
+    // What was started before is still found by its request.
+    expect(await s.service.start(request)).toEqual({session});
     expect(runs()).toHaveLength(before);
 });
 

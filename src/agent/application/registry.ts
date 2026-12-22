@@ -212,6 +212,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const provider = check(request), {task,work} = request;
         const earlier = started(parent,request);
         if (earlier) return earlier;
+        host.checkProject?.();
         room(caller,parent,request,place);
         const origin = originOf(caller,request), child = create(provider,"running",parent,place,{origin});
         child.job = true;
@@ -238,6 +239,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (current) return current.task;
         if (earlier) return earlier;
         if (!host.terminal) throw new AgentError("unsupported","This CCC server cannot open terminals for other sessions.");
+        host.checkProject?.();
         room(caller,parent,request,place);
         const details: TerminalRequest = {provider,task,requestId,origin:originOf(caller,request),...(parent ? {parent} : {}),...(place ? {environment:place} : {})};
         const meaning = meant(request);

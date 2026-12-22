@@ -3,7 +3,6 @@ import { coordinator, type Coordinator, type SavedCoordinator } from "../../agen
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
-import { ProjectError } from "../../project/domain/registry.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
 import { saveCoordinator } from "../adapters/state.js";
@@ -11,7 +10,7 @@ import type { SessionNames } from "../adapters/names.js";
 import type { Events } from "../application/events.js";
 import type { AccountService, DelegationService, WorkOutcome } from "../presentation/services.js";
 import { agentProfile, checkAgentFolder, prepareAgent } from "./agent-start.js";
-import { labels, named, placeOf, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
+import { labels, named, placeOf, refuseArchived, type HostedProject, type SessionPorts, type Sessions } from "./sessions.js";
 
 export interface DelegationPorts {
     projects: Projects;
@@ -54,7 +53,7 @@ export function delegation(ports: DelegationPorts) {
         // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
         const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default" : (from?.environment === environment && from.profile) || process.env.CCC_PROFILE || "default";
         const folder = at?.folder, {project:known,checkout,cwd} = projects.resolve(project,at?.checkout,folder);
-        if (known.archived) throw new ProjectError("archived","Restore the project before starting a session.");
+        refuseArchived(known);
         if (environment === "docker") checkAgentFolder(checkout.path,cwd);
         const others = [...new Set(at?.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project,c));
         return {environment,profile,checkout,cwd,folder,others,inherited:from?.checkout !== undefined} as const;
@@ -97,6 +96,7 @@ export function delegation(ports: DelegationPorts) {
                 return (await ports.sessions().start({project,checkout:checkout.id,...(others.length ? {checkouts:others.map(o => o.checkout.id)} : {}),...(folder ? {folder} : {}),
                     environment,runtime:provider,profile,...(parent ? {parent} : {}),origin,client,cols:100,rows:30,requestId,prompt:{text:"Delegated task:\n" + task,mode:"terminal"}})).id;
             },
+            checkProject:() => refuseArchived(projects.list(true).find(p => p.id === project)),
             place:async (parent,wanted) => (await place(project,parent,wanted)).environment,
             naming:ports.names?.of(project,session => events.publish({type:"session.renamed",project,session})),
             conversation:(session,id) => void ports.sessions().list(project).then(({sessions}) => {
