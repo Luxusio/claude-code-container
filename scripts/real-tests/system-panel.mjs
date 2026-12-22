@@ -134,7 +134,7 @@ try {
     await page.unroute("**/api",nobody);
     await page.unroute("**/probe",nobody);
     await page.getByText("서버 연결 끊김").waitFor({state:"detached"});
-    await panel.locator(".ui-notice").getByRole("button",{name:"다시 시도"}).click();
+    // Nobody presses anything. The same server is back, so the panel reads again.
     await panel.locator(".ui-notice").waitFor({state:"detached"});
     const line = await panel.locator(".sys-status").elementHandle();
     await keep(panel.getByRole("button",{name:"서버 끄기"}));

@@ -28,8 +28,8 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
      if(w.slow===action)await new Promise(done=>{w.release=()=>{w.slow=w.release=undefined;done();};});
      const s=w.server;
      if(w.fail?.[0]===action){const [,code,kind]=w.fail;w.fail=undefined;throw new w.RequestError(code,"",undefined,{kind,action});}
-     if(action==="projectList")return{projects};
-     if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:own??standard};
+     if(action==="projectList")return{projects:projects.filter(p=>p.id!==w.archived)};
+     if(action==="environmentList")return{environments:[{id:"docker",title:"Docker",prepares:true},{id:"local",title:"Local",prepares:false}],profiles:["default","work"],standard,project:own,effective:w.usual?.[params.project]??own??standard};
      if(action==="environmentChoose"){if(params.project)own=params.choice;else standard=params.choice;return{};}
      if(action==="environmentState")return structuredClone(s);
      if(action==="environmentOperation")return{operation:structuredClone(s.operation)};
@@ -256,6 +256,64 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await page.setViewportSize({width:360,height:800});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=360),"fits a narrow page");
   await picture("narrow");
+
+  // A profile that nobody chose follows what new sessions use, also in another project and after a change of the usual place.
+  await page.setViewportSize({width:900,height:900});
+  const profile=()=>root.locator('[data-key="profile"]').inputValue(),last=a=>page.evaluate(a=>{const {requestId,...rest}=window.log.filter(l=>l[0]===a).at(-1)[1];return rest;},a);
+  const mounted=async(scope,usual)=>{
+   await page.evaluate(({scope,usual})=>{
+    window.view.dispose();
+    Object.assign(window.server,{container:{state:"none"},sessions:[],operation:null,newSocket:false});
+    Object.assign(window,{usual,archived:undefined});
+    window.view=window.panel(document.getElementById("root"),window.app,scope);
+    window.view.setVisible(true);
+   },{scope,usual});
+   await button("준비").waitFor();
+  };
+  const prepared=async()=>{
+   await button("준비").click();
+   await root.getByText(/이미지 준비 중/).waitFor();
+   return [await last("environmentState"),await last("environmentPrepare")];
+  };
+  const archive=async()=>{
+   await page.evaluate(id=>{window.archived=id;window.emit([{type:"project.changed",project:id}],false);},page1.id);
+   await page.waitForFunction(id=>document.querySelector('[data-key="project"]').value===id,page2.id);
+   await button("준비").waitFor();
+  };
+  for(const scope of [{},{project:page1.id},{project:page1.id,profile:"work"}]){
+   await mounted(scope,{[page1.id]:{environment:"docker",profile:"work"},[page2.id]:{environment:"docker",profile:"default"}});
+   assert.equal(await profile(),"work");
+   await archive();
+   assert.equal(await profile(),"default","the profile of the former project does not stay");
+   assert.deepEqual(await prepared(),Array(2).fill({project:page2.id,profile:"default"}));
+  }
+  const standardWork=()=>root.locator('[data-key="standard-profile"]').selectOption("work");
+  await page.evaluate(()=>window.app.request("environmentChoose",{project:"any",choice:null}));
+  await mounted({project:page1.id});
+  assert.equal(await profile(),"default");
+  await root.locator('[data-key="standard-environment"]').selectOption("docker");
+  // The question that is still on its way is about the container that was shown before.
+  await page.evaluate(()=>{window.server.container={state:"running",id:"a".repeat(64),kept:true};window.emit([],true);});
+  const reviews=await page.evaluate(()=>window.held.length);
+  await button("중지").click();
+  await page.waitForFunction(n=>window.held.length===n+1,reviews);
+  await standardWork();
+  await page.waitForFunction(()=>document.querySelector('[data-key="profile"]').value==="work");
+  await page.evaluate(()=>{window.held.splice(0).forEach(done=>done());window.server.container={state:"none"};window.emit([],true);});
+  await button("준비").waitFor();
+  assert.equal(await dialog.count(),0,"no question about a container that is not shown");
+  assert.deepEqual(await prepared(),Array(2).fill({project:page1.id,profile:"work"}));
+  // What the user chose stays.
+  await page.evaluate(()=>window.app.request("environmentChoose",{choice:{environment:"docker",profile:"default"}}));
+  await mounted({project:page1.id});
+  await root.locator('[data-key="profile"]').selectOption("work");
+  await root.locator('[data-key="profile"]').selectOption("default");
+  await standardWork();
+  await page.waitForFunction(()=>document.querySelector('[data-key="standard-profile"]').value==="work");
+  await page.waitForTimeout(400);
+  assert.equal(await profile(),"default");
+  assert.deepEqual(await prepared(),Array(2).fill({project:page1.id,profile:"default"}));
+  console.log("PASS the profile follows new sessions until the user chooses one");
   await page.evaluate(()=>window.view.dispose());
   assert.equal(await root.innerHTML(),"");
   assert.equal(await page.evaluate(()=>window.listeners()),0);

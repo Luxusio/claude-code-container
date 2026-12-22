@@ -50,14 +50,24 @@ function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     /** The pickers keep what they offer while something else is read. */
     let projects: Project[] = [], offered: List | undefined;
+    /** `profile` is only what the user chose. */
     let {project,checkout,profile} = first, looks = 0;
     const reading = createReading(app), load = async () => { await reading.refresh(); };
-    const target = () => ({project,...(checkout ? {checkout} : {}),...(profile ? {profile} : {})});
+    /** Without a choice of the user it is the container that a new session of the project would use. */
+    const usual = ({effective}: List) => effective.environment === "docker" ? effective.profile : "default";
+    function shownProfile() {
+        const known = lists.value();
+        return profile ?? (known && usual(known.list));
+    }
+    function target() {
+        const shown = shownProfile();
+        return {project,...(checkout ? {checkout} : {}),...(shown ? {profile:shown} : {})};
+    }
     const chosen = () => projects.find(p => p.id === project);
     const question = questions();
     function turnTo(scope: Scope) {
         const sameFolder = scope.project === project && scope.checkout === checkout;
-        if (!scope.project || sameFolder && (!scope.profile || scope.profile === profile)) return;
+        if (!scope.project || sameFolder && (!scope.profile || scope.profile === shownProfile())) return;
         move(() => ({project,checkout,profile} = scope));
     }
     /** A message stays on screen when the user leaves. What it offers happens here, with the container it is about. */
@@ -71,7 +81,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const move = (change: () => void) => {
         question.end();
         change();
-        settle();
         reading.moved();
     };
     const pickProject = select([],{onchange:id => move(() => { project = id; checkout = undefined; profile = undefined; })});
@@ -159,7 +168,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(pickProject,[projects.map(p => [p.id,p.name]),project],() => setOptions(pickProject,projects.map(p => ({value:p.id,label:p.name})),project));
         folderField.hidden = folders.length < 2;
         update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:c.path})),checkout ?? folders[0]?.id));
-        if (offered) update(pickProfile,[offered.profiles,profile],() => setProfiles(pickProfile,offered!.profiles.map(name => ({name})),profile ?? "default"));
+        const profiles = (offered?.profiles ?? []).map(name => ({name})), shown = shownProfile() ?? "default";
+        if (offered) update(pickProfile,[profiles,shown],() => setProfiles(pickProfile,profiles,shown));
         drawStatus();
         const {id,state:step} = state?.operation ?? {};
         update(problem,[!!lists.value(),projects.length,id,step,now?.state,now?.reason],() => problem.replaceChildren(...problems()));
@@ -238,11 +248,6 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""}));
     }
     const own = (event: ServerEvent) => !event.project || event.project === project;
-    /** Without a choice of the user it is the container that a new session of the project would use. */
-    function settle() {
-        const usual = lists.value()?.list.effective;
-        if (usual) profile ??= usual.environment === "docker" ? usual.profile : "default";
-    }
     const lists: Reader<{projects: Project[]; project?: string; list: List}> = reading.reader({of:() => project ?? "",place:wrong,waiting:"",
         events:["environment.chosen","project.changed"],about:own,
         async read(wanted,signal) {
@@ -252,14 +257,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },
         draw(now) {
             if (now) {
+                const turned = project !== now.project, moved = !profile && offered && usual(offered) !== usual(now.list);
+                // It was about a container that is not shown any more.
+                if (turned || moved) question.end();
+                if (turned) {
+                    project = now.project;
+                    checkout = profile = undefined;
+                }
                 projects = now.projects;
                 offered = now.list;
-                if (project !== now.project) {
-                    question.end();
-                    project = now.project;
-                    checkout = undefined;
-                }
-                settle();
             }
             draw();
         }});
