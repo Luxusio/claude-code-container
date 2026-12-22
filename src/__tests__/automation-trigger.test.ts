@@ -170,7 +170,7 @@ it("asks a trigger again that could not begin, and tells about a missing one onl
     expect([s.trouble(rule),texts()]).toEqual([undefined,[]]);
 
     withdraw();
-    expect([s.trouble(rule),texts()]).toEqual([expect.stringContaining("Extension을 찾을 수 없습니다"),[]]);
+    expect([s.trouble(rule),texts()]).toEqual([expect.stringContaining("확장을 찾을 수 없습니다"),[]]);
     clock += 60000;
     s.round();
     expect(texts()).toHaveLength(1);

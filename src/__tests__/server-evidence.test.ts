@@ -45,9 +45,11 @@ it("starts no session in a folder while the features are asked whether it may go
     const projects = nativeProjects(), {project:{id:project},checkout:{id:first}} = projects.open(join(home,"app"));
     const checkout = projects.connect(project,join(home,"lib")).checkouts.find(c => c.id !== first)!.id;
     const open: object[] = [], sent: string[] = [];
+    let answer = () => {}, answered = Promise.resolve();
     const owner = {leftovers:() => [],async call(method: string, {id,refs}: {id?: string; refs?: object}) {
         sent.push(method);
         if (method !== "start") return {sessions:open};
+        await answered;
         const session = {id,project,title:"Shell 1",state:"running",mode:"pty",refs};
         open.push(session);
         return session;
@@ -65,9 +67,16 @@ it("starts no session in a folder while the features are asked whether it may go
     expect(await disconnect()).toMatchObject({status:409,body:{code:"in-use"}});
     expect(folders()).toEqual([first,checkout]);
     expect(sent).not.toContain("start");
-    // The folder stays, so it can be used again. Then the session in it keeps it.
+    // The folder stays, so it can be used again. A start that came first keeps it, although no list shows that start yet.
     refuses = false;
-    await start();
+    answered = new Promise(resolve => { answer = resolve; });
+    const earlier = start();
+    await vi.waitFor(() => expect(sent).toContain("start"));
+    expect(open).toEqual([]);
+    expect(await disconnect()).toMatchObject({status:409,body:{code:"in-use"}});
+    // Then the session in it keeps it.
+    answer();
+    await earlier;
     expect(await disconnect()).toMatchObject({status:409,body:{code:"in-use"}});
     expect(folders()).toEqual([first,checkout]);
     open.length = 0;

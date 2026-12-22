@@ -212,6 +212,8 @@ it("waits with the reason while there is no container, login, limit or room, for
     // The chosen account is full, although another one of the profile has room.
     expect(await tried()).toMatchObject({status:"limit",wait:{cause:"account",until:clock + 5000000}});
     used = 50;
+    refusal = {code:"replace-needed"};
+    expect((await tried()).wait).toMatchObject({cause:"container",question:expect.stringContaining("교체하세요")});
     for (const [code,cause] of [["account-renewal","login"],["environment-not-ready","container"],["account-limit","account"]]) { refusal = {code}; expect(await tried(),code).toMatchObject({status:"limit",wait:{cause}}); }
     refusal = {code:"limit"};
     expect((await tried()).wait).toMatchObject({key:"delegate.changed:" + project,question:expect.stringContaining("가득 찼습니다")});
@@ -235,7 +237,7 @@ it("starts nothing in a preview, and nothing after a run was cancelled before th
     expect(steps[0].shows).toMatchObject({folder:join(home,"app"),environment:"local",runtime:"codex",minutes:5,prompt:"요약: A-1"});
     expect([find.mock.calls.length,jobs.length,lookup.mock.calls.length]).toEqual([0,0,0]);
     // An event alone cannot choose the command, nor reach the options of the CLI.
-    expect(s.rules.check(manual([job({prompt:"{{issue.key}}"})]),project).map(p => p.text)).toEqual(["prompt: 고정된 문구로 시작해야 합니다."]);
+    expect(s.rules.check(manual([job({prompt:"{{issue.key}}"})]),project).map(p => p.text)).toEqual(["맡길 작업: 고정된 문구로 시작해야 합니다."]);
     let check = () => { /* set below */ };
     context.services.environments = {standard:() => ({environment:"docker",profile:"default"}),ready:() => new Promise(done => { check = () => done({environment:"docker",profile:"default",ready:true}); })} as never;
     const {run} = s.start(enable(s,manual([job({environment:"docker"})])),randomUUID(),{issue:{key:"A-1"}});

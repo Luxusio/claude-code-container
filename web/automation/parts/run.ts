@@ -1,4 +1,5 @@
 import type { Status, Wait } from "../../../src/automation/domain/run.js";
+import { accountProblem } from "../../accounts/parts/blocked";
 import { badge, row, timeText, type Tone } from "../../ui";
 
 /** `off` for what goes on by itself, `wait` only where the user has to do something. */
@@ -16,9 +17,10 @@ export interface RunState {
     /** A text, because a newer server may know more. */
     status: string;
     /** Says more exactly what is missing. */
-    wait?: Pick<Wait,"reason" | "cause">;
+    wait?: Pick<Wait,"reason" | "cause" | "account">;
 }
 function look({status,wait}: RunState): [text: string, tone: Tone] {
+    if (wait?.account && status === wait.reason) return [accountProblem({reason:wait.account}).badge,wait.account === "limit" ? "off" : "wait"];
     if (wait?.cause && status === wait.reason) return causes[wait.cause];
     return Object.hasOwn(states,status) ? states[status as Status] : [status,"off"];
 }

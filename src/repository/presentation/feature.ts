@@ -20,16 +20,16 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
         throw new ServerError(error.code,error.message,reason ? {...error.details as object | undefined,...reason} : error.details);
     }
 }
-type NeededContext = "projects" | "sessions" | "events" | "operations" | "beforeDisconnect" | "holdFolder";
-export function nativeRepositories({projects,sessions,events,operations,beforeDisconnect,holdFolder}: Pick<FeatureContext,NeededContext>,
+type NeededContext = "projects" | "sessions" | "events" | "operations" | "beforeRemove" | "holdFolder";
+export function nativeRepositories({projects,sessions,events,operations,beforeRemove,holdFolder}: Pick<FeatureContext,NeededContext>,
     users = outsideUsers) {
-    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,beforeDisconnect,
+    return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,
         clock:{id:randomUUID,now:Date.now},
         // The outcome is stored inside, so a repeated request needs the known kind of error there.
         operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
         busy:busySessions({projects,sessions}),
         changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }},
-        nativeWorkingCopies({projects,sessions,holdFolder},users));
+        nativeWorkingCopies({projects,sessions,holdFolder,beforeRemove},users));
 }
 
 const project = {project:z.uuid()}, checkout = {...project,checkout:z.uuid()}, requestId = {requestId:z.uuid()}, copy = {...project,copy:z.uuid()};
@@ -53,7 +53,8 @@ export const createRepositoryFeature: FeatureFactory = context => {
         repositoryInspect:reading(z.strictObject(copy),({project,copy}) => answer(() => repositories.inspect(project,copy))),
         repositoryResume:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.resume(project,copy))),
         repositoryClean:action(z.strictObject({...copy,...requestId,head:z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
-            contents:z.string().regex(/^[0-9a-f]{64}$/).optional()}),input => answer(() => repositories.clean(input))),
+            contents:z.string().regex(/^[0-9a-f]{64}$/).optional(),deletesBranch:z.boolean().optional()}),input => answer(() => repositories.clean(input))),
+        repositoryForget:action(z.strictObject(copy),({project,copy}) => answer(() => repositories.forget(project,copy))),
         repositoryRelink:action(z.strictObject({...checkout,path:typed(z.string().min(1).max(4096),"폴더의 전체 경로를 입력하세요.")}),
             ({project,checkout,path}) => answer(() => repositories.relink(project,checkout,path))),
         repositoryProviders:reading(z.strictObject({}),() => ({providers:providers().map(({id,title,extension}) => ({id,title,extension:extension.id}))})),

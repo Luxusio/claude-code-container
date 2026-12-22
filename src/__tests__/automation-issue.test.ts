@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { jira } from "../../scripts/real-tests/integration-standins.mjs";
+import type { Blocked } from "../account/domain/index.js";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
 import type { StepDefinition } from "../automation/domain/rule.js";
@@ -29,7 +30,7 @@ vi.mock("../integration/application/index.js",async original => {
 const token = "tok-1", report = vi.fn();
 let home: string, clock: number, project: string, checkout: string, tracker: Awaited<ReturnType<typeof jira>>, context: FeatureContext;
 let sessions: {id: string; project: string; state: string; requestId: string; prompt?: string; refs: object}[];
-let capacity: () => Promise<{available: true}>, prepare: () => Promise<void>, asking: () => Promise<void>;
+let capacity: () => Promise<{available: true} | ({available: false} & Blocked)>, prepare: () => Promise<void>, asking: () => Promise<void>;
 /** The terminal owner: `silent` gives no answer, `lost` opens the session and then gives none. */
 let owner: "well" | "silent" | "lost";
 let integration: ReturnType<typeof createIntegrationFeature>, s: ReturnType<typeof createAutomations>;
@@ -389,6 +390,21 @@ it("names at once why the queue could not start an issue, not what it waited for
     prepare = refused;
     await over(0);
     await until(() => expect(question(one)).toContain("원격 저장소에 연결할 수 없습니다"));
+},60000);
+it("tells a run why the account of its issue cannot be used, and goes on when it can",async () => {
+    const rule = make(3);
+    const waits = async (blocked: Blocked) => {
+        capacity = async () => ({available:false,...blocked});
+        const run = await begin(rule,"AB-1"), {wait} = status(s.run(run));
+        s.engine.cancel(run);
+        await until(() => expect(s.run(run).activities.start.withdrawn).toBe(true));
+        return wait;
+    };
+    expect(await waits({reason:"missing",profiles:["work"]})).toMatchObject({reason:"limit",cause:"login",account:"missing"});
+    expect(await waits({reason:"unread"})).toMatchObject({reason:"limit",cause:"login",account:"unread"});
+    expect(await waits({reason:"limit"})).toMatchObject({reason:"limit",cause:"account",account:"limit"});
+    capacity = async () => ({available:true});
+    expect(shown(await begin(rule,"AB-1"))).toEqual(["done",undefined]);
 },60000);
 it("keeps the place of an equal key at another connection when only one run is cancelled",async () => {
     await call("LimitSave",{limit:1});

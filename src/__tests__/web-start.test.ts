@@ -33,7 +33,7 @@ describe("the container of a new session", () => {
         const button = (answer: Parameters<typeof containerOf>[0]) => startButton("docker",containerOf(answer),true);
         expect(button({ready:true})).toEqual({label:"시작",blocked:""});
         for (const reason of ["none","stopped","busy"]) expect(button({ready:false,reason})).toEqual({label:"컨테이너 준비하고 시작",blocked:""});
-        for (const reason of ["unavailable","unverified","profile-missing","something-new"]) expect(button({ready:false,reason}).blocked).toBeTruthy();
+        for (const reason of ["unavailable","unverified","replace-needed","profile-missing","something-new"]) expect(button({ready:false,reason}).blocked).toBeTruthy();
         expect(startButton("local",unusable("x"),true)).toEqual({label:"시작",blocked:""});
         expect(startButton("local",unusable("x"),false).blocked).toBeTruthy();
         expect(startButton("local",unusable("x"),true,"Codex가 없습니다.").blocked).toBe("Codex가 없습니다.");
@@ -41,6 +41,7 @@ describe("the container of a new session", () => {
     it("names the reason for choosing this computer", () => {
         expect(containerOf({ready:false,reason:"unavailable",code:"engine-missing"}).instead).toBe("Docker가 설치되어 있지 않아");
         expect(containerOf({ready:false,reason:"unavailable",code:"constructor"}).instead).toBe("Docker가 꺼져 있거나 응답하지 않아");
+        expect(containerOf({ready:false,reason:"replace-needed"})).toMatchObject({text:expect.stringContaining("교체하세요"),instead:"기존 컨테이너를 교체해야 해"});
         expect(containerOf({ready:false,reason:"new"}).instead).toBeTruthy();
     });
 });

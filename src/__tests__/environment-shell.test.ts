@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Coordinator } from "../agent/adapters/server.js";
 import { bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "../container/adapters/container-mount-observations.js";
 import { captureNativeRuntimeInvocation } from "../container-runtime.js";
+import { observeContainer } from "../environment/adapters/container.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { createNativeSessionClaimObservationStore } from "../session/adapters/session-claim-observation.js";
@@ -40,7 +41,7 @@ case "$1" in
   ps) echo ${id};;
   inspect) printf '{"Id":"${id}","State":{"Running":%s},"Config":{"Labels":${JSON.stringify(labels)}},"Mounts":[]}\\n' $running;;
   stop) echo x >> "${home}/stopped";;
-  info) echo Linux;;
+  info) [ ! -e "${home}/silent" ] || exit 1; echo Linux;;
 esac
 `,{mode:0o755});
     writeFileSync(join(home,"session.mts"),`
@@ -103,6 +104,26 @@ it.skipIf(process.platform === "win32").each([["and stops the container that nob
     expect(await agent.end()).toEqual({code:0,text:""});
     expect(stops()).toBe(kept ? 0 : 1);
     await keeper?.end();
+},60000);
+
+it.skipIf(process.platform === "win32")("knows without an answer of Docker whether the page keeps the container",async () => {
+    writeFileSync(join(home,"silent"),"");
+    const terminal = await session("terminal","command"), look = () => observeContainer(root,"default",true);
+    expect(look()).toMatchObject({state:"unavailable",reason:"engine-unavailable",kept:false});
+    const keeper = await session("keeper","environment");
+    expect(look()).toMatchObject({state:"unavailable",reason:"engine-unavailable",kept:true});
+    // The process still keeps the container, but nobody can read that any more.
+    const isKeeper = (name: string) => createNativeSessionClaimObservationStore()
+        .read(captureNativeSessionOwnership(join(home,".ccc/run/locks",name)),{prefix:getProjectId(root)})?.observation.binding.toolName === "environment";
+    const file = join(home,".ccc/run/locks",locks().find(isKeeper)! + ".guardian.json"), content = readFileSync(file);
+    writeFileSync(file,"{");
+    const seen = look();
+    writeFileSync(file,content);
+    expect(seen).toMatchObject({state:"unavailable",claims:[{},{}]});
+    expect(seen.kept).toBeUndefined();
+    rmSync(join(home,"silent"));
+    await terminal.end();
+    await keeper.end();
 },60000);
 
 it.skipIf(process.platform === "win32")("stops the container after the last shell of the page when the terminal that started it ended first",async () => {

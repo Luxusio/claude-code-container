@@ -331,13 +331,28 @@ it("waits for an account that the start itself refused", async () => {
     w.open.mockRejectedValueOnce(refused("account-limit",{retryAt:w.state.now + 9e6}));
     expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",until:w.state.now + 9e6});
     w.open.mockRejectedValueOnce(refused("account-login"));
-    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",text:"계정에 다시 로그인하세요."});
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({state:"waiting",reason:"account",account:"login",text:expect.stringContaining("다시 로그인하세요")});
     // Only the renewal failed. Nobody has to log in again.
     w.open.mockRejectedValueOnce(refused("account-renewal",{retryAt:w.state.now + 90000}));
-    const renewal = {state:"waiting",reason:"account",text:expect.stringContaining("잠시 뒤 다시 시도")};
+    const renewal = {state:"waiting",reason:"account",account:"renewal",text:expect.stringContaining("갱신하지 못했습니다")};
     expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 90000});
-    w.state.room = {available:false,reason:"login",retryAt:w.state.now + 30000};
+    w.state.room = {available:false,reason:"renewal",retryAt:w.state.now + 30000};
     expect(await w.starter.start("c1","AB-1")).toMatchObject({...renewal,until:w.state.now + 30000});
+    // The network is fine. The user has to bring the folder back, so its name is needed.
+    w.state.room = {available:false,reason:"missing",profiles:["work"],retryAt:w.state.now + 30000};
+    expect(await w.starter.start("c1","AB-1")).toMatchObject({reason:"account",account:"missing",text:expect.stringMatching(/프로필 work의 폴더.*ccc profile rm work/)});
+});
+it("no longer names the account once an issue waits only for its turn", async () => {
+    const w = world();
+    w.issue(1);
+    await w.starter.start("c1","AB-1");
+    w.issue(2);
+    w.open.mockRejectedValueOnce(refused("account-login"));
+    expect(await w.starter.start("c1","AB-2")).toMatchObject({reason:"account",account:"login"});
+    w.state.limit = 1;
+    await w.starter.pump(true);
+    expect(w.record(2)).toMatchObject({state:"waiting",reason:"limit"});
+    expect(w.record(2)!.account).toBeUndefined();
 });
 it("tells an automation the state of a queued issue while the service is away, and anybody else the error", async () => {
     const w = world(), away = new IntegrationError("unreachable","away");
@@ -488,19 +503,19 @@ it("opens no session for a start that its automation gave up, unless somebody wa
     await expect(w.starter.start("c1","AB-4","auto",undefined,early.signal)).rejects.toThrow();
     expect(w.record(4)).toBeUndefined();
 });
-it("does not let the missing container of one copy hold back the others", async () => {
+it.each(["environment-not-ready","replace-needed"])("does not let the container of one copy hold back the others: %s", async (code: string) => {
     const w = world();
     w.state.limit = 2;
     w.open.mockImplementation(async (...args: unknown[]) => {
         const [requestId,,checkouts] = args as [string,unknown,string[]];
-        if (checkouts[0] !== w.record(2)?.checkouts?.[0].checkout) throw refused("environment-not-ready",{path:"/work/" + checkouts[0]});
+        if (checkouts[0] !== w.record(2)?.checkouts?.[0].checkout) throw refused(code,{path:"/work/" + checkouts[0]});
         w.state.sessions!.push({id:"two",requestId,state:"running"});
         return "two";
     });
     await w.offer([1,2,3,4].map(n => w.issue(n)));
     for (let i = 0; i < 3; i++) { w.state.now += 61000; await w.starter.pump(); await w.settled(); }
     expect(w.record(2)).toMatchObject({state:"started"});
-    expect(w.record(1)!.text).toContain("/work/" + w.record(1)!.checkouts![0].checkout);
+    expect(w.record(1)!.text).toContain(code === "replace-needed" ? "교체하세요" : "/work/" + w.record(1)!.checkouts![0].checkout);
 });
 it.each([["default-missing","mapping","기본 브랜치"],["no-shared","mapping","원래 폴더"],["filter-local","environment","필터"],["busy","environment","사용 중"],["history-full","environment","필요 없는 세션을 제거"]])("waits with a clear text when the working copy cannot be prepared: %s", async (code,reason,text) => {
     const w = world();

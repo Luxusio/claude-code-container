@@ -38,4 +38,4 @@ export function nameOf(s: Pick<ShownSession,"title" | "label">): {name: string; 
 export const toolName = (runtime: string) => Object.hasOwn(runtimes,runtime) ? runtimes[runtime] : runtime;
 /** `query` in small letters. A session is known by its name, by what the tree shows beside it, and by its id. */
 export const found = (s: ShownSession, query: string) =>
-    [s.title,s.label,runtimes[s.refs.runtime] ?? "Extension",s.id].filter(Boolean).join(" ").toLowerCase().includes(query);
+    [s.title,s.label,runtimes[s.refs.runtime] ?? "확장",s.id].filter(Boolean).join(" ").toLowerCase().includes(query);

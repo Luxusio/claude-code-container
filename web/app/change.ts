@@ -22,7 +22,7 @@ export function createChange({send,failed,say,tell,projectName}: ChangePorts): A
         try { value = await run(send); }
         catch (error) {
             if (unseen()) {
-                failed(error,{about:named().trimEnd(),why:why?.(error)});
+                failed(error,{about:named().trimEnd(),why:why?.(error),scope:of});
                 markTold(error);
             }
             throw error;

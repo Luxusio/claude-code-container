@@ -1,3 +1,4 @@
+import { blockedReasons } from "../../account/domain/index.js";
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
 import { scope, type StepDefinition } from "../domain/rule.js";
@@ -86,6 +87,7 @@ export function createEngine(ports: EnginePorts) {
     /** `since`: number of events when the attempt began. */
     function suspend(id: string, path: string, given: Omit<Wait,"id">, since = events) {
         const {reason,question,choices} = given, before = runs.read(id)!, cause = causes.find(c => c === given.cause);
+        const account = blockedReasons.find(r => r === given.account);
         const looks = reason === "limit" || reason === "event";
         const key = id + "|" + path, count = events - since;
         const awaited = {...given,key:String(given.key).slice(0,200)} as Wait;
@@ -100,7 +102,9 @@ export function createEngine(ports: EnginePorts) {
             || ports.operation(a.operation,before.revisions)?.effect === "read");
         const wait = {reason,key:String(given.key).slice(0,200),...(question ? {question:String(question).slice(0,4000)} : {}),
             ...(choices?.length ? {choices:choices.slice(0,20).map(c => ({id:String(c.id),label:String(c.label).slice(0,200)}))} : {}),...(until === undefined ? {} : {until}),
-            ...(cause ? {cause} : {}),...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),...(cause === "setup" && changedNothing ? {yields:true} : {})};
+            ...(cause ? {cause} : {}),...(account ? {account} : {}),
+            ...(typeof given.session === "string" ? {session:given.session.slice(0,100)} : {}),...(given.late === true ? {late:true} : {}),
+            ...(cause === "setup" && changedNothing ? {yields:true} : {})};
         const run = change(id,r => [{type:"waiting",path,wait:{...wait,id:path + "#" + (r.activities[path].waits + 1)}}]);
         const a = run.activities[path], earlier = before.activities[path]?.limited;
         announce(run,a);
@@ -184,7 +188,7 @@ export function createEngine(ports: EnginePorts) {
         }
         const operation = ports.operation(a.operation,run.revisions);
         if (!operation) {
-            const missing = "단계를 제공하던 Extension을 찾을 수 없습니다: " + a.operation;
+            const missing = "단계를 제공하던 확장을 찾을 수 없습니다: " + a.operation;
             return how === "recover" ? unclear(id,path) : fail(id,path,new AutomationError("step-missing",missing),a.operation);
         }
         /** What the step says about an outcome that nobody can tell. */
@@ -265,7 +269,7 @@ export function createEngine(ports: EnginePorts) {
     function checked(run: Run, operation: string, input: unknown): JsonObject {
         if (!isObject(input)) throw new AutomationError("input","입력은 이름과 값의 묶음이어야 합니다.");
         const info = ports.operation(operation,run.revisions);
-        if (!info) throw new AutomationError("step-missing","단계를 찾을 수 없습니다. Extension이 켜져 있는지 확인하세요: " + operation);
+        if (!info) throw new AutomationError("step-missing","단계를 찾을 수 없습니다. 확장이 켜져 있는지 확인하세요: " + operation);
         const problem = ports.invalid(info.input,input);
         if (problem) throw new AutomationError("input",problem);
         if (JSON.stringify(input).length > largest) throw new AutomationError("too-large","단계 입력이 너무 큽니다.");
