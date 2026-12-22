@@ -9,6 +9,8 @@ import { sessionRow, subtaskCard } from "../../web/sessions/parts/session.js";
 import { createWork } from "../../web/sessions/work.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
+// The terminals read the colors of a real document as soon as they are loaded. No test here opens one.
+vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
 beforeEach(() => {
     standInPage();
     vi.stubGlobal("window",new EventTarget());
@@ -88,7 +90,7 @@ it("shows the result of a task whoever asked for it, also when the terminal owne
     expect(strip(session("open",{...ended,origin:"agent",source:"external",mode:undefined,agent:{...ended.agent,job:false}})).asked).toHaveLength(0);
 });
 
-it("shows the same words for the same facts in tree, card, graph and message panel", () => {
+it("shows the same words for the same facts in tree, card and graph", () => {
     const nothing = () => undefined, options = {depth:0,work:{running:0,waiting:0},project:"p",open:nothing,rename:nothing,openWork:nothing};
     const agent = (phase: string, job: boolean) => ({agent:{phase,job,queued:0,lost:0}});
     const outside = {source:"external" as const,mode:undefined};
