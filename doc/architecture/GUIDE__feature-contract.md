@@ -22,7 +22,7 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 
 - The page posts `{action, ...input}` to `<private address>/api`. Success is 200. Anything else is `{code, kind, message, details?, incident?, uncertain?}`. The page reads `kind`, never the status. [Kinds and their meaning](../ui/DESIGN__errors-and-parts.md).
 - Throw `ServerError(code, message)`. The message tells the user what to do. Add a new code to `src/failure/domain/kinds.ts`, a test asks for it. Any other exception is a `defect`: the page gets `internal` and a number, never the text.
-- Declare each request with `reading(schema, run)` if it changes nothing, otherwise with `action(schema, run)`. After a defect in an `action` the page says that it may have taken effect. Wrap a field that the user fills in with `typed(schema, rule)`, so that a mistake there is answered with that rule. Any other mismatch is the defect `bad-request`.
+- Declare each request with `reading(schema, run)` if it changes nothing, otherwise with `action(schema, run)`. After a defect in an `action` the page says that it may have taken effect. A panel sends a `reading` with `app.request` and an `action` with `app.change`, which goes on when the panel is closed ([reading and changing](../ui/DESIGN__errors-and-parts.md)). Wrap a field that the user fills in with `typed(schema, rule)`, so that a mistake there is answered with that rule. Any other mismatch is the defect `bad-request`.
 - What does not fit a `typed` field is refused as `invalid` with `details: {field}`, the name of that field of the request.
 - `project` in an input is checked against the registry. Resolve folders with `projects.resolve(project, checkout, folder)` on every use. Never accept a path to work in.
 - A write takes `requestId` and runs through `context.operations.run(requestId, meaning, write, reconcile)`. An unknown outcome is `unconfirmed`. Read the real state then. Do not write again. A repeat gets the same result, or the same code, kind and message without `details`. Only a refusal that can pass, such as `busy`, is tried again, and only if `reconcile` finds nothing done. A repeat waits up to a minute while another living server process carries the write out. A child such as `git push` can outlive a crashed server, so `reconcile` must look at the target and not only at the intent. If it fails, the answer is `unconfirmed`. If the disk is full after the write, the server still answers what happened and stores it with the next request of that ID. Only if the server ends before that, the outcome is unknown. `operations-walk.test.ts` checks these rules.
@@ -55,7 +55,7 @@ const {state,answer,reason} = await delegation.wait(project,session,signal);
 
 ## Sessions, environments and folders
 
-- A default environment is the user's choice. Read it with `services.environments.standard(project)`, and do not assume Docker or Local. The page reads `environmentList({project}).effective`.
+- A default environment is the user's choice. Read it with `services.environments.standard(project)`, and do not assume Docker or Local. The page reads `environmentList({project}).effective`. `profile` is the one for Docker, also while another environment is the usual one. Local takes none.
 - Before you start a session by yourself, ask `services.environments.ready({project, checkout?, environment?, profile?})`. The page sends `environmentReady`. It returns `environment` and `profile`, with the saved default where you gave none, and `ready`. If `ready` is false, `reason` is one of:
 
 | Reason | Meaning |

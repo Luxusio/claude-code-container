@@ -1,6 +1,7 @@
 import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, movePanel, panelsOf, parseCode, sameDocument, updateWidget,
     type Change, type DashboardDocument, type Kind, type Known, type LayoutDocument, type Problem, type WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
+import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { button, dialog, empty, field, form, h, iconButton, input, menu, select, setButton, setOptions, textarea, toggle, type Child,
     type MenuItem, type Option } from "../ui";
@@ -74,7 +75,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         current = id;
         clear();
         draw();
-        app.request("dashboardSelect",{kind,id}).catch(error => app.failed(error));
+        const of = {kind,id};
+        void app.change({about:"고른 " + area[kind],done:() => undefined,run:send => send("dashboardSelect",of)}).catch(error => app.failed(error));
     }
     function moreItems(): MenuItem[] {
         const now = item(), waiting = now ? "" : "아직 불러오는 중입니다.";
@@ -101,7 +103,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function remove(now: Item) {
         const text = title(now.doc) + " 설정을 삭제합니다. 세션과 자동화는 그대로 둡니다.";
         if (!await app.confirm({title:"삭제할까요?",text,action:"삭제",danger:true})) return;
-        try { await app.request("dashboardRemove",{kind,id:now.id,base:now.revision}); }
+        const of = {kind,id:now.id,base:now.revision};
+        try { await app.change({about:area[kind] + " ‘" + title(now.doc) + "’",done:() => "삭제했습니다.",run:send => send("dashboardRemove",of)}); }
         catch (error) { return app.failed(error,{check:renew}); }
         current = "";
         await renew();
@@ -209,10 +212,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         saving = true;
         draw();
         try {
-            const {revision} = await app.request<{revision: number}>("dashboardSave",{...of,base,doc:sent});
-            // The editor stayed open while the server worked. What changed since then is a draft on top of what is saved now.
-            d.item = {id,revision,builtin:false,doc:sent};
-            await app.request("dashboardSelect",of);
+            const {told} = await app.change({about:area[kind] + " ‘" + title(sent) + "’",done:() => "저장했습니다.",async run(send) {
+                const {revision} = await send<{revision: number}>("dashboardSave",{...of,base,doc:sent});
+                // The editor stayed open while the server worked. What changed since then is a draft on top of what is saved now.
+                d.item = {id,revision,builtin:false,doc:sent};
+                await send("dashboardSelect",of);
+            }});
             saving = false;
             if (draft === d) {
                 applyCode();
@@ -224,8 +229,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 }
                 await leave(false);
             }
-            app.say("저장했습니다.");
+            if (!told) app.say("저장했습니다.");
         } catch (error) {
+            // The page has told it. The draft stays for when the user comes back.
+            if (!explain(error)) return;
             const {code,details} = error as {code?: string; details?: {revision?: number; doc?: Doc; changes?: Change[]; problems?: Problem[]}};
             if (code !== "changed" || !details || draft !== d) {
                 const reasons = (details?.problems ?? []).filter(p => p.level === "error").map(p => p.message);

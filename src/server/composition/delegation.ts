@@ -21,6 +21,8 @@ export interface DelegationPorts {
     /** Read when work starts, because they are created later. */
     sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
+    /** The Docker profile that the user chose for new sessions of a project. */
+    usualProfile?(project: string): string | undefined;
     /** Watches a session that was started here and reports its end. */
     observe(project: string, session: string, runtime: string): void;
     report(error: unknown): void;
@@ -52,7 +54,8 @@ export function delegation(ports: DelegationPorts) {
         const environment = wanted ?? from?.environment ?? "docker";
         if (environment !== "local" && environment !== "docker") throw new ServerError("unsupported","Agents run on this computer or in Docker.");
         // An agent on this computer uses its own login, so the profile of a parent applies to containers only.
-        const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default" : (from?.environment === environment && from.profile) || process.env.CCC_PROFILE || "default";
+        const profile = work ? agentProfile(work.profile,environment) : environment === "local" ? "default"
+            : (from?.environment === environment && from.profile) || (ports.usualProfile ? ports.usualProfile(project) : process.env.CCC_PROFILE) || "default";
         const folder = at?.folder, {project:known,checkout,cwd} = projects.resolve(project,at?.checkout,folder);
         refuseArchived(known);
         if (environment === "docker") checkAgentFolder(checkout.path,cwd);

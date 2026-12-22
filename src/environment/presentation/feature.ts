@@ -15,7 +15,7 @@ const profile = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 const target = {project:z.uuid(),checkout:z.uuid().optional(),profile:profile.optional()};
 const requestId = z.uuid();
 const consent = {requestId,container:z.string().regex(/^[a-f0-9]{64}$/),accepted:z.array(z.string().min(1).max(100)).max(1000)};
-const choice = z.strictObject({environment:z.string().min(1).max(200),profile}).nullable();
+const choice = z.strictObject({environment:z.string().min(1).max(200),profile:profile.nullable().optional()}).nullable();
 
 export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory => context => {
     const {projects,sessions,events,operations,report} = context;
