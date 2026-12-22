@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { Naming } from "../../agent/adapters/server.js";
 import { cleanName, firstLine, nameFrom } from "../../agent/domain/name.js";
 import { origins } from "../../terminal/domain/index.js";
-import type { Beginning } from "../../agent/domain/session.js";
+import { knownFolder } from "../../terminal/adapters/protocol.js";
+import type { LaterReferences } from "../../terminal/domain/session.js";
 import { jsonStore } from "./json-store.js";
 
 const entry = z.object({project:z.uuid(),at:z.number(),
@@ -15,7 +16,9 @@ const entry = z.object({project:z.uuid(),at:z.number(),
     pinned:z.literal(true).optional(),
     /** How it came about, if a terminal owner of an earlier version could not keep that. */
     origin:z.enum(origins).optional(),
-    forkOf:z.uuid().optional()});
+    forkOf:z.uuid().optional(),
+    startFolder:knownFolder.optional(),
+    otherFolders:z.array(knownFolder).optional()});
 const content = z.record(z.uuid(),entry);
 type Names = z.infer<typeof content>;
 /** A session that just started may be missing in a list that was read before. */
@@ -88,11 +91,15 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
                 else delete known.pinned;
             });
         },
-        began(project: string, session: string, {origin,forkOf}: Beginning) {
-            safely(() => store.update(names => { Object.assign(names[session] ??= {project,at:now()},{origin,forkOf}); }),undefined);
+        began(project: string, session: string, {origin,forkOf,startFolder,otherFolders}: LaterReferences) {
+            safely(() => store.update(names => {
+                Object.assign(names[session] ??= {project,at:now()},{origin,forkOf,startFolder,otherFolders});
+            }),undefined);
         },
-        beginnings: (project: string) => new Map<string,Beginning>(safely(() => Object.entries(store.read()),[]).flatMap(([id,n]) =>
-            n.project === project && (n.origin || n.forkOf) ? [[id,{origin:n.origin,forkOf:n.forkOf}] as const] : [])),
+        beginnings: (project: string) => new Map<string,LaterReferences>(safely(() => Object.entries(store.read()),[]).flatMap(([id,n]) => {
+            const {origin,forkOf,startFolder,otherFolders} = n;
+            return n.project === project && (origin || forkOf || startFolder || otherFolders) ? [[id,{origin,forkOf,startFolder,otherFolders}] as const] : [];
+        })),
         pinned: (project: string) => new Set(safely(() => Object.entries(store.read()),[]).flatMap(([id,n]) => n.project === project && n.pinned ? [id] : [])),
         /** `listed`: every session of the project, if that is known for certain. The names of others are removed. */
         read(project: string, listed?: Set<string>): Map<string,string> {

@@ -54,6 +54,8 @@ await sandbox(async ({home,root,env,serve}) => {
     const git = repository({home,root,env});
     mkdirSync(join(root,"packages/app"),{recursive:true});
     writeFileSync(join(root,"packages/app/index.js"),"1\n");
+    mkdirSync(join(root,"packages/lib"));
+    writeFileSync(join(root,"packages/lib/index.js"),"1\n");
     writeFileSync(join(root,".gitignore"),".claude/\n");
     git("add","-A");
     git("commit","-qm","first");
@@ -82,6 +84,30 @@ await sandbox(async ({home,root,env,serve}) => {
     const made = await server.api("repositoryFork",{project,repository:own,requestId:randomUUID()}), moved = join(home,"moved");
     git("worktree","move",made.path,moved);
     await server.api("checkoutConnect",{project,path:moved});
+    // The place of another one is not connected after the move. A session goes on in it.
+    const before = join(home,"before"), after = join(home,"after");
+    git("worktree","add","-q","-b","before",before);
+    const {id:lost} = (await server.api("checkoutConnect",{project,path:before})).checkouts.find(c => c.path === before);
+    const fourth = await start({checkout:lost});
+    git("worktree","move",before,after);
+    // A connected one is moved while a session works in it that was started from the folder around it.
+    const carriedFolder = ".claude/worktrees/carried", carried = join(home,"carried");
+    git("worktree","add","-q","-b","carried",join(root,carriedFolder));
+    await server.api("checkoutConnect",{project,path:join(root,carriedFolder)});
+    const fifth = await start({checkout:main,folder:carriedFolder});
+    git("worktree","move",join(root,carriedFolder),carried);
+    // Another one was removed and added again at the same path by Git.
+    const again = join(home,"again");
+    git("worktree","add","-q","-b","again",again);
+    const {id:earlier} = (await server.api("checkoutConnect",{project,path:again})).checkouts.find(c => c.path === again);
+    git("worktree","remove",again);
+    git("worktree","add","-q",again,"again");
+    // All folders of a project are inside of one copy.
+    const packages = join(home,"packages");
+    git("worktree","add","-q","-b","packages",packages);
+    const several = await server.api("projectOpen",{path:join(packages,"packages/app")});
+    await server.api("projectRename",{project:several.id,name:"Several"});
+    await server.api("checkoutConnect",{project:several.id,path:join(packages,"packages/lib")});
     const third = await start({checkout:made.checkout});
     const first = await start({checkout:below}), second = await start({checkout:main,folder});
     const browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
@@ -108,10 +134,23 @@ await sandbox(async ({home,root,env,serve}) => {
             await shot("folders-" + why.slice(0,2));
             await sheet.getByRole("button",{name:"닫기"}).click();
         };
-        for (const path of [outside,inner]) {
+        for (const path of [outside,inner,after,carried]) {
             await row(path).getByText("세션 1").waitFor();
             await refused(path,"실행 중인 세션 1개를 먼저 끝내세요.");
         }
+        await stop(fifth);
+        await ask(again);
+        await remove.click();
+        await until(() => !existsSync(again),"the worktree that was added again is removed");
+        await panel.getByText("전에 이 경로에 있던 다른 폴더의 연결이 남아 있습니다.").waitFor();
+        assert((await checkouts()).some(c => c.id === earlier));
+        await shot("folders-again");
+        await stop(fourth);
+        await ask(after);
+        await remove.click();
+        await until(() => !existsSync(after),"the worktree is removed at its new place");
+        await until(async () => !(await checkouts()).some(c => c.id === lost),"the connection of the moved worktree is gone");
+        await refused(packages,"프로젝트 Several에는 이 안의 폴더만 있으니, 다른 폴더를 먼저 연결한 뒤 해제하세요.");
         await stop(first);
         await refused(outside,"이 사본 안의 폴더가 프로젝트에 연결되어 있습니다: " + app);
         await server.api("checkoutDisconnect",{project,checkout:below});
@@ -138,6 +177,26 @@ await sandbox(async ({home,root,env,serve}) => {
         await until(() => !existsSync(moved),"the moved copy is removed");
         await until(async () => !(await checkouts()).some(c => c.id === made.checkout),"its connection is gone");
         await stop(second);
+
+        // The subfolder that a session was started in is made again, and its worktree is moved and connected at the new place.
+        const roamingFolder = ".claude/worktrees/roaming", roaming = join(root,roamingFolder), roamed = join(home,"roamed");
+        git("worktree","add","-q","-b","roaming",roaming);
+        await server.api("checkoutConnect",{project,path:roaming});
+        const sixth = await start({checkout:main,folder:roamingFolder + "/packages/app"});
+        rmSync(join(roaming,"packages"),{recursive:true});
+        execFileSync("git",["checkout","--","."],{cwd:roaming,env});
+        git("worktree","move",roaming,roamed);
+        await server.api("checkoutConnect",{project,path:roamed});
+        await page.locator('[data-tool="git"]').click();
+        await panel.getByRole("tab",{name:"브랜치"}).click();
+        await ask(roamed);
+        await sheet.getByText("작업 폴더를 찾을 수 없는 세션이 이 사본에서 작업하고 있을 수 있습니다: " + sixth.title).waitFor();
+        assert(await remove.isDisabled());
+        await shot("folders-roamed");
+        await sheet.getByRole("checkbox").check();
+        await remove.click();
+        await until(() => !existsSync(roamed),"the worktree is removed after the answer");
+        await stop(sixth);
         assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
     console.log("PASS the page keeps a working copy while a folder below it is used or connected, around another worktree, and after a move");

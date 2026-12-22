@@ -80,6 +80,13 @@ Server: `src/git`. Page: `web/git/panel.ts`. Design: [dashboard and Git](../arch
 - Abort and skip list every file that goes back, and ask again when one changed. A worktree with changes, sessions,
   containers, a lock, edits hidden with skip-worktree or assume-unchanged, changed files in a submodule, or commits that no branch
   or tag holds is not removed. Neither is one with another working copy, project folder or repository with own work inside.
+  Sessions of a connected worktree are found by the identity of its folder, also after `git worktree move` without a new
+  connection, and also if they were started from a folder around it or have it as a further folder. If one of the folders
+  that a running session was started with cannot be found any more, every removal names that session and asks, because it
+  may work there. A connection whose folder is neither at its path nor in another worktree stays in the project when the
+  worktree now at that path is removed: CCC cannot tell whether that folder still exists. The result says so.
+  If the user connects another folder in its place while Git deletes the worktree, that connection stays, and one that
+  the user has ended by then is no error.
   Ignored files and a missing folder need an extra confirmation, and a new ignored file asks again.
 - Commits of a submodule disappear with the copy, also with the registration of a missing folder. The sheet names every
   one that would be lost, whoever made it, and removes the copy only after the user agreed to exactly this list. A commit

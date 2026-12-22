@@ -12,8 +12,8 @@ useRepositoryHome();
 
 /** Nothing else removes a folder at the same time here. */
 const removals: Removals = {during:(_path,work) => work(),isRunning:() => false};
-const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects:{list:() => []} as never,
-    sessionsIn:async () => [],outsideUsers:async () => 0,removals});
+const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects:{located:() => []} as never,
+    sessionsIn:async () => ({here:[],unlocated:[]}),outsideUsers:async () => 0,removals});
 const branches = (folder: string) => git(folder,"for-each-ref","--format=%(refname:short)","refs/heads").split("\n");
 /** A repository with one more folder on the new branch `x`. */
 function second() {
