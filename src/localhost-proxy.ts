@@ -64,7 +64,7 @@ export function startProxy(port: number = PROXY_PORT): Promise<net.Server> {
                     // Parse sockaddr_in: family(2) + port(2) + addr(4)
                     const originalPort = buf.readUInt16BE(2);
                     if (!originalPort || originalPort === client.localPort || originalPort === port) client.destroy();
-                    else proxyConnection(client, originalPort);
+                    else void proxyConnection(client, originalPort).catch(() => client.destroy());
                 } else {
                     // SO_ORIGINAL_DST not available (no iptables redirect)
                     client.destroy();

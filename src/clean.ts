@@ -1,6 +1,7 @@
 // Native authority and public composition for the complete clean operation.
 import { ensureDockerRunning } from "./docker.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "./container-runtime.js";
+import { rescueWork } from "./credentials/adapters/kept-work.js";
 import { prompt, DOCKER_REGISTRY_IMAGE } from "./utils.js";
 import { getSessionLockClaimsForContainer, withContainerLifecycleLock } from "./session.js";
 import { createClean } from "./clean/application/clean.js";
@@ -22,6 +23,7 @@ function formatCleanProgress(progress: CleanProgress): string {
         case "dry-run": return "\n(dry run - no changes made)";
         case "aborted": return "Aborted.";
         case "container-claimed": return `Skipping ${progress.name}: ${progress.claimCount} CCC session ownership claim(s).`;
+        case "container-kept": return `Skipping ${progress.name}: ${progress.reason}`;
         case "stopping-container": return `Stopping ${progress.name}...`;
         case "removing-container": return `Removing container ${progress.name}...`;
         case "removing-image": return `Removing image ${progress.repository} (${progress.id})...`;
@@ -101,6 +103,14 @@ const nativePorts: CleanPorts = {
             stopContainer: (containerId: string) => {
                 const result = runner.spawnSync(["stop", containerId], { stdio: "inherit", env, cwd });
                 return { ok: !result.error && result.status === 0 };
+            },
+            rescueWork: (containerId: string) => {
+                try {
+                    rescueWork(runner.spawnSync, containerId, invocation.runtime);
+                    return { kind: "saved" };
+                } catch (error) {
+                    return { kind: "left", reason: error instanceof Error ? error.message : String(error) };
+                }
             },
             removeContainer: (containerId: string) => {
                 const result = runner.spawnSync(["rm", containerId], { stdio: "inherit", env, cwd });
