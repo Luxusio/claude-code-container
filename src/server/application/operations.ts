@@ -14,10 +14,16 @@ export interface OperationRecord {
     executor?: Executor;
 }
 export interface Executor { pid: number; started?: string }
-export interface OperationStore { update<T>(change: (records: OperationRecord[]) => T): T }
+interface OperationStore {
+    update<T>(change: (records: OperationRecord[]) => T): T;
+    /** Requests whose finished record was dropped. */
+    dropped: {has(id: string): boolean; add(id: string): void};
+}
 export interface Refusal { code: string; message: string; kind: Kind }
 export interface OperationErrors {
     conflict(): Error;
+    /** The request was answered, but its record is gone. */
+    forgotten(): Error;
     unconfirmed(cause?: unknown): Error;
     repeat(refusal: Partial<Refusal>): Error;
     /** What to answer from now on if this error says for certain that nothing was done. Undefined for every other error. */
@@ -44,6 +50,18 @@ export function createOperations(store: OperationStore, now: () => number, error
     const running = new Map<string,{meaning: string; task: Promise<unknown>}>();
     /** Outcomes that the store did not take, for example because the disk was full. Only this process knows them. */
     const unsaved = new Map<string,OperationRecord>();
+    /** Unfinished intents are evidence. Only finished records go, and their requests stay used. */
+    function dropOldest(records: OperationRecord[]) {
+        for (let i = 0; records.length > kept && i < records.length;) {
+            if (records[i].state === "started") {
+                i++;
+                continue;
+            }
+            // A refusal for a passing reason proves that nothing was done, so the same request may come again.
+            if (records[i].state !== "failed" || !errors.passes?.(records[i].code)) store.dropped.add(records[i].id);
+            records.splice(i,1);
+        }
+    }
     /** What happened stays true if it cannot be stored, so this never throws. */
     function keep(record: OperationRecord) {
         unsaved.set(record.id,record);
@@ -62,9 +80,9 @@ export function createOperations(store: OperationStore, now: () => number, error
                 return store.update(records => {
                     const found = records.find(r => r.id === id);
                     if (!found) {
+                        if (store.dropped.has(id)) throw errors.forgotten();
                         records.push(intent);
-                        // Unfinished intents are evidence. Drop only finished ones.
-                        for (let i = 0; records.length > kept && i < records.length;) if (records[i].state === "started") i++; else records.splice(i,1);
+                        dropOldest(records);
                         return {taken:true};
                     }
                     earlier = {...found};

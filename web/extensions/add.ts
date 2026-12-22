@@ -30,8 +30,10 @@ export function addExtension(app: App, {kit,add,check}: {kit?: string; add(actio
 
     async function install(chosen: File) {
         const content = await chosen.text(), upload = crypto.randomUUID();
-        for (let index = 0; index * part < content.length; index++)
-            await app.request("extensionUpload",{upload,index,data:content.slice(index * part,(index + 1) * part)});
+        await app.change({about:"확장 파일 " + chosen.name,done:() => undefined,async run(send) {
+            for (let index = 0; index * part < content.length; index++)
+                await send("extensionUpload",{upload,index,data:content.slice(index * part,(index + 1) * part)});
+        }});
         return add("extensionInstallFile",{upload,name:chosen.name});
     }
     const sources: Record<string,Source> = {

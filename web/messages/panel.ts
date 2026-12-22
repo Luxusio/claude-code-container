@@ -1,4 +1,4 @@
-import type { App, Panel, PanelModule, Scope } from "../app/contract";
+import type { App, Panel, PanelModule, Scope, Send } from "../app/contract";
 import { setText } from "../app/dom";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
@@ -29,6 +29,7 @@ const unsure: Record<string,string> = {ended:"확인하기 전에 세션이 끝�
 
 const tones: Partial<Record<State,Tone>> = {queued:"wait",unconfirmed:"wait",processed:"good",failed:"bad",undeliverable:"bad"};
 
+const lessSaved = "부모 세션에 없는 권한은 줄여서 저장했습니다. 더 허용하려면 부모 세션의 권한을 먼저 늘리세요.";
 /** Finds a button again after its list was drawn anew. */
 const keyed = (target: HTMLButtonElement, id: string) => { target.dataset.row = id; return target; };
 /** Written by CCC for the agent. IDs of other messages cannot start like this. */
@@ -222,13 +223,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         },
     });
     /** Runs one change of the current session. True if the server confirmed it. */
-    async function act<T>(run: (target: {project?: string; session?: string}) => Promise<T>): Promise<{value: T} | undefined> {
-        const id = key();
+    async function act<T>(what: string, done: string | ((value: T) => string),
+        run: (send: Send, target: {project?: string; session?: string}) => Promise<T>): Promise<{value: T; told: boolean} | undefined> {
+        const id = key(), {project,session} = scope;
+        const title = project && session && app.sessionName?.(project,session);
         if (working.has(id)) return;
         working.add(id);
         draw();
-        const once = () => run({project:scope.project,session:scope.session}).finally(() => working.delete(id));
-        try { return {value:await conversation.during(once)}; }
+        const once = () => app.change({about:(title ? "‘" + title + "’ 세션의 " : "") + what,of:{project,session},
+            done:typeof done === "string" ? () => done : done,run:send => run(send,{project,session})}).finally(() => working.delete(id));
+        try { return await conversation.during(once); }
         catch (error) {
             // The user has been told that the first attempt is unclear. Pressing again is a new one.
             if ((error as {code?: string}).code === "uncertain") requests.delete("task" + id);
@@ -255,19 +259,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     async function sendMessage() {
         const text = message.value, id = key();
-        await act(async target => {
-            await app.request("messageSend",{...target,text,requestId:requestId("message",text)});
+        await act("메시지","보냈습니다.",async (send,target) => {
+            await send("messageSend",{...target,text,requestId:requestId("message",text)});
             sent(id,"message",text);
         });
     }
     async function startChild() {
         const text = task.value, id = key(), choice = {runtime:runtime.value,mode:mode.value,...(place.value ? {environment:place.value} : {})};
-        await act(async target => {
-            await app.request("delegateStart",{...target,...choice,task:text,requestId:requestId("task",JSON.stringify([text,choice]))});
+        await act("작업 위임","시작했습니다.",async (send,target) => {
+            await send("delegateStart",{...target,...choice,task:text,requestId:requestId("task",JSON.stringify([text,choice]))});
             sent(id,"task",text);
         });
     }
-    const link = (other: string, enabled: boolean) => act(target => app.request("messageLink",{...target,other,enabled}));
+    const link = (other: string, enabled: boolean) => act("세션 연결","바꿨습니다.",(send,target) => send("messageLink",{...target,other,enabled}));
     async function result(id: string) {
         try {
             const {result:text} = await app.request<{result?: string}>("delegateResult",{project:scope.project,session:id});
@@ -277,7 +281,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     async function cancel(child: Other) {
         if (await app.confirm({title:"작업을 취소할까요?",text:child.listed.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true}))
-            await act(({project}) => app.request("delegateCancel",{project,session:child.id}));
+            await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
     }
     async function permit() {
         const chosen = (map: Map<string,HTMLElement>) => [...map].filter(([,row]) => boxOf(row).checked).map(([id]) => id);
@@ -289,9 +293,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const escapes = !!view && view.session.environment !== "local" && outside;
         if (escapes && !await app.confirm({title:"컨테이너 밖에서도 실행하게 할까요?",text:"이 세션이 만드는 자식은 컨테이너의 보호 없이 이 컴퓨터에서 바로 실행됩니다.",action:"허용",danger:true})) return;
         if (id !== key()) return;
-        const saved = await act(target => app.request<{reduced: boolean}>("delegatePermit",{...target,create}));
+        const done = ({reduced}: {reduced: boolean}) => reduced ? lessSaved : "저장했습니다.";
+        const saved = await act("위임 권한",done,(send,target) => send<{reduced: boolean}>("delegatePermit",{...target,create}));
         if (!saved) return;
-        if (saved.value.reduced) app.say("부모 세션에 없는 권한은 줄여서 저장했습니다. 더 허용하려면 부모 세션의 권한을 먼저 늘리세요.");
+        if (saved.value.reduced && !saved.told) app.say(lessSaved);
         if (id !== key()) return;
         edited = false;
         draw();

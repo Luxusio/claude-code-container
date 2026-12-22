@@ -1,4 +1,5 @@
 import type { App } from "../app/contract";
+import { explain } from "../app/errors";
 import type { Session } from "../app/store";
 import { startSession, type StartChoice } from "./start";
 
@@ -34,10 +35,25 @@ export function samePlace({project,refs}: Session): StartChoice {
     const {runtime,environment = "local",profile,cwdRef,folder,checkouts = []} = refs, others = checkouts.filter(c => c !== cwdRef);
     return {project,checkout:cwdRef,...(others.length ? {checkouts:others} : {}),...(folder ? {folder} : {}),environment,runtime,profile};
 }
-/** Why the conversation of a session could not be opened. */
-export function whyNot({refs:{runtime,environment = "local"}}: Session, error: unknown) {
-    const {code = "",message} = error as {code?: string; message: string};
-    return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code] ?? message;
+/** Why the conversation of this session could not be opened. Nothing for a failure that is not about the conversation. */
+function reasonOf({refs:{runtime,environment = "local"}}: Session, error: unknown): string | undefined {
+    const {code = ""} = error as {code?: string};
+    return (runtime === "antigravity" ? ofAntigravity : environment === "local" ? onComputer : {})[code] ?? reasons[code];
+}
+/** The same for every failure. */
+export const whyNot = (session: Session, error: unknown) => reasonOf(session,error) ?? (error as Error).message;
+
+const notVerified = {title:"대화가 남아 있는지 알 수 없습니다",action:"그래도 열기",
+    text:"이 대화는 Docker 컨테이너 안에만 있습니다. 그 뒤 컨테이너가 교체되었는지 확인할 기록이 없습니다. "
+        + "교체되었다면 대화는 이미 삭제되었고, CLI는 빈 대화를 새로 시작합니다."};
+/** The server says it if it does not know whether the conversation still exists. Then the user decides. Undefined: they declined. */
+async function openAgain(app: App, session: Session) {
+    const choice: StartChoice = {...samePlace(session),resumeOf:session.id};
+    try { return await startSession(choice)(); }
+    catch (error) {
+        if ((error as {code?: string}).code !== "conversation-unverified") throw error;
+        return await app.confirm({...notVerified,text:"‘" + session.title + "’: " + notVerified.text}) ? startSession({...choice,evenIfGone:true})() : undefined;
+    }
 }
 
 let busy = false;
@@ -46,9 +62,12 @@ export async function resumeSession(app: App, session: Session) {
     if (busy) return;
     busy = true;
     try {
-        const {project,id} = await startSession({...samePlace(session),resumeOf:session.id})();
-        app.select({project,session:id});
+        const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
+            of:{project:session.project,session:session.id},done:value => value && "새 세션에서 열었습니다. 왼쪽 목록에서 고르세요.",
+            why:error => reasonOf(session,error),run:() => openAgain(app,session)});
+        // Who went on to something else stays there.
+        if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {
-        app.say(whyNot(session,error),"error");
+        if (explain(error)) app.say(whyNot(session,error),"error");
     } finally { busy = false; }
 }

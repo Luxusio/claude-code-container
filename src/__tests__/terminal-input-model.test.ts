@@ -37,7 +37,7 @@ describe("every order of typed input, lost answers, replaced servers and claims"
 /** The real modules, without the model, in the order that it found. */
 it("tells that a text was not written, also after a claim that a read reported first", async () => {
     const written: string[] = [];
-    const host = {id:() => "s",now:() => 0,changed() {},
+    const host = {id:() => "s",now:() => 0,changed() {},requests:{has:() => false,add() {}},
         timeout:(done: () => void) => { queueMicrotask(done); return () => {}; },survivor:() => "gone",reclaim:async () => true,
         open:() => ({pid:1,write:(data: string) => { written.push(data); },resize() {},kill:async () => true})} as unknown as TerminalHost;
     const sessions = terminalSessions(host);

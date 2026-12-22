@@ -2,9 +2,10 @@ import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { usedRequests } from "../../used-requests.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
@@ -135,6 +136,10 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
         id:randomUUID,
         now:Date.now,
         changed,
+        requests:usedRequests(() => {
+            preparePrivateDirectory(directory);
+            return join(directory,"used-requests");
+        }),
         open(command: Command, {cols,rows}: TerminalSize, data, exit) {
             // The folder was checked by the server. It may have been swapped since.
             if (!isAbsolute(command.cwd) || realpathSync(command.cwd) !== command.cwd || !statSync(command.cwd).isDirectory())
