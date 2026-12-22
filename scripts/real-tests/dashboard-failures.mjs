@@ -44,7 +44,7 @@ try {
     await stopped.stop();
     await crash.type("crash");
     const told = await until(async () => (await notices()).find(n => n.session === crash.id),"crash notice");
-    assert.equal(told.kind,"failed"); assert.match(told.title,/종료 코드 3/);
+    assert.equal(told.kind,"failed"); assert.match(told.title,/오류로 종료됨 \(코드 3\)/);
     await agent.type("delegate"); await agent.read("SPAWNED");
     const job = await until(async () => (await notices()).find(n => n.kind === "failed" && ![crash.id,stopped.id].includes(n.session)),"failed job");
     const child = await terminal({parent:agent.id});

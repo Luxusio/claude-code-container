@@ -42,7 +42,7 @@ import type { ImageTagOutcome } from "./container/ports/container-image-preparat
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
-import { ContainerRestartRequiredError } from "./container-restart-guidance.js";
+import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import {
     getProjectId,
     projectPathsEquivalent,
@@ -1881,7 +1881,7 @@ function startProjectContainerLocked(
     const previousDestinations = new Set(Array.isArray(previousContainer?.Mounts)
         ? previousContainer.Mounts.map(mount => mount?.Destination) : []);
     if (!managerSocket && (previousDestinations.has(CONTAINER_MANAGER_SOCKET) || previousDestinations.has("/run/docker.sock"))) {
-        throw new Error("Existing container has host Docker access. Preserve files and recreate it without the socket, or explicitly set CCC_DOCKER_SOCKET=1 for trusted work.");
+        throw new ContainerSocketAccessError(fullPath, cli, profile);
     }
     if (prepared.omitProfiles && [...profileTargets].some(target => previousDestinations.has(target))) {
         throw new Error("Refusing Mac login in a container with mounted CCC profiles.");

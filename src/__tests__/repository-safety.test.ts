@@ -280,7 +280,7 @@ it("sets the upstream also when the first attempt ended right after creating the
     child.kill("SIGKILL");await answer;
     rmSync(slow);
     const original = dirname(readdirSync(at(".ccc/repositories")).map(n => at(".ccc/repositories",n,"one/.git/HEAD"))[0]);
-    await until(() => !execFileSync("/bin/ps",["-axo","command"],{encoding:"utf8"}).includes(at("bin/git")));
+    await until(() => !execFileSync("/bin/ps",["-axo","command"],{encoding:"utf8",maxBuffer:64 * 1024 * 1024}).includes(at("bin/git")));
     git(home,"--git-dir=" + original,"config","--unset","branch.develop.merge");
     const {checkouts:[copy]} = await repositories.prepare(request);
     expect(git(copy.path,"rev-parse","--abbrev-ref","develop@{upstream}")).toBe("origin/develop");

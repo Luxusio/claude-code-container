@@ -9,9 +9,10 @@ export interface Setting {
     default?: string | number | boolean;
     description?: string;
     /** Whether this value decides which service is asked, for example an address or the name of a site. Saved secrets
-     *  are never used with another value than the saved one. `false` for a filter or a name. Without it CCC goes by the
-     *  name of the setting and by a scheme such as `https:`, and asks the user about other texts of an automation.
-     *  A connection also goes by a text that looks like a host name, such as `a.example`. */
+     *  are never used with another value than the saved one, and issues with the same key are different ones there.
+     *  `false` for a filter or a name. Without it CCC goes by the name of a text or choice and by a scheme such as
+     *  `https:`, and asks the user about other texts of an automation. For secrets, a connection also goes by a value that
+     *  looks like a host name, such as `a.example`. A number or a switch counts only with the mark. */
     address?: boolean;
 }
 
@@ -48,14 +49,17 @@ export interface AutomationStep {
      *  Leave alone what has already started. May be called while `execute` still works, and again. After a pause the step runs again. */
     cancel?(input: unknown, context: StepContext): Promise<void>;
 }
+export interface EarlierEvents { ids: string[]; same(id: string, data: unknown): boolean }
 export interface AutomationTrigger {
     id: string;
     title: string;
     settings: Setting[];
     output: object;
     /** Emits facts with a stable event ID, until `signal` ends it. Must not call a model.
-     *  `told` exists only for triggers of CCC itself: what keeps the trigger from working now, or nothing when it works. `user`: it does not pass by itself. */
-    watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown}) => void, signal: AbortSignal,
+     *  `earlier` and `told` exist only for triggers of CCC itself.
+     *  `earlier`: other IDs that this event had before. A rule with a run of one of them starts none, if `same` agrees to that ID and the data of the run.
+     *  `told`: what keeps the trigger from working now, or nothing when it works. `user`: it does not pass by itself. */
+    watch(settings: Readonly<Record<string, unknown>>, emit: (event: {id: string; data: unknown; earlier?: EarlierEvents}) => void, signal: AbortSignal,
         told?: (problem?: {message: string; user?: boolean}) => void): void;
 }
 /** Saved in the layout, which can be exported. A secret belongs in the `settings` of the extension. */
@@ -80,7 +84,8 @@ export interface IssueTracker {
     title: string;
     settings: Setting[];
     /** All matches, at most 200 are used. A waiting issue that is missing here is not started any more. Keys may contain letters, digits and . _ - / #
-     *  The same key at the same address (settings that start with http) is the same issue, whatever connection it comes from. */
+     *  The same key at the same address (settings that start with http, and others that name the service, see `address` of
+     *  `Setting`) is the same issue, whatever connection it comes from. */
     search(settings: Readonly<Record<string, unknown>>, query: string, signal: AbortSignal): Promise<Issue[]>;
     get(settings: Readonly<Record<string, unknown>>, key: string, signal: AbortSignal): Promise<Issue>;
 }
