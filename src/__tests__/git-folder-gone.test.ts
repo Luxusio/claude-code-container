@@ -41,3 +41,9 @@ it("says so also in the list of the repositories",async () => {
     const ask = () => f.api<{repositories: RepositorySummary[]}>("gitRepositories").then(({repositories:[one]}) => one.problem ?? "read");
     expect(await answersOf(ask)).toEqual(["folder-missing"]);
 });
+it("says so also when the action itself was about to start",async () => {
+    const f = changedFile(), files = (await f.rows("a.txt")).map(r => r.id);
+    // With another state than the confirmed one it always stops before it changes anything.
+    const answers = await answersOf(() => f.run({kind:"stage",files},{[files[0]]:"another state"}).then(() => "ran"));
+    expect(answers.filter(code => code !== "changed")).toEqual(["folder-missing"]);
+});

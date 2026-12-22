@@ -167,13 +167,14 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return (await planned(input,repo,id,input.request)).preview;
     }
     async function gitRun(input: In<"gitRun">) {
-        const {project,requestId,request,seen} = input, {id,repo} = await locate(input);
+        const {project,requestId,request,seen} = input, {id,repo} = await asked(input,locate);
         // Only a hash is stored: messages and file contents do not belong into the record of requests.
         const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
         const stop = new AbortController();
         if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
         return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
-            const plan = await planned(input,await openRepository(repo.cwd),id,request,stop.signal), {preview} = plan;
+            // Until the plan runs nothing is changed.
+            const plan = await asked(input,async () => planned(input,await openRepository(repo.cwd),id,request,stop.signal)), {preview} = plan;
             const refuse = ({code,message}: {code: string; message: string}) => new ServerError(code,message);
             // Without an answer to these two the repository was not looked at, so there is nothing to compare.
             if (preview.blocked && ["untrusted","running"].includes(preview.blocked.code)) throw refuse(preview.blocked);
