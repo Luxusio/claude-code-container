@@ -9,6 +9,8 @@ export interface ButtonState {
     blocked?: string;
     /** Something runs. It keeps its width and cannot be pressed again. A handler that returns a promise does this by itself. */
     busy?: boolean;
+    /** For a button that switches something on and off in place, such as a filter. */
+    pressed?: boolean;
 }
 export interface ButtonOptions extends ButtonState {
     /** One `main` button in a view. `quiet` has no border. */
@@ -69,5 +71,6 @@ export function setButton(button: HTMLButtonElement, state: ButtonState) {
         mark(button,"aria-description",state.blocked || undefined);
         if (!state.blocked) hideTip(button);
     }
+    if (state.pressed !== undefined) mark(button,"aria-pressed",String(state.pressed));
     if ("busy" in state) mark(button,"aria-busy",state.busy ? "true" : undefined);
 }

@@ -87,6 +87,7 @@ export const createAutomationFeature: FeatureFactory = context => {
                 guarded(({run:id,wait,...answer}) => ({result:engine.answer(id,wait,answer)}))),
         },
         hooks:{automation:automations.webhook.receive},
+        hookTooLarge:{automation:automations.webhook.refused},
         start:() => automations.open(),
         stop:() => automations.stop(),
     };

@@ -26,7 +26,7 @@ The dialog for a new session starts with this choice. Before the user chooses an
 | `environmentStop`, `environmentReplace` | Need the reviewed container ID and session keys. New sessions or another container give `changed`. |
 | `environmentLeft`, `environmentStopLeft` | Running containers of folders that were disconnected, moved or deleted, and stopping one of them. |
 
-The writes answer at once with an operation ID. `environment.changed` reports the end.
+The writes answer at once with an operation ID. `environment.changed` reports the end. The panel asks before stopping or replacing in a dialog that stays open and shows the new state after `changed`.
 
 ## How it works
 

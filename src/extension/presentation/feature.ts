@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nobodyCanTell } from "../../server/application/operations.js";
 import { action, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { copies, decodePackage, encodePackage, packageLimit, readCopy, readFolder } from "../adapters/copies.js";
 import { checkRepository, readRepository } from "../adapters/git-source.js";
@@ -164,7 +165,7 @@ export const extensionFeature = (options: ExtensionOptions = {}): FeatureFactory
                         // The work is done, also if the code forgot its answer. A failure here would invite a repetition.
                         const result = await found.run({project,checkout,path,commits,requestId},AbortSignal.timeout(5 * 60000)) as {text?: unknown} | null | undefined;
                         return {text:typeof result?.text === "string" && result.text ? result.text.slice(0,20000) : "완료했습니다."};
-                    });
+                    },nobodyCanTell);
                 }),
         },
         async start() {

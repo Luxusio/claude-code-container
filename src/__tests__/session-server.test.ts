@@ -11,13 +11,16 @@ import { dockerTerminal } from "../execution/adapters/docker-terminal.js";
 import type { PreparedDocker } from "../execution/adapters/docker.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createRegistry } from "../agent/application/registry.js";
+import { ExtensionError } from "../extension/domain/index.js";
+import { CccError } from "../failure/domain/index.js";
 import { createEvents } from "../server/application/events.js";
 import { agentCommand, createSessions, type HostedProject } from "../server/composition/sessions.js";
 import { ServerError } from "../server/adapters/errors.js";
-import { createOperations, type OperationRecord } from "../server/application/operations.js";
+import { createOperations, nobodyCanTell, type OperationRecord, type Reconcile } from "../server/application/operations.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { sessionApi } from "../server/presentation/api.js";
 import { ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
+import { mayHaveHappened, TerminalError } from "../terminal/domain/session.js";
 import { terminalEnvironment } from "../terminal/adapters/shell.js";
 import { launcher, stopOwner, temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -107,26 +110,26 @@ it("makes room for new agent sessions and does not call finished work lost", asy
 it("carries out an operation once, and never while another living process may be doing it", async () => {
     const records: OperationRecord[] = [];
     const errors = {conflict:() => Error("conflict"),unconfirmed:() => Error("unconfirmed"),repeat:(_code: string | undefined,message: string) => Error(message),
-        describe:(error: unknown) => ({code:"failed",message:(error as Error).message})};
+        refusal:(error: unknown) => ({code:"failed",message:(error as Error).message})};
     const alive = new Set([1,2,3]);
     const make = (pid: number) => createOperations({update:change => change(records)},() => 1,errors,{pid},e => alive.has(e.pid));
     let finish = (_value: string) => {};
     const write = vi.fn(() => new Promise<string>(done => { finish = done; }));
-    const first = make(1).run("a","push",write);
+    const first = make(1).run("a","push",write,nobodyCanTell);
     const reconcile = vi.fn(async () => "not-done" as const);
     await expect(make(2).run("a","push",write,reconcile)).rejects.toThrow("unconfirmed");
     expect(reconcile).not.toHaveBeenCalled();
-    await expect(make(2).run("a","other",write)).rejects.toThrow("conflict");
+    await expect(make(2).run("a","other",write,nobodyCanTell)).rejects.toThrow("conflict");
     finish("done");
     expect(await first).toBe("done");
-    expect(await make(2).run("a","push",write)).toBe("done");
+    expect(await make(2).run("a","push",write,nobodyCanTell)).toBe("done");
     expect(write).toHaveBeenCalledTimes(1);
 
     // The process ended without a result. Exactly one successor may look and go on.
-    void make(1).run("b","push",write);
+    void make(1).run("b","push",write,nobodyCanTell);
     await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2));
     alive.delete(1);
-    await expect(make(2).run("b","push",write,async () => undefined)).rejects.toThrow("unconfirmed");
+    await expect(make(2).run("b","push",write,nobodyCanTell)).rejects.toThrow("unconfirmed");
     await expect(make(3).run("b","push",write,reconcile)).rejects.toThrow("unconfirmed");
     const retry = make(2).run("b","push",async () => "again",reconcile);
     expect(await retry).toBe("again");
@@ -134,7 +137,7 @@ it("carries out an operation once, and never while another living process may be
 
 it("tries a refused request again only if its cause can pass and somebody can look what happened", async () => {
     const operations = nativeOperations(), notDone = async () => "not-done" as const;
-    async function twice(code: string, reconcile?: () => Promise<"not-done" | {result: string} | undefined>) {
+    async function twice(code: string, reconcile: Reconcile<string> = nobodyCanTell) {
         const id = randomUUID(), write = vi.fn(async () => "done").mockRejectedValueOnce(new ServerError(code,"refused"));
         const run = () => operations.run(id,"copy",write,reconcile).catch((error: {code?: string}) => error.code);
         return [await run(),await run(),await run(),write.mock.calls.length];
@@ -149,12 +152,31 @@ it("tries a refused request again only if its cause can pass and somebody can lo
     expect(await twice("failed",notDone)).toEqual(["failed","failed","failed",1]);
 });
 
+it("counts a write as failed only if its error says for certain that nothing was done", async () => {
+    const operations = nativeOperations();
+    async function repeated(error: Error, reconcile: Reconcile<string>) {
+        const id = randomUUID(), write = vi.fn(async () => "done").mockRejectedValueOnce(error);
+        const run = () => operations.run(id,"push",write,reconcile).catch((error: {code?: string}) => error.code ?? error.constructor.name);
+        return [await run(),await run(),write.mock.calls.length];
+    }
+    const open = [new TerminalError("closing","x"),new ExtensionError("unconfirmed","x"),new TypeError("x"),new CccError("internal","x"),new CccError("refused","x",{kind:"unsure"})];
+    for (const error of open) {
+        const first = error instanceof TypeError ? "TypeError" : (error as CccError).code;
+        expect(await repeated(error,nobodyCanTell)).toEqual([first,"unconfirmed",1]);
+        expect(await repeated(error,async () => ({result:"found"}))).toEqual([first,"found",1]);
+        expect(await repeated(error,async () => "not-done")).toEqual([first,"done",2]);
+    }
+    // The request never left this server.
+    expect(await repeated(new TerminalError("owner-unresponsive","x"),nobodyCanTell)).toEqual(["owner-unresponsive","owner-unresponsive",1]);
+    expect([new TerminalError("owner-unresponsive","x"),new TerminalError("closing","x"),new TerminalError("unconfirmed","x"),new Error("x")].map(mayHaveHappened)).toEqual([false,true,true,false]);
+});
+
 it("stores and repeats no text of an unexpected failure", async () => {
     const operations = nativeOperations();
     const id = randomUUID();
     const push = async () => { throw Object.assign(new Error("Command failed: git push https://user:SECRET@host"),{code:128}); };
-    await expect(operations.run(id,"push",push)).rejects.toThrow("SECRET");
-    await expect(operations.run(id,"push",push)).rejects.toMatchObject({code:"internal",message:expect.not.stringContaining("SECRET")});
+    await expect(operations.run(id,"push",push,nobodyCanTell)).rejects.toThrow("SECRET");
+    await expect(operations.run(id,"push",push,nobodyCanTell)).rejects.toMatchObject({code:"unconfirmed",message:expect.not.stringContaining("SECRET")});
     expect(readFileSync(join(home,".ccc/server/operations/records.json"),"utf8")).not.toContain("SECRET");
 });
 

@@ -1,8 +1,28 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
-import { ask, commandAt, missing, type Question } from "./process.js";
+import { ask, change, commandAt, missing, type Question, type WriteOptions } from "./process.js";
 
-export { change as write, redact, type WriteOptions, type Written } from "./process.js";
+export { redact, type WriteOptions, type Written } from "./process.js";
+
+const changes = new AsyncLocalStorage<{begun: boolean}>();
+export function write(cwd: string, args: string[], options?: WriteOptions) {
+    const state = changes.getStore();
+    if (state) state.begun = true;
+    return change(cwd,args,options);
+}
+/** They say that the repository could not be read, and nothing about a change that ran before. */
+const unread = new Set(["git-slow","git-failed","git-missing","not-readable","too-large"]);
+/** Runs a change with the questions that belong to it. If one after the change gets no answer, the outcome is unknown and not a refusal. */
+export async function changing<T>(work: () => Promise<T>): Promise<T> {
+    const state = {begun:false};
+    try { return await changes.run(state,work); }
+    catch (error) {
+        const unknown = state.begun && error instanceof ServerError && unread.has(error.code);
+        if (!unknown) throw error;
+        throw new ServerError("unconfirmed","변경을 실행한 뒤 Git이 저장소를 읽지 못했습니다. 이미 적용됐을 수 있으니 현재 상태를 확인하세요.",undefined,{cause:error});
+    }
+}
 
 export interface Result { code: number | null; out: Buffer; truncated: boolean }
 export interface ReadOptions extends Pick<Question,"input" | "limit" | "timeout" | "env" | "onData"> { codes?: number[] }

@@ -96,7 +96,7 @@ export interface Ports {
     exclusive<T>(name: string, work: () => Promise<T>): Promise<T>;
     /** The lock that every CCC change of this shared Git directory takes, also from the Git panel. */
     guard<T>(common: string, work: () => Promise<T>): Promise<T>;
-    operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
+    operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
     /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */

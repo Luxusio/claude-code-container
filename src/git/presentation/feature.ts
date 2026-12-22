@@ -15,7 +15,7 @@ import type { Context, Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, type Repository, type Snapshot } from "../adapters/repository.js";
-import { read } from "../adapters/run.js";
+import { changing, read } from "../adapters/run.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
@@ -148,7 +148,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
         const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
-        return run ? {preview:plan.preview,run:() => inKorean(run)} : plan;
+        return run ? {preview:plan.preview,run:() => changing(() => inKorean(run))} : plan;
     }
     async function gitPreview(input: In<"gitPreview">) {
         const {id,repo} = await locate(input);

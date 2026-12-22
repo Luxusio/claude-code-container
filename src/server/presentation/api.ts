@@ -31,7 +31,7 @@ const schemas = {
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
     sessionStart:z.strictObject({...project,checkout:z.uuid().optional(),checkouts:z.array(z.uuid()).max(32).optional(),folder:z.string().min(1).max(4096).optional(),environment:z.union([z.enum(["local","docker"]),contributed]),
-        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
+        runtime:z.union([z.enum(["shell","claude","codex","antigravity"]),contributed]),profile:z.string().optional(),account:z.uuid().optional(),resumeOf:z.uuid().optional(),forkOf:z.uuid().optional(),signIn:z.boolean().optional(),parent:z.uuid().optional(),
         client:z.uuid(),requestId:z.uuid(),...size}),
     sessionRead:z.strictObject({...holder,after:z.int().nonnegative(),wait:z.int().min(0).max(10000).optional()}),
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
@@ -45,6 +45,8 @@ const schemas = {
     sessionSeen:z.strictObject(named),
     /** An empty title returns to the automatic name. */
     sessionRename:z.strictObject({...named,title:z.string().max(1000)}),
+    /** Lists a session of an agent like one of the user. */
+    sessionPin:z.strictObject({...named,pinned:z.boolean()}),
     folderBrowse:z.strictObject({path:path.path.optional()}),
 };
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
@@ -55,9 +57,14 @@ function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): 
     const parsed = schema.safeParse(value);
     if (parsed.success) return parsed.data;
     const {issues} = parsed.error;
-    if (issues.every(isTyped)) throw new ServerError("invalid",issues[0].message);
     // Only names that the schema itself has. Anything else was sent, and could be a secret.
     const {shape = {}} = schema as {shape?: object};
+    if (issues.every(isTyped)) {
+        const [{message,path}] = issues, [field] = path;
+        // A form with several fields shows it at the right one.
+        const known = path.length === 1 && Object.hasOwn(shape,field);
+        throw new ServerError("invalid",message,known ? {field} : undefined);
+    }
     attempt.fields = issues.slice(0,5).map(({path,code}) => (Object.hasOwn(shape,path[0] ?? "") ? String(path[0]) + ":" : "") + code);
     throw new ServerError("bad-request","The page sent a request that this server does not understand.");
 }
@@ -114,7 +121,8 @@ export function sessionApi(ports: {
             } finally { release?.(); }
         },
         sessionList:({project}) => sessions.list(project),
-        sessionStart:input => sessions.start(input),
+        // Whoever has this page is the user. The schema refuses a request that says something else.
+        sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),
         sessionClaim:input => input.open ? owner.call("claim",input) : callAboutListed(owner,"claim",input),
         sessionInput:input => owner.call("input",input),
@@ -138,6 +146,10 @@ export function sessionApi(ports: {
         async sessionRename({project,session,title}) {
             await sessions.rename(project,session,title);
             events.publish({type:"session.renamed",project,session});
+        },
+        async sessionPin({project,session,pinned}) {
+            await sessions.pin(project,session,pinned);
+            events.publish({type:"session.pinned",project,session});
         },
         folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };

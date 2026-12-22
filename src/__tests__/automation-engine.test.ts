@@ -251,6 +251,7 @@ it("waits for a session end that happened while no server ran, and does not feed
     const loop = enable(s,define([step("go","session.start",{runtime:"shell",environment:"local"})],{trigger:{type:"event",settings:{event:"session.ended"}}}));
     const run = await send(s);
     expect(status(s.run(run))).toMatchObject({status:"event",wait:{key:"session.ended:" + id}});
+    expect(context.sessions.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({origin:"automation"}));
     s.stop();
     current = "exited";
     const later = await serve();

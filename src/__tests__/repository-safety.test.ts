@@ -214,7 +214,8 @@ describe("a request for several repositories that fails", () => {
     }
     it("shows no folder before all are complete, and takes back the rest of a broken checkout", async () => {
         const {a,b,p,projects,repositories,error} = await failing((_,projects,p) => expect(projects.list().find(x => x.id === p)!.checkouts).toHaveLength(2));
-        expect(error).toMatchObject({code:"git-failed",details:undefined});
+        expect(error).toMatchObject({code:"git-failed",details:{reason:expect.any(String)}});
+        expect(error).not.toHaveProperty("details.left");
         expect([existsSync(a + "--job"),existsSync(b + "--job"),git(a,"branch","--format=%(refname:short)"),git(b,"branch","--format=%(refname:short)")]).toEqual([false,false,"main","main"]);
         expect(projects.list().find(x => x.id === p)!.checkouts).toHaveLength(2);
         expect((await repositories.overview(p)).others).toEqual([]);

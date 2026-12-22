@@ -1,7 +1,13 @@
 import "../app/tokens.css";
 import "../app/app.css";
 import "./gallery.css";
+import { profilePicker } from "../accounts/parts/profile";
+import { remainingUsage, usageProblems, type UsageState } from "../accounts/parts/usage";
+import { containerStates, containerStatus, type ContainerState } from "../environments/parts/container";
 import { noticeHead, noticeKinds, noticeProgress, type NoticeKind, type NoticeState } from "../inbox/parts/notice";
+import { folderPlace } from "../repositories/parts/folder";
+import { helperCard, orphansRow, pathBack, sessionRow, subtaskCard, workToggle } from "../sessions/parts/session";
+import type { ShownSession } from "../sessions/parts/state";
 import { badge, button, confirm, details, dialog, dot, effects, empty, field, form, h, icon, iconButton, input, loading, menu, notice, row, section,
     select, setButton, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
@@ -11,23 +17,25 @@ const wait = (ms = 1500) => new Promise<void>(done => setTimeout(done,ms));
 const line = (...children: Child[]) => h("div",{class:"gallery-line"},...children);
 const wide = (...children: Child[]) => h("div",{class:"gallery-wide"},...children);
 const part = (name: string, ...children: Child[]) => h("section",{class:"gallery-part",data:{part:name}},h("h3",{},name),...children);
-const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],["bad","실패"],["off","종료됨"]];
+const tones: [Tone,string][] = [["good","실행 중"],["wait","확인 필요"],["new","확인하세요"],["bad","실패"],["off","종료됨"]];
 const long = "아주 긴 이름 ".repeat(12) + "끝";
 
 const kinds = ["main","plain","danger","quiet"] as const, icons = ["brand","search","inbox","graph","dashboard","automation","account","folder","git",
-    "repositories","editor","terminal","layout","sidebar","plus","close","usage","messages","extension","up","more","refresh","menu"];
+    "repositories","editor","terminal","layout","sidebar","plus","minus","fit","undo","redo","close","usage","messages","extension","up","more","refresh","menu"];
 const changing = button("실행 환경 준비",undefined,{kind:"main",blocked:"먼저 프로젝트를 고르세요."});
 const atoms = [
     part("button",line(...kinds.map(kind => button({main:"세션 시작",plain:"다시 읽기",danger:"삭제",quiet:"닫기"}[kind],() => wait(),{kind}))),
         line(...kinds.map(kind => button("막힘",() => { throw new Error("A blocked button ran."); },{kind,blocked:"Docker가 꺼져 있습니다. Docker를 실행하면 누를 수 있습니다."}))),
         line(...kinds.map(kind => button("진행 중인 버튼",() => { throw new Error("A busy button ran."); },{kind,busy:true}))),
         line(button("아이콘과 함께",undefined,{icon:"plus"}),changing,toggle("프로젝트 고르기",{onchange:on => setButton(changing,{blocked:on ? "" : "먼저 프로젝트를 고르세요."})}))),
+    part("button (pressed)",line(...[true,false].map(on => { const made: HTMLButtonElement = button(on ? "켜진 필터" : "꺼진 필터",
+        () => setButton(made,{pressed:made.ariaPressed !== "true"}),{pressed:on}); return made; }))),
     part("iconButton",line(iconButton("refresh","다시 읽기",() => wait()),iconButton("close","닫기",undefined,{blocked:"저장하지 않은 내용이 있습니다."}),
         iconButton("plus","추가",undefined,{busy:true}))),
     part("input",wide(input({label:"빈 입력",placeholder:"예: 결제 오류 수정"}),input({label:"입력",value:"내용"}),
         input({label:"경로",value:"/Users/me/app",code:true}),textarea({label:"글",value:"여러 줄\n내용"}))),
     part("select",line(select([{value:"docker",label:"Docker 컨테이너"},{value:"local",label:"이 컴퓨터"},{value:"x",label:"원격 실행",blocked:"확장이 꺼져 있음"}],
-        {label:"실행 위치",value:"local"}))),
+        {label:"실행 위치",value:"local"}),select([{value:"default",label:"default"}],{label:"프로필",value:"work",missing:"사용할 수 없음"}))),
     part("toggle",line(toggle("꺼짐"),toggle("켜짐",{checked:true}),toggle("적용하는 데 시간이 걸림",{onchange:() => wait()}))),
     part("badge",line(...tones.map(([tone,name]) => badge(name,tone)))),
     part("dot",line(...tones.map(([tone,name]) => h("span",{class:"gallery-line"},dot(tone,name),name)))),
@@ -69,6 +77,7 @@ const molecules = [
     part("tabs",views.root,tabPanel),
     part("row",row({title:"결제 오류 수정",detail:"실행 중",tone:"good",state:"실행 중",open() { /* example */ },selected:true}),
         row({title:long,detail:"12월 22일",tone:"wait",state:"확인 필요",open() { /* example */ },actions:[iconButton("close","닫기")]}),
+        row({title:"다른 곳의 페이지",detail:"새 탭에서 열림",href:"https://example.org/"}),
         row({title:"누를 수 없는 줄",detail:badge("종료됨"),lead:icon("folder")})),
     part("effects",wide(effects([{text:"컨테이너를 새로 만듭니다.",tone:"wait"},{text:"세션 2개가 종료됩니다.",tone:"bad"},{text:"파일은 그대로 남습니다.",tone:"good"}]))),
     part("empty",empty("아직 세션이 없습니다.",{title:"세션",action:{label:"세션 시작",run() { /* example */ }}}),empty("조건에 맞는 항목이 없습니다.")),
@@ -81,9 +90,35 @@ menu(opener,() => [{label:"이름 바꾸기",icon:"editor",run() { toast("이름
     {label:"폴더 연결 해제",blocked:"마지막 폴더입니다.",run() { throw new Error("A blocked item ran."); }},{label:"보관",danger:true,run() { toast("보관"); }}]);
 
 const at = Date.UTC(2026,11,22,3,4), states: NoticeState[] = ["answered","delivering","delivered","unconfirmed","undelivered","closed"];
+const nothing = () => { /* example */ }, none = {running:0,waiting:0}, some = {running:3,waiting:1};
+const shown = (id: string, more: Partial<ShownSession> = {}): ShownSession => ({id,source:"ccc",mode:"pty",state:"running",title:"결제 오류 수정",label:"Codex 2",
+    createdAt:at,origin:"agent",refs:{runtime:"codex"},...more});
+const sessions = [shown("a",{activity:{state:"waiting",since:at}}),shown("b",{activity:{state:"working",since:at}}),shown("c",{activity:{state:"ready",since:at}}),shown("d"),
+    shown("e",{state:"exited",exitCode:1,title:long}),shown("f",{state:"unknown"})];
+const windows = [{label:"5시간",remaining:72,reset:at},{label:"주간",remaining:12}];
+const containers = (Object.keys(containerStates) as ContainerState[]).map(state => {
+    const status = containerStatus();
+    status.show(state);
+    return status.root;
+}), preparing = containerStatus();
+preparing.show("none",{action:"prepare",phase:"image",at},at + 12_000);
 const domain = [
+    part("accounts/usage",wide(remainingUsage({state:"ready",windows,checkedAt:at}),remainingUsage({state:"failed",windows,checkedAt:at + 60_000,measuredAt:at}),
+        ...(Object.keys(usageProblems) as UsageState[]).map(state => remainingUsage({state,windows:[]})))),
+    part("accounts/profile",profilePicker([{name:"default"},{name:"work",login:true}],{label:"프로필"}),
+        profilePicker([{name:"default"}],{label:"삭제된 프로필",value:"old"})),
+    part("environments/container",wide(...containers,preparing.root)),
+    part("sessions/row",h("div",{class:"gallery-wide tree"},...sessions.flatMap((s,i) =>
+        sessionRow(s,{depth:i % 3,work:i ? none : some,project:"p",open:nothing,rename:nothing,openWork:nothing})),orphansRow(some))),
+    part("sessions/work",wide(pathBack([shown("up",{title:"상위 작업"})],sessions[0],nothing),workToggle(some,true,nothing),
+        h("ul",{class:"work-list"},...sessions.map((s,i) => subtaskCard(s,{work:i ? none : some,open:nothing,pin:nothing,...(i < 4 ? {stop:nothing} : {result:"테스트 12개가 통과했습니다."})})),
+            helperCard({id:"h",type:"Explore",state:"running"})))),
     part("inbox/notice",wide(...(Object.keys(noticeKinds) as NoticeKind[]).map(kind => noticeHead({kind,state:"open",title:"배포할까요?",at})),
         ...states.map(state => wide(noticeHead({kind:"question",state,title:"배포할까요?",at}),noticeProgress(state))))),
+    part("repositories/folder",wide(folderPlace({path:"/Users/me/app",state:"ready"},{title:"feature/login",marks:[badge("변경 3","wait")]}),
+        folderPlace({path:"/Users/me/app",state:"ready"}),folderPlace({path:"/Users/me/app",state:"missing"}),folderPlace({path:"/Users/me/app",state:"replaced"}),
+        folderPlace({path:"/Users/me/app",state:"ready",links:"source-missing"}),folderPlace({path:"/Users/me/app",state:"ready",links:"path-mismatch"}),
+        folderPlace({path:"/Users/me/" + long,state:"ready",unreadable:true}))),
 ];
 document.body.classList.add("gallery");
 document.body.append(h("h1",{},"CCC 부품"),h("p",{class:"ui-quiet"},"모든 부품과 상태. 개발용 화면입니다."),h("h2",{},"1 Atoms"),...atoms,h("h2",{},"2 Molecules"),

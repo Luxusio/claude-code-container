@@ -273,3 +273,51 @@ it("waits for Git that a killed server left behind", async () => {
         writeFileSync(record,JSON.stringify({cwd:box.root,pid:process.pid,started:"utc:earlier"})); expect((await f.status()).running).toBeUndefined();
     } finally { left.kill("SIGKILL"); }
 });
+
+/** Git carries out `command`, and fails the first `question` after it. */
+function deaf(command: string, question: string) {
+    const bin = join(box.home,"bin"), real = execFileSync("/usr/bin/which",["git"],{encoding:"utf8"}).trim();
+    mkdirSync(bin);
+    writeFileSync(join(bin,"git"),`#!/bin/sh
+case " $* " in
+    *" ${command} "*) ${real} "$@"; code=$?; mkdir ${box.home}/ran; exit $code;;
+    *" ${question} "*) if [ -d ${box.home}/ran ] && mkdir ${box.home}/once 2>/dev/null; then exit 3; fi;;
+esac
+exec ${real} "$@"
+`);
+    chmodSync(join(bin,"git"),0o755);
+    process.env.PATH = bin + ":" + path;
+}
+it.each(["log","rev-parse"])("does not call a commit failed because Git gave no answer after it (%s)", async question => {
+    const start = save("a","1\n");
+    box.put("a","2\n");
+    box.git("add","a");
+    const request: Request = {kind:"commit",message:"two"}, {ids} = await f.preview(request), id = randomUUID();
+    deaf("commit --file=-",question);
+    expect(await code(f.run(request,ids,id))).toBe("unconfirmed");
+    const head = box.git("rev-parse","HEAD");
+    expect(box.git("rev-parse","HEAD^")).toBe(start);
+    expect(await f.run(request,ids,id)).toMatchObject({state:"done",head});
+    expect(box.git("rev-list","--count","HEAD")).toBe("2");
+});
+it("finds a merge again after which Git gave no answer", async () => {
+    save("a","1\n");
+    box.git("switch","-qc","side");
+    const side = save("b","1\n");
+    box.git("switch","-q","main");
+    const request: Request = {kind:"merge",source:"refs/heads/side",mode:"ff"}, {ids} = await f.preview(request), id = randomUUID();
+    deaf("merge","ls-files");
+    expect(await code(f.run(request,ids,id))).toBe("unconfirmed");
+    expect(await f.run(request,ids,id)).toMatchObject({state:"done",head:side});
+});
+it("still refuses for certain if Git gives no answer before the commit", async () => {
+    const start = save("a","1\n");
+    box.put("a","2\n");
+    box.git("add","a");
+    const request: Request = {kind:"commit",message:"two"}, {ids} = await f.preview(request), id = randomUUID();
+    deaf("commit --file=-","write-tree");
+    mkdirSync(join(box.home,"ran"));
+    expect(await code(f.run(request,ids,id))).toBe("git-failed");
+    expect(await code(f.run(request,ids,id))).toBe("git-failed");
+    expect(box.git("rev-parse","HEAD")).toBe(start);
+});

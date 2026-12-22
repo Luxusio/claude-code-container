@@ -110,7 +110,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 const found = offered().find(e => e.type === event);
                 return {...known!,output:found?.output ?? {},...(found ? {} : {doubt:"CCC에 없는 이벤트입니다: " + event + ". 이름을 확인하세요. 이 이벤트가 오지 않으면 시작하지 않습니다."})};
             }
-            if (type === "schedule" && typeof settings.zone === "string" && !knownZone(settings.zone)) return undefined;
+            if (known && type === "schedule" && typeof settings.zone === "string" && settings.zone && !knownZone(settings.zone))
+                return {...known,problems:["일정의 시간대를 찾을 수 없습니다: " + settings.zone.slice(0,100) + ". Asia/Seoul 같은 이름을 적으세요."]};
             if (known) return known;
             const found = triggerOf(type);
             if (!found) return undefined;
@@ -150,7 +151,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         tellAbout(rule,"full",`기다리는 실행이 ${maxQueued}개라 새 이벤트를 받지 못했습니다: ${event}. 실행 기록에서 기다리는 실행을 확인하세요.`);
     }
     /** The trigger does not offer this event again, so the user has to know. */
-    const tooLarge = (rule: Rule) => tellAbout(rule,"dropped",`${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.`);
+    const tooLarge = (rule: Rule, more = "") => tellAbout(rule,"dropped",`${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.${more}`);
     function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string) {
         const text = JSON.stringify(event.data ?? {});
         if (!event.id || event.id.length > 500) throw new AutomationError("invalid","이벤트 ID가 없거나 너무 깁니다.");
@@ -502,6 +503,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             renew(rule: string) { const secret = renewSecret(rule,context.origin()); services.inbox?.close(movedKey(rule)); return {url:hookAddress(rule),secret}; },
             /** The user gave the sender the new address. */
             moved(rule: string) { if (hasSecret(rule)) tellOrigin(rule,context.origin()); services.inbox?.close(movedKey(rule)); },
+            /** The server refused the body before anybody could check its signature. The key of the notice allows one per rule. */
+            refused(path: string) {
+                const rule = rules.list().find(r => r.id === path);
+                if (!rule?.enabled || !hasSecret(path) || activeVersion(rule)?.definition.trigger.type !== "webhook") return;
+                tooLarge(rule," 너무 커서 읽지 않았으므로 누가 보냈는지는 확인하지 못했습니다.");
+            },
             async receive({path,headers,body}: HookRequest) {
                 const sender = verifiedDelivery(path,headers,body);
                 if (!sender) return {status:401,body:{code:"unauthorized"}};
