@@ -22,6 +22,7 @@ import { delegatedJobs } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
+import { foldersBeingRemoved } from "../../git/adapters/lock.js";
 import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
 import { createPageFeature } from "../../web/presentation/feature.js";
@@ -123,7 +124,7 @@ async function become(entry: string, folder?: string) {
         throw new ServerError("agents-unavailable","Agents cannot be started in this project now. Details are in the output of the CCC server.");
     }
     const names = sessionNames({enabled:namesFromPrompt,report});
-    const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,accounts:() => services.accounts,
+    const sessions = createSessions({projects,owner,entry,report,names,hosted,host:hosting,foldersBeingRemoved,accounts:() => services.accounts,
         extended:request => extendedCommand(services.extensions,request),started(session) {
         const {runtime,checkouts,parent} = session.refs;
         events.publish({type:"session.started",project:session.project,session:session.id,data:{runtime,checkouts,...(session.requestId ? {requestId:session.requestId} : {}),...(parent ? {parent} : {})}});

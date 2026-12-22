@@ -382,6 +382,6 @@ export const nativeGit: Git = {
         });
     },
     removeWorktree:(common, path, force) => view({directory:common,common},undefined,async ({lasting}) => {
-        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000));
+        output(await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path));
     }),
 };

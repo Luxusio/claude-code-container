@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { sep } from "node:path";
 import type { Prompt } from "../../agent/adapters/native.js";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
@@ -16,6 +15,7 @@ import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer, protectShell } from "../adapters/environments.js";
 import { ServerError } from "../adapters/errors.js";
 import { settleStart } from "../adapters/jobs.js";
+import { foldersOf, inside } from "../adapters/session-folders.js";
 import type { SessionNames } from "../adapters/names.js";
 import type { AccountService } from "../presentation/services.js";
 import { agentProfile, oneFolder, prepareAgent, profileId, withProfile, type FindContainer, type StartingAgent } from "./agent-start.js";
@@ -67,6 +67,8 @@ export interface SessionPorts {
     /** Read when a session starts, because features are created later. */
     accounts?(): AccountService | undefined;
     names?: SessionNames;
+    /** Folders that Git still deletes, also for a server that has ended. */
+    foldersBeingRemoved?(): string[];
     /** A terminal was started here. Reports its end later. */
     started?(session: OwnerReplies["start"]): void;
     report?(error: unknown): void;
@@ -96,26 +98,31 @@ export function createSessions(ports: SessionPorts) {
         }
     }
     /** Folders of starts that no list shows yet. */
-    const starting = new Set<{project: string; checkouts: string[]}>();
+    const starting = new Set<{project: string; checkouts: string[]; folders: string[]}>();
     /** Folders that are being deleted now, with everything below them. */
     const vacating = new Set<{path: string}>();
-    /** No session starts at this path or below it until `work` has ended. One that began earlier is found by `isStarting` or in the list. */
+    /** No session starts at this path or below it until `work` has ended. One that began earlier is found by `startingIn` or in the list. */
     async function vacate<T>(path: string, work: () => Promise<T>): Promise<T> {
         const entry = {path};
         vacating.add(entry);
         try { return await work(); }
         finally { vacating.delete(entry); }
     }
-    /** The folders stay connected until the returned function is called. */
-    function reserve(project: string, checkouts: string[]) {
-        const places = projects.list(true).find(p => p.id === project)?.checkouts.filter(c => checkouts.includes(c.id)) ?? [];
-        const isGoing = (place: string) => [...vacating].some(({path}) => place === path || place.startsWith(path + sep));
-        if (places.some(c => isGoing(c.path))) throw new ServerError("busy","이 작업 사본을 정리하는 중이라 여기서 시작할 수 없습니다.");
-        const entry = {project,checkouts};
+    /** The folders stay connected until the returned function is called. The session starts in the first one, or in `folder` inside of it. */
+    function reserve(project: string, checkouts: string[], folder?: string) {
+        const connected = projects.list(true).find(p => p.id === project)?.checkouts ?? [];
+        const folders = foldersOf(connected,{checkouts,cwdRef:checkouts[0],folder});
+        const going = [...[...vacating].map(({path}) => path),...ports.foldersBeingRemoved?.() ?? []];
+        const isGoing = folders.some(used => going.some(path => inside(path,used)));
+        if (isGoing) throw new ServerError("busy","이 작업 사본을 정리하는 중이라 여기서 시작할 수 없습니다.");
+        const entry = {project,checkouts,folders};
         starting.add(entry);
         return () => { starting.delete(entry); };
     }
     const isStarting = (project: string, checkout: string) => [...starting].some(s => s.project === project && s.checkouts.includes(checkout));
+    /** Starts that no list shows yet in this folder, below it, or in its connection. */
+    const startingIn = (path: string, connection?: {project: string; id: string}) => [...starting].filter(({project,checkouts,folders}) =>
+        folders.some(folder => inside(path,folder)) || (project === connection?.project && checkouts.includes(connection.id))).length;
     /** Requests that opened a session here. The owner forgets them when it ends, soon after its last session. */
     const answered = new Set<string>();
     function remember(requestId: string) {
@@ -184,7 +191,7 @@ export function createSessions(ports: SessionPorts) {
     async function open(request: StartSession) {
         const {project,checkout,cwd} = projects.resolve(request.project,request.checkout,request.folder);
         const others = [...new Set(request.checkouts ?? [])].filter(c => c !== checkout.id).map(c => projects.resolve(project.id,c));
-        const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id));
+        const release = reserve(project.id,[checkout,...others.map(o => o.checkout)].map(c => c.id),request.folder);
         try { return await openIn(request,{project,checkout,cwd,others}); }
         finally { release(); }
     }
@@ -271,6 +278,7 @@ export function createSessions(ports: SessionPorts) {
         vacate,
         /** Whether a start that no list shows yet uses this folder. */
         isStarting,
+        startingIn,
         async rename(project: string, session: string, title: string) {
             if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");
             ports.names?.rename(project,session,title);

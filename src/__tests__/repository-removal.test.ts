@@ -2,6 +2,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { foldersBeingRemoved } from "../git/adapters/lock.js";
+import type { Outcome, Preview, References } from "../git/domain/model.js";
+import { gitFeature } from "../git/presentation/feature.js";
+import { nativeOperations } from "../server/composition/operations.js";
+import type { FeatureContext } from "../server/presentation/feature.js";
 import { createSessions, type SessionPorts, type StartSession } from "../server/composition/sessions.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { client } from "./helpers/repository-client.js";
@@ -9,11 +14,12 @@ import { at, git, id, real as realGit, refusal, repository, until, useRepository
 
 useRepositoryHome();
 
-/** The real starts and reservations. Only the process that owns the terminals is a stand-in. */
-function realSessions() {
+/** The real starts and reservations. Only the process that owns the terminals is a stand-in. `open`: what it lists. */
+function realSessions(open: object[] = []) {
     const start = vi.fn(async () => ({refs:{environment:"local"}}));
-    const owner = {call:(action: string) => action === "start" ? start() : Promise.resolve({sessions:[]})} as unknown as SessionPorts["owner"];
-    return {start,sessions:createSessions({projects:nativeProjects(),owner,entry:"/ccc.js",hosted:() => undefined,host:async () => { throw new Error("no agents here"); }})};
+    const owner = {call:(action: string) => action === "start" ? start() : Promise.resolve({sessions:open})} as unknown as SessionPorts["owner"];
+    return {start,sessions:createSessions({projects:nativeProjects(),owner,entry:"/ccc.js",foldersBeingRemoved,
+        hosted:() => undefined,host:async () => { throw new Error("no agents here"); }})};
 }
 const shell = (project: string, checkout: string): StartSession => ({project,checkout,environment:"local",runtime:"shell",client:id(),cols:80,rows:24,requestId:id()});
 
@@ -36,6 +42,23 @@ async function made({repositories,projects}: ReturnType<typeof client>) {
     return {work,project,job,copy,clean,codes,rest};
 }
 const nothing = [false,"main",1,1];
+const idle = {list:async () => ({sessions:[]}),isStarting:() => false,startingIn:() => 0,vacate:(_path: string,work: () => Promise<unknown>) => work()};
+/** The removal of the Git panel, from the main folder of the project. */
+function gitPanel({projects,events}: ReturnType<typeof client>, sessions: object = idle) {
+    const context = {projects,events,operations:nativeOperations(),services:{},owner:{},origin:() => "",report() {},sessions} as unknown as FeatureContext;
+    const {actions} = gitFeature(async () => 0)(context), [{id:project,checkouts:[{id:checkout}]}] = projects.list();
+    const ask = async <T>(name: string, input: object = {}) => {
+        const {input:schema,run} = actions![name];
+        return await run(schema.parse({project,checkout,...input}) as never) as T;
+    };
+    async function look(path: string) {
+        const {worktrees} = await ask<References>("gitReferences");
+        const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path)!.id,ignored:true};
+        return {request,preview:await ask<Preview>("gitPreview",{request})};
+    }
+    const run = ({request,preview}: Awaited<ReturnType<typeof look>>) => ask<Outcome>("gitRun",{request,seen:preview.ids,requestId:id()});
+    return {look,run,remove:async (path: string) => run(await look(path))};
+}
 /** Replaces the Git process of a removal. `$last` is the folder. */
 const breaking = (script: string) => writeFileSync(at("bin/git"),`#!/bin/sh\nfor last; do :; done\ncase " $* " in *" worktree remove "*) ${script};; esac\nexec "${realGit}" "$@"\n`);
 
@@ -122,4 +145,84 @@ it("also drops the registration when only the link of the folder was deleted, an
     rmSync(job.path,{recursive:true});
     await clean();
     expect(rest()).toEqual(nothing);
+},60000);
+
+it.skipIf(process.getuid?.() === 0)("finishes in the repositories panel what broke off in the Git panel, with the branch", async () => {
+    const feature = client(), {job,clean,codes,rest} = await made(feature), cache = join(job.path,"cache/module");
+    mkdirSync(cache,{recursive:true});
+    writeFileSync(join(cache,"x.go"),"x");
+    chmodSync(cache,0o500);
+    try { expect((await refusal(gitPanel(feature).remove(job.path))).code).toBe("git-failed"); }
+    finally { chmodSync(cache,0o700); }
+    expect(await codes()).toEqual(["remains"]);
+    rmSync(job.path,{recursive:true});
+    await clean();
+    expect(rest()).toEqual(nothing);
+},60000);
+
+it("keeps the branch of a removal in the Git panel if only that branch has its commits", async () => {
+    const feature = client(), {work,job,clean} = await made(feature);
+    git(job.path,"commit","-q","--allow-empty","-m","only here");
+    const own = git(job.path,"rev-parse","HEAD");
+    breaking(`rm "$last/.git" "$last/a.txt"; exit 1`);
+    expect((await refusal(gitPanel(feature).remove(job.path))).code).toBe("git-failed");
+    breaking("true");
+    rmSync(job.path,{recursive:true});
+    await clean();
+    expect(git(work,"rev-parse","task")).toBe(own);
+},60000);
+
+it("leaves the branch alone after a complete removal in the Git panel, and a whole copy as it was", async () => {
+    const feature = client(), {work,job,copy,codes} = await made(feature), panel = gitPanel(feature);
+    breaking("exit 1");
+    expect((await refusal(panel.remove(job.path))).code).toBe("git-failed");
+    // It is an ordinary copy again, in which a missing file is a change.
+    rmSync(join(job.path,"b.txt"));
+    expect(await codes()).toEqual(["dirty"]);
+    git(job.path,"checkout","-q","--","b.txt");
+    breaking("true");
+    await panel.remove(job.path);
+    const [{id:project}] = feature.projects.list();
+    await feature.repositories.clean({requestId:id(),project,copy});
+    expect(git(work,"branch","--format=%(refname:short)").split("\n")).toEqual(["main","task"]);
+},60000);
+
+/** A worktree of the user inside the main folder that is not connected itself. */
+function inner(work: string) {
+    const folder = ".claude/worktrees/x", path = join(work,folder);
+    git(work,"worktree","add","-q","-b","x",path);
+    return {folder,path};
+}
+it("keeps a worktree in which a session of the main folder works", async () => {
+    const open: object[] = [], {sessions} = realSessions(open), feature = client([],undefined,sessions), {work,project} = await made(feature);
+    const {folder,path} = inner(work), panel = gitPanel(feature,sessions), [main] = feature.projects.list()[0].checkouts;
+    const early = await panel.look(path);
+    expect(early.preview.blocked).toBeUndefined();
+    const refs = {checkouts:[main.id],cwdRef:main.id,folder,environment:"local",profile:"default",runtime:"shell"};
+    open.push({id:id(),project,title:"Shell",state:"running",cwd:path,refs});
+    expect((await panel.look(path)).preview.blocked?.code).toBe("in-use");
+    expect((await refusal(panel.run(early))).code).toBe("in-use");
+    expect(existsSync(join(path,"a.txt"))).toBe(true);
+    open.length = 0;
+    // The same while the start is not in the list yet.
+    const release = sessions.reserve(project,[main.id],folder);
+    expect((await refusal(panel.run(early))).code).toBe("in-use");
+    release();
+    await panel.run(early);
+    expect(existsSync(path)).toBe(false);
+},60000);
+
+it("starts no session in a subfolder that is being removed, also after a change of the server", async () => {
+    const {sessions} = realSessions(), feature = client([],undefined,sessions), {work,project} = await made(feature);
+    const {folder,path} = inner(work), [main] = feature.projects.list()[0].checkouts, request = {...shell(project,main.id),folder};
+    // It knows only what is on disk, as the server that follows a crash.
+    const next = realSessions();
+    writeFileSync(at("slow-remove"),"");
+    const removal = gitPanel(feature,sessions).remove(path);
+    await until(() => existsSync(at("reached")) && foldersBeingRemoved().includes(path));
+    expect((await refusal(sessions.start(request))).code).toBe("busy");
+    expect((await refusal(next.sessions.start(request))).code).toBe("busy");
+    await next.sessions.start(shell(project,main.id));
+    await removal;
+    expect([existsSync(path),foldersBeingRemoved()]).toEqual([false,[]]);
 },60000);

@@ -4,7 +4,7 @@ import type { Sessions } from "../../server/composition/sessions.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { nativeRepositories } from "../../repository/presentation/feature.js";
 
-const idle: Pick<Sessions,"isStarting" | "vacate"> = {isStarting:() => false,vacate:(_path,work) => work()};
+const idle: Pick<Sessions,"isStarting" | "startingIn" | "vacate"> = {isStarting:() => false,startingIn:() => 0,vacate:(_path,work) => work()};
 /** The real feature with real Git and files. Only the list of sessions is a stand-in, unless `real` brings its own. */
 export function client(open: {checkouts: string[]; state: string}[] = [], outside = {count:0}, real?: Sessions) {
     const projects = nativeProjects(), events = createEvents(Date.now,error => { throw error; });

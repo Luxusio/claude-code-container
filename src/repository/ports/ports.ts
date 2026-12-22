@@ -97,8 +97,10 @@ export interface Ports {
     operations: {run<T>(id: string, meaning: string, write: () => Promise<T>, reconcile?: () => Promise<{result: T} | "not-done" | undefined>): Promise<T>};
     /** Checkout IDs of sessions that may still run. */
     busy(project: string): Promise<string[]>;
-    /** Whether a session is being started there that `busy` does not name yet. */
-    starting(project: string, checkout: string): boolean;
+    /** Sessions that may still run in this folder or below it, wherever they were started from, or that name this connection. */
+    sessionsIn(path: string, checkout?: {project: string; id: string}): Promise<{id: string}[]>;
+    /** How many are being started there that `sessionsIn` does not name yet. */
+    startingIn(path: string, checkout?: {project: string; id: string}): number;
     /** Refuses new sessions at this path and below it until `work` has ended. */
     vacate<T>(path: string, work: () => Promise<T>): Promise<T>;
     /** Sessions of the ccc command and running containers that use this folder. */

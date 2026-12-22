@@ -6,7 +6,7 @@ export interface Wanted { repository: string; mode: "shared" | "fork"; base?: st
 export interface Prepared { repository: string; checkout: string; path: string; branch: string; base: string }
 interface Member { checkout: ProjectView["checkouts"][number]; link: GitLink; repository?: Repository; copy?: Copy }
 
-export function createRepositories(ports: Omit<Ports,"starting" | "vacate">, folders: WorkingCopies) {
+export function createRepositories(ports: Omit<Ports,"sessionsIn" | "startingIn" | "vacate">, folders: WorkingCopies) {
     const {git,places,store,projects,exclusive,operations,clock} = ports;
     const copyOf = (id: string) => store.read().copies.find(c => c.id === id);
     const patch = (id: string, change: Partial<Copy>) => store.update(records => { Object.assign(records.copies.find(c => c.id === id) ?? {},change); });
@@ -365,8 +365,6 @@ export function createRepositories(ports: Omit<Ports,"starting" | "vacate">, fol
         if (!copy || copy.project !== project) throw new RepositoryError("not-ours","CCC removes only working copies it made.");
         return copy;
     }
-    /** Whether Git still knows this folder and no file of its commit is missing. */
-    const isWhole = (path: string) => git.link(path).kind === "worktree" ? git.status(path).then(s => s.changes === s.edits,() => false) : false;
     async function clean(copy: Copy, head: string | undefined, contents: string | undefined) {
         // Waiting for the lock would remove the copy as soon as it is complete.
         if (making.has(copy.id)) throw new RepositoryError("unfinished","This working copy is still being prepared. Wait until that has ended.");
@@ -387,18 +385,8 @@ export function createRepositories(ports: Omit<Ports,"starting" | "vacate">, fol
             // The folder went away after a removal had begun. Everything in it was checked then.
             if (seen.missing && current.state === "removing" && await isRegistered()) await folders.remove(repository.common,copy.path,true);
             if (!seen.missing) {
-                // An unfinished copy stays one, so that its files are compared one by one again if this breaks off.
-                const {state} = current;
-                const begun = {state:"removing" as const,last:seen.newBranch ? seen.head : undefined,identity:places.identity(copy.path)};
-                const begin = () => { if (state !== "planned") patch(copy.id,begun); };
                 // Git itself refuses changed and untracked files here. Submodules were checked one by one above.
-                try { await folders.remove(repository.common,copy.path,seen.submodules || state !== "ready",begin); }
-                catch (error) {
-                    // Only a copy that Git left whole is what it was. Everything else is a removal that has to go on.
-                    if (await isWhole(copy.path)) patch(copy.id,{state,last:current.last});
-                    else if (git.link(copy.path).kind !== "worktree") patch(copy.id,begun);
-                    throw error;
-                }
+                await folders.remove(repository.common,copy.path,seen.submodules || current.state !== "ready",{last:seen.newBranch ? seen.head : undefined});
             }
             // Only if the check above did not count the branch as a place that keeps the commits.
             const last = seen.head ?? current.last;

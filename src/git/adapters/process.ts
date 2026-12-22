@@ -106,10 +106,12 @@ export const missing = (error: unknown) => (error as NodeJS.ErrnoException).code
 
 export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; config?: string[];
     /** Ends a command that prints nothing for this long. Only for commands that report progress. */
-    idle?: number; signal?: AbortSignal }
+    idle?: number; signal?: AbortSignal;
+    /** The folder that this change deletes. */
+    removes?: string }
 export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean }
 /** Set while the lock of a repository is held. Git outlives this server, so a later one must be able to find it. */
-export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number): void; end(): void}>();
+export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number, removes?: string): void; end(): void}>();
 const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;
 
 /**
@@ -127,7 +129,7 @@ export function change(cwd: string, args: string[], options: WriteOptions = {}):
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
         const child = spawn("git",["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...args],
             {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
-        if (child.pid) record?.begin(cwd,child.pid);
+        if (child.pid) record?.begin(cwd,child.pid,options.removes);
         let timedOut = false, cancelled = false, size = 0, last = performance.now();
         const stop = () => { kill(child.pid,"SIGTERM"); setTimeout(() => kill(child.pid,"SIGKILL"),3000).unref(); };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };

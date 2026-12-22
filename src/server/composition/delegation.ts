@@ -71,7 +71,7 @@ export function delegation(ports: DelegationPorts) {
             return jobs.launch(session,provider,(ok,result) => { finish(ok,result); beginning?.done(); },async () => {
                 const {inherited,...at} = await place(project,parent,wanted,work);
                 checkouts = [at.checkout.id,...at.others.map(o => o.checkout.id)];
-                release = ports.sessions().reserve(project,checkouts);
+                release = ports.sessions().reserve(project,checkouts,at.folder);
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work ? {text:task,mode:"job" as const} : undefined;

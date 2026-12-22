@@ -4,6 +4,7 @@ export const known: Record<string,string> = {
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
+    remains:"정리가 중간에 끊겨 일부 파일만 남았습니다. 저장소 패널에서 남은 폴더를 확인하고 직접 지운 뒤 다시 정리하세요.",
     "folder-replaced":"같은 경로에 다른 폴더가 있습니다. 사용하려면 다시 연결하세요.",
     "folder-outside":"프로젝트 안의 폴더를 선택하세요.",
     "folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다.",

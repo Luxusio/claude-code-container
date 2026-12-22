@@ -26,9 +26,9 @@ export async function run(args: string[], cwd: string, timeout = 60000, env: Nod
     return {code,out:out.toString("utf8"),err};
 }
 /** A change that goes on when this server ends. A later one finds it through the lock of the repository. */
-async function lasting(args: string[], cwd: string, timeout: number, env: NodeJS.ProcessEnv): Promise<Result> {
+async function lasting(args: string[], cwd: string, timeout: number, env: NodeJS.ProcessEnv, removes?: string): Promise<Result> {
     const all = {LC_ALL:"C",GIT_ALLOW_PROTOCOL:"",GIT_NO_LAZY_FETCH:"1",...quiet,...env};
-    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all}).catch(absent);
+    const {code,output,timedOut} = await change(cwd,args,{timeout,config,env:all,removes}).catch(absent);
     if (timedOut) throw new RepositoryError("git-failed","Git did not finish in time.");
     return {code,out:"",err:output};
 }
@@ -87,11 +87,17 @@ export async function withPrivateSettings<T>({directory,common}: {directory: str
     } finally { rmSync(place,{recursive:true,force:true,maxRetries:3}); }
 }
 type Runner = (args: string[], timeout?: number, env?: NodeJS.ProcessEnv) => Promise<Result>;
-export interface View { run: Runner; read(args: string[]): Promise<string>; lasting: Runner; filters: string[] }
+export interface View {
+    run: Runner;
+    read(args: string[]): Promise<string>;
+    /** `removes`: the folder that this change deletes. No session starts there meanwhile, also after a change of the server. */
+    lasting(args: string[], timeout?: number, removes?: string): Promise<Result>;
+    filters: string[];
+}
 export const view = <T>(link: {directory: string; common: string}, path: string | undefined, work: (view: View) => Promise<T>, remote?: string) =>
     withPrivateSettings(link,path,({env,filters}) => {
         const cwd = path ?? link.common;
         const runner: Runner = (args,timeout,extra) => run(args,cwd,timeout,{...env,...extra});
         return work({run:runner,read:async args => output(await runner(args)),filters,
-            lasting:(args,timeout = 60000,extra) => lasting(args,cwd,timeout,{...env,...extra})});
+            lasting:(args,timeout = 60000,removes) => lasting(args,cwd,timeout,env,removes)});
     },remote);

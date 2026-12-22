@@ -1,10 +1,11 @@
-// Removals of working copies: against a session that starts at the same time, and one that breaks off half way.
+// Removals of working copies: against a session that starts at the same time or works in a subfolder, one that breaks off
+// half way in either panel, and one that goes on after the server was killed.
 // Real server, Git, shells and Chromium from a built checkout, in a temporary HOME.
 //   PW=<playwright-core> BIN=<chromium> [SHOT=<folder for pictures>] node scripts/real-tests/repository-removal.mjs
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -18,7 +19,7 @@ await sandbox(async t => {
     writeFileSync(join(work,".gitignore"),"cache/\n");
     git("add",".");
     git("commit","-qm","first");
-    const {api,url} = await t.serve(work);
+    const first = await t.serve(work), {api,url} = first;
     const [{id:project,checkouts:[{id:main}]}] = (await api("projectList")).projects;
     const {repositories:[{id:repository}]} = await api("repositoryList",{project});
     const fork = async branch => {
@@ -32,7 +33,7 @@ await sandbox(async t => {
         },
         async git({path}) {
             const {worktrees} = await api("gitReferences",{project,checkout:main});
-            const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path).id};
+            const request = {kind:"worktree-remove",worktree:worktrees.find(w => w.path === path).id,ignored:true};
             const {ids} = await api("gitPreview",{project,checkout:main,request});
             return () => api("gitRun",{project,checkout:main,request,seen:ids,requestId:randomUUID()});
         },
@@ -52,30 +53,87 @@ await sandbox(async t => {
     }
     for (const [outcome,waits] of Object.entries(seen)) console.log("ok  " + outcome + " (" + waits.join(", ") + " ms)");
 
+    // A worktree inside the main folder that is not connected. The session names the main folder and a folder in it.
+    const folder = ".claude/worktrees/x", inner = join(work,folder), place = {project,checkout:main,environment:"local",runtime:"shell",client,cols:80,rows:24};
+    git("worktree","add","-q","-b","x",inner);
+    const session = await api("sessionStart",{...place,folder,requestId:randomUUID()});
+    await assert.rejects(async () => (await removals.git({path:inner}))(),{code:"in-use"});
+    assert.ok(existsSync(join(inner,"a.txt")));
+    await api("sessionStop",{project,id:session.id,client});
+    await (await removals.git({path:inner}))();
+    assert.ok(!existsSync(inner));
+    console.log("ok  the Git panel keeps a worktree while a session of the main folder works in it");
+
     // Git deletes its links and then fails at a read-only folder. The panel says what is left to do, and the next try finishes it.
-    const half = await fork("half"), cache = join(half.path,"cache");
-    mkdirSync(cache);
-    writeFileSync(join(cache,"x"),"x");
-    chmodSync(cache,0o500);
-    const {browser} = await t.browser(), page = await t.page(await browser.newContext({viewport:{width:1360,height:1000}}),url);
-    page.setDefaultTimeout(30000);
-    await page.locator(`.tree [data-key="p:${project}"]`).click();
-    await page.locator('[data-tool="repositories"]').click();
-    const panel = page.locator(".repos"), clean = panel.locator(".repos-folder").filter({hasText:"work--half"}).getByRole("button",{name:"정리"});
-    const agree = () => page.locator("dialog[open] button.danger").click();
-    await clean.click();
-    await agree();
-    await panel.getByText(/Permission denied/).waitFor();
-    chmodSync(cache,0o700);
-    await clean.click();
-    await panel.getByText(/일부 파일만 남았습니다.*직접 지운 뒤 다시 정리하세요/).waitFor();
-    if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,"half-removed.png")});
-    rmSync(half.path,{recursive:true});
-    await clean.click();
-    await agree();
-    await panel.getByText(/작업 사본을 정리했습니다/).waitFor();
-    assert.equal(git("branch","--list","half"),"");
-    assert.doesNotMatch(git("worktree","list"),/work--half/);
-    console.log("ok  the panel finishes a removal that broke off");
+    const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:1000}});
+    const page = await t.page(context,url);
+    page.setDefaultTimeout(60000);
+    const panel = page.locator(".repos"), agree = () => page.locator("dialog[open] button.danger").click();
+    const cleanOf = name => panel.locator(".repos-folder").filter({hasText:"work--" + name}).getByRole("button",{name:"정리"});
+    const begins = {
+        async repositories(name) {
+            await page.locator(`.tree [data-key="p:${project}"]`).click();
+            await page.locator('[data-tool="repositories"]').click();
+            await cleanOf(name).click();
+            await agree();
+            await panel.getByText(/Permission denied/).waitFor();
+        },
+        async git(name) {
+            await page.locator(`.tree [data-key="p:${project}"]`).click();
+            await page.locator('[data-tool="git"]').click();
+            await page.getByRole("tab",{name:"브랜치"}).click();
+            const row = page.locator(".git-refs .git-row",{hasText:"work--" + name}), sheet = page.locator(".git-sheet");
+            await row.hover();
+            await row.getByRole("button",{name:"메뉴"}).click();
+            await page.getByRole("menuitem",{name:"제거"}).click();
+            await sheet.locator("input[type=checkbox]").check();
+            await sheet.getByRole("button",{name:"제거",exact:true}).click();
+            await sheet.getByText(/Permission denied/).waitFor();
+            await sheet.getByRole("button",{name:"닫기"}).click();
+            await page.locator('[data-tool="repositories"]').click();
+        },
+    };
+    for (const [name,begin] of Object.entries(begins)) {
+        const half = await fork("half-" + name), cache = join(half.path,"cache"), clean = cleanOf("half-" + name);
+        mkdirSync(cache);
+        writeFileSync(join(cache,"x"),"x");
+        chmodSync(cache,0o500);
+        await begin("half-" + name);
+        chmodSync(cache,0o700);
+        await clean.click();
+        await panel.getByText(/일부 파일만 남았습니다.*직접 지운 뒤 다시 정리하세요/).waitFor();
+        if (process.env.SHOT) await page.screenshot({path:join(process.env.SHOT,`half-removed-${name}.png`)});
+        rmSync(half.path,{recursive:true});
+        await clean.click();
+        await agree();
+        await panel.getByText(/작업 사본을 정리했습니다/).waitFor();
+        await clean.waitFor({state:"detached"});
+        assert.equal(git("branch","--list","half-" + name),"");
+        assert.ok(!git("worktree","list").includes("work--half-" + name));
+        console.log("ok  the repositories panel finishes a removal that broke off in the panel: " + name);
+    }
+
+    // Git goes on without the server. The next one starts nothing in that folder.
+    const large = await fork("large");
+    for (let i = 0; i < 200; i++) {
+        const part = join(large.path,"cache/" + i);
+        mkdirSync(part,{recursive:true});
+        for (let n = 0; n < 400; n++) writeFileSync(join(part,String(n)),"");
+    }
+    await delay(500); // the server has closed idle connections meanwhile, which is noticed only now
+    const lost = (await removals.git(large))().catch(error => { if (error.code) throw error; });
+    await t.until(() => readdirSync(join(large.path,"cache")).length < 200,"Git deletes",60000);
+    await first.end("SIGKILL");
+    await lost;
+    const next = await t.serve(work), answers = [];
+    while (existsSync(large.path) && answers.length < 2000) {
+        const request = {...place,checkout:large.checkout,requestId:randomUUID()};
+        answers.push(await next.api("sessionStart",request).then(() => "runs",error => error.code));
+        await delay(50);
+    }
+    assert.ok(answers.includes("busy"),"Git had ended before the next server was asked");
+    assert.ok(!answers.includes("runs"),"a session started in a folder that is being deleted");
+    assert.ok(!existsSync(large.path));
+    console.log("ok  the server after a crash starts nothing in a folder that Git still deletes (" + answers.length + " starts refused)");
 });
 if (!process.exitCode) console.log("PASS repository-removal");
