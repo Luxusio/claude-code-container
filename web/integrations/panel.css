@@ -2,10 +2,10 @@
 .ccc-integrations [hidden]{display:none}
 .ccc-integrations .ui-tabs{margin-bottom:12px}
 .ccc-integrations h3{margin:20px 0 8px;font-size:var(--size);font-weight:600}
-.ccc-integrations p{margin:6px 0;overflow-wrap:anywhere}
+.ccc-integrations p{overflow-wrap:anywhere}.ccc-integrations p:not(.ui-notice p){margin:6px 0}
 .ccc-integrations a{color:var(--focus)}
 .ig-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
-.ig-row>.ig-apart{margin-left:auto}
+.ig-row>.ig-apart{margin-left:auto}.ig-row>.ui-toggle{margin-right:8px}
 .ig-row>.ui-field{margin:0}.ig-row>.ui-field>.ui-input{width:110px}
 .ig-limit{align-items:flex-start}.ig-limit>.ui-button{margin-top:22px}
 .ig-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:0 10px;align-items:start}

@@ -7,8 +7,10 @@ export interface Setting { key: string; title: string; type: "text" | "number" |
 export interface AddedKind { kind: `${string}/${string}`; title: string; settings: Setting[] }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";
 export type Place = "local" | "docker";
-/** `token`: it can be used. `saved`: names of the stored secrets of an extension. `tracks`: it has issues. */
-export interface Connection { id: string; kind: Kind; name: string; baseUrl: string; place?: string; email?: string; settings?: Record<string,string | number | boolean>; token: boolean; saved?: string[]; tracks: boolean }
+/** `token`: it can be used. `saved`: names of the stored secrets of an extension. `tracks`: it has issues.
+ *  `login`: fields whose stored address holds a login. `settings` has the address without it. */
+export interface Connection { id: string; kind: Kind; name: string; baseUrl: string; place?: string; email?: string;
+    settings?: Record<string,string | number | boolean>; token: boolean; saved?: string[]; tracks: boolean; login?: string[] }
 export interface Watch { id: string; connection: string; query: string; everySeconds: number; enabled: boolean; autoStart: boolean; status?: {at: number; count?: number; complete?: boolean; error?: string; nextAt?: number} }
 export interface RepositoryRule { repository: string; mode: "shared" | "fork"; bases: {cycle?: string; branch: string}[] }
 export interface Solution { id: string; name: string; match: string[]; project: string; repositories: RepositoryRule[]; runtime?: Runtime; profile?: string; environment?: Place; prompt?: string }
