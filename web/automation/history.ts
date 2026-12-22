@@ -45,10 +45,11 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                     if (acting.has(r.id)) return app.say("이 실행의 앞선 요청이 끝난 뒤 다시 누르세요. 이번에 누른 것은 실행하지 않았습니다.");
                     acting.add(r.id);
                     try {
-                        await app.request(action,{run:r.id,...params});
+                        await app.change({about:"‘" + r.name + "’ 실행",shown:here,done:() => "처리했습니다.",
+                            run:send => send(action,{run:r.id,...params})});
                         if (here()) await again();
                     } catch (error) {
-                        failed(error,{check:again,...(here() ? {} : {about:"‘" + r.name + "’ 실행의 작업을 끝내지 못했습니다."})});
+                        failed(error,{check:again});
                     } finally { acting.delete(r.id); }
                 };
                 const content = Array.isArray(answer) ? [runList(answer,!rule,startedBy,open)]
