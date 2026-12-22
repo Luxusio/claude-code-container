@@ -1,4 +1,6 @@
-import { badge, button, field, h, input, select, toggle, type Tone } from "../ui";
+import { RequestError } from "../app/contract";
+import { explain } from "../app/errors";
+import { badge, button, field, h, input, select, toggle, type Field, type Tone } from "../ui";
 import { isAdded, kindName, kindNames, withValue, type AddedKind, type BuiltinKind, type Connection, type Kind, type Setting, type State } from "./model";
 import type { Host, View } from "./panel";
 
@@ -25,6 +27,12 @@ const fresh = (): Draft => ({kind:"jira-cloud",name:"Jira",baseUrl:"",email:"",s
 export function connectionsView(host: Host): View {
     const list = h("div"), form = h("div"), problem = h("div",{class:"ig-problem"});
     let draft: Draft | undefined, touched = false, kinds: AddedKind[] = [];
+    /** By the names that the server uses for what it refuses. */
+    const fields = new Map<string,Field>();
+    function named(name: string, made: Field) {
+        fields.set(name,made);
+        return made.root;
+    }
     const suggested = (kind: Kind) => kind.startsWith("jira-") ? "Jira" : kindName(kind,kinds);
     function edit(next: Draft | undefined) {
         draft = next;
@@ -43,7 +51,7 @@ export function connectionsView(host: Host): View {
             return h("div",{class:"ui-field"},toggle(title,{checked:(value ?? initial) === true,onchange:put}),hint && h("small",{class:"ui-quiet"},hint));
         if (type === "choice") {
             const options = [{value:"",label:usual || "선택"},...choices.map(c => ({value:c,label:c}))], chosen = String(value ?? "");
-            return field(title,select(withValue(options,chosen),{value:chosen,onchange:put}),{hint}).root;
+            return named("settings." + key,field(title,select(withValue(options,chosen),{value:chosen,onchange:put}),{hint}));
         }
         if (type === "secret") {
             const entry = input({type:"password",value:secrets[key],max:8000,placeholder:saved.includes(key) ? change : "",oninput(entered) {
@@ -55,12 +63,22 @@ export function connectionsView(host: Host): View {
         const number = type === "number", entry = input({type:number ? "number" : "text",value:String(value ?? ""),max:8000,placeholder:usual,
             oninput:entered => put(!number ? entered : entered.trim() ? Number(entered) : undefined)});
         if (number) entry.step = "any";
-        return field(title,entry,{hint}).root;
+        return named("settings." + key,field(title,entry,{hint}));
+    }
+    /** Shows a mistake at its field. Anything else is shown below the form. */
+    function refused(error: unknown) {
+        const about = error instanceof RequestError && error.kind === "input" ? (error.details as {field?: string} | undefined)?.field : undefined;
+        const wrong = about === undefined ? undefined : fields.get(about);
+        if (!wrong) throw error;
+        wrong.error(explain(error)?.text);
+        wrong.root.querySelector<HTMLElement>("input,select")?.focus();
     }
     async function save(d: Draft) {
         const builtin = !isAdded(d.kind), {kind,name} = d;
         const place = builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings};
-        const saved = await host.request<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
+        for (const f of fields.values()) f.error();
+        const saved = await host.request<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place}).catch(refused);
+        if (!saved) return;
         // Trying again changes this connection and adds no second one.
         d.id = saved.id;
         const {id,baseUrl,place:lead} = saved, entered = builtin ? {token:d.secret} : {secrets:d.secrets};
@@ -75,13 +93,14 @@ export function connectionsView(host: Host): View {
         const email = input({value:d.email,max:200,oninput:set("email")});
         email.inputMode = "email";
         return [
-            field("주소",address,{hint:"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."}).root,
+            named("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다. 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다."})),
             kind === "jira-cloud" && field("계정 이메일",email).root,
             field("토큰",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")}),
                 {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
         ];
     }
     function drawForm() {
+        fields.clear();
         if (!draft) return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main"})));
         const d = draft, added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
         const services = [...Object.entries(kindNames).map(([value,label]) => ({value,label})),

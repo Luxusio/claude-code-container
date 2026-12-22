@@ -47,13 +47,32 @@ export function leadOf({settings}: AddedKind, entered: Record<string,Value> = {}
 }
 export const sameLead = (a: Pick<Connection,"baseUrl" | "place" | "service">, b: typeof a) =>
     a.baseUrl === b.baseUrl && a.place === b.place && a.service === b.service;
+/** For the entries of `Connection.past`. While the extension is off, the names and values of the settings still tell some. */
+export function tellingSettings(kind: AddedKind | undefined, {settings = {},service}: Connection): string[] {
+    const declared = kind?.settings ?? Object.keys(settings).map(key => ({key,type:"text" as const}));
+    const then = service === undefined ? [] : JSON.parse(service) as [string,string][];
+    return [...then,...leadingValues(declared,settings,true)].map(([key]) => key);
+}
+/** Such an address would be shown and stored like any other one, with the password in it. */
+function hasLogin({address}: Setting, value: Value) {
+    if (typeof value !== "string") return false;
+    // An address may leave out how to connect.
+    return [value.trim(),...(address ? ["any://" + value.trim()] : [])].some(text => {
+        if (!URL.canParse(text)) return false;
+        const {protocol,username,password} = new URL(text);
+        // `git@` in the address of a repository is no secret.
+        return password !== "" || username !== "" && ["https:","http:"].includes(protocol);
+    });
+}
 /** The values that the user entered, checked. */
 export function readSettings(kind: AddedKind, entered: Record<string,Value>) {
     const kept: Record<string,Value> = {};
     for (const setting of kind.settings) {
         const value = entered[setting.key];
         if (value === undefined || setting.type === "secret") continue;
-        if (!fits(setting,value)) throw new IntegrationError("invalid",setting.title + " 값을 확인하세요.");
+        const refused = (message: string) => new IntegrationError("invalid",message,undefined,"settings." + setting.key);
+        if (!fits(setting,value)) throw refused(setting.title + " 값을 확인하세요.");
+        if (hasLogin(setting,value)) throw refused(setting.title + ": 주소에 로그인 정보를 넣지 마세요.");
         kept[setting.key] = value;
     }
     return kept;
