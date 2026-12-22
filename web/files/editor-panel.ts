@@ -2,7 +2,7 @@ import "./files.css";
 import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, type Explained } from "../app/errors";
 import { load, page } from "../app/page";
-import { button, empty, h, notice, setButton, type NoticeContent, type NoticeStep } from "../ui";
+import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep } from "../ui";
 import { copyName } from "./copies";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
@@ -47,8 +47,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const none = empty("파일 목록에서 파일을 고르면 여기에서 편집할 수 있습니다.",{title:"열린 파일이 없습니다",
         action:{label:"파일 목록 열기",run() { page().open("files"); }}});
     const status = h("div",{class:"file-status",attrs:{"aria-live":"polite"}});
+    const coming = loading("파일을 여는 중");
     let told = "";
-    root.append(h("div",{class:"editor"},bar,none,buffer,status));
+    /** The user chose this file, and its content has not arrived. */
+    let opening: FileTarget | undefined;
+    root.append(h("div",{class:"editor"},bar,none,coming,buffer,status));
 
     const current = () => documents.get(place(scope));
     /** Of a closed file only the text of its save counts. */
@@ -102,17 +105,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (focused) d?.editor.focus();
     }
     function draw() {
-        const d = current(), place = d && folder(d.target);
+        const d = current(), own = d && folder(d.target);
         for (const other of documents.values()) other.root.hidden = other !== d;
         bar.hidden = !d;
-        none.hidden = !!d;
+        const arriving = !d && opening !== undefined && place(opening) === place(scope);
+        none.hidden = !!d || arriving;
+        coming.hidden = !arriving;
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:!d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
         name.textContent = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
         name.title = d?.target.path ?? "";
-        copy.hidden = !place;
-        copy.textContent = place?.label ?? "";
-        copy.title = place?.path ?? "";
+        copy.hidden = !own;
+        copy.textContent = own?.label ?? "";
+        copy.title = own?.path ?? "";
         tell(d);
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
@@ -152,6 +157,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const show = () => { taken(); scope = {...target.from,checkout:target.checkout}; draw(); };
         if (late()) return;
         if (documents.get(key)?.target.path === target.path) return show();
+        opening = target;
+        draw();
         try {
             const [content,module] = await Promise.all([read(target),load(() => import("../editor"))]);
             if (late()) return;
@@ -184,6 +191,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (late()) return;
             taken();
             app.failed(error,{again:() => open(target)});
+        } finally {
+            if (request === wanted) {
+                opening = undefined;
+                draw();
+            }
         }
     }
     /** Writes what the editor has at this moment, whatever is typed or opened until the disk was asked.

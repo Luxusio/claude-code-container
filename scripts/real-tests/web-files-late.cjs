@@ -171,6 +171,17 @@ sandbox(async t => {
             await opened("a.txt");
             await t.until(async () => /다른 프로그램|theirs/.test(await editor.textContent()),"what became of the file");
         },
+        "a file that is still being read is not called missing": async () => {
+            const {arrived,release} = await hold(({action}) => action === "fileRead");
+            await choose("a.txt");
+            await arrived;
+            await editor.getByText("파일을 여는 중").waitFor();
+            assert.equal(await editor.getByText("열린 파일이 없습니다").isVisible(),false);
+            await shot("opening");
+            release();
+            await opened("a.txt");
+            assert.equal(await editor.getByText("파일을 여는 중").isVisible(),false);
+        },
         "a slow save does not hold up a file of another project": async () => {
             await open("a.txt");
             await type("slow ");
